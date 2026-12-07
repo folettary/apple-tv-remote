@@ -66,6 +66,7 @@ fun SettingsScreen(hub: DeviceHub) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            Button(onClick = { prefs.setupDone = false }, modifier = Modifier.fillMaxWidth()) { Text("Run guided setup") }
             AppleTvSetup(hub)
             TvSetup(hub)
             SonosSetup(hub)
@@ -324,7 +325,7 @@ private fun SonosSetup(hub: DeviceHub) {
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).padding(16.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleLarge)

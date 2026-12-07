@@ -181,27 +181,39 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         ensureWatching()
         val opened = runCatching { appleTv.withClient { it.openUrl(option.url) } }
         if (opened.isFailure) {
-            val bundle = Services.resolveBundle(option.service, installedApps())
+            val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }
                 ?: throw opened.exceptionOrNull()!!
             appleTv.withClient { it.launchApp(bundle) }
-            _messages.tryEmit("Opened ${option.service.displayName}; it didn't accept a direct link, so search for the title there.")
+            _messages.tryEmit("Opened ${option.serviceName}; it didn't accept a direct link, so pick the title there.")
         }
     }
 
+    /**
+     * Gets everything ready to watch on the Apple TV: wakes it, and if the TV is off turns it
+     * on and switches it to the Apple TV's input. Works the same whether things start on or off.
+     */
     private suspend fun ensureWatching() {
+        val tvWasOff = prefs.tvIp != null && runCatching { tv.refreshPower() }.getOrNull() != true
         appleTv.withClient { it.wake() }
-        if (prefs.tvIp != null && tv.refreshPower() != true) {
+        if (tvWasOff) {
             scope.launch {
                 runCatching {
                     tv.powerOn()
                     if (tv.waitUntilAwake()) { delay(1500); tv.setInput(prefs.appleTvInput) }
                 }
             }
+            delay(1500) // give the Apple TV a moment to wake before opening the app
         }
     }
 
-    suspend fun search(query: String): List<SearchHit> {
-        val key = prefs.searchApiKey ?: throw IOException("Add a search API key in Settings to search across services.")
-        return StreamingSearch(key).search(query, prefs.myServices)
-    }
+    private fun searchClient(): StreamingSearch =
+        StreamingSearch(prefs.searchApiKey ?: throw IOException("Add a search API key in Settings to search across services."))
+
+    suspend fun search(query: String): List<SearchHit> = searchClient().search(query, prefs.myServices)
+
+    /** Seasons and episodes of a series, each with where it streams. */
+    suspend fun seriesDetails(showId: String): app.tvremote.core.search.Show = searchClient().details(showId)
+
+    fun watchOptions(byCountry: Map<String, List<app.tvremote.core.search.StreamingOption>>) =
+        searchClient().options(byCountry, prefs.myServices)
 }

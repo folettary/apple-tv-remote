@@ -15,10 +15,11 @@ class StreamingSearchTest {
     """
 
     @Test
-    fun keepsOnlyMyServicesAndIncludedWithSubscription() {
+    fun listsEveryOptionWithMySubscriptionsFirst() {
         val hits = StreamingSearch("k").parse(body, setOf("apple", "prime", "netflix"))
         assertEquals("Severance", hits[0].show.title)
-        assertEquals(listOf("apple"), hits[0].options.map { it.service.apiId }) // "buy" on Prime is dropped
+        assertEquals(listOf("apple" to true, "prime" to false), hits[0].options.map { it.serviceId to it.included })
+        assertEquals("Buy", hits[0].other.single().label)
         assertEquals(2022, hits[0].show.year)
         assertEquals("https://img/p.jpg", hits[0].show.poster)
         assertEquals(0, hits[1].options.size)

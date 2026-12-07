@@ -16,6 +16,9 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        // Search key baked in at build time from the SEARCH_API_KEY secret, so a fresh
+        // install works without typing it. A key typed in Settings takes priority.
+        buildConfigField("String", "SEARCH_API_KEY", "\"${System.getenv("SEARCH_API_KEY") ?: ""}\"")
     }
 
     signingConfigs {
@@ -43,7 +46,10 @@ android {
     }
     kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     packaging {
         resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES")

@@ -82,7 +82,7 @@ fun TvScreen(hub: DeviceHub) {
                 val isAppleTv = input == prefs.appleTvInput
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                        .background(if (current == input) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surface)
+                        .background(if (current == input) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Palette.Surface)
                         .clickable { current = input; hub.tvOnTo(input) }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,

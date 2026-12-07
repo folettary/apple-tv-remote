@@ -20,16 +20,18 @@ data class StreamingService(
     /** Words used to find the app in the Apple TV's own app list if the bundle id changed. */
     val nameHints: List<String>,
     val colorHex: String,
+    /** iPhone bundle ids, used only to look up the app icon when they differ from tvOS. */
+    val iconBundleIds: List<String> = emptyList(),
 )
 
 object Services {
     val all = listOf(
         StreamingService("netflix", "Netflix", listOf("com.netflix.Netflix"), listOf("netflix"), "#E50914"),
         StreamingService("hbo", "HBO Max", listOf("com.wbd.stream", "com.hbo.hbonow"), listOf("hbo max", "max"), "#002BE7"),
-        StreamingService("apple", "Apple TV", listOf("com.apple.TVWatchList"), listOf("tv", "apple tv"), "#000000"),
+        StreamingService("apple", "Apple TV", listOf("com.apple.TVWatchList"), listOf("tv", "apple tv"), "#000000", listOf("com.apple.tv")),
         StreamingService("disney", "Disney+", listOf("com.disney.disneyplus"), listOf("disney+", "disney"), "#113CCF"),
         StreamingService("paramount", "Paramount+", listOf("com.cbsvideo.app", "com.cbsi.cbsaccess"), listOf("paramount+", "paramount"), "#0064FF"),
-        StreamingService("peacock", "Peacock", listOf("com.peacocktv.peacock", "com.peacocktv.peacocktvapp"), listOf("peacock"), "#000000"),
+        StreamingService("peacock", "Peacock", listOf("com.peacocktv.peacock", "com.peacocktv.peacocktvapp"), listOf("peacock"), "#000000", listOf("com.peacocktv.peacocktvapp")),
         StreamingService("prime", "Prime Video", listOf("com.amazon.aiv.AIVApp"), listOf("prime video", "amazon"), "#00A8E1"),
         StreamingService("youtubetv", "YouTube TV", listOf("com.google.ios.youtubeunplugged"), listOf("youtube tv"), "#FF0000"),
         StreamingService("youtube", "YouTube", listOf("com.google.ios.youtube"), listOf("youtube"), "#FF0000"),
@@ -59,12 +61,20 @@ object Services {
 data class ServiceInfo(val id: String, val name: String)
 
 @Serializable
+data class Price(val formatted: String? = null)
+
+@Serializable
+data class Addon(val id: String? = null, val name: String? = null)
+
+@Serializable
 data class StreamingOption(
     val service: ServiceInfo,
     val type: String,
     val link: String,
     val videoLink: String? = null,
     val quality: String? = null,
+    val price: Price? = null,
+    val addon: Addon? = null,
 )
 
 @Serializable
@@ -72,6 +82,22 @@ data class VerticalImage(val w240: String? = null, val w360: String? = null, val
 
 @Serializable
 data class ImageSet(val verticalPoster: VerticalImage? = null)
+
+@Serializable
+data class Episode(
+    val title: String = "",
+    val overview: String? = null,
+    val airYear: Int? = null,
+    val streamingOptions: Map<String, List<StreamingOption>> = emptyMap(),
+)
+
+@Serializable
+data class Season(
+    val title: String = "",
+    val firstAirYear: Int? = null,
+    val episodes: List<Episode>? = null,
+    val streamingOptions: Map<String, List<StreamingOption>> = emptyMap(),
+)
 
 @Serializable
 data class Show(
@@ -83,15 +109,41 @@ data class Show(
     val firstAirYear: Int? = null,
     val imageSet: ImageSet? = null,
     val streamingOptions: Map<String, List<StreamingOption>> = emptyMap(),
+    val seasons: List<Season>? = null,
 ) {
     val year: Int? get() = releaseYear ?: firstAirYear
     val poster: String? get() = imageSet?.verticalPoster?.let { it.w360 ?: it.w240 ?: it.w480 }
+    val isSeries: Boolean get() = showType == "series"
 }
 
-/** One way to watch a show, on a service the user has. */
-data class WatchOption(val service: StreamingService, val url: String, val kind: String)
+/**
+ * One way to watch something. [included] means it costs nothing extra: a service you
+ * subscribe to, or a free service. [service] is null for services the app has no Apple TV
+ * mapping for; those still open through their link.
+ */
+data class WatchOption(
+    val serviceId: String,
+    val serviceName: String,
+    val service: StreamingService?,
+    val url: String,
+    val kind: String, // subscription, free, addon, rent, buy
+    val price: String?,
+    val included: Boolean,
+) {
+    val label: String
+        get() = when (kind) {
+            "rent" -> "Rent${price?.let { " $it" } ?: ""}"
+            "buy" -> "Buy${price?.let { " $it" } ?: ""}"
+            "addon" -> "Add-on"
+            "free" -> "Free"
+            else -> if (included) "Included" else "Subscription"
+        }
+}
 
-data class SearchHit(val show: Show, val options: List<WatchOption>)
+data class SearchHit(val show: Show, val options: List<WatchOption>) {
+    val included: List<WatchOption> get() = options.filter { it.included }
+    val other: List<WatchOption> get() = options.filterNot { it.included }
+}
 
 /**
  * Title search across streaming services using the Streaming Availability API
@@ -105,21 +157,25 @@ class StreamingSearch(
 ) {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
+    private val direct = apiKey.startsWith("motn-key-")
+    private val base = if (direct) "https://api.movieofthenight.com/v4" else "https://streaming-availability.p.rapidapi.com"
+
     suspend fun search(title: String, myServices: Set<String>): List<SearchHit> = withContext(Dispatchers.IO) {
-        val direct = apiKey.startsWith("motn-key-")
-        val base = if (direct) "https://api.movieofthenight.com/v4" else "https://streaming-availability.p.rapidapi.com"
         val url = "$base/shows/search/title".toHttpUrl().newBuilder()
             .addQueryParameter("title", title)
             .addQueryParameter("country", country)
             .addQueryParameter("series_granularity", "show")
             .addQueryParameter("output_language", "en")
             .build()
+        parse(get(url), myServices)
+    }
+
+    private fun get(url: okhttp3.HttpUrl): String {
         val req = Request.Builder().url(url).apply {
             if (direct) header("X-API-Key", apiKey)
             else header("X-RapidAPI-Key", apiKey).header("X-RapidAPI-Host", "streaming-availability.p.rapidapi.com")
         }.build()
-        val body = try {
-            http.newCall(req).execute().use { resp ->
+        return http.newCall(req).execute().use { resp ->
                 when (resp.code) {
                     401, 403 -> throw IOException("The search API key was rejected. Check it in Settings.")
                     429 -> throw IOException("Search limit reached for today on the free plan.")
@@ -127,28 +183,45 @@ class StreamingSearch(
                 if (!resp.isSuccessful) throw IOException("Search failed (HTTP ${resp.code})")
                 resp.body!!.string()
             }
-        } catch (e: IOException) {
-            throw e
-        }
-        parse(body, myServices)
     }
 
     internal fun parse(body: String, myServices: Set<String>): List<SearchHit> {
         val shows = json.decodeFromString<List<Show>>(body)
-        return shows.map { show -> SearchHit(show, optionsFor(show, myServices)) }
-            .sortedByDescending { it.options.isNotEmpty() }
+        return shows.map { show -> SearchHit(show, options(show.streamingOptions, myServices)) }
+            .sortedWith(compareByDescending<SearchHit> { it.included.isNotEmpty() }.thenByDescending { it.options.isNotEmpty() })
     }
 
-    private fun optionsFor(show: Show, myServices: Set<String>): List<WatchOption> {
-        val opts = show.streamingOptions[country].orEmpty()
-        val rank = mapOf("subscription" to 0, "free" to 1, "addon" to 2, "rent" to 3, "buy" to 4)
-        return opts
-            .filter { it.service.id in myServices && (it.type == "subscription" || it.type == "free" || it.type == "addon") }
-            .sortedBy { rank[it.type] ?: 9 }
-            .distinctBy { it.service.id }
-            .mapNotNull { o ->
-                val svc = Services.byApiId(o.service.id) ?: return@mapNotNull null
-                WatchOption(svc, o.videoLink ?: o.link, o.type)
+    /** Full details of a series, with every season and episode and where each one streams. */
+    suspend fun details(showId: String): Show = withContext(Dispatchers.IO) {
+        val url = "$base/shows/$showId".toHttpUrl().newBuilder()
+            .addQueryParameter("country", country)
+            .addQueryParameter("series_granularity", "episode")
+            .addQueryParameter("output_language", "en")
+            .build()
+        json.decodeFromString<Show>(get(url))
+    }
+
+    /** Every way to watch, sorted: included with your services first, then add-ons, rent, buy (cheapest first). */
+    fun options(byCountry: Map<String, List<StreamingOption>>, myServices: Set<String>): List<WatchOption> {
+        val rank = mapOf("subscription" to 0, "free" to 0, "addon" to 2, "rent" to 3, "buy" to 4)
+        return byCountry[country].orEmpty()
+            .map { o ->
+                val included = o.type == "free" || (o.type == "subscription" && o.service.id in myServices)
+                WatchOption(
+                    serviceId = o.service.id,
+                    serviceName = Services.byApiId(o.service.id)?.displayName ?: o.service.name,
+                    service = Services.byApiId(o.service.id),
+                    url = o.videoLink ?: o.link,
+                    kind = o.type,
+                    price = o.price?.formatted,
+                    included = included,
+                )
             }
+            .distinctBy { it.serviceId to it.kind }
+            .sortedWith(
+                compareBy<WatchOption> { if (it.included) 0 else 1 }
+                    .thenBy { rank[it.kind] ?: 9 }
+                    .thenBy { it.price?.filter { c -> c.isDigit() || c == '.' }?.toDoubleOrNull() ?: 0.0 },
+            )
     }
 }

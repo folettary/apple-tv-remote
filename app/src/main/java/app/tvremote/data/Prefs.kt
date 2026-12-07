@@ -90,8 +90,9 @@ class Prefs(context: Context) {
         set(v) = edit { putInt("vol_step", v) }
 
     // -------------------------------------------------------------- Search
+    /** Key typed in Settings, else the one built into the app. */
     var searchApiKey: String?
-        get() = str("search_key")
+        get() = str("search_key") ?: app.tvremote.BuildConfig.SEARCH_API_KEY.takeIf { it.isNotBlank() }
         set(v) = edit { putString("search_key", v) }
     var myServices: Set<String>
         get() = sp.getStringSet("my_services", null)
@@ -99,6 +100,9 @@ class Prefs(context: Context) {
         set(v) = edit { putStringSet("my_services", v) }
 
     // ----------------------------------------------------------------- App
+    var setupDone: Boolean
+        get() = sp.getBoolean("setup_done", false)
+        set(v) = edit { putBoolean("setup_done", v) }
     /** Keep the notification remote running. */
     var keepRunning: Boolean
         get() = sp.getBoolean("keep_running", true)
@@ -110,6 +114,9 @@ class Prefs(context: Context) {
     var haptics: Boolean
         get() = sp.getBoolean("haptics", true)
         set(v) = edit { putBoolean("haptics", v) }
+    fun iconUrl(serviceId: String): String? = str("icon_$serviceId")
+    fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("icon_$serviceId", url).apply()
+
     /** Cached Apple TV app list as "bundle\tname" lines. */
     var cachedApps: Map<String, String>
         get() = str("apps")?.lines()?.mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()

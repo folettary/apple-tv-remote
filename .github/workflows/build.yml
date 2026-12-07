@@ -26,6 +26,8 @@ jobs:
         run: ./gradlew :core:test
 
       - name: Build APK
+        env:
+          SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
         run: ./gradlew :app:assembleRelease
 
       - name: Rename APK

@@ -24,6 +24,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -48,17 +49,22 @@ class MainActivity : ComponentActivity() {
         requestPermissions()
         if (prefs.keepRunning) RemoteService.start(this)
 
-        val firstRun = prefs.atvCredentials == null && prefs.tvIp == null
         setContent {
             TvRemoteTheme {
-                var tab by rememberSaveable { mutableIntStateOf(if (firstRun) 3 else 0) }
+                val changes by prefs.changes.collectAsState()
+                if (changes >= 0 && !prefs.setupDone) {
+                    SetupWizard(hub) { prefs.setupDone = true }
+                    return@TvRemoteTheme
+                }
+                var tab by rememberSaveable { mutableIntStateOf(0) }
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(Unit) { hub.messages.collect { snackbar.showSnackbar(it) } }
 
                 Scaffold(
                     snackbarHost = { SnackbarHost(snackbar) },
+                    containerColor = Palette.Background,
                     bottomBar = {
-                        NavigationBar {
+                        NavigationBar(containerColor = Palette.Surface) {
                             listOf(
                                 Triple("Remote", Icons.Filled.SettingsRemote, 0),
                                 Triple("Watch", Icons.Filled.Movie, 1),
