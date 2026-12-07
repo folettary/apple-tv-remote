@@ -1,6 +1,7 @@
 package app.tvremote.ui
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +32,7 @@ import app.tvremote.TvRemoteApp
 import app.tvremote.devices.LinkStatus
 
 /** Round remote button with haptic feedback and optional long press. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RemoteButton(
     icon: ImageVector,
