@@ -1,0 +1,92 @@
+package app.tvremote.devices
+
+import app.tvremote.core.sonos.SonosClient
+import app.tvremote.data.Prefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+
+/**
+ * Sonos volume. Every call is a self-contained HTTP request, so there is no connection to
+ * lose. Button presses are applied to a local value immediately and sent in order, so quick
+ * repeated taps never get dropped or reordered.
+ */
+class SonosLink(
+    private val prefs: Prefs,
+    private val discovery: Discovery,
+    private val scope: CoroutineScope,
+) {
+    private val _volume = MutableStateFlow<Int?>(null)
+    val volume: StateFlow<Int?> = _volume
+    private val _muted = MutableStateFlow(false)
+    val muted: StateFlow<Boolean> = _muted
+    private val _status = MutableStateFlow(if (prefs.sonosIp == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE)
+    val status: StateFlow<LinkStatus> = _status
+
+    private val sendLock = Mutex()
+    private var pendingSet: Job? = null
+
+    private fun client(): SonosClient = SonosClient(prefs.sonosIp ?: throw NotSetUpException("The Sonos"))
+
+    private suspend fun <T> call(block: suspend (SonosClient) -> T): T {
+        return try {
+            block(client()).also { _status.value = LinkStatus.CONNECTED }
+        } catch (e: IOException) {
+            if (e is NotSetUpException) throw e
+            // The speaker may have a new address; look for it once and retry.
+            val again = discovery.sonos().firstOrNull { it.room == prefs.sonosName }
+            if (again != null && again.ip != prefs.sonosIp) {
+                prefs.sonosIp = again.ip
+                return block(client()).also { _status.value = LinkStatus.CONNECTED }
+            }
+            _status.value = LinkStatus.OFFLINE
+            throw e
+        }
+    }
+
+    suspend fun refresh() {
+        if (prefs.sonosIp == null) return
+        runCatching {
+            _volume.value = call { it.volume() }
+            _muted.value = call { it.isMuted() }
+        }
+    }
+
+    suspend fun change(steps: Int) {
+        val delta = steps * prefs.volumeStep
+        _volume.value = ((_volume.value ?: 20) + delta).coerceIn(0, 100)
+        sendLock.withLock {
+            val newLevel = call { it.changeVolume(delta) }
+            _volume.value = newLevel
+        }
+        if (_muted.value && delta > 0) setMuted(false)
+    }
+
+    /** For the slider: shows the new value immediately and sends only the latest one. */
+    fun set(level: Int) {
+        _volume.value = level
+        pendingSet?.cancel()
+        pendingSet = scope.launch {
+            delay(60)
+            sendLock.withLock { runCatching { call { it.setVolume(level) } } }
+        }
+    }
+
+    suspend fun setMuted(mute: Boolean) {
+        _muted.value = mute
+        call { it.setMuted(mute) }
+    }
+
+    suspend fun toggleMute() = setMuted(!_muted.value)
+
+    fun reset() {
+        _status.value = if (prefs.sonosIp == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
+        scope.launch { refresh() }
+    }
+}

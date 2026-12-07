@@ -1,0 +1,181 @@
+package app.tvremote.devices
+
+import app.tvremote.core.samsung.SamsungIpControl
+import app.tvremote.core.samsung.SamsungRemote
+import app.tvremote.core.samsung.SamsungRpcException
+import app.tvremote.core.samsung.SamsungTvInfoApi
+import app.tvremote.core.samsung.WakeOnLan
+import app.tvremote.data.Prefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.IOException
+
+/**
+ * The Samsung TV. Uses two local interfaces and falls back between them:
+ *  - IP Control (JSON-RPC, port 1516): power on from standby, direct input switching.
+ *  - The remote-control WebSocket (port 8002): any remote key, works on every Tizen TV.
+ * Wake-on-LAN is the last resort for power-on.
+ */
+class SamsungLink(private val prefs: Prefs, private val scope: CoroutineScope) {
+    private val _status = MutableStateFlow(if (prefs.tvIp == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE)
+    val status: StateFlow<LinkStatus> = _status
+
+    private val _isOn = MutableStateFlow<Boolean?>(null)
+    val isOn: StateFlow<Boolean?> = _isOn
+
+    private val mutex = Mutex()
+    private var remote: SamsungRemote? = null
+
+    private val ip: String get() = prefs.tvIp ?: throw NotSetUpException("The TV")
+
+    private fun ipControl(): SamsungIpControl? = prefs.tvIpControlToken?.let { SamsungIpControl(ip, accessToken = it) }
+
+    // ------------------------------------------------------------ connection
+
+    private suspend fun ensureRemote(timeoutMs: Long = 6000): SamsungRemote = mutex.withLock {
+        remote?.takeIf { it.isOpen }?.let { return it }
+        _status.value = LinkStatus.CONNECTING
+        val r = SamsungRemote(ip, "TV Remote", prefs.tvWsToken) { token -> prefs.tvWsToken = token }
+        try {
+            r.connect(timeoutMs)
+        } catch (e: IOException) {
+            _status.value = LinkStatus.OFFLINE
+            throw e
+        }
+        remote = r
+        _status.value = LinkStatus.CONNECTED
+        scope.launch {
+            r.closed.await()
+            if (remote === r) {
+                remote = null
+                _status.value = LinkStatus.OFFLINE
+            }
+        }
+        r
+    }
+
+    /** Sends a remote key, reconnecting and retrying once if the socket had died. */
+    suspend fun key(key: String) {
+        val r = ensureRemote()
+        try {
+            r.sendKey(key)
+        } catch (e: IOException) {
+            r.close()
+            ensureRemote().sendKey(key)
+        }
+    }
+
+    fun warmUp() {
+        if (prefs.tvIp == null) return
+        scope.launch { runCatching { ensureRemote() } }
+    }
+
+    fun disconnect() {
+        remote?.close()
+        remote = null
+    }
+
+    fun reset() {
+        disconnect()
+        _status.value = if (prefs.tvIp == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
+    }
+
+    // ---------------------------------------------------------------- pairing
+
+    /** First WebSocket connection; the TV asks to allow this phone. */
+    suspend fun pairRemote() {
+        disconnect()
+        ensureRemote(timeoutMs = 45_000)
+    }
+
+    /** IP Control pairing; the TV shows a prompt. Fails if "IP Remote" is off on the TV. */
+    suspend fun pairIpControl(): Boolean {
+        val token = SamsungIpControl(ip).pair()
+        prefs.tvIpControlToken = token
+        return true
+    }
+
+    // ------------------------------------------------------------------ power
+
+    suspend fun refreshPower(): Boolean? {
+        val info = SamsungTvInfoApi.fetch(ip)
+        val on = when {
+            info == null -> ipControl()?.isPoweredOn() ?: false
+            else -> info.isOn
+        }
+        if (info?.wifiMac != null && prefs.tvMac == null) prefs.tvMac = info.wifiMac
+        _isOn.value = on
+        return on
+    }
+
+    suspend fun powerOn() {
+        val ipc = ipControl()
+        val viaIpc = ipc != null && runCatching { ipc.powerOn() }.isSuccess
+        if (!viaIpc) {
+            val mac = prefs.tvMac
+            // A TV in network standby still answers the WebSocket: KEY_POWER wakes it.
+            val viaKey = SamsungTvInfoApi.fetch(ip)?.let { info ->
+                if (!info.isOn) runCatching { key("KEY_POWER") }.isSuccess else true
+            } ?: false
+            if (!viaKey) {
+                if (mac == null) throw IOException("TV is off and its network address (MAC) isn't known yet. Turn it on once with the TV remote while the app is open.")
+                WakeOnLan.send(mac, ip)
+            }
+        }
+        _isOn.value = true
+    }
+
+    suspend fun powerOff() {
+        val ipc = ipControl()
+        if (ipc != null && runCatching { ipc.powerOff() }.isSuccess) {
+            _isOn.value = false
+            return
+        }
+        val on = SamsungTvInfoApi.fetch(ip)?.isOn ?: true
+        if (on) key("KEY_POWER")
+        _isOn.value = false
+    }
+
+    /** Waits until the TV answers on the network after power-on (up to [timeoutMs]). */
+    suspend fun waitUntilAwake(timeoutMs: Long = 20_000): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            val info = SamsungTvInfoApi.fetch(ip)
+            if (info != null && info.isOn) return true
+            delay(700)
+        }
+        return false
+    }
+
+    // ----------------------------------------------------------------- inputs
+
+    /**
+     * Switches to an input such as "HDMI1". Tries IP Control first (direct, verifiable), then
+     * the KEY_HDMIx remote key. Remembers which one works on this TV.
+     */
+    suspend fun setInput(input: String) {
+        val ipc = ipControl()
+        if (ipc != null && prefs.inputMethod != "ws") {
+            try {
+                ipc.setInput(input)
+                prefs.inputMethod = "ipc"
+                return
+            } catch (e: SamsungRpcException) {
+                if (e.methodMissing) prefs.inputMethod = "ws"
+            } catch (_: IOException) {
+            }
+        }
+        key("KEY_$input")
+        if (prefs.inputMethod == null) prefs.inputMethod = "ws"
+    }
+
+    suspend fun currentInput(): String? = ipControl()?.currentInput()
+
+    /** Opens the TV's own input picker. */
+    suspend fun sourceMenu() = key("KEY_SOURCE")
+}

@@ -1,0 +1,118 @@
+package app.tvremote.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Build
+import app.tvremote.core.atv.ClientIdentity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/** Everything the app remembers between launches. Pairings live here, so they survive restarts. */
+class Prefs(context: Context) {
+    private val sp: SharedPreferences = context.getSharedPreferences("tvremote", Context.MODE_PRIVATE)
+
+    private val _changes = MutableStateFlow(0)
+    /** Ticks whenever a setting changes, so screens can refresh. */
+    val changes: StateFlow<Int> = _changes
+
+    private fun edit(block: SharedPreferences.Editor.() -> Unit) {
+        sp.edit().apply(block).apply()
+        _changes.value++
+    }
+
+    private fun str(key: String) = sp.getString(key, null)?.takeIf { it.isNotBlank() }
+
+    // ------------------------------------------------------------ Apple TV
+    var atvName: String?
+        get() = str("atv_name")
+        set(v) = edit { putString("atv_name", v) }
+    var atvHost: String?
+        get() = str("atv_host")
+        set(v) = edit { putString("atv_host", v) }
+    var atvPort: Int
+        get() = sp.getInt("atv_port", 0)
+        set(v) = edit { putInt("atv_port", v) }
+    /** mDNS instance name, used to find the Apple TV again if its address or port changes. */
+    var atvServiceName: String?
+        get() = str("atv_service")
+        set(v) = edit { putString("atv_service", v) }
+    var atvCredentials: String?
+        get() = str("atv_creds")
+        set(v) = edit { putString("atv_creds", v) }
+
+    val identity: ClientIdentity
+        get() {
+            val name = "TV Remote (${Build.MODEL})"
+            val dev = str("id_device") ?: ClientIdentity.randomMac().also { v -> edit { putString("id_device", v) } }
+            val rp = str("id_rp") ?: ClientIdentity(name).rpId.also { v -> edit { putString("id_rp", v) } }
+            return ClientIdentity(name = name, deviceId = dev, rpId = rp)
+        }
+
+    // ------------------------------------------------------------- Samsung
+    var tvIp: String?
+        get() = str("tv_ip")
+        set(v) = edit { putString("tv_ip", v) }
+    var tvName: String?
+        get() = str("tv_name")
+        set(v) = edit { putString("tv_name", v) }
+    var tvMac: String?
+        get() = str("tv_mac")
+        set(v) = edit { putString("tv_mac", v) }
+    var tvWsToken: String?
+        get() = str("tv_ws_token")
+        set(v) = edit { putString("tv_ws_token", v) }
+    var tvIpControlToken: String?
+        get() = str("tv_ipc_token")
+        set(v) = edit { putString("tv_ipc_token", v) }
+    /** Which HDMI input the Apple TV is plugged into, e.g. "HDMI1". */
+    var appleTvInput: String
+        get() = str("atv_input") ?: "HDMI1"
+        set(v) = edit { putString("atv_input", v) }
+    /** Friendly names for inputs, e.g. HDMI2 -> "Xbox". */
+    fun inputLabel(input: String): String = str("label_$input") ?: input.replace("HDMI", "HDMI ")
+    fun setInputLabel(input: String, label: String) = edit { putString("label_$input", label) }
+
+    /** How input switching last worked on this TV: "ipc", "ws" or null if not yet known. */
+    var inputMethod: String?
+        get() = str("input_method")
+        set(v) = edit { putString("input_method", v) }
+
+    // --------------------------------------------------------------- Sonos
+    var sonosIp: String?
+        get() = str("sonos_ip")
+        set(v) = edit { putString("sonos_ip", v) }
+    var sonosName: String?
+        get() = str("sonos_name")
+        set(v) = edit { putString("sonos_name", v) }
+    /** Volume change per button press. */
+    var volumeStep: Int
+        get() = sp.getInt("vol_step", 2)
+        set(v) = edit { putInt("vol_step", v) }
+
+    // -------------------------------------------------------------- Search
+    var searchApiKey: String?
+        get() = str("search_key")
+        set(v) = edit { putString("search_key", v) }
+    var myServices: Set<String>
+        get() = sp.getStringSet("my_services", null)
+            ?: setOf("hbo", "netflix", "apple", "disney", "paramount", "peacock", "youtubetv", "prime")
+        set(v) = edit { putStringSet("my_services", v) }
+
+    // ----------------------------------------------------------------- App
+    /** Keep the notification remote running. */
+    var keepRunning: Boolean
+        get() = sp.getBoolean("keep_running", true)
+        set(v) = edit { putBoolean("keep_running", v) }
+    /** Phone volume keys control the Sonos while the app is open. */
+    var volumeKeys: Boolean
+        get() = sp.getBoolean("volume_keys", true)
+        set(v) = edit { putBoolean("volume_keys", v) }
+    var haptics: Boolean
+        get() = sp.getBoolean("haptics", true)
+        set(v) = edit { putBoolean("haptics", v) }
+    /** Cached Apple TV app list as "bundle\tname" lines. */
+    var cachedApps: Map<String, String>
+        get() = str("apps")?.lines()?.mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()
+            ?: emptyMap()
+        set(v) = edit { putString("apps", v.entries.joinToString("\n") { "${it.key}\t${it.value}" }) }
+}

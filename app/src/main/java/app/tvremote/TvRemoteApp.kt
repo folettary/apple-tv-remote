@@ -1,0 +1,53 @@
+package app.tvremote
+
+import android.app.Application
+import android.widget.Toast
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import app.tvremote.data.Prefs
+import app.tvremote.devices.DeviceHub
+import app.tvremote.service.RemoteService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class TvRemoteApp : Application() {
+    lateinit var prefs: Prefs
+        private set
+    lateinit var hub: DeviceHub
+        private set
+
+    /** True while any screen of the app is visible; errors then show in the app instead of a toast. */
+    @Volatile var inForeground = false
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        prefs = Prefs(this)
+        hub = DeviceHub(this, prefs)
+
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                inForeground = true
+                hub.wake() // coming back to the app: make sure everything is connected
+            }
+            override fun onStop(owner: LifecycleOwner) { inForeground = false }
+        })
+
+        // Errors from notification buttons and tiles show as a toast, since no screen is open.
+        CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+            hub.messages.collect { msg ->
+                if (!inForeground) Toast.makeText(this@TvRemoteApp, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        if (prefs.keepRunning) RemoteService.start(this)
+    }
+
+    companion object {
+        lateinit var instance: TvRemoteApp
+            private set
+    }
+}
