@@ -67,6 +67,8 @@ import app.tvremote.core.search.Services
 import app.tvremote.core.search.WatchOption
 import app.tvremote.devices.DeviceHub
 import coil.compose.AsyncImage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Search everything, see where it streams (your services first), tap to play on the TV. */
@@ -84,16 +86,28 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     fun runSearch() {
         if (query.isBlank()) return
         focus.clearFocus()
+    }
+
+    // Live search: results follow the text as you type. Waits for a short pause so each
+    // keystroke doesn't spend a search from the free daily quota; repeats come from a cache.
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.length < 2) {
+            results = null; error = null; loading = false
+            return@LaunchedEffect
+        }
+        hub.cachedSearch(q)?.let { results = it; error = null; loading = false; return@LaunchedEffect }
+        delay(450)
         loading = true
-        error = null
-        scope.launch {
-            try {
-                results = hub.search(query.trim())
-            } catch (e: Exception) {
-                error = e.message
-            } finally {
-                loading = false
-            }
+        try {
+            results = hub.search(q)
+            error = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "Search failed"
+        } finally {
+            loading = false
         }
     }
 
@@ -105,9 +119,9 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             Text("Watch", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 8.dp))
         }
         item {
-            SearchField(query, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null })
+            SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null })
         }
-        if (loading) item {
+        if (loading && results == null) item {
             Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Palette.Text, strokeWidth = 2.dp)
             }
@@ -117,7 +131,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         val hits = results
         if (hits != null) {
             if (hits.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
-            items(hits, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
+            items(hits.distinctBy { it.show.id }, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
         } else {
             item { Text("YOUR APPS", style = SectionLabel) }
             item { AppGrid(hub) }
@@ -153,7 +167,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 }
 
 @Composable
-private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () -> Unit, onClear: () -> Unit) {
+private fun SearchField(value: String, loading: Boolean, onChange: (String) -> Unit, onSearch: () -> Unit, onClear: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -173,6 +187,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, onSearch: () 
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        if (loading) CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
         if (value.isNotEmpty()) IconButton(onClick = onClear) { Icon(Icons.Rounded.Clear, "Clear", tint = Palette.TextDim) }
     }
 }

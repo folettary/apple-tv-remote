@@ -2,6 +2,7 @@ package app.tvremote.ui
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,9 +15,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,57 +26,69 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.tvremote.TvRemoteApp
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.LinkStatus
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 
-/** The remote. [compact] is the version used in the floating quick remote. */
+/**
+ * The remote, laid out like the Siri Remote: a big touch surface, then Back / TV,
+ * Play-Pause / Mute, and a volume rocker on the right. [compact] is the floating quick remote.
+ */
 @Composable
 fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = Modifier) {
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = if (compact) 16.dp else 8.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 20.dp),
+        (if (compact) modifier.fillMaxWidth() else modifier.fillMaxSize())
+            .padding(horizontal = 20.dp, vertical = if (compact) 16.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 18.dp),
     ) {
         Header(hub, compact)
-        InputPills(hub)
-        Touchpad(hub, Modifier.fillMaxWidth().aspectRatio(if (compact) 1.35f else 1.05f))
-        ButtonRow(hub, compact)
-        VolumeBar(hub)
+        SourceBar(hub)
+        Touchpad(
+            hub,
+            if (compact) Modifier.fillMaxWidth().aspectRatio(1.45f)
+            else Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp),
+        )
+        Controls(hub, if (compact) 60.dp else 68.dp)
     }
 }
 
@@ -87,24 +101,26 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
     val isOn by hub.tv.isOn.collectAsState()
 
     val (dot, text) = when {
-        atv == LinkStatus.NOT_SET_UP && tv == LinkStatus.NOT_SET_UP -> Palette.TextDim to "Set up in Settings"
+        atv == LinkStatus.NOT_SET_UP && tv == LinkStatus.NOT_SET_UP -> Palette.TextDim to "Not set up"
         atv == LinkStatus.CONNECTED -> Palette.Green to "Connected"
-        atv == LinkStatus.CONNECTING -> Palette.Amber to "Connecting…"
+        atv == LinkStatus.CONNECTING -> Palette.Amber to "Connecting"
         atv == LinkStatus.NOT_SET_UP -> Palette.TextDim to "Apple TV not paired"
-        else -> Palette.Amber to "Reconnecting…"
+        else -> Palette.Amber to "Reconnecting"
     }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
                 hub.prefs.atvName ?: "Living Room",
-                style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
             )
+            Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
+                Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
                 Spacer(Modifier.width(6.dp))
-                Text(text, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                Text(text, style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
             }
         }
         PowerButton(on = isOn == true) { if (isOn == true) hub.allOff() else hub.allOn() }
@@ -114,53 +130,48 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
 @Composable
 private fun PowerButton(on: Boolean, onClick: () -> Unit) {
     val view = LocalView.current
-    val bg by animateColorAsState(if (on) Palette.Green.copy(alpha = 0.16f) else Palette.SurfaceHigh, label = "power")
-    val fg by animateColorAsState(if (on) Palette.Green else Palette.Red, label = "powerFg")
-    Box(
-        Modifier.size(56.dp).clip(CircleShape).background(bg)
-            .border(1.dp, fg.copy(alpha = 0.35f), CircleShape)
+    val bg by animateColorAsState(if (on) Palette.Text else Palette.SurfaceHigh, label = "power")
+    val fg by animateColorAsState(if (on) Palette.Background else Palette.Text, label = "powerFg")
+    Row(
+        Modifier.height(40.dp).clip(RoundedCornerShape(50)).background(bg)
             .clickable {
                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 onClick()
-            },
-        contentAlignment = Alignment.Center,
+            }
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.PowerSettingsNew, if (on) "Turn everything off" else "Turn everything on", tint = fg)
+        Icon(Icons.Rounded.PowerSettingsNew, null, tint = fg, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (on) "On" else "Off", color = fg, style = MaterialTheme.typography.labelLarge)
     }
 }
 
 // ------------------------------------------------------------------------------ inputs
 
+/** One segmented strip of inputs. Tapping one turns the TV on to it if it's off. */
 @Composable
-private fun InputPills(hub: DeviceHub) {
+private fun SourceBar(hub: DeviceHub) {
     val changes by hub.prefs.changes.collectAsState()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface)
+            .horizontalScroll(rememberScrollState()).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (changes >= 0) INPUTS.forEach { input ->
             val isAtv = input == hub.prefs.appleTvInput
             val active = selected == input
-            val bg by animateColorAsState(if (active) Palette.Text else Palette.SurfaceHigh, label = "pill")
-            val fg = if (active) Palette.Background else Palette.Text
-            Row(
-                Modifier.clip(RoundedCornerShape(50)).background(bg)
+            val bg by animateColorAsState(if (active) Palette.SurfaceHighest else Color.Transparent, label = "src")
+            Text(
+                if (isAtv) "Apple TV" else hub.prefs.inputLabel(input),
+                color = if (active) Palette.Text else Palette.TextDim,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(bg)
                     .clickable { selected = input; hub.tvOnTo(input) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (isAtv) {
-                    Icon(Icons.Rounded.Tv, null, tint = fg, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                }
-                Text(
-                    if (isAtv) "Apple TV" else hub.prefs.inputLabel(input),
-                    color = fg,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                )
-            }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+            )
         }
     }
 }
@@ -170,27 +181,50 @@ private fun InputPills(hub: DeviceHub) {
 /**
  * Siri-remote-style touch surface. Swipe to move (keeps moving while you keep dragging),
  * tap the middle to select, tap near an edge to click that way, long-press to hold select.
+ * A soft light follows your finger so you can see where you are.
  */
 @Composable
 private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
     val view = LocalView.current
     val haptics = hub.prefs.haptics
     fun tick() { if (haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
-    var touching by remember { mutableStateOf(false) }
+    var touch by remember { mutableStateOf<Offset?>(null) }
+    val glow by animateFloatAsState(if (touch != null) 1f else 0f, label = "glow")
+    var lastTouch by remember { mutableStateOf(Offset.Zero) }
+    val shape = RoundedCornerShape(36.dp)
 
     Box(
         modifier
-            .clip(RoundedCornerShape(32.dp))
-            .background(Brush.radialGradient(listOf(Color(0xFF26262C), Color(0xFF17171A)), radius = 900f))
-            .border(1.dp, Palette.Outline, RoundedCornerShape(32.dp))
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
+            .drawBehind {
+                if (glow > 0f) {
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.10f * glow), Color.Transparent),
+                            center = lastTouch, radius = 150.dp.toPx(),
+                        ),
+                        radius = 150.dp.toPx(), center = lastTouch,
+                    )
+                }
+            }
+            // Watches the finger without consuming anything, just to place the light.
             .pointerInput(Unit) {
-                val step = 48.dp.toPx()
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                        val c = e.changes.firstOrNull() ?: continue
+                        if (c.pressed) { touch = c.position; lastTouch = c.position } else touch = null
+                    }
+                }
+            }
+            .pointerInput(Unit) {
+                val step = 44.dp.toPx()
                 var accX = 0f
                 var accY = 0f
                 detectDragGestures(
-                    onDragStart = { accX = 0f; accY = 0f; touching = true },
-                    onDragEnd = { touching = false },
-                    onDragCancel = { touching = false },
+                    onDragStart = { accX = 0f; accY = 0f },
                     onDrag = { change, amount ->
                         change.consume()
                         accX += amount.x
@@ -207,12 +241,11 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
             }
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onPress = { touching = true; tryAwaitRelease(); touching = false },
                     onTap = { p ->
                         tick()
                         val dx = p.x - size.width / 2f
                         val dy = p.y - size.height / 2f
-                        val inner = minOf(size.width, size.height) * 0.28f
+                        val inner = minOf(size.width, size.height) * 0.30f
                         if (hypot(dx, dy) < inner) {
                             hub.press(AtvButton.SELECT)
                         } else {
@@ -232,17 +265,20 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        // Chevrons and the centre ring are only hints; the whole surface is touch-sensitive.
-        val hint = Palette.TextDim.copy(alpha = 0.45f)
-        val style = MaterialTheme.typography.headlineMedium
-        Text("‹", color = hint, style = style, modifier = Modifier.align(Alignment.CenterStart).padding(start = 18.dp))
-        Text("›", color = hint, style = style, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 18.dp))
-        Text("˄", color = hint, style = style, modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp))
-        Text("˅", color = hint, style = style, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
+        // Quiet hints only: four edge dots and a center ring. The whole surface is live.
+        val hint = Color.White.copy(alpha = 0.18f)
+        listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
+            Box(Modifier.align(a).padding(18.dp).size(5.dp).clip(CircleShape).background(hint))
+        }
         Box(
-            Modifier.fillMaxHeight(0.34f).aspectRatio(1f).clip(CircleShape)
-                .background(Color.White.copy(alpha = if (touching) 0.10f else 0.04f))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape),
+            Modifier.size(76.dp).clip(CircleShape)
+                .border(1.5.dp, Color.White.copy(alpha = 0.08f + 0.10f * glow), CircleShape),
+        )
+        Text(
+            "Swipe to move · tap to select",
+            color = Color.White.copy(alpha = 0.22f),
+            fontSize = 11.sp,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp),
         )
     }
 }
@@ -250,82 +286,94 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
 // ---------------------------------------------------------------------------- buttons
 
 @Composable
-private fun ButtonRow(hub: DeviceHub, compact: Boolean) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        if (!compact) {
-            RemoteButton(Icons.Rounded.FastRewind, "Previous", size = 44.dp, background = Color.Transparent, tint = Palette.TextDim) { hub.skip(-1) }
+private fun Controls(hub: DeviceHub, size: Dp) {
+    val muted by hub.sonos.muted.collectAsState()
+    val gap = 14.dp
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            RemoteButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", size = size, onLongClick = { hub.press(AtvButton.HOME) }) {
+                hub.press(AtvButton.MENU)
+            }
+            PlayPauseButton(size) { hub.playPause() }
         }
-        RemoteButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", size = 60.dp, onLongClick = { hub.press(AtvButton.HOME) }) {
-            hub.press(AtvButton.MENU)
+        Spacer(Modifier.width(gap + 6.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            RemoteButton(Icons.Rounded.Tv, "Home", size = size, onLongClick = { hub.longPress(AtvButton.HOME) }) {
+                hub.press(AtvButton.HOME)
+            }
+            RemoteButton(
+                if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                if (muted) "Unmute" else "Mute",
+                size = size,
+                tint = if (muted) Palette.Red else Palette.Text,
+            ) { hub.toggleMute() }
         }
-        RemoteButton(Icons.Rounded.Tv, "Home", size = 60.dp, onLongClick = { hub.longPress(AtvButton.HOME) }) {
-            hub.press(AtvButton.HOME)
-        }
-        RemoteButton(Icons.Rounded.PlayArrow, "Play/Pause", size = 60.dp) { hub.playPause() }
-        if (!compact) {
-            RemoteButton(Icons.Rounded.FastForward, "Next", size = 44.dp, background = Color.Transparent, tint = Palette.TextDim) { hub.skip(+1) }
+        Spacer(Modifier.width(gap + 6.dp))
+        VolumeRocker(hub, width = size, height = size * 2 + gap)
+    }
+}
+
+@Composable
+private fun PlayPauseButton(size: Dp, onClick: () -> Unit) {
+    // The Apple TV doesn't report play state over this protocol, so show both glyphs, like the remote.
+    RemoteButtonContent("Play/Pause", size, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Pause, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
         }
     }
 }
 
 // ----------------------------------------------------------------------------- volume
 
+/** Tall +/− pill like the Siri Remote's. Hold to keep changing; shows the Sonos level if there is one. */
 @Composable
-fun VolumeBar(hub: DeviceHub) {
+private fun VolumeRocker(hub: DeviceHub, width: Dp, height: Dp) {
     val volume by hub.sonos.volume.collectAsState()
-    val muted by hub.sonos.muted.collectAsState()
-    var dragging by remember { mutableStateOf(false) }
-    var dragValue by remember { mutableFloatStateOf(0f) }
     val hasSonos = hub.prefs.sonosIp != null
-
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().height(60.dp).clip(RoundedCornerShape(30.dp)).background(Palette.SurfaceHigh),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RemoteButton(Icons.Rounded.Remove, "Volume down", size = 60.dp, background = Color.Transparent) { hub.volume(-1) }
-            Row(
-                Modifier.weight(1f).fillMaxHeight().clickable { hub.toggleMute() },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                    "Mute",
-                    tint = if (muted) Palette.Red else Palette.TextDim,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    when {
-                        muted -> "Muted"
-                        hasSonos && volume != null -> "${if (dragging) dragValue.toInt() else volume}"
-                        else -> "Volume"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            RemoteButton(Icons.Rounded.Add, "Volume up", size = 60.dp, background = Color.Transparent) { hub.volume(+1) }
-        }
-        if (hasSonos) {
-            Slider(
-                value = if (dragging) dragValue else (volume ?: 0).toFloat(),
-                onValueChange = {
-                    dragging = true
-                    dragValue = it
-                    hub.sonos.set(it.toInt())
-                },
-                onValueChangeFinished = { dragging = false },
-                valueRange = 0f..100f,
-                enabled = volume != null,
-                colors = SliderDefaults.colors(
-                    thumbColor = Palette.Text,
-                    activeTrackColor = Palette.Text,
-                    inactiveTrackColor = Palette.SurfaceHighest,
-                ),
-                modifier = Modifier.padding(horizontal = 8.dp),
-            )
-        }
+    Column(
+        Modifier.width(width).height(height).clip(RoundedCornerShape(50))
+            .background(Brush.verticalGradient(listOf(Color(0xFF2A2A30), Color(0xFF202025))))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(50)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        RepeatButton(Icons.Rounded.Add, "Volume up", Modifier.fillMaxWidth().weight(1f)) { hub.volume(+1) }
+        Text(
+            if (hasSonos && volume != null) "$volume" else "VOL",
+            color = Palette.TextDim,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        RepeatButton(Icons.Rounded.Remove, "Volume down", Modifier.fillMaxWidth().weight(1f)) { hub.volume(-1) }
     }
 }
+
+@Composable
+private fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, action: () -> Unit) {
+    val view = LocalView.current
+    val haptics = TvRemoteApp.instance.prefs.haptics
+    val scope = rememberCoroutineScope()
+    var pressed by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(if (pressed) Color.White.copy(alpha = 0.08f) else Color.Transparent, label = "rep")
+    Box(
+        modifier.background(bg).pointerInput(Unit) {
+            detectTapGestures(onPress = {
+                pressed = true
+                if (haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                action()
+                val repeater = scope.launch {
+                    delay(420)
+                    while (true) { action(); if (haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); delay(130) }
+                }
+                tryAwaitRelease()
+                repeater.cancel()
+                pressed = false
+            })
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, tint = Palette.Text)
+    }
+}
+
+

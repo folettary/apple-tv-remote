@@ -3,6 +3,16 @@ package app.tvremote.ui
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -31,8 +41,7 @@ import androidx.compose.ui.unit.dp
 import app.tvremote.TvRemoteApp
 import app.tvremote.devices.LinkStatus
 
-/** Round remote button with haptic feedback and optional long press. */
-@OptIn(ExperimentalFoundationApi::class)
+/** Round remote button with haptic feedback, a press animation and optional long press. */
 @Composable
 fun RemoteButton(
     icon: ImageVector,
@@ -40,20 +49,47 @@ fun RemoteButton(
     modifier: Modifier = Modifier,
     size: Dp = 64.dp,
     shape: Shape = CircleShape,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    background: Color = MaterialTheme.colorScheme.surfaceVariant,
+    tint: Color = Palette.Text,
+    background: Color? = null,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    RemoteButtonContent(label, size, modifier, shape, background, onLongClick, onClick) {
+        Icon(icon, contentDescription = null, tint = tint)
+    }
+}
+
+/** The button shell used by [RemoteButton]; [content] is drawn in the middle. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun RemoteButtonContent(
+    label: String,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    shape: Shape = CircleShape,
+    background: Color? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
     val view = LocalView.current
     val haptics = TvRemoteApp.instance.prefs.haptics
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.92f else 1f, spring(stiffness = Spring.StiffnessMediumLow), label = "press")
     Box(
         modifier
             .size(size)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
-            .background(background)
+            .then(
+                if (background != null) Modifier.background(background)
+                else Modifier.background(Brush.verticalGradient(listOf(Color(0xFF2A2A30), Color(0xFF202025))))
+                    .border(1.dp, Color.White.copy(alpha = 0.06f), shape),
+            )
+            .semantics { contentDescription = label }
             .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = ripple(),
                 onClick = {
                     if (haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -68,7 +104,7 @@ fun RemoteButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = tint)
+        content()
     }
 }
 

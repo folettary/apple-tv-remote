@@ -75,7 +75,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         }
         if (upNext.isNotEmpty()) {
             item { Text("UP NEXT", style = SectionLabel) }
-            items(upNext, key = { "next-" + it.id }) { t -> UpNextCard(hub, t, statuses[t.id]!!) { onOpen(t.toRef()) } }
+            items(upNext, key = { "next-" + it.id }) { t -> statuses[t.id]?.let { st -> UpNextCard(hub, t, st) { onOpen(t.toRef()) } } }
         }
         if (rest.isNotEmpty()) {
             item { Text(if (upNext.isEmpty()) "SAVED" else "ALL CAUGHT UP & MOVIES", style = SectionLabel) }

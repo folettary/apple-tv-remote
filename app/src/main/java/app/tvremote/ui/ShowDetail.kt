@@ -119,15 +119,24 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                 .onFailure { error = it.message }
             return@LaunchedEffect
         }
-        runCatching { hub.library.episodes(ref.id, ref.imdbId) }
-            .onSuccess { (s, eps) ->
-                show = s; episodes = eps
-                val st = hub.library.status(savedTitle, eps)
-                season = (st.nextUp ?: st.latest)?.season ?: eps.lastOrNull()?.season ?: 1
-            }
-            .onFailure { error = it.message }
+        try {
+            val (s, eps) = hub.library.episodes(ref.id, ref.imdbId)
+            val st = hub.library.status(savedTitle, eps)
+            season = (st.nextUp ?: st.latest)?.season ?: eps.lastOrNull()?.season ?: 1
+            show = s
+            episodes = eps
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "Couldn't load episodes"
+        }
     }
-    val status = episodes?.let { hub.library.status(savedTitle, it) }
+    // Read state once per composition. The lazy list below runs its builder later and must
+    // only use these locals; mixing live state reads with captured values crashed it.
+    val eps = episodes
+    val err = error
+    val shownSeason = season
+    val status = eps?.let { hub.library.status(savedTitle, it) }
 
     LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -163,18 +172,20 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
         }
 
         if (!ref.isSeries) {
-            error?.let { e -> item { Text(e, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) } }
+            err?.let { e -> item { Text(e, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) } }
             item { Box(Modifier.padding(horizontal = 20.dp)) { WatchOptions(hub, movieOptions, ref.title) } }
         } else {
-            when {
-                error != null -> item { Text(error!!, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) }
-                episodes == null -> item {
+            if (err != null) {
+                item { Text(err, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) }
+            } else if (eps == null || status == null) {
+                item {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Palette.Text, strokeWidth = 2.dp)
                     }
                 }
-                else -> {
-                    val st = status!!
+            } else {
+                run {
+                    val st = status
                     // Big "continue" card: next unwatched episode, or the latest one.
                     val hero = if (savedTitle != null) st.nextUp ?: st.latest else st.latest
                     if (hero != null) item {
@@ -193,14 +204,14 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                             )
                         }
                     }
-                    val seasons = episodes!!.map { it.season }.distinct()
+                    val seasons = eps.map { it.season }.distinct()
                     item {
                         Row(
                             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             seasons.forEach { s ->
-                                val active = s == season
+                                val active = s == shownSeason
                                 Text(
                                     "Season $s",
                                     color = if (active) Palette.Background else Palette.Text,
@@ -212,15 +223,15 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                         }
                     }
                     if (savedTitle != null) item {
-                        val inSeason = episodes!!.filter { it.season == season && it.aired }.map { it.key }
+                        val inSeason = eps.filter { it.season == shownSeason && it.aired }.map { it.key }
                         Text(
-                            "Mark season $season watched",
+                            "Mark season $shownSeason watched",
                             color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(8.dp))
                                 .clickable { hub.library.setWatched(ref.id, inSeason, true) }.padding(vertical = 4.dp),
                         )
                     }
-                    items(episodes!!.filter { it.season == season }, key = { it.key }) { ep ->
+                    items(eps.filter { it.season == shownSeason }.distinctBy { it.key }, key = { it.key }) { ep ->
                         EpisodeRow(
                             ep = ep,
                             watched = savedTitle?.watched?.contains(ep.key),

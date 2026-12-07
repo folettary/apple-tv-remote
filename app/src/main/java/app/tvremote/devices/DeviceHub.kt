@@ -218,7 +218,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private fun searchClient(): StreamingSearch =
         StreamingSearch(prefs.searchApiKey ?: throw IOException("Add a search API key in Settings to search across services."))
 
-    suspend fun search(query: String): List<SearchHit> = searchClient().search(query, prefs.myServices)
+    private val searchCache = object : LinkedHashMap<String, Pair<Long, List<SearchHit>>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<SearchHit>>>) = size > 40
+    }
+
+    /** A recent result for this query, if there is one (kept 30 minutes). */
+    fun cachedSearch(query: String): List<SearchHit>? = synchronized(searchCache) {
+        searchCache[query.lowercase()]?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000L }?.second
+    }
+
+    suspend fun search(query: String): List<SearchHit> {
+        cachedSearch(query)?.let { return it }
+        val hits = searchClient().search(query, prefs.myServices)
+        synchronized(searchCache) { searchCache[query.lowercase()] = System.currentTimeMillis() to hits }
+        return hits
+    }
 
     /** Seasons and episodes of a series, each with where it streams. */
     suspend fun seriesDetails(showId: String): app.tvremote.core.search.Show = searchClient().details(showId)
