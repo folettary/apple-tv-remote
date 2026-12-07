@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -49,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.devices.DeviceHub
@@ -75,6 +78,8 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
         }
 
         PowerRow(hub)
+
+        InputRow(hub)
 
         DirectionPad(hub, Modifier.fillMaxWidth(if (compact) 0.72f else 0.86f))
 
@@ -115,6 +120,32 @@ private fun PowerRow(hub: DeviceHub) {
             Icon(Icons.Filled.PowerSettingsNew, null, tint = MaterialTheme.colorScheme.error)
             Spacer(Modifier.width(8.dp))
             Text("All off")
+        }
+    }
+}
+
+/** One tap switches the TV to an input, turning the TV on first if it's off. */
+@Composable
+private fun InputRow(hub: DeviceHub) {
+    val changes by hub.prefs.changes.collectAsState()
+    Column(Modifier.fillMaxWidth()) {
+        Text("TV input", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(4.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (changes >= 0) INPUTS.forEach { input ->
+                OutlinedButton(
+                    onClick = { hub.tvOnTo(input) },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        if (input == hub.prefs.appleTvInput) "Apple TV" else hub.prefs.inputLabel(input),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
         }
     }
 }
