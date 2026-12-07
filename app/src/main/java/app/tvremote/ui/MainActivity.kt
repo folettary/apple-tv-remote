@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
 
     /** Phone volume buttons change the Sonos volume while the app is open. */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (prefs.volumeKeys && prefs.sonosIp != null) {
+        if (prefs.volumeKeys && (prefs.sonosIp != null || prefs.atvCredentials != null)) {
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_UP -> { hub.volume(+1); return true }
                 KeyEvent.KEYCODE_VOLUME_DOWN -> { hub.volume(-1); return true }

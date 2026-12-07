@@ -296,7 +296,7 @@ private fun SonosSetup(hub: DeviceHub) {
     var found by remember { mutableStateOf<List<FoundSonos>?>(null) }
 
     Section("Sonos") {
-        Text(if (prefs.sonosIp != null) "${prefs.sonosName ?: "Sonos"} at ${prefs.sonosIp}" else "Not set up yet")
+        Text(if (prefs.sonosIp != null) "${prefs.sonosName ?: "Sonos"} at ${prefs.sonosIp}" else "Optional. Without it, volume goes through the Apple TV like the Siri remote. Picking your Sonos here (no pairing needed) adds an exact volume slider and works on any TV input.")
         Button(onClick = {
             searching = true
             scope.launch {

@@ -208,6 +208,7 @@ fun VolumeControls(hub: DeviceHub) {
                     when {
                         muted -> "Muted"
                         volume != null -> "Sonos ${if (dragging) dragValue.toInt() else volume}"
+                        hub.prefs.sonosIp == null -> "Volume"
                         else -> "Sonos"
                     },
                     style = MaterialTheme.typography.labelLarge,
@@ -223,7 +224,7 @@ fun VolumeControls(hub: DeviceHub) {
                 shape = RoundedCornerShape(20.dp), size = 64.dp,
             ) { hub.volume(+1) }
         }
-        Slider(
+        if (hub.prefs.sonosIp != null) Slider(
             value = if (dragging) dragValue else (volume ?: 0).toFloat(),
             onValueChange = {
                 dragging = true

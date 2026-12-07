@@ -64,7 +64,7 @@ class QuickRemoteActivity : ComponentActivity() {
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val prefs = (application as TvRemoteApp).prefs
-        if (prefs.volumeKeys && prefs.sonosIp != null) {
+        if (prefs.volumeKeys && (prefs.sonosIp != null || prefs.atvCredentials != null)) {
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_UP -> { hub.volume(+1); return true }
                 KeyEvent.KEYCODE_VOLUME_DOWN -> { hub.volume(-1); return true }

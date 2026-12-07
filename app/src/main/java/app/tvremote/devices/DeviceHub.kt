@@ -97,8 +97,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
     fun swipe(dx: Int, dy: Int) = act { appleTv.withClient { it.swipe(500, 500, 500 + dx, 500 + dy, 150) } }
 
-    fun volume(steps: Int) = act { sonos.change(steps) }
-    fun toggleMute() = act { sonos.toggleMute() }
+    /**
+     * Volume goes straight to the Sonos when it's set up (works on any TV input, even with the
+     * Apple TV asleep). Otherwise it goes through the Apple TV, the same way the Siri remote and
+     * the iPhone remote do: the Apple TV passes it on over HDMI to the TV and the soundbar.
+     */
+    fun volume(steps: Int) = act {
+        if (prefs.sonosIp != null) sonos.change(steps)
+        else appleTv.withClient { atv -> repeat(kotlin.math.abs(steps)) { atv.press(if (steps > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) } }
+    }
+
+    fun toggleMute() = act {
+        if (prefs.sonosIp != null) sonos.toggleMute() else tv.key("KEY_MUTE")
+    }
 
     // --------------------------------------------------------------- power
 
