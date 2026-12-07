@@ -62,6 +62,8 @@ import app.tvremote.core.search.Show
 import app.tvremote.core.search.WatchOption
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.EpisodeItem
+import app.tvremote.devices.SeriesData
+import app.tvremote.devices.SeriesStatus
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -103,7 +105,7 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val saved by hub.library.items.collectAsState()
     val savedTitle = saved.firstOrNull { it.id == ref.id }
-    var episodes by remember(ref.id) { mutableStateOf<List<EpisodeItem>?>(null) }
+    var data by remember(ref.id) { mutableStateOf<SeriesData?>(null) }
     var show by remember(ref.id) { mutableStateOf<Show?>(null) }
     var error by remember(ref.id) { mutableStateOf<String?>(null) }
     var season by remember(ref.id) { mutableIntStateOf(-1) }
@@ -120,11 +122,11 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
             return@LaunchedEffect
         }
         try {
-            val (s, eps) = hub.library.episodes(ref.id, ref.imdbId)
-            val st = hub.library.status(savedTitle, eps)
-            season = (st.nextUp ?: st.latest)?.season ?: eps.lastOrNull()?.season ?: 1
-            show = s
-            episodes = eps
+            val d = hub.library.episodes(ref.id, ref.imdbId, ref.title)
+            val st = hub.library.status(savedTitle, d)
+            season = (st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
+            show = d.show
+            data = d
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -133,10 +135,11 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
     }
     // Read state once per composition. The lazy list below runs its builder later and must
     // only use these locals; mixing live state reads with captured values crashed it.
-    val eps = episodes
+    val loaded = data
+    val eps = loaded?.episodes
     val err = error
     val shownSeason = season
-    val status = eps?.let { hub.library.status(savedTitle, it) }
+    val status = loaded?.let { hub.library.status(savedTitle, it) }
 
     LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -158,9 +161,19 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                         color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.height(12.dp))
+                    val note = when {
+                            status == null -> ""
+                            !status.released -> status.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Not out yet"
+                            status.ended -> "Ended"
+                            status.nextDate != null -> "Next episode ${friendlyDate(status.nextDate)}"
+                            else -> ""
+                        }
+                    if (note.isNotEmpty()) Text(note, color = Palette.Accent, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(8.dp))
                     SaveButton(saved = savedTitle != null) {
                         if (savedTitle != null) hub.library.remove(ref.id)
-                        else if (ref.isSeries) askCaughtUp = true
+                        // Only ask "caught up?" when there's something out to be caught up on.
+                        else if (ref.isSeries && (status?.airedCount ?: 0) > 0) askCaughtUp = true
                         else hub.library.add(asShow(ref, show))
                     }
                 }
@@ -186,6 +199,7 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
             } else {
                 run {
                     val st = status
+                    if (!st.released) item { NotOutCard(st) }
                     // Big "continue" card: next unwatched episode, or the latest one.
                     val hero = if (savedTitle != null) st.nextUp ?: st.latest else st.latest
                     if (hero != null) item {
@@ -195,7 +209,7 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                             newCount = if (savedTitle != null) st.unwatched.size else 0,
                         ) { hub.library.play(ref.id, ref.title, hero, it) }
                     }
-                    st.upcoming?.airDate?.let { d ->
+                    if (st.released) st.upcoming?.airDate?.let { d ->
                         item {
                             Text(
                                 "Next episode ${st.upcoming.code} airs ${friendlyDate(d)}",
@@ -212,8 +226,9 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                         ) {
                             seasons.forEach { s ->
                                 val active = s == shownSeason
+                                val out = eps.any { it.season == s && it.aired }
                                 Text(
-                                    "Season $s",
+                                    if (out) "Season $s" else "Season $s · Soon",
                                     color = if (active) Palette.Background else Palette.Text,
                                     style = MaterialTheme.typography.labelLarge,
                                     modifier = Modifier.clip(RoundedCornerShape(50)).background(if (active) Palette.Text else Palette.SurfaceHigh)
@@ -222,8 +237,8 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                             }
                         }
                     }
-                    if (savedTitle != null) item {
-                        val inSeason = eps.filter { it.season == shownSeason && it.aired }.map { it.key }
+                    val inSeason = eps.filter { it.season == shownSeason && it.aired }.map { it.key }
+                    if (savedTitle != null && inSeason.isNotEmpty()) item {
                         Text(
                             "Mark season $shownSeason watched",
                             color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
@@ -234,7 +249,8 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                     items(eps.filter { it.season == shownSeason }.distinctBy { it.key }, key = { it.key }) { ep ->
                         EpisodeRow(
                             ep = ep,
-                            watched = savedTitle?.watched?.contains(ep.key),
+                            // Nothing to mark for an episode that isn't out yet.
+                            watched = if (ep.aired) savedTitle?.watched?.contains(ep.key) else null,
                             onToggleWatched = { hub.library.setWatched(ref.id, listOf(ep.key), it) },
                             onPlay = { opt -> hub.library.play(ref.id, ref.title, ep, opt) },
                             hub = hub,
@@ -254,7 +270,7 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
             text = { Text("Are you caught up? The app will then only flag episodes that come out from now on.") },
             confirmButton = {
                 TextButton(onClick = {
-                    val airedKeys = episodes.orEmpty().filter { it.aired }.map { it.key }.toSet()
+                    val airedKeys = data?.episodes.orEmpty().filter { it.aired }.map { it.key }.toSet()
                     hub.library.add(asShow(ref, show), airedKeys)
                     askCaughtUp = false
                 }) { Text("I'm caught up") }
@@ -300,6 +316,27 @@ fun HeroEpisode(label: String, ep: EpisodeItem, newCount: Int, onPlay: (WatchOpt
         ep.airDate?.let { Text("Released ${friendlyDate(it)}", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(6.dp))
         PlayPill(best) { onPlay(best) }
+    }
+}
+
+/** Shown for a series with nothing out yet: when it premieres, if anyone knows. */
+@Composable
+private fun NotOutCard(st: SeriesStatus) {
+    Column(
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("NOT OUT YET", style = SectionLabel)
+        Text(
+            st.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Premiere date not announced",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            if (st.nextDate != null) "${relativeDays(st.nextDate)}. Save it to My Shows and it'll move to the top when episodes arrive."
+            else "Save it to My Shows and it'll show the date once it's announced.",
+            color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 

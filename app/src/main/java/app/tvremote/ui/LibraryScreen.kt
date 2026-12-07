@@ -1,6 +1,7 @@
 package app.tvremote.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,70 +18,146 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.tvremote.devices.DeviceHub
-import app.tvremote.devices.EpisodeItem
+import app.tvremote.devices.Phase
 import app.tvremote.devices.SavedTitle
+import app.tvremote.devices.SeriesData
 import app.tvremote.devices.SeriesStatus
 import coil.compose.AsyncImage
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
-/** My Shows: what's new, what's next, and everything saved. */
+/**
+ * My Shows, sorted by what's soonest: new episodes ready now, then what's coming up by date,
+ * then shows that aren't out yet, then everything you're caught up on, then movies.
+ */
 @Composable
 fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val items by hub.library.items.collectAsState()
-    val episodes = remember { mutableStateMapOf<String, List<EpisodeItem>>() }
+    val data = remember { mutableStateMapOf<String, SeriesData>() }
+    val failed = remember { mutableStateMapOf<String, Boolean>() }
+    var refreshTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(items.map { it.id }) {
+    LaunchedEffect(items.map { it.id }, refreshTick) {
+        val refresh = refreshTick > 0
         coroutineScope {
-            items.filter { it.isSeries && it.id !in episodes }.map { t ->
-                async { runCatching { hub.library.episodes(t.id, t.imdbId) }.getOrNull()?.let { episodes[t.id] = it.second } }
+            items.filter { it.isSeries && (refresh || it.id !in data) }.map { t ->
+                async {
+                    runCatching { hub.library.episodes(t.id, t.imdbId, t.title, refresh = refresh) }
+                        .onSuccess { data[t.id] = it; failed.remove(t.id) }
+                        .onFailure { failed[t.id] = true }
+                }
             }.awaitAll()
         }
     }
 
+    // Everything below is plain values computed once per composition.
     val series = items.filter { it.isSeries }
-    val statuses = series.associate { it.id to episodes[it.id]?.let { eps -> hub.library.status(it, eps) } }
-    val upNext = series.filter { statuses[it.id]?.nextUp != null }
-        .sortedByDescending { statuses[it.id]?.nextUp?.airDate }
-    val rest = items.filter { it !in upNext }
+    val statuses: Map<String, SeriesStatus> = series.mapNotNull { t -> data[t.id]?.let { t.id to hub.library.status(t, it) } }.toMap()
+    fun st(t: SavedTitle) = statuses[t.id]
+    val ready = series.filter { st(it)?.phase == Phase.READY }
+        .sortedByDescending { st(it)?.unwatched?.lastOrNull()?.airDate ?: LocalDate.MIN }
+    val upcoming = series.filter { st(it)?.phase == Phase.UPCOMING }.sortedBy { st(it)?.nextDate }
+    val notOut = series.filter { st(it)?.phase == Phase.NOT_RELEASED }
+        .sortedWith(compareBy<SavedTitle> { st(it)?.nextDate == null }.thenBy { st(it)?.nextDate })
+    val caughtUp = series.filter { it !in ready && it !in upcoming && it !in notOut }
+        .sortedWith(compareBy({ st(it)?.phase == Phase.ENDED }, { it.title.lowercase() }))
+    val movies = items.filter { !it.isSeries }.sortedBy { it.title.lowercase() }
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Text("My Shows", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 8.dp)) }
+    val newCount = ready.sumOf { st(it)?.unwatched?.size ?: 0 }
+    val thisWeek = (upcoming + notOut).count { t -> st(t)?.nextDate?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) in 0..7 } == true }
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("My Shows", style = MaterialTheme.typography.headlineMedium)
+                    if (items.isNotEmpty()) Text(
+                        listOfNotNull(
+                            if (newCount > 0) "$newCount new episode${if (newCount == 1) "" else "s"}" else "You're all caught up",
+                            if (thisWeek > 0) "$thisWeek coming this week" else null,
+                        ).joinToString(" · "),
+                        color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                if (series.isNotEmpty()) IconButton(onClick = { refreshTick++ }) {
+                    Icon(Icons.Rounded.Refresh, "Check for new episodes", tint = Palette.TextDim)
+                }
+            }
+        }
         if (items.isEmpty()) item {
-            Text(
-                "Nothing saved yet. Search for a show or movie in Watch and tap the bookmark to keep it here. New episodes will show up at the top.",
-                color = Palette.TextDim,
-            )
+            Column(
+                Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Search in Watch and tap the bookmark on a show or movie. New episodes and air dates will show up here.",
+                    color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
-        if (upNext.isNotEmpty()) {
-            item { Text("UP NEXT", style = SectionLabel) }
-            items(upNext, key = { "next-" + it.id }) { t -> statuses[t.id]?.let { st -> UpNextCard(hub, t, st) { onOpen(t.toRef()) } } }
+
+        if (ready.isNotEmpty()) {
+            item { Header("READY TO WATCH", ready.size) }
+            items(ready, key = { "ready-" + it.id }) { t -> st(t)?.let { ReadyCard(hub, t, it) { onOpen(t.toRef()) } } }
         }
-        if (rest.isNotEmpty()) {
-            item { Text(if (upNext.isEmpty()) "SAVED" else "ALL CAUGHT UP & MOVIES", style = SectionLabel) }
-            items(rest, key = { it.id }) { t -> SavedRow(t, statuses[t.id]) { onOpen(t.toRef()) } }
+        if (upcoming.isNotEmpty()) {
+            item { Header("COMING UP", upcoming.size) }
+            items(upcoming, key = { "up-" + it.id }) { t -> st(t)?.let { DatedRow(t, it) { onOpen(t.toRef()) } } }
+        }
+        if (notOut.isNotEmpty()) {
+            item { Header("NOT OUT YET", notOut.size) }
+            items(notOut, key = { "soon-" + it.id }) { t -> st(t)?.let { DatedRow(t, it) { onOpen(t.toRef()) } } }
+        }
+        if (caughtUp.isNotEmpty()) {
+            item { Header("CAUGHT UP", caughtUp.size) }
+            item {
+                Group(caughtUp) { t ->
+                    val s = st(t)
+                    CompactRow(
+                        t,
+                        when {
+                            s == null && failed[t.id] == true -> "Couldn't check episodes"
+                            s == null -> "Checking for new episodes…"
+                            s.phase == Phase.ENDED -> "Ended · watched ${s.watchedCount} of ${s.airedCount}"
+                            else -> "All caught up" + (s.latest?.airDate?.let { " · last episode ${friendlyDate(it)}" } ?: "")
+                        },
+                    ) { onOpen(t.toRef()) }
+                }
+            }
+        }
+        if (movies.isNotEmpty()) {
+            item { Header("MOVIES", movies.size) }
+            item { Group(movies) { t -> CompactRow(t, listOfNotNull("Movie", t.year?.toString()).joinToString(" · ")) { onOpen(t.toRef()) } } }
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
@@ -87,28 +165,57 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 
 fun SavedTitle.toRef() = TitleRef(id, title, imdbId, poster, isSeries, year)
 
+private val monthFormat = DateTimeFormatter.ofPattern("MMM")
+private val dowFormat = DateTimeFormatter.ofPattern("EEE")
+
+/** "Today", "Tomorrow", "In 4 days", "In 3 weeks", "In 5 months". */
+fun relativeDays(d: LocalDate): String {
+    val days = ChronoUnit.DAYS.between(LocalDate.now(), d)
+    return when {
+        days < 0 -> friendlyDate(d)
+        days == 0L -> "Today"
+        days == 1L -> "Tomorrow"
+        days < 14 -> "In $days days"
+        days < 60 -> "In ${days / 7} weeks"
+        else -> "In ${days / 30} months"
+    }
+}
+
 @Composable
-private fun UpNextCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
+private fun Header(text: String, count: Int) {
+    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = SectionLabel)
+        Spacer(Modifier.width(8.dp))
+        Text("$count", style = SectionLabel.copy(color = Palette.TextDim.copy(alpha = 0.6f)))
+    }
+}
+
+@Composable
+private fun ReadyCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
     val ep = st.nextUp ?: return
     val best = ep.options.firstOrNull()
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).clickable(onClick = onOpen).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
+            .border(1.dp, Palette.Outline.copy(alpha = 0.6f), RoundedCornerShape(22.dp))
+            .clickable(onClick = onOpen).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Poster(t.poster, 60)
+        Row {
+            Poster(t.poster, 64)
             Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     Spacer(Modifier.width(8.dp))
                     if (st.unwatched.size > 1) Badge("${st.unwatched.size} NEW") else if (ep.isNew) Badge("NEW")
                 }
-                Text("${ep.code} · ${ep.title}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${ep.code} · ${ep.title}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    listOfNotNull(ep.airDate?.let { "Released ${friendlyDate(it)}" }, best?.serviceName).joinToString(" · "),
+                    listOfNotNull(ep.airDate?.let { "Out ${friendlyDate(it)}" }, best?.serviceName).joinToString(" · "),
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                 )
+                Spacer(Modifier.height(6.dp))
+                Progress(st.watchedCount, st.airedCount)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -122,28 +229,89 @@ private fun UpNextCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: 
     }
 }
 
+/** Watched-so-far bar with "5 of 8". */
 @Composable
-private fun SavedRow(t: SavedTitle, st: SeriesStatus?, onOpen: () -> Unit) {
+private fun Progress(watched: Int, total: Int) {
+    if (total <= 0) return
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Palette.SurfaceHighest)) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(watched.toFloat() / total).clip(RoundedCornerShape(2.dp)).background(Palette.Accent))
+        }
+        Spacer(Modifier.width(8.dp))
+        Text("$watched of $total", color = Palette.TextDim, fontSize = 11.sp)
+    }
+}
+
+/** A coming-up or not-out-yet show, with a calendar tile for its date. */
+@Composable
+private fun DatedRow(t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
+    val next = st.upcoming
+    val date = st.nextDate
+    val what = when {
+        !st.released && (next == null || next.season <= 1) -> "Series premiere"
+        next != null && next.number == 1 -> "Season ${next.season} premiere"
+        next != null -> "${next.code} · ${next.title}"
+        else -> "New episodes"
+    }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface).clickable(onClick = onOpen).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Poster(t.poster, 48)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(what, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                date?.let { relativeDays(it) } ?: (t.year?.takeIf { it > LocalDate.now().year }?.let { "Expected $it" } ?: "Date not announced"),
+                color = if (date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.TextDim,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        DateTile(date)
+    }
+}
+
+@Composable
+private fun DateTile(date: LocalDate?) {
+    Column(
+        Modifier.width(52.dp).clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh).padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (date == null) {
+            Text("TBA", fontWeight = FontWeight.Bold, color = Palette.TextDim, modifier = Modifier.padding(vertical = 8.dp))
+        } else {
+            val farOff = ChronoUnit.DAYS.between(LocalDate.now(), date) > 180
+            Text(
+                (if (farOff) monthFormat else dowFormat).format(date).uppercase(),
+                fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Palette.Red, letterSpacing = 0.5.sp,
+            )
+            Text(if (farOff) "${date.year}" else "${date.dayOfMonth}", fontSize = if (farOff) 15.sp else 20.sp, fontWeight = FontWeight.Bold)
+            if (!farOff) Text(monthFormat.format(date).uppercase(), fontSize = 10.sp, color = Palette.TextDim)
+        }
+    }
+}
+
+/** Several short rows in one rounded panel, separated by hairlines. */
+@Composable
+private fun Group(titles: List<SavedTitle>, row: @Composable (SavedTitle) -> Unit) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface)) {
+        titles.forEachIndexed { i, t ->
+            row(t)
+            if (i < titles.lastIndex) Box(Modifier.padding(start = 66.dp).fillMaxWidth().height(1.dp).background(Palette.Outline.copy(alpha = 0.6f)))
+        }
+    }
+}
+
+@Composable
+private fun CompactRow(t: SavedTitle, subtitle: String, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Poster(t.poster, 44)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(t.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                when {
-                    !t.isSeries -> listOfNotNull("Movie", t.year?.toString()).joinToString(" · ")
-                    st == null -> "Checking for new episodes…"
-                    st.upcoming?.airDate != null -> "Caught up · next episode ${friendlyDate(st.upcoming.airDate)}"
-                    else -> "Caught up" + (st.latest?.airDate?.let { " · latest ${friendlyDate(it)}" } ?: "")
-                },
-                color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        Box(Modifier.size(36.dp).clip(CircleShape).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.PlayArrow, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+            Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1)
         }
     }
 }

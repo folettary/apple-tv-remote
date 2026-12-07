@@ -2,6 +2,8 @@ package app.tvremote.core.search
 
 import app.tvremote.core.net.LanHttp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -108,6 +110,10 @@ data class Show(
     val overview: String = "",
     val releaseYear: Int? = null,
     val firstAirYear: Int? = null,
+    val lastAirYear: Int? = null,
+    /** Average of online ratings, 0-100. */
+    val rating: Int? = null,
+    val seasonCount: Int? = null,
     val imageSet: ImageSet? = null,
     val streamingOptions: Map<String, List<StreamingOption>> = emptyMap(),
     val seasons: List<Season>? = null,
@@ -167,15 +173,42 @@ class StreamingSearch(
     private val direct = apiKey.startsWith("motn-key-")
     private val base = if (direct) "https://api.movieofthenight.com/v4" else "https://streaming-availability.p.rapidapi.com"
 
+    /**
+     * Title search, ranked so the likely pick comes first: how well the title matches,
+     * how popular it has been this past year, its rating, how recent it is, and whether
+     * it's on your services. Popularity comes from a second, parallel query; if that one
+     * fails the search still works on the other signals.
+     */
     suspend fun search(title: String, myServices: Set<String>): List<SearchHit> = withContext(Dispatchers.IO) {
-        val url = "$base/shows/search/title".toHttpUrl().newBuilder()
-            .addQueryParameter("title", title)
-            .addQueryParameter("country", country)
-            .addQueryParameter("series_granularity", "show")
-            .addQueryParameter("output_language", "en")
-            .build()
-        parse(get(url), myServices)
+        coroutineScope {
+            val byTitle = async {
+                val url = "$base/shows/search/title".toHttpUrl().newBuilder()
+                    .addQueryParameter("title", title)
+                    .addQueryParameter("country", country)
+                    .addQueryParameter("series_granularity", "show")
+                    .addQueryParameter("output_language", "en")
+                    .build()
+                json.decodeFromString<List<Show>>(get(url))
+            }
+            val popular = async {
+                runCatching {
+                    val url = "$base/shows/search/filters".toHttpUrl().newBuilder()
+                        .addQueryParameter("country", country)
+                        .addQueryParameter("keyword", title)
+                        .addQueryParameter("order_by", "popularity_1year")
+                        .addQueryParameter("order_direction", "desc")
+                        .addQueryParameter("series_granularity", "show")
+                        .addQueryParameter("output_language", "en")
+                        .build()
+                    json.decodeFromString<FilterPage>(get(url)).shows
+                }.getOrDefault(emptyList())
+            }
+            rank(title, byTitle.await(), popular.await(), myServices)
+        }
     }
+
+    @Serializable
+    internal data class FilterPage(val shows: List<Show> = emptyList())
 
     private fun get(url: okhttp3.HttpUrl): String {
         val req = Request.Builder().url(url).apply {
@@ -192,10 +225,33 @@ class StreamingSearch(
             }
     }
 
-    internal fun parse(body: String, myServices: Set<String>): List<SearchHit> {
-        val shows = json.decodeFromString<List<Show>>(body)
-        return shows.map { show -> SearchHit(show, options(show.streamingOptions, myServices)) }
-            .sortedWith(compareByDescending<SearchHit> { it.included.isNotEmpty() }.thenByDescending { it.options.isNotEmpty() })
+    internal fun parse(body: String, myServices: Set<String>, query: String = ""): List<SearchHit> =
+        rank(query, json.decodeFromString<List<Show>>(body), emptyList(), myServices)
+
+    internal fun rank(query: String, byTitle: List<Show>, popular: List<Show>, myServices: Set<String>): List<SearchHit> {
+        val popRank = popular.withIndex().associate { (i, s) -> s.id to i }
+        // Popular titles whose name matches but that the title search missed.
+        val extra = popular.filter { p -> byTitle.none { it.id == p.id } && Ranking.match(query, p.title) >= 40 }
+        val nowYear = java.time.Year.now().value
+        return (byTitle + extra).distinctBy { it.id }
+            .map { show -> SearchHit(show, options(show.streamingOptions, myServices)) }
+            .withIndex()
+            .sortedByDescending { (apiOrder, hit) ->
+                val show = hit.show
+                var score = if (query.isBlank()) 0.0 else Ranking.match(query, show.title).toDouble()
+                popRank[show.id]?.let { score += maxOf(12.0, 45.0 - it * 2.0) }
+                score += ((show.rating ?: 55) - 55) * 0.35
+                val year = show.lastAirYear ?: show.year
+                if (year != null) score += when {
+                    year > nowYear -> 6.0
+                    year >= nowYear - 2 -> 12.0
+                    year >= nowYear - 10 -> 5.0
+                    else -> 0.0
+                }
+                if (hit.included.isNotEmpty()) score += 10.0 else if (hit.options.isNotEmpty()) score += 4.0
+                score - apiOrder * 0.5 // the API's own order breaks ties
+            }
+            .map { it.value }
     }
 
     /** Full details of a series, with every season and episode and where each one streams. */
@@ -237,5 +293,25 @@ class StreamingSearch(
                     .thenBy { rank[it.kind] ?: 9 }
                     .thenBy { it.price?.filter { c -> c.isDigit() || c == '.' }?.toDoubleOrNull() ?: 0.0 },
             )
+    }
+}
+
+/** How well a title matches what was typed, 0-100. */
+object Ranking {
+    private fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+        .removePrefix("the ").removePrefix("a ")
+
+    fun match(query: String, title: String): Int {
+        val q = norm(query)
+        val t = norm(title)
+        if (q.isEmpty()) return 0
+        val words = t.split(' ')
+        return when {
+            t == q -> 100
+            t.startsWith(q) -> 75
+            q.split(' ').all { qw -> words.any { it.startsWith(qw) } } -> 55
+            t.contains(q) -> 45
+            else -> 10
+        }
     }
 }

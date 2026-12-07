@@ -10,7 +10,16 @@ import okhttp3.Request
 import java.io.IOException
 
 @Serializable
-data class TvMazeShow(val id: Int, val name: String = "")
+data class TvMazeShow(
+    val id: Int,
+    val name: String = "",
+    /** "Running", "Ended", "To Be Determined" or "In Development". */
+    val status: String? = null,
+    val premiered: String? = null, // "2027-01-03", null if not announced
+)
+
+/** A series as TVmaze knows it: its status and every episode it has listed, aired or not. */
+data class TvMazeSeries(val show: TvMazeShow, val episodes: List<TvMazeEpisode>)
 
 @Serializable
 data class TvMazeEpisode(
@@ -32,6 +41,25 @@ class TvMaze(private val http: OkHttpClient = LanHttp.client) {
     suspend fun episodesByImdb(imdbId: String): List<TvMazeEpisode> = withContext(Dispatchers.IO) {
         val show = json.decodeFromString<TvMazeShow>(get("https://api.tvmaze.com/lookup/shows?imdb=$imdbId"))
         json.decodeFromString<List<TvMazeEpisode>>(get("https://api.tvmaze.com/shows/${show.id}/episodes"))
+    }
+
+    /**
+     * Looks a series up by IMDb id, or by exact name when TVmaze has no IMDb id for it yet
+     * (common for shows that haven't premiered). Null if TVmaze doesn't know it.
+     */
+    suspend fun series(imdbId: String?, title: String): TvMazeSeries? = withContext(Dispatchers.IO) {
+        val show = imdbId?.let { id ->
+            runCatching { json.decodeFromString<TvMazeShow>(get("https://api.tvmaze.com/lookup/shows?imdb=$id")) }.getOrNull()
+        } ?: runCatching {
+            val q = java.net.URLEncoder.encode(title, "UTF-8")
+            json.decodeFromString<TvMazeShow>(get("https://api.tvmaze.com/singlesearch/shows?q=$q"))
+                .takeIf { it.name.equals(title, ignoreCase = true) }
+        }.getOrNull()
+        show ?: return@withContext null
+        val eps = runCatching {
+            json.decodeFromString<List<TvMazeEpisode>>(get("https://api.tvmaze.com/shows/${show.id}/episodes"))
+        }.getOrDefault(emptyList())
+        TvMazeSeries(show, eps)
     }
 
     private fun get(url: String): String =

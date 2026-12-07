@@ -47,4 +47,21 @@ class StreamingSearchTest {
         assertEquals("com.example.peacock", Services.resolveBundle(Services.byApiId("peacock")!!, installed))
         assertEquals(null, Services.resolveBundle(Services.byApiId("netflix")!!, installed))
     }
+
+    @Test
+    fun ranksPopularCloseMatchesFirst() {
+        fun show(id: String, title: String, year: Int, rating: Int) =
+            Show(id = id, title = title, showType = "series", firstAirYear = year, rating = rating)
+        val search = StreamingSearch("k")
+        val byTitle = listOf(
+            show("1", "The Office Party Massacre", 2001, 31),
+            show("2", "Office Girls", 2011, 60),
+            show("3", "The Office", 2005, 89),
+        )
+        val popular = listOf(show("3", "The Office", 2005, 89), show("4", "The Office (Australia)", 2024, 70))
+        val ids = search.rank("the office", byTitle, popular, emptySet()).map { it.show.id }
+        assertEquals("3", ids.first())
+        assertEquals(true, "4" in ids)
+        assertEquals("1", ids.last())
+    }
 }
