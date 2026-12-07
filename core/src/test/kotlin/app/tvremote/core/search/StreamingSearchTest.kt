@@ -26,6 +26,21 @@ class StreamingSearchTest {
     }
 
     @Test
+    fun huluTitlesGoThroughDisneyPlus() {
+        val only = """[{"itemType":"show","showType":"series","id":"3","title":"Shogun","streamingOptions":{"us":[
+            {"service":{"id":"hulu","name":"Hulu"},"type":"subscription","link":"https://www.hulu.com/series/x"}]}}]"""
+        val opt = StreamingSearch("k").parse(only, setOf("disney")).single().options.single()
+        assertEquals("disney", opt.serviceId)
+        assertEquals(true, opt.included && opt.viaHulu)
+
+        val both = """[{"itemType":"show","showType":"series","id":"4","title":"Shogun","streamingOptions":{"us":[
+            {"service":{"id":"hulu","name":"Hulu"},"type":"subscription","link":"https://www.hulu.com/series/x"},
+            {"service":{"id":"disney","name":"Disney+"},"type":"subscription","link":"https://www.disneyplus.com/series/x"}]}}]"""
+        val opts = StreamingSearch("k").parse(both, setOf("disney")).single().options
+        assertEquals(listOf("disney" to false), opts.map { it.serviceId to it.viaHulu })
+    }
+
+    @Test
     fun findsInstalledAppsByBundleOrName() {
         val installed = mapOf("com.wbd.stream" to "HBO Max", "com.example.peacock" to "Peacock")
         assertEquals("com.wbd.stream", Services.resolveBundle(Services.byApiId("hbo")!!, installed))

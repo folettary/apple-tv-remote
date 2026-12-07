@@ -28,6 +28,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -40,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,7 +71,7 @@ import kotlinx.coroutines.launch
 
 /** Search everything, see where it streams (your services first), tap to play on the TV. */
 @Composable
-fun WatchScreen(hub: DeviceHub) {
+fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<SearchHit>?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -114,7 +117,7 @@ fun WatchScreen(hub: DeviceHub) {
         val hits = results
         if (hits != null) {
             if (hits.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
-            items(hits, key = { it.show.id }) { hit -> ResultCard(hub, hit) }
+            items(hits, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
         } else {
             item { Text("YOUR APPS", style = SectionLabel) }
             item { AppGrid(hub) }
@@ -200,199 +203,70 @@ private fun AppGrid(hub: DeviceHub) {
 // --------------------------------------------------------------------------- results
 
 @Composable
-private fun ResultCard(hub: DeviceHub, hit: SearchHit) {
+private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Unit) {
     val show = hit.show
-    var episodesOpen by remember { mutableStateOf(false) }
+    val ref = show.toRef(hit.options)
+    val saved by hub.library.items.collectAsState()
+    val isSaved = saved.any { it.id == show.id }
+    val best = hit.included.firstOrNull()
+    val cheapest = hit.other.firstOrNull { it.price != null }
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(14.dp)) {
-        Row {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).clickable { onOpen(ref) }.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(
                 model = show.poster,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.width(84.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh),
+                modifier = Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh),
             )
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(show.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     listOfNotNull(show.year?.toString(), if (show.isSeries) "Series" else "Movie").joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Palette.TextDim,
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                 )
-                if (show.overview.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(show.overview, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(6.dp))
+                // Where it's available, as small app icons; paid ones show their price.
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    hit.included.take(4).forEach { ServiceBadge(it, 22) }
+                    if (best == null && cheapest != null) {
+                        ServiceBadge(cheapest, 22)
+                        Text("${cheapest.label}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    } else if (hit.other.isNotEmpty()) {
+                        Text("+${hit.other.size} paid", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    }
+                    if (hit.options.isEmpty()) Text("Not streaming", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                 }
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        OptionList(hub, hit.options, emptyText = "Not streaming anywhere right now")
-
-        if (show.isSeries) {
-            Spacer(Modifier.height(4.dp))
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { episodesOpen = !episodesOpen }.padding(vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Episodes", style = MaterialTheme.typography.labelLarge, color = Palette.Accent, modifier = Modifier.weight(1f))
-                Icon(if (episodesOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Palette.Accent)
-            }
-            AnimatedVisibility(episodesOpen) { Episodes(hub, show.id) }
-        }
-    }
-}
-
-/** Included-with-your-services options as big buttons; paid ones as smaller chips with prices. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun OptionList(hub: DeviceHub, options: List<WatchOption>, emptyText: String) {
-    val included = options.filter { it.included }
-    val other = options.filterNot { it.included }
-    if (options.isEmpty()) {
-        Text(emptyText, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        included.forEach { opt -> PrimaryOption(opt) { hub.watch(opt) } }
-        if (other.isNotEmpty()) {
-            if (included.isNotEmpty()) Text("MORE OPTIONS", style = SectionLabel, modifier = Modifier.padding(top = 4.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                other.forEach { opt -> SecondaryOption(opt) { hub.watch(opt) } }
+            IconButton(onClick = { if (isSaved) hub.library.remove(show.id) else onOpen(ref) }) {
+                Icon(
+                    if (isSaved) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
+                    if (isSaved) "Remove from My Shows" else "Add to My Shows",
+                    tint = if (isSaved) Palette.Accent else Palette.TextDim,
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun PrimaryOption(opt: WatchOption, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Text).clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ServiceBadge(opt, 34)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Play on ${opt.serviceName}", color = Palette.Background, fontWeight = FontWeight.SemiBold)
-            Text(opt.label, color = Palette.Background.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
-        }
-        Icon(Icons.Rounded.PlayArrow, null, tint = Palette.Background)
-    }
-}
-
-@Composable
-private fun SecondaryOption(opt: WatchOption, onClick: () -> Unit) {
-    Row(
-        Modifier.clip(RoundedCornerShape(50)).border(1.dp, Palette.Outline, RoundedCornerShape(50)).clickable(onClick = onClick)
-            .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ServiceBadge(opt, 22)
-        Spacer(Modifier.width(8.dp))
-        Text("${opt.serviceName} · ${opt.label}", style = MaterialTheme.typography.labelMedium)
-    }
-}
-
-@Composable
-private fun ServiceBadge(opt: WatchOption, sizeDp: Int) {
-    val svc = opt.service
-    if (svc != null) {
-        AppIconImage(svc, RoundedCornerShape((sizeDp / 4).dp), Modifier.size(sizeDp.dp), fallbackText = (sizeDp / 4).sp())
-    } else {
-        Box(Modifier.size(sizeDp.dp).clip(CircleShape).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
-            Text(opt.serviceName.take(1), color = Palette.Text, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-private fun Int.sp() = androidx.compose.ui.unit.TextUnit(this.toFloat(), androidx.compose.ui.unit.TextUnitType.Sp)
-
-// -------------------------------------------------------------------------- episodes
-
-@Composable
-private fun Episodes(hub: DeviceHub, showId: String) {
-    var seasons by remember(showId) { mutableStateOf<List<Season>?>(null) }
-    var error by remember(showId) { mutableStateOf<String?>(null) }
-    var selected by remember(showId) { mutableIntStateOf(0) }
-
-    LaunchedEffect(showId) {
-        runCatching { hub.seriesDetails(showId) }
-            .onSuccess { show ->
-                seasons = show.seasons.orEmpty()
-                // Start on the newest season that has something to watch.
-                selected = show.seasons.orEmpty().indexOfLast { it.streamingOptions.isNotEmpty() }.coerceAtLeast(0)
-            }
-            .onFailure { error = it.message }
-    }
-
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val list = seasons
         when {
-            error != null -> Text(error!!, color = Palette.Red, style = MaterialTheme.typography.bodySmall)
-            list == null -> CircularProgressIndicator(color = Palette.Text, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-            list.isEmpty() -> Text("No episode list available.", color = Palette.TextDim)
-            else -> {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    list.forEachIndexed { i, s ->
-                        val active = i == selected
-                        Text(
-                            s.title.ifBlank { "Season ${i + 1}" },
-                            color = if (active) Palette.Background else Palette.Text,
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.clip(RoundedCornerShape(50))
-                                .background(if (active) Palette.Text else Palette.SurfaceHigh)
-                                .clickable { selected = i }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-                val season = list.getOrNull(selected)
-                season?.episodes.orEmpty().forEachIndexed { i, ep ->
-                    EpisodeRow(hub, i + 1, ep.title, hub.watchOptions(ep.streamingOptions))
-                }
+            show.isSeries -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallAction("Episodes", Modifier.weight(1f)) { onOpen(ref) }
+                if (best != null) SmallAction("Play on ${best.serviceName}", Modifier.weight(1f), filled = true) { hub.watch(best, show.title) }
             }
+            best != null -> PlayPill(best) { hub.watch(best, show.title) }
+            cheapest != null -> SmallAction("${cheapest.label} on ${cheapest.serviceName}", Modifier.fillMaxWidth()) { onOpen(ref) }
         }
     }
 }
 
 @Composable
-private fun EpisodeRow(hub: DeviceHub, number: Int, title: String, options: List<WatchOption>) {
-    var expanded by remember { mutableStateOf(false) }
-    val best = options.firstOrNull()
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).padding(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("$number", color = Palette.TextDim, style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(30.dp))
-            Text(title.ifBlank { "Episode $number" }, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (best != null) {
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape)
-                        .background(if (best.included) Palette.Text else Palette.SurfaceHighest)
-                        .clickable { hub.watch(best) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, "Play on ${best.serviceName}", tint = if (best.included) Palette.Background else Palette.Text)
-                }
-                if (options.size > 1) {
-                    IconButton(onClick = { expanded = !expanded }) {
-                        Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, "More options", tint = Palette.TextDim)
-                    }
-                }
-            }
-        }
-        if (best != null && !expanded) {
-            Text(
-                "${best.serviceName} · ${best.label}",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (best.included) Palette.Green else Palette.TextDim,
-                modifier = Modifier.padding(start = 30.dp),
-            )
-        }
-        if (best == null) {
-            Text("Not available", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(start = 30.dp))
-        }
-        AnimatedVisibility(expanded) {
-            Column(Modifier.padding(top = 8.dp)) { OptionList(hub, options, emptyText = "") }
-        }
+private fun SmallAction(text: String, modifier: Modifier, filled: Boolean = false, onClick: () -> Unit) {
+    Box(
+        modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(if (filled) Palette.Text else Palette.SurfaceHigh).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = if (filled) Palette.Background else Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -27,6 +28,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -57,6 +59,7 @@ class MainActivity : ComponentActivity() {
                     return@TvRemoteTheme
                 }
                 var tab by rememberSaveable { mutableIntStateOf(0) }
+                var detail by remember { mutableStateOf<TitleRef?>(null) }
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(Unit) { hub.messages.collect { snackbar.showSnackbar(it) } }
 
@@ -68,12 +71,13 @@ class MainActivity : ComponentActivity() {
                             listOf(
                                 Triple("Remote", Icons.Filled.SettingsRemote, 0),
                                 Triple("Watch", Icons.Filled.Movie, 1),
+                                Triple("My Shows", Icons.Filled.VideoLibrary, 4),
                                 Triple("TV", Icons.Filled.Tv, 2),
                                 Triple("Settings", Icons.Filled.Settings, 3),
                             ).forEach { (label, icon, index) ->
                                 NavigationBarItem(
                                     selected = tab == index,
-                                    onClick = { tab = index },
+                                    onClick = { tab = index; detail = null },
                                     icon = { Icon(icon, null) },
                                     label = { Text(label) },
                                 )
@@ -82,9 +86,13 @@ class MainActivity : ComponentActivity() {
                     },
                 ) { padding ->
                     Box(Modifier.padding(padding)) {
-                        when (tab) {
+                        val d = detail
+                        if (d != null) {
+                            ShowDetail(hub, d) { detail = null }
+                        } else when (tab) {
                             0 -> RemoteScreen(hub)
-                            1 -> WatchScreen(hub)
+                            1 -> WatchScreen(hub) { detail = it }
+                            4 -> LibraryScreen(hub) { detail = it }
                             2 -> TvScreen(hub)
                             else -> SettingsScreen(hub)
                         }

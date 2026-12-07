@@ -103,6 +103,7 @@ data class Season(
 data class Show(
     val id: String,
     val title: String,
+    val imdbId: String? = null,
     val showType: String,
     val overview: String = "",
     val releaseYear: Int? = null,
@@ -129,6 +130,8 @@ data class WatchOption(
     val kind: String, // subscription, free, addon, rent, buy
     val price: String?,
     val included: Boolean,
+    /** A Hulu title that will be opened in Disney+. */
+    val viaHulu: Boolean = false,
 ) {
     val label: String
         get() = when (kind) {
@@ -136,7 +139,11 @@ data class WatchOption(
             "buy" -> "Buy${price?.let { " $it" } ?: ""}"
             "addon" -> "Add-on"
             "free" -> "Free"
-            else -> if (included) "Included" else "Subscription"
+            else -> when {
+                viaHulu -> "Hulu in Disney+"
+                included -> "Included"
+                else -> "Subscription"
+            }
         }
 }
 
@@ -204,17 +211,24 @@ class StreamingSearch(
     /** Every way to watch, sorted: included with your services first, then add-ons, rent, buy (cheapest first). */
     fun options(byCountry: Map<String, List<StreamingOption>>, myServices: Set<String>): List<WatchOption> {
         val rank = mapOf("subscription" to 0, "free" to 0, "addon" to 2, "rent" to 3, "buy" to 4)
-        return byCountry[country].orEmpty()
-            .map { o ->
-                val included = o.type == "free" || (o.type == "subscription" && o.service.id in myServices)
+        val raw = byCountry[country].orEmpty()
+        val hasDisney = raw.any { it.service.id == "disney" && it.type == "subscription" }
+        return raw
+            .mapNotNull { o ->
+                // Hulu titles are watched inside Disney+ when the user has Disney+ (the Hulu tile in Disney+).
+                val huluInDisney = o.service.id == "hulu" && o.type == "subscription" && "disney" in myServices && "hulu" !in myServices
+                if (huluInDisney && hasDisney) return@mapNotNull null // Disney+ already lists it directly
+                val serviceId = if (huluInDisney) "disney" else o.service.id
+                val included = o.type == "free" || (o.type == "subscription" && serviceId in myServices)
                 WatchOption(
-                    serviceId = o.service.id,
-                    serviceName = Services.byApiId(o.service.id)?.displayName ?: o.service.name,
-                    service = Services.byApiId(o.service.id),
+                    serviceId = serviceId,
+                    serviceName = Services.byApiId(serviceId)?.displayName ?: o.service.name,
+                    service = Services.byApiId(serviceId),
                     url = o.videoLink ?: o.link,
                     kind = o.type,
                     price = o.price?.formatted,
                     included = included,
+                    viaHulu = huluInDisney,
                 )
             }
             .distinctBy { it.serviceId to it.kind }

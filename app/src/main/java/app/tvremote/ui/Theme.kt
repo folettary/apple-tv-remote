@@ -5,7 +5,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -69,8 +71,11 @@ fun TvRemoteTheme(content: @Composable () -> Unit) {
             medium = RoundedCornerShape(18.dp),
             large = RoundedCornerShape(26.dp),
         ),
-        content = content,
-    )
+    ) {
+        // Default text/icon color for every screen, including ones not inside a Scaffold
+        // (setup wizard, quick remote); without this, plain Text falls back to black.
+        CompositionLocalProvider(LocalContentColor provides Palette.Text, content = content)
+    }
 }
 
 val SectionLabel: TextStyle

@@ -44,6 +44,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val appleTv = AppleTvLink(prefs, discovery, scope)
     val tv = SamsungLink(prefs, scope)
     val sonos = SonosLink(prefs, discovery, scope)
+    val library = Library(app, this)
 
     init {
         watchNetwork()
@@ -177,8 +178,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * Opens a show/movie link on the Apple TV. tvOS hands the link to the service's app.
      * If the app can't handle links, opening the app itself is the fallback.
      */
-    fun watch(option: WatchOption) = act {
+    fun watch(option: WatchOption, title: String? = null) = act {
         ensureWatching()
+        if (option.viaHulu) {
+            // Hulu content lives inside Disney+ for this household; the Hulu link would open the Hulu app.
+            val bundle = Services.resolveBundle(option.service!!, installedApps())
+                ?: throw IOException("Disney+ isn't installed on the Apple TV")
+            appleTv.withClient { it.launchApp(bundle) }
+            _messages.tryEmit("Opened Disney+. ${title?.let { "Find \"$it\" in" } ?: "Open"} the Hulu section there.")
+            return@act
+        }
         val opened = runCatching { appleTv.withClient { it.openUrl(option.url) } }
         if (opened.isFailure) {
             val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }

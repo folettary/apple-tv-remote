@@ -1,0 +1,163 @@
+package app.tvremote.devices
+
+import android.content.Context
+import app.tvremote.core.search.Show
+import app.tvremote.core.search.TvMaze
+import app.tvremote.core.search.WatchOption
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
+
+/** A show or movie the user saved to My Shows. */
+@Serializable
+data class SavedTitle(
+    val id: String,
+    val title: String,
+    val imdbId: String? = null,
+    val poster: String? = null,
+    val isSeries: Boolean = false,
+    val year: Int? = null,
+    val addedAt: Long = System.currentTimeMillis(),
+    /** Episode keys like "S2E5" the user has watched (or marked as watched). */
+    val watched: Set<String> = emptySet(),
+)
+
+/** One episode with its air date (from TVmaze) and where to watch it. */
+data class EpisodeItem(
+    val season: Int,
+    val number: Int,
+    val title: String,
+    val airDate: LocalDate?,
+    val options: List<WatchOption>,
+) {
+    val key: String get() = key(season, number)
+    val aired: Boolean get() = airDate?.let { !it.isAfter(LocalDate.now()) } ?: options.isNotEmpty()
+    val isNew: Boolean get() = airDate?.let { !it.isBefore(LocalDate.now().minusDays(7)) && aired } ?: false
+    val code: String get() = "S$season E$number"
+
+    companion object {
+        fun key(season: Int, number: Int) = "S${season}E$number"
+    }
+}
+
+/** What's going on with a saved series right now. */
+data class SeriesStatus(
+    val episodes: List<EpisodeItem>,
+    val latest: EpisodeItem?,      // newest episode that has aired
+    val nextUp: EpisodeItem?,      // first aired episode after the last one watched
+    val unwatched: List<EpisodeItem>, // aired, after the last watched one
+    val upcoming: EpisodeItem?,    // next episode not yet aired
+)
+
+/**
+ * My Shows: saved titles, watched-episode tracking and episode timelines.
+ * Timelines combine the streaming API (where to watch each episode) with TVmaze (air dates)
+ * and are cached for a few hours to stay well inside the free API limits.
+ */
+class Library(context: Context, private val hub: DeviceHub) {
+    private val sp = context.getSharedPreferences("library", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
+    private val tvMaze = TvMaze()
+
+    private val _items = MutableStateFlow(load())
+    val items: StateFlow<List<SavedTitle>> = _items
+
+    private data class Cached(val at: Long, val episodes: List<EpisodeItem>, val show: Show)
+    private val cache = ConcurrentHashMap<String, Cached>()
+
+    private fun load(): List<SavedTitle> =
+        runCatching { json.decodeFromString<List<SavedTitle>>(sp.getString("items", "[]")!!) }.getOrDefault(emptyList())
+
+    private fun save(list: List<SavedTitle>) {
+        _items.value = list
+        sp.edit().putString("items", json.encodeToString(list)).apply()
+    }
+
+    fun isSaved(id: String) = _items.value.any { it.id == id }
+
+    fun add(show: Show, caughtUpTo: Set<String> = emptySet()) {
+        if (isSaved(show.id)) return
+        save(
+            listOf(
+                SavedTitle(show.id, show.title, show.imdbId, show.poster, show.isSeries, show.year, watched = caughtUpTo),
+            ) + _items.value,
+        )
+    }
+
+    fun remove(id: String) = save(_items.value.filterNot { it.id == id })
+
+    fun setWatched(id: String, keys: Collection<String>, watched: Boolean) {
+        save(
+            _items.value.map {
+                if (it.id != id) it else it.copy(watched = if (watched) it.watched + keys else it.watched - keys.toSet())
+            },
+        )
+    }
+
+    /** Every episode of a series, oldest first, with air dates and watch options. */
+    suspend fun episodes(showId: String, imdbId: String?, refresh: Boolean = false): Pair<Show, List<EpisodeItem>> {
+        cache[showId]?.takeIf { !refresh && System.currentTimeMillis() - it.at < 3 * 3600_000L }?.let { return it.show to it.episodes }
+        return coroutineScope {
+            val details = async { hub.seriesDetails(showId) }
+            val dates = async {
+                val id = imdbId ?: return@async emptyList()
+                runCatching { tvMaze.episodesByImdb(id) }.getOrDefault(emptyList())
+            }
+            val show = details.await()
+            val maze = dates.await().filter { it.number != null && it.season > 0 }
+                .associateBy { it.season to it.number!! }
+
+            val fromApi = show.seasons.orEmpty().flatMapIndexed { si, season ->
+                season.episodes.orEmpty().mapIndexed { ei, ep ->
+                    val s = si + 1
+                    val n = ei + 1
+                    val m = maze[s to n]
+                    EpisodeItem(
+                        season = s,
+                        number = n,
+                        title = ep.title.ifBlank { m?.name ?: "Episode $n" },
+                        airDate = m?.airdate?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+                        options = hub.watchOptions(ep.streamingOptions),
+                    )
+                }
+            }
+            // Episodes TVmaze knows about that aren't streaming yet (e.g. next week's).
+            val known = fromApi.map { it.season to it.number }.toSet()
+            val future = maze.values.filter { (it.season to it.number!!) !in known }.mapNotNull { m ->
+                val date = m.airdate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@mapNotNull null
+                if (!date.isAfter(LocalDate.now().minusDays(1))) return@mapNotNull null
+                EpisodeItem(m.season, m.number!!, m.name ?: "Episode ${m.number}", date, emptyList())
+            }
+            val all = (fromApi + future).sortedWith(compareBy({ it.season }, { it.number }))
+            cache[showId] = Cached(System.currentTimeMillis(), all, show)
+            show to all
+        }
+    }
+
+    fun status(saved: SavedTitle?, episodes: List<EpisodeItem>): SeriesStatus {
+        val aired = episodes.filter { it.aired && it.options.isNotEmpty() }
+        val watched = saved?.watched.orEmpty()
+        val lastWatchedIndex = aired.indexOfLast { it.key in watched }
+        val unwatched = aired.drop(lastWatchedIndex + 1).filter { it.key !in watched }
+        return SeriesStatus(
+            episodes = episodes,
+            latest = aired.lastOrNull(),
+            nextUp = unwatched.firstOrNull(),
+            unwatched = unwatched,
+            upcoming = episodes.firstOrNull { !it.aired },
+        )
+    }
+
+    /** Plays an episode and remembers it as watched. */
+    fun play(showId: String, title: String, episode: EpisodeItem, option: WatchOption? = episode.options.firstOrNull()) {
+        option ?: return
+        hub.watch(option, title)
+        if (isSaved(showId)) setWatched(showId, listOf(episode.key), true)
+    }
+}
