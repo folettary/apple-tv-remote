@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -260,6 +262,7 @@ private fun Progress(watched: Int, total: Int) {
 }
 
 /** A coming-up or not-out-yet show, with a calendar tile for its date. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DatedRow(t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
     val next = st.upcoming
@@ -281,9 +284,11 @@ private fun DatedRow(t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
             Text(what, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             // When, and how it comes out, on one line.
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Wraps onto a second line instead of cutting a tag off when space runs out.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    date?.let { relativeDays(it) } ?: (t.year?.takeIf { it > LocalDate.now().year }?.let { "Expected $it" } ?: "Date TBA"),
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    text = date?.let { relativeDays(it) } ?: (t.year?.takeIf { it > LocalDate.now().year }?.let { "Expected $it" } ?: "Date TBA"),
                     color = if (date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.TextDim,
                     style = MaterialTheme.typography.bodySmall, maxLines = 1,
                 )

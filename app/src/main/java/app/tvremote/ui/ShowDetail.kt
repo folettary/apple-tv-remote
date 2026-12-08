@@ -101,6 +101,7 @@ fun friendlyDate(d: LocalDate): String {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
@@ -170,7 +171,7 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                             else -> ""
                         }
                     if (status != null && (status.release != null || status.schedule != null)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (!status.released) ReleaseTag(Release.NOT_OUT)
                             if (status.schedule != null) ScheduleTag(status.schedule) else if (status.released) ReleaseTag(status.release)
                         }
