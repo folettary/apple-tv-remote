@@ -269,6 +269,11 @@ class Tmdb(
             r.rent.map { it to "rent" } + r.buy.map { it to "buy" }
     }
 
+    /** A title's own record ("tv/1399" or "movie/603"): name, year, poster, overview. */
+    suspend fun details(showId: String): TmdbItem = withContext(Dispatchers.IO) {
+        json.decodeFromString<TmdbItem>(get(showId, mapOf("language" to "en-US"))).copy(mediaType = showId.substringBefore('/'))
+    }
+
     /** TMDB's id ("tv/1399") for an IMDb id, or null. */
     suspend fun findByImdb(imdbId: String): String? = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbFind>(get("find/$imdbId", mapOf("external_source" to "imdb_id")))

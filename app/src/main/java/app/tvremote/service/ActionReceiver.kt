@@ -34,7 +34,7 @@ class ActionReceiver : BroadcastReceiver() {
                 val pending = goAsync()
                 hub.act {
                     try {
-                        val t = library.items.value.firstOrNull { it.id == showId } ?: return@act
+                        val t = library.byId(showId) ?: return@act
                         val data = library.episodes(t.id, t.imdbId, t.title)
                         val ep = data.episodes.firstOrNull { it.key == key } ?: return@act
                         library.play(t.id, t.title, ep)

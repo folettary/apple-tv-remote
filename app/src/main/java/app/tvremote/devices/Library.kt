@@ -28,7 +28,12 @@ data class SavedTitle(
     val addedAt: Long = System.currentTimeMillis(),
     /** Episode keys like "S2E5" the user has watched (or marked as watched). */
     val watched: Set<String> = emptySet(),
+    /** Ids this title was saved under before it moved to its TMDB id, so old links still find it. */
+    val aliases: Set<String> = emptySet(),
 )
+
+/** The one id every screen uses for a title: TMDB's ("tv/1399", "movie/603"). */
+fun isCanonicalId(id: String) = id.startsWith("tv/") || id.startsWith("movie/")
 
 /** One episode with its air date (from TVmaze) and where to watch it. */
 data class EpisodeItem(
@@ -152,7 +157,40 @@ class Library(context: Context, private val hub: DeviceHub) {
         sp.edit().putString("items", json.encodeToString(list)).apply()
     }
 
-    fun isSaved(id: String) = _items.value.any { it.id == id }
+    fun isSaved(id: String) = byId(id) != null
+
+    /** The saved title with this id, or one that was saved under it before (an alias). */
+    fun byId(id: String): SavedTitle? = _items.value.let { l -> l.firstOrNull { it.id == id } ?: l.firstOrNull { id in it.aliases } }
+
+    /**
+     * Moves every saved title to its TMDB id, once, so search, Watch, title pages and My Shows all
+     * point at the same record. Nothing is ever dropped: a title TMDB can't place keeps its id,
+     * the old id stays as an alias, watched episodes, saved links and alert history move with it,
+     * and two saves of the same title merge their watched episodes.
+     */
+    suspend fun migrateIds() {
+        val todo = _items.value.filter { !isCanonicalId(it.id) }
+        if (todo.isEmpty()) return
+        val moves = mutableMapOf<String, String>()
+        for (t in todo) {
+            val imdb = t.imdbId ?: TvMazeIds.of(t.id)?.let { runCatching { tvMaze.series(null, t.title, it)?.show?.imdbId }.getOrNull() }
+                ?: t.id.takeIf { it.startsWith("tt") }
+            val newId = imdb?.let { hub.tmdbIdForImdb(it) } ?: continue
+            moves[t.id] = newId
+        }
+        if (moves.isEmpty()) return
+        val merged = LinkedHashMap<String, SavedTitle>()
+        for (t in _items.value) {
+            val id = moves[t.id] ?: t.id
+            val moved = if (id == t.id) t else t.copy(id = id, aliases = t.aliases + t.id)
+            merged[id] = merged[id]?.let { a -> a.copy(watched = a.watched + moved.watched, aliases = a.aliases + moved.aliases, addedAt = minOf(a.addedAt, moved.addedAt)) } ?: moved
+        }
+        moves.forEach { (old, new) -> hub.moveSavedLinks(old, new); cache.remove(old)?.let { cache[new] = it } }
+        hub.prefs.alertedEpisodes = hub.prefs.alertedEpisodes.map { k ->
+            val id = k.substringBefore('|'); moves[id]?.let { "$it|${k.substringAfter('|')}" } ?: k
+        }.toSet()
+        save(merged.values.toList())
+    }
 
     /**
      * The saved entry for a title, even when it was saved under a different id (search uses TMDB
@@ -160,7 +198,7 @@ class Library(context: Context, private val hub: DeviceHub) {
      */
     fun find(id: String, imdbId: String?, title: String, isSeries: Boolean, year: Int?): SavedTitle? {
         val list = _items.value
-        list.firstOrNull { it.id == id }?.let { return it }
+        byId(id)?.let { return it }
         if (!imdbId.isNullOrBlank()) list.firstOrNull { it.imdbId == imdbId }?.let { return it }
         val n = norm(title)
         if (n.isEmpty()) return null
@@ -183,9 +221,10 @@ class Library(context: Context, private val hub: DeviceHub) {
         )
     }
 
-    fun remove(id: String) = save(_items.value.filterNot { it.id == id })
+    fun remove(id: String) { val real = byId(id)?.id ?: id; save(_items.value.filterNot { it.id == real }) }
 
-    fun setWatched(id: String, keys: Collection<String>, watched: Boolean) {
+    fun setWatched(alias: String, keys: Collection<String>, watched: Boolean) {
+        val id = byId(alias)?.id ?: alias
         save(
             _items.value.map {
                 if (it.id != id) it else it.copy(watched = if (watched) it.watched + keys else it.watched - keys.toSet())
@@ -194,6 +233,19 @@ class Library(context: Context, private val hub: DeviceHub) {
     }
 
     /** Every episode of a series, oldest first, with air dates and watch options. */
+    /**
+     * Puts [preferred]'s app first. An episode the saved links only list on another of your apps
+     * (or with no link yet) gets the preferred app too; its link is looked up on play.
+     */
+    private fun preferApp(options: List<WatchOption>, preferred: WatchOption): List<WatchOption> {
+        if (options.isEmpty() || options.first().serviceId == preferred.serviceId) return options
+        val same = options.filter { it.serviceId == preferred.serviceId }
+        if (same.isNotEmpty()) return same + (options - same.toSet())
+        // Only swap in the preferred app when the episode was playable on one of your apps anyway.
+        if (!options.first().included) return options
+        return listOf(preferred.copy(url = "")) + options
+    }
+
     private fun plain(html: String?): String? = html
         ?.replace(Regex("<[^>]+>"), "")?.replace("&amp;", "&")?.replace("&quot;", "\"")?.replace("&#39;", "'")
         ?.replace("&nbsp;", " ")?.trim()?.takeIf { it.isNotBlank() }
@@ -219,6 +271,9 @@ class Library(context: Context, private val hub: DeviceHub) {
             }
             val imdbKnown = imdbId ?: hub.cachedDetails(showId)?.imdbId ?: if (mazeId == null) hub.tmdbImdb(showId) else null
             val mazeAsync = async { runCatching { tvMaze.series(imdbKnown, title, mazeId) }.getOrNull() }
+            // The show's app, from the same availability answer search and Watch use, so the Play
+            // button names the same app as the badge.
+            val availAsync = async { runCatching { hub.availability(showId, imdbKnown) }.getOrNull() }
             val apiShow = details.await()
             val first = mazeAsync.await()
             val show = apiShow ?: run {
@@ -285,11 +340,16 @@ class Library(context: Context, private val hub: DeviceHub) {
                     if (pending) listOf(template) else emptyList(), pendingLink = pending, summary = plain(m.summary),
                 )
             }
+            val avail = availAsync.await()
+            val preferred = (avail as? DeviceHub.Availability.Streaming)?.options?.firstOrNull { it.included }
             val all = (fromApi + future).distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
-            val poster = if (series?.show?.imdbId != null && series.show.imdbId == (imdbId ?: show.imdbId)) series.show.poster ?: show.poster
+                .map { e -> if (preferred == null) e else e.copy(options = preferApp(e.options, preferred)) }
+            val poster = hub.titleInfo(showId)?.poster ?: if (series?.show?.imdbId != null && series.show.imdbId == (imdbId ?: show.imdbId)) series.show.poster ?: show.poster
                 else if (mazeId != null) series?.show?.poster ?: show.poster
                 else show.poster
-            val data = SeriesData(show, all, series?.show?.status, date(series?.show?.premiered), poster, series?.show?.outlet?.let { if (it.equals("Hulu", true)) "Disney+" else it })
+            val data = SeriesData(show, all, series?.show?.status,
+                // TVmaze's premiere date, or the shared availability's when TVmaze has none yet.
+                date(series?.show?.premiered) ?: (avail as? DeviceHub.Availability.Coming)?.date, poster, series?.show?.outlet?.let { if (it.equals("Hulu", true)) "Disney+" else it })
             updatePoster(showId, poster)
             cache[showId] = Cached(System.currentTimeMillis(), data)
             data
@@ -403,7 +463,7 @@ class Library(context: Context, private val hub: DeviceHub) {
         } else {
             // Came out after the links were saved: get fresh links for this show once, then play.
             hub.act {
-                val saved = items.value.firstOrNull { it.id == showId }
+                val saved = byId(showId)
                 val fresh = episodes(showId, saved?.imdbId, title, refresh = true, linkMaxAgeMs = 6 * 3600_000L)
                 // Still no episode link: open the show in its app (link, Apple TV app or search).
                 val opt = fresh.episodes.firstOrNull { it.key == episode.key }?.options?.firstOrNull { it.url.isNotBlank() }

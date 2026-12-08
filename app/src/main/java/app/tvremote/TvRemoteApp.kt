@@ -49,6 +49,8 @@ class TvRemoteApp : Application() {
 
         if (prefs.keepRunning) RemoteService.start(this)
         // The remote's background service keeps the app alive, so this keeps checking.
+        // One id per title everywhere: move any older saves to their TMDB id (once; keeps everything).
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch { runCatching { hub.library.migrateIds() } }
         app.tvremote.service.EpisodeAlerts(this).start(CoroutineScope(SupervisorJob() + Dispatchers.Default))
     }
 

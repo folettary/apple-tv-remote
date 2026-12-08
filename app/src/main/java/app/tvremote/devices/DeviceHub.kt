@@ -605,7 +605,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             // Nothing the remote can open. Coming only if it's watchable nowhere at all and has a date.
             val rel = tmdbCall { listOfNotNull(t.upcoming(TmdbItem(id = num, mediaType = type))) } ?: return null
             val r = rel.firstOrNull() ?: return@run Availability.Unavailable
-            Availability.Coming(r.date, serviceFromNote(r.note, tmdbId))
+            // A series' date: the episode data's (what My Shows and its page show), when loaded.
+            val episodeDate = if (type == "tv") library.cached(showId)?.episodes?.firstOrNull { !it.aired }?.airDate else null
+            Availability.Coming(episodeDate ?: r.date, serviceFromNote(r.note, tmdbId))
         }
         availabilityCache[showId] = System.currentTimeMillis() to a
         return a
@@ -838,6 +840,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val linksMem = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, app.tvremote.core.search.Show>>()
     private fun linksFile(id: String) = java.io.File(linksDir, id.replace(Regex("[^A-Za-z0-9]"), "_") + ".json")
 
+    /** Keeps a title's saved links when its id changes (they're paid for; never fetch them twice). */
+    fun moveSavedLinks(oldId: String, newId: String) {
+        runCatching {
+            val from = linksFile(oldId); val to = linksFile(newId)
+            if (from.exists() && !to.exists()) from.copyTo(to)
+            linksMem[oldId]?.let { linksMem.putIfAbsent(newId, it) }
+        }
+    }
+
+    /** TMDB's id for an IMDb id ("tt0149460" to "tv/615"), or null. */
+    suspend fun tmdbIdForImdb(imdbId: String): String? {
+        val t = tmdb ?: return null
+        return tmdbCall { t.findByImdb(imdbId) ?: "" }?.ifBlank { null }
+    }
+
     /** Saved where-to-watch details for a title, any age, without asking the API. */
     fun cachedDetails(showId: String): app.tvremote.core.search.Show? {
         linksMem[showId]?.let { return it.second }
@@ -946,7 +963,23 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * The catalog's poster for some series is missing or belongs to another show; TVmaze's,
      * matched by IMDb id, is reliable. Movies and unmatched shows keep the catalog's poster.
      */
+    private val titleCache = java.util.concurrent.ConcurrentHashMap<String, app.tvremote.core.search.Show>()
+
+    /**
+     * The one record of a title's name, year, poster and overview, from TMDB, for every screen.
+     * Null for ids TMDB doesn't own or when it can't be reached (callers keep what they have).
+     */
+    suspend fun titleInfo(showId: String): app.tvremote.core.search.Show? {
+        if (!(showId.startsWith("tv/") || showId.startsWith("movie/"))) return null
+        titleCache[showId]?.let { return it }
+        val t = tmdb ?: return null
+        val item = tmdbCall { t.details(showId) } ?: return null
+        return item.toShow().also { titleCache[showId] = it }
+    }
+
     suspend fun posterFor(show: app.tvremote.core.search.Show): String? {
+        // Titles with a TMDB id use TMDB's poster everywhere, so a show looks the same on every screen.
+        if (show.id.startsWith("tv/") || show.id.startsWith("movie/")) return show.poster ?: titleInfo(show.id)?.poster
         val imdb = show.imdbId
         if (!show.isSeries || imdb == null) return show.poster
         posterCache[imdb]?.let { return it }
