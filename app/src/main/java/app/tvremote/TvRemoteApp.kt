@@ -31,9 +31,13 @@ class TvRemoteApp : Application() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 inForeground = true
-                hub.wake() // coming back to the app: make sure everything is connected
+                hub.appleTv.inForeground = true // keep reconnecting on its own while you're in the app
+                hub.wake() // coming back to the app: check every link and fix any that died
             }
-            override fun onStop(owner: LifecycleOwner) { inForeground = false }
+            override fun onStop(owner: LifecycleOwner) {
+                inForeground = false
+                hub.appleTv.inForeground = false
+            }
         })
 
         // Errors from notification buttons and tiles show as a toast, since no screen is open.

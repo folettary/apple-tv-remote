@@ -48,6 +48,7 @@ class SamsungLink(private val prefs: Prefs, private val scope: CoroutineScope) {
             throw e
         }
         remote = r
+        lastUsed = System.currentTimeMillis()
         _status.value = LinkStatus.CONNECTED
         scope.launch {
             r.closed.await()
@@ -62,6 +63,7 @@ class SamsungLink(private val prefs: Prefs, private val scope: CoroutineScope) {
     /** Sends a remote key, reconnecting and retrying once if the socket had died. */
     suspend fun key(key: String) {
         val r = ensureRemote()
+        lastUsed = System.currentTimeMillis()
         try {
             r.sendKey(key)
         } catch (e: IOException) {
@@ -70,9 +72,18 @@ class SamsungLink(private val prefs: Prefs, private val scope: CoroutineScope) {
         }
     }
 
+    @Volatile private var lastUsed = 0L
+
+    /**
+     * Opens the TV connection in the background. A socket left idle while the phone slept
+     * may be dead without knowing it, so an old one is replaced with a fresh one.
+     */
     fun warmUp() {
         if (prefs.tvIp == null) return
-        scope.launch { runCatching { ensureRemote() } }
+        scope.launch {
+            if (remote != null && System.currentTimeMillis() - lastUsed > 60_000) disconnect()
+            runCatching { ensureRemote() }
+        }
     }
 
     fun disconnect() {

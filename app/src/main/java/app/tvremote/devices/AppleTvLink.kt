@@ -36,18 +36,28 @@ class AppleTvLink(
     private var client: AppleTvClient? = null
     private var watcher: Job? = null
 
-    /** While true, a dropped connection is re-opened in the background. */
+    /** While true (the background service is running), a dropped connection is re-opened in the background. */
     @Volatile var keepAlive = false
+        set(v) { field = v; if (v) startHeartbeat() }
+
+    /** While true (the app is on screen), same as [keepAlive]. */
+    @Volatile var inForeground = false
+        set(v) { field = v; if (v) startHeartbeat() }
+
+    private val wanted get() = keepAlive || inForeground
+
+    /** Last time the Apple TV answered us; a link quiet for long gets checked before use. */
+    @Volatile private var lastOk = 0L
 
     /** Runs [block] on a connected client, reconnecting and retrying once if the link was dead. */
     suspend fun <T> withClient(block: suspend (AppleTvClient) -> T): T {
         val first = ensure()
         return try {
-            block(first)
+            block(first).also { lastOk = System.currentTimeMillis() }
         } catch (e: IOException) {
             if (e is NotSetUpException) throw e
             drop(first)
-            block(ensure())
+            block(ensure()).also { lastOk = System.currentTimeMillis() }
         }
     }
 
@@ -99,6 +109,7 @@ class AppleTvLink(
             throw e
         }
         client = c
+        lastOk = System.currentTimeMillis()
         _status.value = LinkStatus.CONNECTED
         watch(c)
         return c
@@ -143,9 +154,9 @@ class AppleTvLink(
     private var backoffMs = 1000L
 
     private fun scheduleReconnect() {
-        if (!keepAlive || reconnectJob?.isActive == true) return
+        if (!wanted || reconnectJob?.isActive == true) return
         reconnectJob = scope.launch {
-            while (keepAlive && client == null && prefs.atvCredentials != null) {
+            while (wanted && client == null && prefs.atvCredentials != null) {
                 delay(backoffMs)
                 backoffMs = (backoffMs * 2).coerceAtMost(60_000)
                 if (runCatching { ensure() }.isSuccess) break
@@ -154,10 +165,49 @@ class AppleTvLink(
         }
     }
 
-    /** Network came back or the app was opened: reconnect right away instead of waiting for backoff. */
+    /**
+     * Network came back or the app was opened: make sure the link really works right now.
+     * After the phone sleeps, a connection can look open while it's dead, so one that's been
+     * quiet is pinged and replaced if the Apple TV doesn't answer. That way the first tap
+     * after opening the app goes through instead of hanging.
+     */
     fun nudge() {
         backoffMs = 1000L
         reconnectJob?.cancel()
-        warmUp()
+        if (prefs.atvCredentials == null) return
+        scope.launch { checkLink(maxQuietMs = 5_000) }
+    }
+
+    private suspend fun checkLink(maxQuietMs: Long) {
+        val c = client
+        if (c == null || !c.isOpen) { runCatching { ensure() }; return }
+        if (System.currentTimeMillis() - lastOk < maxQuietMs) return
+        if (c.ping()) {
+            lastOk = System.currentTimeMillis()
+        } else {
+            drop(c)
+            _status.value = LinkStatus.CONNECTING
+            runCatching { ensure() }
+        }
+    }
+
+    private var heartbeat: Job? = null
+
+    /** While wanted, checks a quiet link every 40 s so a dead one is replaced before you need it. */
+    private fun startHeartbeat() {
+        if (heartbeat?.isActive == true) return
+        heartbeat = scope.launch {
+            while (wanted) {
+                delay(40_000)
+                if (wanted && prefs.atvCredentials != null && client != null) checkLink(maxQuietMs = 35_000)
+            }
+        }
+    }
+
+    /** Wi-Fi went away: drop the link now rather than letting it die slowly. */
+    fun networkLost() {
+        client?.close()
+        client = null
+        if (_status.value != LinkStatus.NOT_SET_UP) _status.value = LinkStatus.OFFLINE
     }
 }

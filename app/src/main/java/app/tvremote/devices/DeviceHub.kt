@@ -84,6 +84,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
             override fun onLost(network: Network) {
                 tv.disconnect()
+                appleTv.networkLost()
             }
         })
     }

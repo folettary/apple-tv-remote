@@ -291,6 +291,19 @@ class AppleTvClient(
     }
 
     /** Asks whether the Apple TV is awake. Returns null if this tvOS version doesn't say. */
+    /**
+     * True if the Apple TV answers on this connection. An answer that refuses the request
+     * still proves the link works; only silence or a broken socket counts as dead.
+     */
+    suspend fun ping(timeoutMs: Long = 2500): Boolean = try {
+        conn.request("FetchAttentionState", emptyMap(), timeoutMs = timeoutMs)
+        true
+    } catch (e: CompanionException) {
+        conn.isOpen && e.message?.contains("did not answer") != true
+    } catch (e: java.io.IOException) {
+        false
+    }
+
     suspend fun isAwake(): Boolean? = runCatching {
         val resp = conn.request("FetchAttentionState", emptyMap(), timeoutMs = 2000)
         val state = (resp["_c"] as? Map<*, *>)?.get("state") as? Long ?: return null
