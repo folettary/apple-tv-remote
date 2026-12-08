@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import app.tvremote.TvRemoteApp
@@ -96,6 +97,7 @@ class MainActivity : ComponentActivity() {
                             2 -> TvScreen(hub)
                             else -> SettingsScreen(hub)
                         }
+                        VolumeHud(hub, Modifier.align(Alignment.TopCenter))
                     }
                 }
             }
@@ -107,16 +109,8 @@ class MainActivity : ComponentActivity() {
         hub.wake()
     }
 
-    /** Phone volume buttons change the Sonos volume while the app is open. */
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (prefs.volumeKeys && (prefs.sonosIp != null || prefs.atvCredentials != null)) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> { hub.volume(+1); return true }
-                KeyEvent.KEYCODE_VOLUME_DOWN -> { hub.volume(-1); return true }
-            }
-        }
-        return super.onKeyDown(keyCode, event)
-    }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        VolumeKeys.handle(hub, event) || super.dispatchKeyEvent(event)
 
     private fun requestPermissions() {
         val wanted = mutableListOf<String>()

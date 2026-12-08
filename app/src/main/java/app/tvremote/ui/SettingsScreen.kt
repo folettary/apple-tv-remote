@@ -100,7 +100,7 @@ fun SettingsScreen(hub: DeviceHub) {
                     prefs.keepRunning = it
                     if (it) RemoteService.start(context) else RemoteService.stop(context)
                 }
-                Toggle("Phone volume buttons control the Sonos (while the app is open)", prefs.volumeKeys) { prefs.volumeKeys = it }
+                Toggle("Phone volume buttons control the TV volume while the app is open", prefs.volumeKeys) { prefs.volumeKeys = it }
                 Toggle("Vibrate on button press", prefs.haptics) { prefs.haptics = it }
                 Text("Volume step", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

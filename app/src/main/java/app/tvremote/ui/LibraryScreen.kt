@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.Phase
+import app.tvremote.devices.Release
 import app.tvremote.devices.SavedTitle
 import app.tvremote.devices.SeriesData
 import app.tvremote.devices.SeriesStatus
@@ -149,8 +150,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             s == null && failed[t.id] == true -> "Couldn't check episodes"
                             s == null -> "Checking for new episodes…"
                             s.phase == Phase.ENDED -> "Ended · watched ${s.watchedCount} of ${s.airedCount}"
-                            else -> "All caught up" + (s.latest?.airDate?.let { " · last episode ${friendlyDate(it)}" } ?: "")
+                            else -> "All caught up" + (s.latest?.airDate?.let { " · last ${friendlyDate(it)}" } ?: "")
                         },
+                        s?.release,
                     ) { onOpen(t.toRef()) }
                 }
             }
@@ -215,6 +217,8 @@ private fun ReadyCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: (
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(6.dp))
+                ReleaseTag(st.release)
+                Spacer(Modifier.height(6.dp))
                 Progress(st.watchedCount, st.airedCount)
             }
         }
@@ -267,6 +271,7 @@ private fun DatedRow(t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
                 color = if (date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.TextDim,
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (st.release != Release.NOT_OUT) { Spacer(Modifier.height(4.dp)); ReleaseTag(st.release) }
         }
         Spacer(Modifier.width(10.dp))
         DateTile(date)
@@ -305,7 +310,7 @@ private fun Group(titles: List<SavedTitle>, row: @Composable (SavedTitle) -> Uni
 }
 
 @Composable
-private fun CompactRow(t: SavedTitle, subtitle: String, onOpen: () -> Unit) {
+private fun CompactRow(t: SavedTitle, subtitle: String, release: Release? = null, onOpen: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Poster(t.poster, 44)
         Spacer(Modifier.width(12.dp))
@@ -313,6 +318,7 @@ private fun CompactRow(t: SavedTitle, subtitle: String, onOpen: () -> Unit) {
             Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1)
         }
+        if (release != null && release != Release.ENDED) { Spacer(Modifier.width(8.dp)); ReleaseTag(release) }
     }
 }
 
@@ -322,4 +328,24 @@ private fun Poster(url: String?, widthDp: Int) {
         model = url, contentDescription = null, contentScale = ContentScale.Crop,
         modifier = Modifier.width(widthDp.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh),
     )
+}
+
+/** Tiny "Airing weekly" / "All episodes out" tag with a colored dot. */
+@Composable
+fun ReleaseTag(release: Release?) {
+    release ?: return
+    val color = when (release) {
+        Release.WEEKLY, Release.IN_PARTS -> Palette.Green
+        Release.ALL_OUT -> Palette.Accent
+        Release.NOT_OUT -> Palette.Amber
+        Release.SEASON_DONE, Release.ENDED -> Palette.TextDim
+    }
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.13f)).padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(color))
+        Spacer(Modifier.width(5.dp))
+        Text(release.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+    }
 }

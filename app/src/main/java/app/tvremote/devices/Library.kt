@@ -60,6 +60,20 @@ enum class Phase {
     ENDED,
 }
 
+/** How a series is coming out right now, shown as a small badge. */
+enum class Release(val label: String) {
+    NOT_OUT("Not out yet"),
+    /** Mid-season, one episode at a time. */
+    WEEKLY("Airing weekly"),
+    /** Mid-season, released in batches (e.g. part 1 now, part 2 later). */
+    IN_PARTS("Airing in parts"),
+    /** The latest season came out all at once. */
+    ALL_OUT("All episodes out"),
+    /** The latest season finished airing weekly; the show isn't over. */
+    SEASON_DONE("Season complete"),
+    ENDED("Ended"),
+}
+
 /** What's going on with a series right now. */
 data class SeriesStatus(
     val episodes: List<EpisodeItem>,
@@ -73,6 +87,8 @@ data class SeriesStatus(
     val nextDate: LocalDate?,
     val watchedCount: Int,
     val airedCount: Int,
+    /** Null when there aren't enough air dates to tell. */
+    val release: Release?,
 ) {
     val phase: Phase
         get() = when {
@@ -194,7 +210,30 @@ class Library(context: Context, private val hub: DeviceHub) {
             nextDate = upcoming?.airDate?.takeIf { !it.isBefore(today) } ?: premiere,
             watchedCount = aired.count { it.key in watched },
             airedCount = aired.size,
+            release = releasePattern(episodes, released, data.tvStatus == "Ended"),
         )
+    }
+
+    /**
+     * Weekly or all at once, judged from the air dates of the current season: the season
+     * of the newest episode that's out. Several episodes sharing one date means a drop.
+     */
+    private fun releasePattern(episodes: List<EpisodeItem>, released: Boolean, ended: Boolean): Release? {
+        if (!released) return Release.NOT_OUT
+        val today = LocalDate.now()
+        val dated = episodes.filter { it.airDate != null }
+        val current = dated.filter { !it.airDate!!.isAfter(today) }.maxByOrNull { it.airDate!! }?.season ?: return if (ended) Release.ENDED else null
+        val season = dated.filter { it.season == current }
+        val out = season.filter { !it.airDate!!.isAfter(today) }
+        val inProgress = season.size > out.size || episodes.any { it.season == current && !it.aired }
+        val outDates = out.map { it.airDate!! }.distinct().size
+        val batched = out.size >= 2 && outDates <= maxOf(1, out.size / 3)
+        return when {
+            inProgress -> if (batched) Release.IN_PARTS else Release.WEEKLY
+            ended -> Release.ENDED
+            season.size >= 2 && season.map { it.airDate }.distinct().size <= 2 -> Release.ALL_OUT
+            else -> Release.SEASON_DONE
+        }
     }
 
     /** Plays an episode and remembers it as watched. */

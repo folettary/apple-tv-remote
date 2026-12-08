@@ -51,6 +51,7 @@ class QuickRemoteActivity : ComponentActivity() {
                     ) {
                         RemoteScreen(hub, compact = true)
                         SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter))
+                        VolumeHud(hub, Modifier.align(Alignment.TopCenter))
                     }
                 }
             }
@@ -62,14 +63,6 @@ class QuickRemoteActivity : ComponentActivity() {
         hub.wake()
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        val prefs = (application as TvRemoteApp).prefs
-        if (prefs.volumeKeys && (prefs.sonosIp != null || prefs.atvCredentials != null)) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> { hub.volume(+1); return true }
-                KeyEvent.KEYCODE_VOLUME_DOWN -> { hub.volume(-1); return true }
-            }
-        }
-        return super.onKeyDown(keyCode, event)
-    }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        VolumeKeys.handle(hub, event) || super.dispatchKeyEvent(event)
 }

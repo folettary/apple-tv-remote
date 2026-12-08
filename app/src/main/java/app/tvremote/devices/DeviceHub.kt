@@ -103,7 +103,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * Apple TV asleep). Otherwise it goes through the Apple TV, the same way the Siri remote and
      * the iPhone remote do: the Apple TV passes it on over HDMI to the TV and the soundbar.
      */
-    fun volume(steps: Int) = act {
+    /** Last volume change made from the app: when and which way. Drives the on-screen indicator. */
+    val volumePulse = kotlinx.coroutines.flow.MutableStateFlow(0L to 0)
+
+    fun volume(steps: Int) = volumePulse.run { value = System.currentTimeMillis() to steps }.let { volumeNow(steps) }
+
+    private fun volumeNow(steps: Int) = act {
         if (prefs.sonosIp != null) sonos.change(steps)
         else appleTv.withClient { atv -> repeat(kotlin.math.abs(steps)) { atv.press(if (steps > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) } }
     }

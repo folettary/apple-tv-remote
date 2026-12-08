@@ -168,6 +168,7 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                             status.nextDate != null -> "Next episode ${friendlyDate(status.nextDate)}"
                             else -> ""
                         }
+                    if (status?.release != null) { ReleaseTag(status.release); Spacer(Modifier.height(4.dp)) }
                     if (note.isNotEmpty()) Text(note, color = Palette.Accent, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
                     SaveButton(saved = savedTitle != null) {
