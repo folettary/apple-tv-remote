@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import app.tvremote.core.search.SearchHit
 import app.tvremote.core.search.Season
 import app.tvremote.core.search.Services
+import app.tvremote.core.search.TvMazeIds
 import app.tvremote.core.search.WatchOption
 import app.tvremote.devices.DeviceHub
 import coil.compose.AsyncImage
@@ -231,8 +233,9 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val poster by produceState(show.poster, show.id) { value = runCatching { hub.posterFor(show) }.getOrNull() ?: show.poster }
             AsyncImage(
-                model = show.poster,
+                model = poster,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh),
@@ -254,7 +257,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
                     } else if (hit.other.isNotEmpty()) {
                         Text("+${hit.other.size} paid", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                     }
-                    if (hit.options.isEmpty()) Text("Not streaming", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    if (hit.options.isEmpty()) Text(if (TvMazeIds.of(show.id) != null) "Coming soon" else "Not streaming", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                 }
             }
             IconButton(onClick = { if (isSaved) hub.library.remove(show.id) else onOpen(ref) }) {

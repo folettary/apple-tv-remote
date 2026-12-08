@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.Phase
 import app.tvremote.devices.Release
+import app.tvremote.devices.Schedule
 import app.tvremote.devices.SavedTitle
 import app.tvremote.devices.SeriesData
 import app.tvremote.devices.SeriesStatus
@@ -280,7 +281,11 @@ private fun DatedRow(t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
                 color = if (date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.TextDim,
                 style = MaterialTheme.typography.bodySmall,
             )
-            if (st.release != Release.NOT_OUT) { Spacer(Modifier.height(4.dp)); ReleaseTag(st.release) }
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (st.release != Release.NOT_OUT) ReleaseTag(st.release)
+                ScheduleTag(st.schedule)
+            }
         }
         Spacer(Modifier.width(10.dp))
         DateTile(date)
@@ -357,4 +362,15 @@ fun ReleaseTag(release: Release?) {
         Spacer(Modifier.width(5.dp))
         Text(release.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
     }
+}
+
+/** Second, outlined tag: how an upcoming season or show will come out. */
+@Composable
+fun ScheduleTag(schedule: Schedule?) {
+    schedule ?: return
+    val color = if (schedule == Schedule.TBA) Palette.TextDim else Palette.Text
+    Text(
+        schedule.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
+        modifier = Modifier.border(1.dp, Palette.Outline, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
+    )
 }

@@ -150,14 +150,14 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
         item {
             Row(Modifier.padding(horizontal = 20.dp)) {
                 AsyncImage(
-                    model = ref.poster, contentDescription = null, contentScale = ContentScale.Crop,
+                    model = loaded?.poster ?: ref.poster, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.width(110.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh),
                 )
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(ref.title, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(
-                        listOfNotNull(ref.year?.toString(), if (ref.isSeries) "Series" else "Movie").joinToString(" · "),
+                        listOfNotNull(ref.year?.toString(), if (ref.isSeries) "Series" else "Movie", loaded?.outlet).joinToString(" · "),
                         color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.height(12.dp))
@@ -168,7 +168,13 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                             status.nextDate != null -> "Next episode ${friendlyDate(status.nextDate)}"
                             else -> ""
                         }
-                    if (status?.release != null) { ReleaseTag(status.release); Spacer(Modifier.height(4.dp)) }
+                    if (status != null && (status.release != null || status.schedule != null)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ReleaseTag(status.release)
+                            ScheduleTag(status.schedule)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
                     if (note.isNotEmpty()) Text(note, color = Palette.Accent, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
                     SaveButton(saved = savedTitle != null) {
@@ -213,7 +219,7 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                     if (st.released) st.upcoming?.airDate?.let { d ->
                         item {
                             Text(
-                                "Next episode ${st.upcoming.code} airs ${friendlyDate(d)}",
+                                "Next episode ${st.upcoming.code} airs ${friendlyDate(d)}" + (st.scheduleDetail?.let { " · $it" } ?: ""),
                                 color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(horizontal = 20.dp),
                             )
@@ -333,6 +339,7 @@ private fun NotOutCard(st: SeriesStatus) {
             st.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Premiere date not announced",
             style = MaterialTheme.typography.titleMedium,
         )
+        st.scheduleDetail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         Text(
             if (st.nextDate != null) "${relativeDays(st.nextDate)}. Save it to My Shows and it'll move to the top when episodes arrive."
             else "Save it to My Shows and it'll show the date once it's announced.",

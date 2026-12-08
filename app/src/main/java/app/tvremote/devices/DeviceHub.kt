@@ -7,7 +7,11 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
+import app.tvremote.core.search.Ranking
 import app.tvremote.core.search.SearchHit
+import app.tvremote.core.search.TvMaze
+import app.tvremote.core.search.toShow
+import kotlinx.coroutines.sync.withPermit
 import app.tvremote.core.search.Services
 import app.tvremote.core.search.StreamingSearch
 import app.tvremote.core.search.StreamingService
@@ -233,14 +237,58 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         searchCache[query.lowercase()]?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000L }?.second
     }
 
+    private val tvMaze = TvMaze()
+
+    /**
+     * Searches the streaming catalog and TVmaze together. TVmaze adds shows the catalog
+     * doesn't carry yet (announced or upcoming series), so they can still be saved to My Shows.
+     */
     suspend fun search(query: String): List<SearchHit> {
         cachedSearch(query)?.let { return it }
-        val hits = searchClient().search(query, prefs.myServices)
+        val hits = coroutineScope {
+            val api = async { runCatching { searchClient().search(query, prefs.myServices) } }
+            val maze = async { runCatching { tvMaze.search(query) }.getOrDefault(emptyList()) }
+            val fromApi = api.await()
+            val apiHits = fromApi.getOrDefault(emptyList())
+            val today = java.time.LocalDate.now()
+            fun norm(t: String) = t.lowercase().filter { it.isLetterOrDigit() }
+            val extras = maze.await().filter { m ->
+                val premiered = m.premiered?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+                val upcoming = premiered == null || premiered.isAfter(today.minusMonths(6))
+                upcoming && Ranking.match(query, m.name) >= 55 && apiHits.none { h ->
+                    (m.imdbId != null && h.show.imdbId == m.imdbId) || norm(h.show.title) == norm(m.name)
+                }
+            }.take(5).map { SearchHit(it.toShow(), emptyList()) }
+            if (apiHits.isEmpty() && extras.isEmpty()) fromApi.getOrThrow()
+            // Slot each extra in by how well its title matches, so an exact match isn't at the bottom.
+            val merged = apiHits.toMutableList()
+            extras.forEach { e ->
+                val m = Ranking.match(query, e.show.title)
+                val at = merged.indexOfFirst { Ranking.match(query, it.show.title) < m }.let { if (it < 0) merged.size else it }
+                merged.add(at, e)
+            }
+            merged
+        }
         synchronized(searchCache) { searchCache[query.lowercase()] = System.currentTimeMillis() to hits }
         return hits
     }
 
-    /** Seasons and episodes of a series, each with where it streams. */
+    private val posterCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val posterLimit = kotlinx.coroutines.sync.Semaphore(3)
+
+    /**
+     * The catalog's poster for some series is missing or belongs to another show; TVmaze's,
+     * matched by IMDb id, is reliable. Movies and unmatched shows keep the catalog's poster.
+     */
+    suspend fun posterFor(show: app.tvremote.core.search.Show): String? {
+        val imdb = show.imdbId
+        if (!show.isSeries || imdb == null) return show.poster
+        posterCache[imdb]?.let { return it }
+        val url = posterLimit.withPermit { tvMaze.byImdb(imdb)?.poster }
+        if (url != null) posterCache[imdb] = url
+        return url ?: show.poster
+    }
+
     suspend fun seriesDetails(showId: String): app.tvremote.core.search.Show = searchClient().details(showId)
 
     fun watchOptions(byCountry: Map<String, List<app.tvremote.core.search.StreamingOption>>) =

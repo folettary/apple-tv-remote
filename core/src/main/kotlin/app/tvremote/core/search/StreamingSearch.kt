@@ -80,7 +80,13 @@ data class StreamingOption(
 )
 
 @Serializable
-data class VerticalImage(val w240: String? = null, val w360: String? = null, val w480: String? = null)
+data class VerticalImage(
+    val w240: String? = null,
+    val w360: String? = null,
+    val w480: String? = null,
+    val w600: String? = null,
+    val w720: String? = null,
+)
 
 @Serializable
 data class ImageSet(val verticalPoster: VerticalImage? = null)
@@ -119,7 +125,7 @@ data class Show(
     val seasons: List<Season>? = null,
 ) {
     val year: Int? get() = releaseYear ?: firstAirYear
-    val poster: String? get() = imageSet?.verticalPoster?.let { it.w360 ?: it.w240 ?: it.w480 }
+    val poster: String? get() = imageSet?.verticalPoster?.let { it.w360 ?: it.w480 ?: it.w240 ?: it.w600 ?: it.w720 }
     val isSeries: Boolean get() = showType == "series"
 }
 

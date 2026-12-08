@@ -3,6 +3,8 @@ package app.tvremote.devices
 import android.content.Context
 import app.tvremote.core.search.Show
 import app.tvremote.core.search.TvMaze
+import app.tvremote.core.search.TvMazeIds
+import app.tvremote.core.search.toShow
 import app.tvremote.core.search.WatchOption
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -87,6 +89,10 @@ data class SeriesStatus(
     val airedCount: Int,
     /** Null when there aren't enough air dates to tell. */
     val release: Release?,
+    /** Schedule of the next season or premiere, when one is coming. */
+    val schedule: Schedule? = null,
+    /** e.g. "All 8 episodes Jan 15" or "10 episodes, weekly through Mar 5". */
+    val scheduleDetail: String? = null,
 ) {
     val phase: Phase
         get() = when {
@@ -99,7 +105,23 @@ data class SeriesStatus(
 }
 
 /** A series with its episodes and what TVmaze says about it. */
-data class SeriesData(val show: Show, val episodes: List<EpisodeItem>, val tvStatus: String?, val premiere: LocalDate?)
+data class SeriesData(
+    val show: Show,
+    val episodes: List<EpisodeItem>,
+    val tvStatus: String?,
+    val premiere: LocalDate?,
+    val poster: String? = null,
+    /** Where it airs, e.g. "Prime Video". */
+    val outlet: String? = null,
+)
+
+/** How the next season (or a new show) is scheduled to come out. */
+enum class Schedule(val label: String) {
+    WEEKLY("Weekly"),
+    ALL_AT_ONCE("All at once"),
+    IN_PARTS("In parts"),
+    TBA("Schedule TBA"),
+}
 
 /**
  * My Shows: saved titles, watched-episode tracking and episode timelines.
@@ -150,10 +172,20 @@ class Library(context: Context, private val hub: DeviceHub) {
     suspend fun episodes(showId: String, imdbId: String?, title: String = "", refresh: Boolean = false): SeriesData {
         cache[showId]?.takeIf { !refresh && System.currentTimeMillis() - it.at < 3 * 3600_000L }?.let { return it.data }
         return coroutineScope {
-            val details = async { hub.seriesDetails(showId) }
-            val mazeAsync = async { runCatching { tvMaze.series(imdbId, title) }.getOrNull() }
-            val show = details.await()
-            val series = mazeAsync.await() ?: if (title.isBlank()) runCatching { tvMaze.series(null, show.title) }.getOrNull() else null
+            val mazeId = TvMazeIds.of(showId)
+            val details = async { if (mazeId == null) hub.seriesDetails(showId) else null }
+            val mazeAsync = async { runCatching { tvMaze.series(imdbId, title, mazeId) }.getOrNull() }
+            val apiShow = details.await()
+            val first = mazeAsync.await()
+            val show = apiShow ?: run {
+                // Found only on TVmaze. Once it has premiered, the streaming catalog may carry it.
+                val premiered = first?.show?.premiered?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                val imdb = first?.show?.imdbId ?: imdbId
+                (if (imdb != null && premiered != null && !premiered.isAfter(LocalDate.now())) runCatching { hub.seriesDetails(imdb) }.getOrNull() else null)
+                    ?: first?.show?.toShow()
+                    ?: Show(id = showId, title = title, imdbId = imdbId, showType = "series")
+            }
+            val series = first ?: if (title.isBlank()) runCatching { tvMaze.series(null, show.title) }.getOrNull() else null
             val maze = series?.episodes.orEmpty().filter { it.number != null && it.season > 0 }
                 .associateBy { it.season to it.number!! }
             fun date(s: String?) = s?.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -180,7 +212,11 @@ class Library(context: Context, private val hub: DeviceHub) {
                 EpisodeItem(m.season, m.number!!, m.name?.takeIf { it.isNotBlank() } ?: "Episode ${m.number}", d, emptyList())
             }
             val all = (fromApi + future).distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
-            val data = SeriesData(show, all, series?.show?.status, date(series?.show?.premiered))
+            val poster = if (series?.show?.imdbId != null && series.show.imdbId == (imdbId ?: show.imdbId)) series.show.poster ?: show.poster
+                else if (mazeId != null) series?.show?.poster ?: show.poster
+                else show.poster
+            val data = SeriesData(show, all, series?.show?.status, date(series?.show?.premiered), poster, series?.show?.outlet)
+            updatePoster(showId, poster)
             cache[showId] = Cached(System.currentTimeMillis(), data)
             data
         }
@@ -209,7 +245,38 @@ class Library(context: Context, private val hub: DeviceHub) {
             watchedCount = aired.count { it.key in watched },
             airedCount = aired.size,
             release = releasePattern(episodes, released, data.tvStatus == "Ended"),
-        )
+        ).let { st ->
+            val (sch, detail) = schedule(episodes, released) ?: (null to null)
+            st.copy(schedule = sch, scheduleDetail = detail)
+        }
+    }
+
+    /**
+     * For a show that isn't out yet, or a season that hasn't started: weekly, all at once or in
+     * parts, judged from the episode dates announced so far.
+     */
+    private fun schedule(episodes: List<EpisodeItem>, released: Boolean): Pair<Schedule, String?>? {
+        val next = episodes.firstOrNull { !it.aired }
+        if (released && (next == null || next.number != 1)) return null // mid-season: the release badge covers it
+        val season = next?.season ?: return if (!released) Schedule.TBA to null else null
+        val coming = episodes.filter { it.season == season && !it.aired }
+        val dated = coming.mapNotNull { it.airDate }.sorted()
+        val n = dated.size
+        if (n < 2) return Schedule.TBA to null
+        val days = dated.distinct()
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("MMM d")
+        return when {
+            days.size == 1 -> Schedule.ALL_AT_ONCE to "All $n episodes ${days[0].format(fmt)}"
+            days.size <= maxOf(1, n / 3) -> Schedule.IN_PARTS to "$n episodes in ${days.size} parts, starting ${days[0].format(fmt)}"
+            else -> Schedule.WEEKLY to "$n episodes, weekly through ${days.last().format(fmt)}"
+        }
+    }
+
+    /** Keeps a saved title's poster in step with the better one found later. */
+    private fun updatePoster(id: String, poster: String?) {
+        poster ?: return
+        val list = _items.value
+        if (list.any { it.id == id && it.poster != poster }) save(list.map { if (it.id == id) it.copy(poster = poster) else it })
     }
 
     /**
