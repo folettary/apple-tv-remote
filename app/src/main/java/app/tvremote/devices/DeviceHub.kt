@@ -38,7 +38,14 @@ import java.io.IOException
  * process alive while the notification remote is showing.
  */
 /** Services whose Apple TV app ignores links to a specific title. */
-private val NO_TITLE_LINKS = setOf("paramount", "netflix") // Netflix stopped honoring title links on tvOS in 2025
+/** How each app gets to a title, from what's been tested on the Apple TV. */
+private enum class Route { DIRECT, APPLE_TV_APP, SEARCH }
+private val ROUTES = mapOf(
+    "netflix" to Route.SEARCH,          // ignores title links and isn't in the Apple TV app
+    "paramount" to Route.APPLE_TV_APP,  // ignores title links; its Apple TV app page plays the right episode
+)
+/** Everything else honors its own links. Hulu titles watched inside Disney+ are searched there. */
+private fun routeFor(o: WatchOption) = if (o.viaHulu) Route.SEARCH else ROUTES[o.serviceId] ?: Route.DIRECT
 
 class DeviceHub(context: Context, val prefs: Prefs) {
     private val app = context.applicationContext
@@ -225,59 +232,50 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /**
-     * Opens a show/movie link on the Apple TV. tvOS hands the link to the service's app.
-     * If the app can't handle links, opening the app itself is the fallback.
+     * Plays a title on the Apple TV by the route known to work for its app ([ROUTES]):
+     *  1. the app's own link to the title (most apps);
+     *  2. the title's page in the Apple TV app (Paramount+), also the backup if a link fails;
+     *  3. opening the app and typing the title into its search (Netflix, Hulu inside Disney+),
+     *     also the last resort for the others.
      */
     fun watch(picked: WatchOption, title: String? = null) = act {
-        val option = resolve(picked)
+        // A TMDB option gets its link here; if the catalog has none, the later steps still work.
+        val option = if (picked.url.isNotBlank()) picked else runCatching { resolve(picked) }.getOrNull() ?: picked
+        val appleUrl = option.appleTvUrl ?: picked.showId?.let { id -> cachedDetails(id) }?.let { watchOptions(it.streamingOptions).firstNotNullOfOrNull { o -> o.appleTvUrl } }
         ensureWatching()
-        if (option.viaHulu) {
-            // Hulu content lives inside Disney+ for this household; the Hulu link would open the Hulu app.
-            val bundle = Services.resolveBundle(option.service!!, installedApps())
-                ?: throw IOException("Disney+ isn't installed on the Apple TV")
-            appleTv.withClient { it.launchApp(bundle) }
-            _messages.tryEmit("Opened Disney+. ${title?.let { "Find \"$it\" in" } ?: "Open"} the Hulu section there.")
-            return@act
-        }
-        if (option.serviceId in NO_TITLE_LINKS) {
-            // These apps ignore links to a title. The Apple TV app's page for the same title does work
-            // (it hands off to the service at the right episode), so go there when it has one.
-            val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }
-            val apple = option.appleTvUrl
-            if (apple != null && runCatching { appleTv.withClient { it.openUrl(apple) } }.isSuccess) {
-                if (bundle != null) _offers.tryEmit(Offer("Opened in the Apple TV app. Press Play there to watch in ${option.serviceName}.", "Open ${option.serviceName}") {
-                    act { appleTv.withClient { it.launchApp(bundle) } }
-                })
-                return@act
-            }
-            bundle ?: throw IOException("${option.serviceName} isn't installed on the Apple TV")
-            appleTv.withClient { it.launchApp(bundle) }
-            if (title != null) {
-                // Netflix isn't in the Apple TV app, so meet it halfway: once its search box is open,
-                // type the title in for you.
-                typeWhenSearchOpens(title, option.serviceName)
-            } else {
-                _messages.tryEmit("${option.serviceName} can't open titles directly, so it opened its home screen.")
-            }
-            return@act
-        }
-        val opened = runCatching { appleTv.withClient { it.openUrl(option.url) } }
-        if (opened.isSuccess) {
-            // Streaming apps drop a link when they start on the profile picker (Netflix especially)
-            // or are still loading. Sending it again once the app is up goes straight to the title.
+        val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }
+
+        val route = routeFor(option)
+        // 1. Direct link, for apps known to honor it.
+        if (route == Route.DIRECT && option.url.isNotBlank() && runCatching { appleTv.withClient { it.openUrl(option.url) } }.isSuccess) {
+            // Apps can drop a link while starting up (profile picker); sending it again goes straight there.
             _offers.tryEmit(Offer("Opening in ${option.serviceName}. Stuck on profiles or the home screen?", "Open again") {
                 act { appleTv.withClient { it.openUrl(option.url) } }
             })
-        } else {
-            val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }
-                ?: throw opened.exceptionOrNull()!!
-            appleTv.withClient { it.launchApp(bundle) }
-            _messages.tryEmit("Opened ${option.serviceName}; it didn't accept a direct link, so pick the title there.")
+            return@act
         }
+
+        // 2. The Apple TV app's page for it, which hands off to the service at the right title.
+        if (route != Route.SEARCH && option.serviceId != "apple" && appleUrl != null &&
+            runCatching { appleTv.withClient { it.openUrl(appleUrl) } }.isSuccess
+        ) {
+            if (bundle != null) _offers.tryEmit(Offer("Opened in the Apple TV app. Press Play there to watch in ${option.serviceName}.", "Open ${option.serviceName}") {
+                act { appleTv.withClient { it.launchApp(bundle) } }
+            })
+            return@act
+        }
+
+        // 3. Open the app and type the title into its search.
+        bundle ?: throw IOException("${option.serviceName} isn't installed on the Apple TV")
+        appleTv.withClient { it.launchApp(bundle) }
+        if (title != null) typeWhenSearchOpens(title, option.serviceName, option.serviceId)
+        else _messages.tryEmit("Opened ${option.serviceName}.")
     }
 
     /** The "find it in Netflix" helper shown over any screen while it's working. */
-    data class SearchAssist(val text: String, val service: String, val stage: Stage) {
+    data class SearchAssist(val text: String, val service: String, val stage: Stage, val serviceId: String = "") {
+        /** Only Netflix's layout is known well enough to walk to Search automatically. */
+        val canNavigate: Boolean get() = serviceId == "netflix"
         enum class Stage { WAITING, NAVIGATING, TYPED, NOT_FOUND }
     }
     private val _assist = kotlinx.coroutines.flow.MutableStateFlow<SearchAssist?>(null)
@@ -295,9 +293,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * Shows the helper and watches for the service's search box: the moment one has focus on the
      * Apple TV (opened by "Search for me" or by hand), the title is typed into it.
      */
-    private fun typeWhenSearchOpens(text: String, serviceName: String) {
+    private fun typeWhenSearchOpens(text: String, serviceName: String, serviceId: String) {
         typingJob?.cancel(); navJob?.cancel()
-        _assist.value = SearchAssist(text, serviceName, SearchAssist.Stage.WAITING)
+        _assist.value = SearchAssist(text, serviceName, SearchAssist.Stage.WAITING, serviceId)
         typingJob = scope.launch {
             val end = System.currentTimeMillis() + 180_000
             delay(2500)

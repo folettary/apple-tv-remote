@@ -78,7 +78,8 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
                 Spacer(Modifier.width(10.dp))
                 Text(
                     when (s.stage) {
-                        Stage.WAITING -> "If ${s.service} asks who's watching, pick your profile with the arrows. Then tap Search for me."
+                        Stage.WAITING -> if (s.canNavigate) "If ${s.service} asks who's watching, pick your profile with the arrows. Then tap Search for me."
+                            else "Open Search in ${s.service} with the arrows. The title is typed in as soon as the search box opens."
                         Stage.NAVIGATING -> "Going to Search in ${s.service}…"
                         Stage.TYPED -> "Typed into ${s.service} search. Pick it from the results on the TV."
                         Stage.NOT_FOUND -> "Couldn't find Search from here. Open it with the arrows: the title gets typed as soon as the search box opens."
@@ -102,7 +103,7 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
 
             if (s.stage == Stage.TYPED) {
                 Button(onClick = { hub.assistDismiss() }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Palette.SurfaceHighest, contentColor = Palette.Text)) { Text("Done") }
-            } else {
+            } else if (s.canNavigate) {
                 Button(
                     onClick = { hub.assistGoToSearch() },
                     enabled = s.stage != Stage.NAVIGATING,
