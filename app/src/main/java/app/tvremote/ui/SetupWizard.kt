@@ -105,6 +105,8 @@ fun SetupWizard(hub: DeviceHub, onCancel: (() -> Unit)? = null, onFinished: () -
                     trackColor = Palette.SurfaceHigh,
                 )
                 Text("${step.ordinal}/${steps.size - 2}", color = Palette.TextDim, style = MaterialTheme.typography.labelMedium)
+                // Leave setup at any point; whatever was finished is kept, the rest is in Settings.
+                TextButton(onClick = onFinished) { Text("Skip setup", color = Palette.TextDim) }
             }
         }
         AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "wizard", modifier = Modifier.weight(1f)) { s ->
@@ -113,7 +115,7 @@ fun SetupWizard(hub: DeviceHub, onCancel: (() -> Unit)? = null, onFinished: () -
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 when (s) {
-                    Step.WELCOME -> Welcome { next() }
+                    Step.WELCOME -> Welcome(onSkip = onFinished) { next() }
                     Step.APPLE_TV -> AppleTvStep(hub, onDone = { next() })
                     Step.TV -> TvStep(hub, onDone = { next() })
                     Step.TV_EXTRAS -> TvExtrasStep(hub, onDone = { next() })
@@ -229,7 +231,7 @@ private fun TextInput(value: String, onChange: (String) -> Unit, placeholder: St
 // --------------------------------------------------------------------------- steps
 
 @Composable
-private fun Welcome(onStart: () -> Unit) {
+private fun Welcome(onSkip: () -> Unit, onStart: () -> Unit) {
     Spacer(Modifier.height(48.dp))
     Box(Modifier.size(72.dp).clip(RoundedCornerShape(20.dp)).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
         Icon(Icons.Rounded.Tv, null, tint = Palette.Text, modifier = Modifier.size(36.dp))
@@ -242,6 +244,7 @@ private fun Welcome(onStart: () -> Unit) {
     )
     Spacer(Modifier.height(12.dp))
     Primary("Start", onClick = onStart)
+    Secondary("Skip for now. I'll set things up later in Settings.", onClick = onSkip)
 }
 
 @Composable
