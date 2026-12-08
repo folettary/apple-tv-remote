@@ -427,6 +427,24 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return list
     }
 
+    private val tmdbIdCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * Which of your apps has a title, from TMDB (free): the best option, with its link left to be
+     * looked up on play. Takes a TMDB id or an IMDb id.
+     */
+    suspend fun freeServiceOption(tmdbOrImdb: String?): WatchOption? {
+        val t = tmdb ?: return null
+        val key = tmdbOrImdb ?: return null
+        val id = when {
+            key.startsWith("tv/") || key.startsWith("movie/") -> key
+            key.startsWith("tt") -> tmdbIdCache[key] ?: tmdbCall { t.findByImdb(key) }?.also { tmdbIdCache[key] = it }
+            else -> null
+        } ?: return null
+        val opts = tmdbOptions(id)
+        return opts.firstOrNull { it.included } ?: opts.firstOrNull()
+    }
+
     /** The IMDb id for a TMDB title ("tv/1399"), for matching it on TVmaze. Null for other ids. */
     suspend fun tmdbImdb(showId: String): String? {
         val t = tmdb ?: return null

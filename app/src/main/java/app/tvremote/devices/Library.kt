@@ -239,8 +239,10 @@ class Library(context: Context, private val hub: DeviceHub) {
             val known = fromApi.map { it.season to it.number }.toSet()
             val streams = fromApi.any { it.options.isNotEmpty() } || show.streamingOptions.isNotEmpty() || (mazeId == null && apiShow == null)
             // Stand-in for a pending episode's link: the same app as the latest saved one.
-            val template = (fromApi.lastOrNull { it.options.isNotEmpty() }?.options?.firstOrNull()
+            val template = (fromApi.lastOrNull { it.options.isNotEmpty() && it.options.first().url.isNotBlank() }?.options?.firstOrNull()
                 ?: hub.watchOptions(show.streamingOptions).firstOrNull())?.copy(url = "")
+                // No saved links: TMDB (free) says which of your apps has it.
+                ?: hub.freeServiceOption(if (showId.startsWith("tv/")) showId else (show.imdbId ?: series?.show?.imdbId ?: imdbKnown))
                 ?: WatchOption("", "your app", null, "", "subscription", null, included = true)
             val future = maze.values.filter { (it.season to it.number!!) !in known }.mapNotNull { m ->
                 val d = date(m.airdate)

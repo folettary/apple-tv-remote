@@ -89,6 +89,12 @@ data class Genre(val label: String, val tv: List<Int>, val movie: List<Int>) {
 }
 
 @Serializable
+internal data class TmdbFind(
+    @SerialName("tv_results") val tv: List<TmdbItem> = emptyList(),
+    @SerialName("movie_results") val movie: List<TmdbItem> = emptyList(),
+)
+
+@Serializable
 internal data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
 
 /**
@@ -169,6 +175,12 @@ class Tmdb(
         val r = json.decodeFromString<TmdbProviders>(get("$showId/watch/providers")).results[country] ?: return@withContext emptyList()
         r.flatrate.map { it to "subscription" } + r.free.map { it to "free" } + r.ads.map { it to "free" } +
             r.rent.map { it to "rent" } + r.buy.map { it to "buy" }
+    }
+
+    /** TMDB's id ("tv/1399") for an IMDb id, or null. */
+    suspend fun findByImdb(imdbId: String): String? = withContext(Dispatchers.IO) {
+        val r = json.decodeFromString<TmdbFind>(get("find/$imdbId", mapOf("external_source" to "imdb_id")))
+        r.tv.firstOrNull()?.let { "tv/${it.id}" } ?: r.movie.firstOrNull()?.let { "movie/${it.id}" }
     }
 
     /** The IMDb id for a TMDB title id like "tv/1399". */
