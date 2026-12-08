@@ -162,12 +162,18 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     fun started(t: SavedTitle) = t.watched.any { it != MOVIE_KEY }
     val readyNow = if (showShows) ready.filter { started(it) } else emptyList()
     val startNow = (if (showShows) ready.filterNot { started(it) } else emptyList()) + (if (showMovies) moviesReady else emptyList())
-    val comingAll = ((if (showShows) upcoming + strayDated else emptyList()) + (if (showMovies) moviesComing else emptyList()))
-        .sortedBy { if (it.isSeries) st(it)?.nextDate else coming(it)?.date }
+    // Everything with a date that you have nothing waiting on, shows and movies alike. Within a week
+    // it's "This week" (soonest first); later dates wait in Coming up and slide over as they near.
+    fun dateOf(t: SavedTitle) = if (t.isSeries) st(t)?.nextDate else coming(t)?.date
+    val dated = ((if (showShows) (upToDate + upcoming + strayDated).distinct() else emptyList()) + (if (showMovies) moviesComing else emptyList()))
+        .filter { dateOf(it) != null }.sortedBy { dateOf(it) }
+    fun daysTo(t: SavedTitle) = dateOf(t)?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) } ?: Long.MAX_VALUE
+    val thisWeekRow = dated.filter { daysTo(it) <= 7 }
+    val comingAll = dated.filter { daysTo(it) > 7 }
     val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
 
     val newCount = if (!showShows) 0 else ready.sumOf { st(it)?.unwatched?.size ?: 0 }
-    val thisWeek = ((if (showShows) upcoming + notOut else emptyList()) + (if (showMovies) moviesComing else emptyList())).count { t -> (st(t)?.nextDate ?: coming(t)?.date)?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) in 0..7 } == true }
+    val thisWeek = thisWeekRow.size
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -273,21 +279,35 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 }
             }
         }
-        if (showShows && upToDate.isNotEmpty()) {
-            item { Header("UP TO DATE", upToDate.size) }
+        // This week: everything arriving in the next 7 days, soonest first.
+        if (thisWeekRow.isNotEmpty()) {
+            item { Header("THIS WEEK", thisWeekRow.size) }
             item {
-                PosterRow(upToDate) { t, m ->
+                PosterRow(thisWeekRow) { t, m ->
+                    val date = dateOf(t) ?: return@PosterRow
+                    if (!t.isSeries) {
+                        val c = coming(t)
+                        PosterCard(
+                            t.poster, t.title, modifier = m, tag = tagFor(t),
+                            line1 = c?.option?.let { "On ${it.serviceName}" } ?: "Movie", line2 = if (c?.option != null) "Movie" else null,
+                            badge = dateBadge(date), badgeColor = Palette.Accent,
+                            onClick = { onOpen(t.toRef()) },
+                        )
+                        return@PosterRow
+                    }
                     val s = st(t) ?: return@PosterRow
-                    val ep = s.upcoming ?: return@PosterRow
-                    val inSeason = s.episodes.count { it.season == ep.season }
-                    val date = s.nextDate
-                    val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
+                    val next = s.upcoming
                     PosterCard(
-                        t.poster, t.title, modifier = m,
-                        line1 = "✓ Caught up", line1Color = Palette.Green,
-                        line2 = "E${ep.number} of $inSeason · " + releaseLabel(s),
-                        badge = date?.let { dateBadge(it) }, badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
-                        progress = if (inSeason > 0) s.episodes.count { it.season == ep.season && it.key in t.watched }.toFloat() / inSeason else null,
+                        t.poster, t.title, modifier = m, tag = tagFor(t),
+                        line1 = when {
+                            !s.released -> "Series premiere"
+                            next != null && next.number == 1 -> "Season ${next.season} premiere"
+                            next != null -> "Next: ${next.code}"
+                            else -> "New episodes"
+                        },
+                        line2 = if (stillAiring(s)) "✓ Up to date" else null, line2Color = Palette.Green,
+                        badge = dateBadge(date), badgeColor = Palette.Accent,
+                        corner = if (!s.released) "NEW SHOW" else null,
                         onClick = { onOpen(t.toRef()) },
                     )
                 }
@@ -319,6 +339,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         line1 = when {
                             !s.released -> "Series premiere"
                             next != null && next.number == 1 -> "S${next.season} premiere"
+                            next != null -> "Next: ${next.code}"
                             else -> "New episodes"
                         },
                         line2 = s.schedule?.label ?: "Schedule TBA",
