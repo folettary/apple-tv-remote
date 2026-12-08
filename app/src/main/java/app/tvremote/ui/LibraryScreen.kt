@@ -86,6 +86,15 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     var gaveUpWaiting by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(8000); gaveUpWaiting = true }
 
+    // Movies: the same availability answer as Soon and title pages (coming with a date, or out).
+    val movieState = remember { mutableStateMapOf<String, DeviceHub.Availability>() }
+    LaunchedEffect(items.map { it.id }, refreshTick) {
+        coroutineScope {
+            items.filter { !it.isSeries }.map { t ->
+                async { runCatching { hub.availability(t.id, t.imdbId) }.getOrNull()?.let { movieState[t.id] = it } }
+            }.awaitAll()
+        }
+    }
     LaunchedEffect(items.map { it.id }, refreshTick) {
         val refresh = refreshTick > 0
         coroutineScope {
@@ -121,20 +130,22 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         val x = st(t)
         (x?.phase == Phase.READY && x.release == Release.WEEKLY) || (x?.phase == Phase.UPCOMING && midSeason(x))
     }.sortedWith(compareBy<SavedTitle> { st(it)?.phase != Phase.READY }.thenBy { st(it)?.nextDate })
-    // Coming up: premieres only (new seasons and new shows), by date.
-    val upcoming = series.filter { t ->
+    fun coming(t: SavedTitle) = movieState[t.id] as? DeviceHub.Availability.Coming
+    // Coming up: premieres (new seasons, new shows) and saved movies not out yet, by date.
+    val upcoming = (series.filter { t ->
         val x = st(t)
         t !in airing && (x?.phase == Phase.UPCOMING || (x?.phase == Phase.NOT_RELEASED && x.nextDate != null))
-    }.sortedBy { st(it)?.nextDate }
+    } + items.filter { !it.isSeries && coming(it) != null })
+        .sortedBy { if (it.isSeries) st(it)?.nextDate else coming(it)?.date }
     // Only shows with no date at all are left here.
     val notOut = series.filter { st(it)?.phase == Phase.NOT_RELEASED && st(it)?.nextDate == null }
         .sortedBy { it.title.lowercase() }
     val caughtUp = series.filter { it !in pending && it !in ready && it !in airing && it !in upcoming && it !in notOut }
         .sortedWith(compareBy({ st(it)?.phase == Phase.ENDED }, { it.title.lowercase() }))
-    val movies = items.filter { !it.isSeries }.sortedBy { it.title.lowercase() }
+    val movies = items.filter { !it.isSeries && coming(it) == null }.sortedBy { it.title.lowercase() }
 
     val newCount = ready.sumOf { st(it)?.unwatched?.size ?: 0 }
-    val thisWeek = (upcoming + notOut).count { t -> st(t)?.nextDate?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) in 0..7 } == true }
+    val thisWeek = (upcoming + notOut).count { t -> (st(t)?.nextDate ?: coming(t)?.date)?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) in 0..7 } == true }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -219,6 +230,17 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             item { Header("COMING UP", upcoming.size) }
             item {
                 PosterRow(upcoming) { t, m ->
+                    coming(t)?.let { c ->
+                        PosterCard(
+                            t.poster, t.title, modifier = m,
+                            line1 = "Movie",
+                            line2 = c.option?.let { "On ${it.serviceName}" } ?: "Streaming date",
+                            badge = dateBadge(c.date),
+                            badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
+                            onClick = { onOpen(t.toRef()) },
+                        )
+                        return@PosterRow
+                    }
                     val s = st(t) ?: return@PosterRow
                     val date = s.nextDate
                     val next = s.upcoming

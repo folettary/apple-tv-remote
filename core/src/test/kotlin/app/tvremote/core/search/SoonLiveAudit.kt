@@ -68,4 +68,19 @@ class SoonLiveAudit {
         println(out)
         java.io.File(System.getProperty("user.dir"), "build/soon-audit-seasons.txt").apply { parentFile.mkdirs() }.writeText(out.toString())
     }
+
+    @Test
+    fun upcomingMoviesKnowTheirDateAndApp() = runBlocking {
+        val token = System.getenv("TMDB_TOKEN")?.takeIf { it.isNotBlank() } ?: return@runBlocking
+        val t = Tmdb(token)
+        val out = StringBuilder()
+        for (q in listOf("Ray Gunn", "The Further Mis-Adventures of Cliff Booth")) {
+            val item = t.search(q).firstOrNull { it.mediaType == "movie" } ?: run { out.appendLine("UPCOMING $q: not found"); continue }
+            val up = t.upcoming(item)
+            out.appendLine("UPCOMING $q -> movie/${item.id} date=${up?.date} note=${up?.note} app=${up?.note?.let { Tmdb.serviceId(it) }}")
+            assertTrue(up != null && Tmdb.serviceId(up.note ?: "") == "netflix", "$q should be coming to Netflix")
+        }
+        println(out)
+        java.io.File(System.getProperty("user.dir"), "build/soon-audit-upcoming.txt").apply { parentFile.mkdirs() }.writeText(out.toString())
+    }
 }

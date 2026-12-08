@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["core/src/main/kotlin/app/tvremote/core/search/**", "core/src/test/kotlin/app/tvremote/core/search/SoonLiveAudit.kt"]
+    paths: ["core/src/main/kotlin/app/tvremote/core/search/**", "app/src/main/java/app/tvremote/devices/DeviceHub.kt", "core/src/test/kotlin/app/tvremote/core/search/SoonLiveAudit.kt"]
 
 jobs:
   audit:
@@ -23,4 +23,4 @@ jobs:
         run: ./gradlew :core:test --tests '*SoonLiveAudit*' --rerun-tasks
       - name: Report
         if: always()
-        run: cat core/build/soon-audit.txt core/build/soon-audit-seasons.txt || true
+        run: cat core/build/soon-audit.txt core/build/soon-audit-seasons.txt core/build/soon-audit-upcoming.txt || true

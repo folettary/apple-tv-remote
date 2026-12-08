@@ -125,13 +125,15 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val scope = rememberCoroutineScope()
 
     var movieOptions by remember(ref.id) { mutableStateOf(ref.options) }
-    var upcoming by remember(ref.id) { mutableStateOf<DeviceHub.Upcoming?>(null) }
+    var upcoming by remember(ref.id) { mutableStateOf<DeviceHub.Availability.Coming?>(null) }
     LaunchedEffect(ref.id) {
         if (!ref.isSeries) {
-            // Not out yet: say when and where (free), and skip the paid link lookup.
-            if (ref.options.isEmpty()) upcoming = runCatching { hub.upcomingRelease(ref.id) }.getOrNull()
-            // Saved movies don't store where they stream (it changes); look it up fresh.
-            if (ref.options.isEmpty() && upcoming == null) runCatching { hub.seriesDetails(ref.id) }
+            // Same answer as Soon, search and My Shows (free): watchable now, or when and where.
+            val a = if (ref.options.isEmpty()) runCatching { hub.availability(ref.id, ref.imdbId) }.getOrNull() else null
+            if (a is DeviceHub.Availability.Streaming) movieOptions = a.options
+            if (a is DeviceHub.Availability.Coming) upcoming = a
+            // Only if TMDB couldn't answer: the paid catalog (saved for a month).
+            if (ref.options.isEmpty() && a == null) runCatching { hub.seriesDetails(ref.id) }
                 .onSuccess { show = it; movieOptions = hub.watchOptions(it.streamingOptions) }
                 .onFailure { error = it.message }
             return@LaunchedEffect
@@ -508,7 +510,7 @@ private fun EpisodeRow(
 
 /** "Coming to Netflix · Fri, Dec 18" for a title that isn't out yet. */
 @Composable
-fun ComingCard(up: DeviceHub.Upcoming) {
+fun ComingCard(up: DeviceHub.Availability.Coming) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

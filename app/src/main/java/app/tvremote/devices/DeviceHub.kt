@@ -18,6 +18,7 @@ import app.tvremote.core.search.StreamingSearch
 import app.tvremote.core.search.StreamingService
 import app.tvremote.core.search.WatchOption
 import app.tvremote.core.search.Tmdb
+import app.tvremote.core.search.TmdbItem
 import app.tvremote.BuildConfig
 import app.tvremote.data.Prefs
 import app.tvremote.data.LIVING_ROOM
@@ -576,32 +577,49 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     private val providerCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<WatchOption>>>()
 
-    /** A title that isn't out yet: when it arrives, and on which of your apps if TMDB says. */
-    data class Upcoming(val date: java.time.LocalDate, val option: WatchOption?)
-    private val upcomingCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Upcoming?>>()
+    /**
+     * The one answer to "can I watch this, and if not, when and where?" used by Soon, search
+     * results, title pages and My Shows, so they can't disagree. Free (TMDB only).
+     *  - [Streaming]: watchable now on at least one app the remote can open (links are fetched on play).
+     *  - [Coming]: not watchable anywhere yet, with a known release date (and app, when TMDB names it).
+     *  - [Unavailable]: neither (only on apps the remote can't open, or not out with no date).
+     */
+    sealed interface Availability {
+        data class Streaming(val options: List<WatchOption>) : Availability
+        data class Coming(val date: java.time.LocalDate, val option: WatchOption?) : Availability
+        data object Unavailable : Availability
+    }
+    private val availabilityCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Availability>>()
 
-    /** For a TMDB id ("movie/123", "tv/45") that isn't watchable yet: its coming release, or null. Free (TMDB). */
-    suspend fun upcomingRelease(showId: String): Upcoming? {
+    /** [showId] is TMDB's ("movie/1", "tv/2"); other ids are matched through [imdbId]. Null if TMDB couldn't be reached. */
+    suspend fun availability(showId: String, imdbId: String? = null): Availability? {
         val t = tmdb ?: return null
-        upcomingCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
-        val type = showId.substringBefore('/', "")
-        val num = showId.substringAfter('/').toIntOrNull()
-        if (type !in setOf("movie", "tv") || num == null) return null
-        val r = tmdbCall { listOfNotNull(t.upcoming(app.tvremote.core.search.TmdbItem(id = num, mediaType = type))) }
-            ?: return null // couldn't ask; try again next time
-        val rel = r.firstOrNull()
-        val named = rel?.note?.let { Tmdb.serviceId(it) }
-        val sid = if (named == "hulu") "disney" else named
-        val up = rel?.let {
-            Upcoming(it.date, sid?.let { s ->
-                WatchOption(
-                    serviceId = s, serviceName = Services.byApiId(s)?.displayName ?: s, service = Services.byApiId(s),
-                    url = "", kind = "subscription", price = null, included = s in prefs.myServices || named == "hulu", viaHulu = named == "hulu", showId = showId,
-                )
-            })
+        availabilityCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
+        val tmdbId = if (showId.startsWith("movie/") || showId.startsWith("tv/")) showId
+            else (imdbId ?: showId.takeIf { it.startsWith("tt") })?.let { tmdbCall { t.findByImdb(it) ?: "" } }?.ifBlank { null } ?: return null
+        val type = tmdbId.substringBefore('/')
+        val num = tmdbId.substringAfter('/').toIntOrNull() ?: return null
+        val a: Availability = run {
+            val opts = tmdbOptions(tmdbId)
+            if (opts.isNotEmpty()) return@run Availability.Streaming(opts)
+            // Nothing the remote can open. Coming only if it's watchable nowhere at all and has a date.
+            val rel = tmdbCall { listOfNotNull(t.upcoming(TmdbItem(id = num, mediaType = type))) } ?: return null
+            val r = rel.firstOrNull() ?: return@run Availability.Unavailable
+            Availability.Coming(r.date, serviceFromNote(r.note, tmdbId))
         }
-        upcomingCache[showId] = System.currentTimeMillis() to up
-        return up
+        availabilityCache[showId] = System.currentTimeMillis() to a
+        return a
+    }
+
+    /** The app a release note names ("Netflix"), when it's one the remote opens. Hulu means Disney+. */
+    private fun serviceFromNote(note: String?, showId: String): WatchOption? {
+        val named = note?.let { Tmdb.serviceId(it) } ?: return null
+        val sid = if (named == "hulu") "disney" else named
+        return WatchOption(
+            serviceId = sid, serviceName = Services.byApiId(sid)?.displayName ?: sid, service = Services.byApiId(sid),
+            url = "", kind = "subscription", price = null,
+            included = sid in prefs.myServices || (named == "hulu" && "hulu" in prefs.myServices), viaHulu = named == "hulu", showId = showId,
+        )
     }
     private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(4)
 
@@ -774,17 +792,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     val show = item.toShow()
                     // Same check as series: anything watchable anywhere is out, not soon. If TMDB
                     // can't answer, leave it out rather than risk listing something already out.
-                    val release = tmdbCall { t.upcoming(item) } ?: return@async null
-                    // The app only when TMDB names it and it's one of yours; otherwise just the date.
-                    val named = release.note?.let { Tmdb.serviceId(it) }
-                    val sid = if (named == "hulu") "disney" else named
-                    val opts = if (sid != null && sid in mine) listOf(
-                        WatchOption(
-                            serviceId = sid, serviceName = Services.byApiId(sid)?.displayName ?: sid, service = Services.byApiId(sid),
-                            url = "", kind = "subscription", price = null, included = true, viaHulu = named == "hulu", showId = show.id,
-                        ),
-                    ) else emptyList()
-                    SearchHit(show, opts, release.date.toString())
+                    val coming = availability(show.id) as? Availability.Coming ?: return@async null
+                    val opts = listOfNotNull(coming.option?.takeIf { it.included })
+                    SearchHit(show, opts, coming.date.toString())
                 }
             }.awaitAll().filterNotNull()
         }
@@ -809,8 +819,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     async {
                         // Anything watchable anywhere, or with an episode out, isn't "soon",
                         // whatever its listed premiere date says. Unknown also stays out.
-                        val release = tmdbCall { t.upcoming(item) } ?: return@async null
-                        SearchHit(item.toShow(), opts, release.date.toString())
+                        val coming = availability("tv/${item.id}") as? Availability.Coming ?: return@async null
+                        SearchHit(item.toShow(), opts, coming.date.toString())
                     }
                 }.awaitAll().filterNotNull()
             }

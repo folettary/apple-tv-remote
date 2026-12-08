@@ -417,7 +417,9 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
                     }
                     if (hit.options.isEmpty()) {
                         // Not out yet? Say when and where instead of "Not streaming".
-                        val up by produceState<DeviceHub.Upcoming?>(null, show.id) { value = runCatching { hub.upcomingRelease(show.id) }.getOrNull() }
+                        val up by produceState<DeviceHub.Availability.Coming?>(null, show.id) {
+                            value = runCatching { hub.availability(show.id, show.imdbId) }.getOrNull() as? DeviceHub.Availability.Coming
+                        }
                         val u = up
                         if (u != null) {
                             u.option?.let { ServiceBadge(it, 22) }
