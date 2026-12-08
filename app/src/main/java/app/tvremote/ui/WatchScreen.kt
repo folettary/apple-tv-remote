@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Row
@@ -195,8 +198,26 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         onSoon = { soonOnly = it }, onGenre = { genreLabel = it },
         onClear = { soonOnly = false; genreLabel = null }, onClose = { showFilters = false },
     )
+    // Swipe sideways anywhere on the page to switch between Watch and Coming soon (not while searching).
+    var dragX by remember { mutableFloatStateOf(0f) }
+    val swipeShift by androidx.compose.animation.core.animateFloatAsState(dragX * 0.25f, label = "swipe")
+    val density = androidx.compose.ui.platform.LocalDensity.current
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        Modifier.fillMaxSize()
+            .pointerInput(results == null) {
+                if (results != null) return@pointerInput
+                val threshold = with(density) { 72.dp.toPx() }
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (dragX < -threshold && !soonOnly) { Haptics.tick(); soonOnly = true }
+                        else if (dragX > threshold && soonOnly) { Haptics.tick(); soonOnly = false }
+                        dragX = 0f
+                    },
+                    onDragCancel = { dragX = 0f },
+                ) { change, amount -> change.consume(); dragX += amount }
+            }
+            .graphicsLayer { translationX = swipeShift }
+            .padding(horizontal = 20.dp),
         state = listState,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
