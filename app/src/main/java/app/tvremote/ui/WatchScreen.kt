@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -113,12 +115,24 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     }
     var browse by remember { mutableStateOf<List<SearchHit>?>(null) }
     var loadingMore by remember { mutableStateOf(false) }
+    // Switching filters keeps the current posters on screen (softly dimmed) until the new ones
+    // are ready, then fades them in: no blank flash, no jump.
+    var switching by remember { mutableStateOf(false) }
     val filterKey = "$mode|$trendType|$genreLabel"
     LaunchedEffect(filterKey) {
-        browse = null
+        switching = browse != null
         loadingMore = false
-        browse = if (hub.hasFreeSearch) runCatching { hub.browse(mode, trendType, genre) }.getOrDefault(emptyList()) else emptyList()
+        val next = if (hub.hasFreeSearch) runCatching { hub.browse(mode, trendType, genre) }.getOrDefault(emptyList()) else emptyList()
+        browse = next
+        switching = false
     }
+    // Coming soon, surfaced as a row at the top of the normal list (same type and genre).
+    var soonRail by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
+    LaunchedEffect("soon|$trendType|$genreLabel", soonOnly) {
+        if (soonOnly || !hub.hasFreeSearch) return@LaunchedEffect
+        soonRail = runCatching { hub.browse("soon", trendType, genre) }.getOrDefault(emptyList()).take(15)
+    }
+    val gridAlpha by androidx.compose.animation.core.animateFloatAsState(if (switching) 0.35f else 1f, label = "grid")
     // Endless list: the next batch loads as you near the bottom.
     fun loadMore() {
         if (loadingMore || browse == null || !hub.hasFreeSearch || !hub.browseHasMore(mode, trendType, genre)) return
@@ -226,14 +240,35 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) -> Chip(label, trendType == k, compact = true) { trendType = k } }
                         Spacer(Modifier.weight(1f))
-                        SortMenu(sort, soonOnly) { sort = it }
-                        FilterButton((if (soonOnly) 1 else 0) + (if (genreLabel != null) 1 else 0)) { showFilters = true }
+                        if (soonOnly) Chip("Coming soon  ✕", true, compact = true) { soonOnly = false } else SortMenu(sort, false) { sort = it }
+                        FilterButton(if (genreLabel != null) 1 else 0) { showFilters = true }
+                    }
+                }
+                val rail = soonRail
+                if (!soonOnly && rail.isNotEmpty()) item(key = "soon-rail") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("COMING SOON", style = SectionLabel, modifier = Modifier.weight(1f))
+                            Text(
+                                "See all", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { soonOnly = true }.padding(6.dp),
+                            )
+                        }
+                        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(rail.size, key = { "rail-" + rail[it].show.id }) { i ->
+                                PosterTile(rail[i], Modifier.width(96.dp)) { onOpen(rail[i].show.toRef(rail[i].options)) }
+                            }
+                        }
+                        Text(if (sort == "trending") "TRENDING" else if (sort == "popular") "POPULAR" else "NEWEST", style = SectionLabel, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
                 val list = browse
-                if (list == null) item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                if (list == null) {
+                    // First load: quiet placeholder posters in the same grid, not a spinner.
+                    items(4, key = { "skeleton-$it" }) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            repeat(3) { Box(Modifier.weight(1f).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.Surface)) }
+                        }
                     }
                 } else if (list.isEmpty()) item {
                     Text(
@@ -244,7 +279,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 } else {
                     val rows = list.chunked(3)
                     items(rows.size, key = { "browse-$mode-$trendType-$genreLabel-$it" }) { i ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.graphicsLayer { alpha = gridAlpha }.animateItem(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             rows[i].forEach { hit -> PosterTile(hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
                             repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                         }
@@ -490,7 +525,7 @@ private fun FiltersSheet(
     onSoon: (Boolean) -> Unit, onGenre: (String?) -> Unit, onClear: () -> Unit, onClose: () -> Unit,
 ) {
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, containerColor = Palette.Surface) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Filters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 if (soonOnly || genreLabel != null) Text(
@@ -498,8 +533,6 @@ private fun FiltersSheet(
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClear).padding(6.dp),
                 )
             }
-            Text("WHEN", style = SectionLabel)
-            Segmented(listOf("now" to "On your apps now", "soon" to "Coming soon"), if (soonOnly) "soon" else "now") { onSoon(it == "soon") }
             Text("GENRE", style = SectionLabel)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip("Any", genreLabel == null) { onGenre(null) }
