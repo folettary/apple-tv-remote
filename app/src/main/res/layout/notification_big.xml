@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Like a remote: d-pad in the middle (power and open-app in its top corners, back and home in
+     its bottom corners), volume rocker on the right, and a wide play/pause bar underneath. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:paddingTop="2dp"
-    android:paddingBottom="6dp"
+    android:paddingBottom="4dp"
     android:orientation="vertical">
     <TextView
         android:id="@+id/n_status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="3dp"
+        android:layout_marginStart="2dp"
         android:layout_marginBottom="6dp"
         android:maxLines="1"
         android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
         android:textSize="13sp" />
-    <!-- D-pad on the left, volume column on the right, everyday keys along the bottom. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -28,30 +28,39 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
-                <FrameLayout
+                <ImageButton
+                    android:id="@+id/n_power"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
                     android:layout_weight="1"
-                    android:layout_margin="2dp" />
+                    android:layout_margin="2dp"
+                    android:background="@drawable/n_btn_bg"
+                    android:contentDescription="power"
+                    android:padding="11dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_power" />
                 <ImageButton
                     android:id="@+id/n_up"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
-                android:layout_weight="1"
-                    android:layout_marginStart="3dp"
-                    android:layout_marginEnd="3dp"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="2dp"
+                    android:layout_weight="1"
+                    android:layout_margin="2dp"
                     android:background="@drawable/n_btn_bg"
                     android:contentDescription="up"
-                    android:padding="12dp"
+                    android:padding="11dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_up" />
-                <FrameLayout
+                <ImageButton
+                    android:id="@+id/n_open"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
                     android:layout_weight="1"
-                    android:layout_margin="2dp" />
+                    android:layout_margin="2dp"
+                    android:background="@drawable/n_btn_bg"
+                    android:contentDescription="open"
+                    android:padding="11dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_open" />
             </LinearLayout>
             <LinearLayout
                 android:layout_width="match_parent"
@@ -61,42 +70,33 @@
                     android:id="@+id/n_left"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
-                android:layout_weight="1"
-                    android:layout_marginStart="3dp"
-                    android:layout_marginEnd="3dp"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="2dp"
+                    android:layout_weight="1"
+                    android:layout_margin="2dp"
                     android:background="@drawable/n_btn_bg"
                     android:contentDescription="left"
-                    android:padding="12dp"
+                    android:padding="11dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_left" />
                 <ImageButton
                     android:id="@+id/n_select"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
-                android:layout_weight="1"
-                    android:layout_marginStart="3dp"
-                    android:layout_marginEnd="3dp"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="2dp"
+                    android:layout_weight="1"
+                    android:layout_margin="2dp"
                     android:background="@drawable/n_btn_bg_primary"
                     android:contentDescription="select"
-                    android:padding="12dp"
+                    android:padding="11dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_ok" />
                 <ImageButton
                     android:id="@+id/n_right"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
-                android:layout_weight="1"
-                    android:layout_marginStart="3dp"
-                    android:layout_marginEnd="3dp"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="2dp"
+                    android:layout_weight="1"
+                    android:layout_margin="2dp"
                     android:background="@drawable/n_btn_bg"
                     android:contentDescription="right"
-                    android:padding="12dp"
+                    android:padding="11dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_right" />
             </LinearLayout>
@@ -104,75 +104,75 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
-                <FrameLayout
+                <ImageButton
+                    android:id="@+id/n_back"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
                     android:layout_weight="1"
-                    android:layout_margin="2dp" />
+                    android:layout_margin="2dp"
+                    android:background="@drawable/n_btn_bg"
+                    android:contentDescription="back"
+                    android:padding="11dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_back" />
                 <ImageButton
                     android:id="@+id/n_down"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
-                android:layout_weight="1"
-                    android:layout_marginStart="3dp"
-                    android:layout_marginEnd="3dp"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="2dp"
+                    android:layout_weight="1"
+                    android:layout_margin="2dp"
                     android:background="@drawable/n_btn_bg"
                     android:contentDescription="down"
-                    android:padding="12dp"
+                    android:padding="11dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_down" />
-                <FrameLayout
+                <ImageButton
+                    android:id="@+id/n_home"
                     android:layout_width="0dp"
                     android:layout_height="44dp"
                     android:layout_weight="1"
-                    android:layout_margin="2dp" />
+                    android:layout_margin="2dp"
+                    android:background="@drawable/n_btn_bg"
+                    android:contentDescription="home"
+                    android:padding="11dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_home" />
             </LinearLayout>
         </LinearLayout>
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="8dp"
             android:orientation="vertical">
             <ImageButton
                 android:id="@+id/n_vol_up"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
-                android:layout_marginStart="3dp"
-                android:layout_marginEnd="3dp"
-                android:layout_marginTop="2dp"
-                android:layout_marginBottom="2dp"
+                android:layout_margin="2dp"
                 android:background="@drawable/n_btn_bg"
                 android:contentDescription="vol_up"
-                android:padding="12dp"
+                android:padding="11dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_vol_up" />
             <ImageButton
                 android:id="@+id/n_mute"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
-                android:layout_marginStart="3dp"
-                android:layout_marginEnd="3dp"
-                android:layout_marginTop="2dp"
-                android:layout_marginBottom="2dp"
+                android:layout_margin="2dp"
                 android:background="@drawable/n_btn_bg"
                 android:contentDescription="mute"
-                android:padding="12dp"
+                android:padding="11dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_mute" />
             <ImageButton
                 android:id="@+id/n_vol_down"
                 android:layout_width="match_parent"
                 android:layout_height="44dp"
-                android:layout_marginStart="3dp"
-                android:layout_marginEnd="3dp"
-                android:layout_marginTop="2dp"
-                android:layout_marginBottom="2dp"
+                android:layout_margin="2dp"
                 android:background="@drawable/n_btn_bg"
                 android:contentDescription="vol_down"
-                android:padding="12dp"
+                android:padding="11dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_vol_down" />
         </LinearLayout>
@@ -180,77 +180,18 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:orientation="horizontal">
-        <ImageButton
-            android:id="@+id/n_back"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_weight="1"
-            android:layout_marginStart="3dp"
-            android:layout_marginEnd="3dp"
-            android:layout_marginTop="2dp"
-            android:layout_marginBottom="2dp"
-            android:background="@drawable/n_btn_bg"
-            android:contentDescription="back"
-            android:padding="12dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_back" />
-        <ImageButton
-            android:id="@+id/n_home"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_weight="1"
-            android:layout_marginStart="3dp"
-            android:layout_marginEnd="3dp"
-            android:layout_marginTop="2dp"
-            android:layout_marginBottom="2dp"
-            android:background="@drawable/n_btn_bg"
-            android:contentDescription="home"
-            android:padding="12dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_home" />
         <ImageButton
             android:id="@+id/n_play2"
             android:layout_width="0dp"
-            android:layout_height="44dp"
+            android:layout_height="42dp"
             android:layout_weight="1"
-            android:layout_marginStart="3dp"
-            android:layout_marginEnd="3dp"
-            android:layout_marginTop="2dp"
-            android:layout_marginBottom="2dp"
+            android:layout_margin="2dp"
             android:background="@drawable/n_btn_bg"
             android:contentDescription="play2"
-            android:padding="12dp"
+            android:padding="11dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_play_pause" />
-        <ImageButton
-            android:id="@+id/n_power"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_weight="1"
-            android:layout_marginStart="3dp"
-            android:layout_marginEnd="3dp"
-            android:layout_marginTop="2dp"
-            android:layout_marginBottom="2dp"
-            android:background="@drawable/n_btn_bg"
-            android:contentDescription="power"
-            android:padding="12dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_power" />
-        <ImageButton
-            android:id="@+id/n_open"
-            android:layout_width="0dp"
-            android:layout_height="44dp"
-            android:layout_weight="1"
-            android:layout_marginStart="3dp"
-            android:layout_marginEnd="3dp"
-            android:layout_marginTop="2dp"
-            android:layout_marginBottom="2dp"
-            android:background="@drawable/n_btn_bg"
-            android:contentDescription="open"
-            android:padding="12dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_open" />
     </LinearLayout>
 </LinearLayout>

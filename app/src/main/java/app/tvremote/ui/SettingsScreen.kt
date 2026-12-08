@@ -102,6 +102,10 @@ fun SettingsScreen(hub: DeviceHub) {
                 }
                 Toggle("Phone volume buttons control the TV volume while the app is open", prefs.volumeKeys) { prefs.volumeKeys = it }
                 Toggle("Vibrate on button press", prefs.haptics) { prefs.haptics = it }
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                OutlinedButton(onClick = { askToRunInBackground(ctx) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Let the remote run in the background (no battery limits)")
+                }
                 Text("Volume step", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(1, 2, 3, 5).forEach { s ->

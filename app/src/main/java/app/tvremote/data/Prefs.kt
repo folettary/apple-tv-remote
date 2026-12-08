@@ -111,6 +111,10 @@ class Prefs(context: Context) {
     var volumeKeys: Boolean
         get() = sp.getBoolean("volume_keys", true)
         set(v) = edit { putBoolean("volume_keys", v) }
+    /** Whether we've already asked Android to exempt the app from battery restrictions. */
+    var batteryAsked: Boolean
+        get() = sp.getBoolean("battery_asked", false)
+        set(v) = edit { putBoolean("battery_asked", v) }
     var haptics: Boolean
         get() = sp.getBoolean("haptics", true)
         set(v) = edit { putBoolean("haptics", v) }

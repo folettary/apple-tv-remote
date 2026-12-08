@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestPermissions()
+        if (prefs.setupDone && !prefs.batteryAsked) { prefs.batteryAsked = true; askToRunInBackground(this) }
         if (prefs.keepRunning) RemoteService.start(this)
 
         setContent {
@@ -156,5 +157,20 @@ class MainActivity : ComponentActivity() {
         if (runCatching { packageManager.getPermissionInfo(localNetwork, 0) }.isSuccess) wanted += localNetwork
         val missing = wanted.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
+    }
+}
+
+/**
+ * Asks Android (and Samsung's battery manager) to let the app run unrestricted, so the
+ * notification remote and its connections aren't put to sleep.
+ */
+fun askToRunInBackground(context: android.content.Context) {
+    val pm = context.getSystemService(android.os.PowerManager::class.java)
+    if (pm.isIgnoringBatteryOptimizations(context.packageName)) return
+    runCatching {
+        context.startActivity(
+            android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                .setData(android.net.Uri.parse("package:" + context.packageName)),
+        )
     }
 }
