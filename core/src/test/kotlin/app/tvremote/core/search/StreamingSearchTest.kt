@@ -86,4 +86,13 @@ class StreamingSearchTest {
         val opts = StreamingSearch("k").parse(body, setOf("disney", "paramount")).single().options
         assertEquals(listOf("paramount" to true, "disney" to true), opts.map { it.serviceId to it.included })
     }
+
+    @Test
+    fun huluIsAlwaysDisneyEvenWhenHuluIsPicked() {
+        val body = """[{"itemType":"show","showType":"series","id":"7","title":"Futurama","streamingOptions":{"us":[
+            {"service":{"id":"hulu","name":"Hulu"},"type":"subscription","link":"https://www.hulu.com/series/f"}]}}]"""
+        val opt = StreamingSearch("k").parse(body, setOf("disney", "hulu")).single().options.single()
+        assertEquals("disney" to true, opt.serviceId to opt.included)
+        assertEquals(true, opt.viaHulu)
+    }
 }

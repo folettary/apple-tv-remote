@@ -56,4 +56,16 @@ class SoonLiveAudit {
         println(report)
         assertTrue(offenders.isEmpty(), "Soon lists titles that are already out:\n" + offenders.joinToString("\n"))
     }
+
+    @Test
+    fun printSeasonsForSpotChecks() = runBlocking {
+        if (System.getenv("TMDB_TOKEN").isNullOrBlank()) return@runBlocking
+        val out = StringBuilder()
+        for (name in listOf("Futurama", "South Park", "Saturday Night Live")) {
+            val s = TvMaze().series(null, name) ?: continue
+            out.appendLine("SEASONS $name (${s.show.outlet}): " + s.episodes.groupBy { it.season }.map { (k, v) -> "S$k=${v.size}(${v.first().airdate?.take(4)})" }.joinToString(" "))
+        }
+        println(out)
+        java.io.File(System.getProperty("user.dir"), "build/soon-audit-seasons.txt").apply { parentFile.mkdirs() }.writeText(out.toString())
+    }
 }

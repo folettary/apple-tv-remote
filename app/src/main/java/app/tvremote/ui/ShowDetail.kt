@@ -462,7 +462,8 @@ private fun EpisodeRow(
                 )
                 Spacer(Modifier.width(10.dp))
             }
-            Column(Modifier.weight(1f)) {
+            val canExpand = ep.summary != null || ep.options.size > 1
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = canExpand) { expanded = !expanded }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("E${ep.number}", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.width(8.dp))
@@ -477,10 +478,10 @@ private fun EpisodeRow(
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                 )
             }
+            if (canExpand) IconButton(onClick = { expanded = !expanded }) {
+                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "Less" else "More", tint = Palette.TextDim)
+            }
             if (best != null) {
-                if (ep.options.size > 1) IconButton(onClick = { expanded = !expanded }) {
-                    Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, "More ways to watch", tint = Palette.TextDim)
-                }
                 Box(
                     Modifier.size(42.dp).clip(CircleShape).background(if (best.included) Palette.Text else Palette.SurfaceHighest)
                         .clickable { onPlay(best) },
@@ -489,7 +490,10 @@ private fun EpisodeRow(
             }
         }
         AnimatedVisibility(expanded) {
-            Box(Modifier.padding(top = 10.dp)) { WatchOptions(hub, ep.options.drop(1), title) }
+            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
+                if (ep.options.size > 1) WatchOptions(hub, ep.options.drop(1), title)
+            }
         }
     }
 }

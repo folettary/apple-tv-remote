@@ -299,23 +299,23 @@ class StreamingSearch(
         // Only the Hulu add-on: other Disney+ add-ons (like Paramount+ with Showtime through Hulu)
         // are separate paid subscriptions and must not be treated as Disney+ titles.
         fun isHuluAddon(a: Addon?) = a == null || listOfNotNull(a.id, a.name).any { "hulu" in it.lowercase() }
-        fun disneyHulu(o: StreamingOption) = o.service.id == "disney" && o.type == "addon" && isHuluAddon(o.addon) && "disney" in myServices
+        fun disneyHulu(o: StreamingOption) = o.service.id == "disney" && o.type == "addon" && isHuluAddon(o.addon) && ("disney" in myServices || "hulu" in myServices)
         val hasDisney = raw.any { it.service.id == "disney" && (it.type == "subscription" || disneyHulu(it)) }
         val huluAddonUrls = raw.filter { disneyHulu(it) }.map { it.videoLink ?: it.link }.toSet()
         val appleTvUrl = raw.firstOrNull { it.service.id == "apple" && it.link.contains("tv.apple.com") }?.link
         return raw
             .mapNotNull { o ->
                 // Hulu titles are watched inside Disney+ when the user has Disney+ (the Hulu tile in Disney+).
-                val huluInDisney = o.service.id == "hulu" && o.type == "subscription" && "disney" in myServices && "hulu" !in myServices
+                val huluInDisney = o.service.id == "hulu" && o.type in setOf("subscription", "free", "addon") && ("disney" in myServices || "hulu" in myServices)
                 if (huluInDisney && hasDisney) return@mapNotNull null // Disney+ already lists it directly
                 val serviceId = if (huluInDisney) "disney" else o.service.id
-                val included = o.type == "free" || (o.type == "subscription" && serviceId in myServices) || disneyHulu(o)
+                val included = o.type == "free" || (o.type == "subscription" && serviceId in myServices) || disneyHulu(o) || huluInDisney
                 WatchOption(
                     serviceId = serviceId,
                     serviceName = Services.byApiId(serviceId)?.displayName ?: o.service.name,
                     service = Services.byApiId(serviceId),
                     url = o.videoLink ?: o.link,
-                    kind = if (disneyHulu(o)) "subscription" else o.type,
+                    kind = if (disneyHulu(o) || huluInDisney) "subscription" else o.type,
                     price = o.price?.formatted,
                     included = included,
                     viaHulu = huluInDisney,

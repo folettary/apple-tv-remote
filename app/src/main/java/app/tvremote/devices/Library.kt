@@ -39,6 +39,8 @@ data class EpisodeItem(
     val options: List<WatchOption>,
     /** Out (per TVmaze) but its link isn't saved yet; looked up when played. */
     val pendingLink: Boolean = false,
+    /** What happens in it (TVmaze's summary), if known. */
+    val summary: String? = null,
 ) {
     val key: String get() = key(season, number)
     val playable: Boolean get() = options.isNotEmpty()
@@ -192,6 +194,10 @@ class Library(context: Context, private val hub: DeviceHub) {
     }
 
     /** Every episode of a series, oldest first, with air dates and watch options. */
+    private fun plain(html: String?): String? = html
+        ?.replace(Regex("<[^>]+>"), "")?.replace("&amp;", "&")?.replace("&quot;", "\"")?.replace("&#39;", "'")
+        ?.replace("&nbsp;", " ")?.trim()?.takeIf { it.isNotBlank() }
+
     /** What's already loaded for this show (any age), so a screen can draw it at once. */
     fun cached(showId: String): SeriesData? = cache[showId]?.data
 
@@ -229,8 +235,9 @@ class Library(context: Context, private val hub: DeviceHub) {
             fun date(s: String?) = s?.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
             val fromApi = show.seasons.orEmpty().flatMapIndexed { si, season ->
+                // The season's own number ("Season 12"), not its position: the catalog can skip seasons.
+                val s = Regex("""(?i)season\s+(\d+)""").find(season.title)?.groupValues?.get(1)?.toIntOrNull() ?: (si + 1)
                 season.episodes.orEmpty().mapIndexed { ei, ep ->
-                    val s = si + 1
                     val n = ei + 1
                     val m = maze[s to n]
                     EpisodeItem(
@@ -239,6 +246,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                         title = ep.title.ifBlank { m?.name ?: "Episode $n" },
                         airDate = date(m?.airdate),
                         options = hub.watchOptions(ep.streamingOptions),
+                        summary = plain(m?.summary) ?: ep.overview?.takeIf { it.isNotBlank() },
                     )
                 }
             }.let { list ->
@@ -268,20 +276,20 @@ class Library(context: Context, private val hub: DeviceHub) {
                 val d = date(m.airdate)
                 val out = d != null && !d.isAfter(LocalDate.now())
                 val recent = d != null && !d.isBefore(LocalDate.now().minusDays(30))
-                // No saved links yet: every episode that's out can be played (its link is fetched then).
-                // With saved links, an older episode they don't list probably isn't streaming.
-                val pending = out && mazeId == null && (apiShow == null || (streams && recent))
-                if (out && !pending && apiShow != null) return@mapNotNull null
+                // Out but not in the saved links (newer seasons, or links saved before they came
+                // out): still listed and playable while the show streams on one of your apps; the
+                // link is fetched on play. Never drop seasons just because the links lack them.
+                val pending = out && mazeId == null && (apiShow == null || streams || recent)
                 EpisodeItem(
                     m.season, m.number!!, m.name?.takeIf { it.isNotBlank() } ?: "Episode ${m.number}", d,
-                    if (pending) listOf(template) else emptyList(), pendingLink = pending,
+                    if (pending) listOf(template) else emptyList(), pendingLink = pending, summary = plain(m.summary),
                 )
             }
             val all = (fromApi + future).distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
             val poster = if (series?.show?.imdbId != null && series.show.imdbId == (imdbId ?: show.imdbId)) series.show.poster ?: show.poster
                 else if (mazeId != null) series?.show?.poster ?: show.poster
                 else show.poster
-            val data = SeriesData(show, all, series?.show?.status, date(series?.show?.premiered), poster, series?.show?.outlet)
+            val data = SeriesData(show, all, series?.show?.status, date(series?.show?.premiered), poster, series?.show?.outlet?.let { if (it.equals("Hulu", true)) "Disney+" else it })
             updatePoster(showId, poster)
             cache[showId] = Cached(System.currentTimeMillis(), data)
             data
@@ -397,8 +405,9 @@ class Library(context: Context, private val hub: DeviceHub) {
             hub.act {
                 val saved = items.value.firstOrNull { it.id == showId }
                 val fresh = episodes(showId, saved?.imdbId, title, refresh = true, linkMaxAgeMs = 6 * 3600_000L)
+                // Still no episode link: open the show in its app (link, Apple TV app or search).
                 val opt = fresh.episodes.firstOrNull { it.key == episode.key }?.options?.firstOrNull { it.url.isNotBlank() }
-                    ?: throw java.io.IOException("${episode.code} isn't streaming yet. Try again a bit later.")
+                    ?: option
                 hub.watch(opt, title)
             }
         }

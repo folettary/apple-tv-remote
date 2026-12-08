@@ -425,12 +425,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val list = fetched
             .mapNotNull { (p, kind) ->
                 val sid = Tmdb.serviceId(p.name) ?: return@mapNotNull null
-                val huluInDisney = sid == "hulu" && kind == "subscription" && "disney" in mine && "hulu" !in mine
+                // Hulu titles are always opened in Disney+.
+                val huluInDisney = sid == "hulu"
                 val id = if (huluInDisney) "disney" else sid
                 WatchOption(
                     serviceId = id, serviceName = Services.byApiId(id)?.displayName ?: p.name, service = Services.byApiId(id),
                     url = "", kind = kind, price = null,
-                    included = kind == "free" || (kind == "subscription" && id in mine),
+                    included = kind == "free" || (kind == "subscription" && (id in mine || (huluInDisney && "hulu" in mine))),
                     viaHulu = huluInDisney, showId = showId,
                 )
             }
@@ -474,7 +475,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val all = coroutineScope { listOf("tv", "movie").map { async { runCatching { t.allProviders(it) }.getOrDefault(emptyList()) } }.awaitAll() }
             .flatten().distinctBy { it.id }
         val ids = all.mapNotNull { p -> Tmdb.serviceId(p.name)?.let { it to p.id } }
-            .filter { (sid, _) -> sid in mine || (sid == "hulu" && "disney" in mine && "hulu" !in mine) }
+            .filter { (sid, _) -> sid in mine || (sid == "hulu" && ("disney" in mine || "hulu" in mine)) }
             .groupBy({ it.first }, { it.second })
         if (ids.isNotEmpty()) providerIdsFor = mine to ids
         return ids

@@ -52,6 +52,7 @@ data class TvMazeEpisode(
     val season: Int = 0,
     val number: Int? = null,
     val airdate: String? = null, // "2024-03-08"
+    val summary: String? = null, // HTML
     val runtime: Int? = null,
 )
 
