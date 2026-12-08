@@ -107,7 +107,17 @@ internal data class TmdbCountryReleases(@SerialName("iso_3166_1") val country: S
 @Serializable
 internal data class TmdbReleaseDates(val results: List<TmdbCountryReleases> = emptyList())
 
-/** A movie's coming streaming/digital release: the date, and the app when TMDB's note names one. */
+@Serializable
+internal data class TmdbEpisodeRef(@SerialName("air_date") val airDate: String? = null)
+
+@Serializable
+internal data class TmdbTvDetails(
+    @SerialName("first_air_date") val firstAirDate: String? = null,
+    @SerialName("last_episode_to_air") val lastEpisodeToAir: TmdbEpisodeRef? = null,
+    @SerialName("next_episode_to_air") val nextEpisodeToAir: TmdbEpisodeRef? = null,
+)
+
+/** A coming release: the date, and the app when TMDB's note names one (movies only). */
 data class DigitalRelease(val date: java.time.LocalDate, val note: String?)
 
 @Serializable
@@ -230,6 +240,21 @@ class Tmdb(
     suspend fun digitalRelease(movieId: Int): DigitalRelease? = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
         Tmdb.nextDigital(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), java.time.LocalDate.now())
+    }
+
+    /**
+     * When a title in Soon really arrives, or null if it's already out: anything TMDB lists as
+     * watchable in the country (any app, any kind), a series with an episode that has aired, or a
+     * movie already out digitally. Throws if TMDB can't answer, so callers leave it out.
+     */
+    suspend fun upcoming(item: TmdbItem, today: java.time.LocalDate = java.time.LocalDate.now()): DigitalRelease? {
+        val type = item.mediaType ?: "tv"
+        if (providers("$type/${item.id}").isNotEmpty()) return null
+        if (type == "movie") return digitalRelease(item.id)?.takeIf { !it.date.isBefore(today) }
+        val d = withContext(Dispatchers.IO) { json.decodeFromString<TmdbTvDetails>(get("tv/${item.id}")) }
+        if (d.lastEpisodeToAir != null) return null
+        val date = (d.nextEpisodeToAir?.airDate ?: d.firstAirDate)?.let { runCatching { java.time.LocalDate.parse(it.take(10)) }.getOrNull() } ?: return null
+        return DigitalRelease(date, null).takeIf { !date.isBefore(today) }
     }
 
     /** Every streaming provider TMDB lists for the country, to find the ids of yours. */

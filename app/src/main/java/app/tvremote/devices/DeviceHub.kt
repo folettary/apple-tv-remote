@@ -573,9 +573,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             soonMovies.filter { it.posterPath != null }.map { item ->
                 async {
                     val show = item.toShow()
-                    val release = tmdbCall { t.digitalRelease(item.id) } ?: return@async null
-                    // Already watchable anywhere (streaming, rent or buy) means it's out, not soon.
-                    if (tmdbOptions(show.id).isNotEmpty()) return@async null
+                    // Same check as series: anything watchable anywhere is out, not soon. If TMDB
+                    // can't answer, leave it out rather than risk listing something already out.
+                    val release = tmdbCall { t.upcoming(item) } ?: return@async null
                     // The app only when TMDB names it and it's one of yours; otherwise just the date.
                     val named = release.note?.let { Tmdb.serviceId(it) }
                     val sid = if (named == "hulu") "disney" else named
@@ -606,12 +606,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (soon) {
             val today = java.time.LocalDate.now().toString()
             val hits = coroutineScope {
-                merged.values.filter { (item, _) -> (item.firstAirDate ?: "") > today }.map { (item, opts) ->
+                merged.values.filter { (item, _) -> (item.firstAirDate ?: "") >= today }.map { (item, opts) ->
                     async {
-                        // Anything already streaming isn't "soon", whatever its listed date says.
-                        val show = item.toShow()
-                        if (tmdbOptions(show.id).any { it.kind == "subscription" || it.kind == "free" }) null
-                        else SearchHit(show, opts, item.firstAirDate)
+                        // Anything watchable anywhere, or with an episode out, isn't "soon",
+                        // whatever its listed premiere date says. Unknown also stays out.
+                        val release = tmdbCall { t.upcoming(item) } ?: return@async null
+                        SearchHit(item.toShow(), opts, release.date.toString())
                     }
                 }.awaitAll().filterNotNull()
             }
