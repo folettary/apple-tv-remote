@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -91,7 +93,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         .sortedByDescending { st(it)?.unwatched?.lastOrNull()?.airDate ?: LocalDate.MIN }
     // Shows mid-season get new episodes every week; full-season drops would sink under them,
     // so drops (and anything with a finished season to catch up on) get their own section.
-    val airing = ready.filter { st(it)?.release == Release.WEEKLY || st(it)?.release == Release.IN_PARTS }
+    // Weekly shows trickle in; everything else that's waiting (a season dropped all at once,
+    // a new batch of a show released in parts, a finished season) is a binge, kept apart.
+    val airing = ready.filter { st(it)?.release == Release.WEEKLY }
     val binge = ready.filter { it !in airing }
     // New shows with a premiere date sit in Coming up with everything else, by date.
     val upcoming = series.filter { st(it)?.phase == Phase.UPCOMING || (st(it)?.phase == Phase.NOT_RELEASED && st(it)?.nextDate != null) }
@@ -137,13 +141,18 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             }
         }
 
-        if (airing.isNotEmpty()) {
-            item { Header("NEW EPISODES · AIRING NOW", airing.size) }
-            items(airing, key = { "air-" + it.id }) { t -> st(t)?.let { ReadyCard(hub, t, it) { onOpen(t.toRef()) } } }
-        }
         if (binge.isNotEmpty()) {
-            item { Header("BINGE READY · FULL SEASONS OUT", binge.size) }
-            items(binge, key = { "binge-" + it.id }) { t -> st(t)?.let { ReadyCard(hub, t, it) { onOpen(t.toRef()) } } }
+            // A row of its own at the top, so drops never get pushed down by weekly shows.
+            item { Header("BINGE READY", binge.size) }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(binge, key = { "binge-" + it.id }) { t -> st(t)?.let { BingeCard(hub, t, it) { onOpen(t.toRef()) } } }
+                }
+            }
+        }
+        if (airing.isNotEmpty()) {
+            item { Header("NEW EPISODES", airing.size) }
+            items(airing, key = { "air-" + it.id }) { t -> st(t)?.let { ReadyCard(hub, t, it) { onOpen(t.toRef()) } } }
         }
         if (upcoming.isNotEmpty()) {
             item { Header("COMING UP", upcoming.size) }
@@ -384,4 +393,34 @@ fun ScheduleTag(schedule: Schedule?) {
         schedule.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, softWrap = false,
         modifier = Modifier.border(1.dp, Palette.Outline, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
     )
+}
+
+/** Poster card for a show with a whole season or batch to binge. */
+@Composable
+private fun BingeCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
+    val ep = st.nextUp ?: return
+    val best = ep.options.firstOrNull()
+    val dropped = st.unwatched.lastOrNull()?.airDate
+    Column(Modifier.width(150.dp).clip(RoundedCornerShape(18.dp)).background(Palette.Surface).clickable(onClick = onOpen)) {
+        Box {
+            AsyncImage(
+                model = t.poster, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh),
+            )
+            Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { Badge("${st.unwatched.size} LEFT") }
+            if (best != null) Box(
+                Modifier.align(Alignment.BottomEnd).padding(8.dp).size(40.dp).clip(RoundedCornerShape(50))
+                    .background(Palette.Text).clickable { hub.library.play(t.id, t.title, ep, best) },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.PlayArrow, "Play ${ep.code}", tint = Palette.Background) }
+        }
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                (if (st.release == Release.IN_PARTS) "New batch" else "Full season") + (dropped?.let { " · ${friendlyDate(it)}" } ?: ""),
+                color = Palette.TextDim, fontSize = 12.sp, maxLines = 1,
+            )
+            Text("Up next ${ep.code}", color = Palette.TextDim, fontSize = 12.sp, maxLines = 1)
+        }
+    }
 }
