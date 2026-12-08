@@ -141,7 +141,7 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
 
 /** "● TV  On" with the dot and state in the state's color. */
 @Composable
-private fun DeviceChip(device: String, color: Color, state: String) {
+internal fun DeviceChip(device: String, color: Color, state: String) {
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(Palette.Surface).padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -157,7 +157,7 @@ private fun DeviceChip(device: String, color: Color, state: String) {
 }
 
 @Composable
-private fun PowerButton(on: Boolean, onClick: () -> Unit) {
+internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
     val view = LocalView.current
     val bg by animateColorAsState(if (on) Palette.Text else Palette.SurfaceHigh, label = "power")
     val fg by animateColorAsState(if (on) Palette.Background else Palette.Text, label = "powerFg")
@@ -378,7 +378,7 @@ private fun VolumeRocker(hub: DeviceHub, width: Dp, height: Dp) {
 }
 
 @Composable
-private fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, action: () -> Unit) {
+internal fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, action: () -> Unit) {
     val view = LocalView.current
     val haptics = TvRemoteApp.instance.prefs.haptics
     val scope = rememberCoroutineScope()

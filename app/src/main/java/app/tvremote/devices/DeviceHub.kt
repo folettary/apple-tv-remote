@@ -188,6 +188,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun tvInput(input: String) = act { tv.setInput(input) }
     fun tvKey(key: String) = act { tv.key(key) }
+
+    /** Volume from the TV remote page: the Sonos if there is one, otherwise the TV's own volume keys. */
+    fun tvVolume(steps: Int) {
+        volumePulse.value = System.currentTimeMillis() to steps
+        act {
+            if (prefs.sonosIp != null) sonos.change(steps)
+            else repeat(kotlin.math.abs(steps)) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
+        }
+    }
     fun tvPower(on: Boolean) = act { if (on) tv.powerOn() else tv.powerOff(); delay(3000); runCatching { tv.refreshPower() } }
     fun appleTvPower(on: Boolean) = act { appleTv.withClient { if (on) it.wake() else it.sleep() }; appleTv.setAwake(on) }
 

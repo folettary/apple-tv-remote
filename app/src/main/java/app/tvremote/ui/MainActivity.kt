@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
                         // (same search results, same scroll position).
                         tabStates.SaveableStateProvider(tab) {
                             when (tab) {
-                                0 -> RemoteScreen(hub)
+                                0 -> RemotePager(hub)
                                 1 -> WatchScreen(hub) { detail = it }
                                 4 -> LibraryScreen(hub) { detail = it }
                                 2 -> TvScreen(hub)
