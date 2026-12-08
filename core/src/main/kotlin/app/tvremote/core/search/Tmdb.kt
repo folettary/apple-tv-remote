@@ -257,6 +257,12 @@ class Tmdb(
         return DigitalRelease(date, null).takeIf { !date.isBefore(today) }
     }
 
+    /** A movie's digital release in the last two weeks (TMDB's where-to-watch can lag behind it), or null. */
+    suspend fun justReleased(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): DigitalRelease? = withContext(Dispatchers.IO) {
+        val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
+        Tmdb.recentDigital(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
+    }
+
     /** Every streaming provider TMDB lists for the country, to find the ids of yours. */
     suspend fun allProviders(type: String): List<TmdbProvider> = withContext(Dispatchers.IO) {
         json.decodeFromString<TmdbProviderList>(get("watch/providers/$type", mapOf("watch_region" to country))).results
@@ -315,6 +321,12 @@ class Tmdb(
             if (digital.any { !it.first.isAfter(today) }) return null
             return digital.minByOrNull { it.first }?.let { DigitalRelease(it.first, it.second?.takeIf { n -> n.isNotBlank() }) }
         }
+
+        /** The latest digital (type 4) release on or before [today], within [days] days. */
+        internal fun recentDigital(dates: List<TmdbReleaseDate>, today: java.time.LocalDate, days: Long = 14): DigitalRelease? =
+            dates.filter { it.type == 4 }.mapNotNull { d ->
+                d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { DigitalRelease(it, d.note?.takeIf { n -> n.isNotBlank() }) }
+            }.filter { !it.date.isAfter(today) && !it.date.isBefore(today.minusDays(days)) }.maxByOrNull { it.date }
 
         /** Our service id for a TMDB provider name, or null for services the app doesn't open. */
         fun serviceId(providerName: String): String? {

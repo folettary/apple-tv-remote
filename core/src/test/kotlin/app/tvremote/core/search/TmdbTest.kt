@@ -52,4 +52,13 @@ class TmdbTest {
         assertEquals(null, Tmdb.nextDigital(alreadyOut, today))
         assertEquals(null, Tmdb.nextDigital(listOf(TmdbReleaseDate(3, "2027-01-01")), today))
     }
+
+    @Test
+    fun releaseDayCountsAsJustReleased() {
+        val today = java.time.LocalDate.parse("2026-12-18")
+        val dates = listOf(TmdbReleaseDate(4, "2026-12-18T00:00:00.000Z", "Netflix"))
+        assertEquals(DigitalRelease(today, "Netflix"), Tmdb.recentDigital(dates, today))
+        assertEquals(null, Tmdb.recentDigital(dates, today.minusDays(1)))
+        assertEquals(null, Tmdb.recentDigital(dates, today.plusDays(30)))
+    }
 }
