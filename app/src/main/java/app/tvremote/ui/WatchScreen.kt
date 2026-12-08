@@ -37,6 +37,9 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -96,7 +99,11 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val focus = LocalFocusManager.current
     // Live search only with the free catalog; otherwise search when you press Search, to spare the paid quota.
     val live = hub.hasFreeSearch
-    var mode by rememberSaveable { mutableStateOf("trending") }
+    // Sort order (Trending, Popular, Newest) and the "Coming soon" filter; together they pick the list.
+    var sort by rememberSaveable { mutableStateOf("trending") }
+    var soonOnly by rememberSaveable { mutableStateOf(false) }
+    val mode = if (soonOnly) "soon" else sort
+    var showFilters by remember { mutableStateOf(false) }
     var trendType by rememberSaveable { mutableStateOf("all") }
     var genreLabel by rememberSaveable { mutableStateOf<String?>(null) }
     val genre = app.tvremote.core.search.Tmdb.genres.firstOrNull { it.label == genreLabel }
@@ -175,6 +182,11 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         }
     }
 
+    if (showFilters) FiltersSheet(
+        trendType = trendType, soonOnly = soonOnly, genreLabel = genreLabel,
+        onSoon = { soonOnly = it }, onGenre = { genreLabel = it },
+        onClear = { soonOnly = false; genreLabel = null }, onClose = { showFilters = false },
+    )
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 20.dp),
         state = listState,
@@ -209,35 +221,13 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             items(hits.distinctBy { it.show.id }, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
         } else {
             if (hub.hasFreeSearch) {
-                // Three clear choices that stack: what kind of list, shows or movies, and a genre.
+                // One compact row so the posters get the screen: type, sort, and Filters for the rest.
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
-                        Segmented(listOf("trending" to "Trending", "popular" to "Popular", "new" to "New", "soon" to "Soon"), mode) { mode = it }
-                        Segmented(listOf("all" to "Shows & Movies", "tv" to "Shows", "movie" to "Movies"), trendType) { trendType = it }
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Chip("Any genre", genreLabel == null) { genreLabel = null }
-                            app.tvremote.core.search.Tmdb.genres
-                                .filter { g -> trendType == "all" || (if (trendType == "tv") g.tv else g.movie).isNotEmpty() }
-                                .forEach { g -> Chip(g.label, genreLabel == g.label) { genreLabel = g.label } }
-                        }
-                    }
-                }
-                item {
-                    // Says in words what the filters add up to.
-                    val what = when (trendType) { "tv" -> "shows"; "movie" -> "movies"; else -> "shows & movies" }
-                    val modeWord = when (mode) { "popular" -> "Popular"; "new" -> "New"; "soon" -> "Coming soon:"; else -> "Trending" }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "$modeWord ${genreLabel?.lowercase()?.let { "$it " } ?: ""}$what on your apps",
-                            color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
-                        )
-                        if (mode != "trending" || trendType != "all" || genreLabel != null) Text(
-                            "Reset", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { mode = "trending"; trendType = "all"; genreLabel = null }.padding(6.dp),
-                        )
+                    Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) -> Chip(label, trendType == k, compact = true) { trendType = k } }
+                        Spacer(Modifier.weight(1f))
+                        SortMenu(sort, soonOnly) { sort = it }
+                        FilterButton((if (soonOnly) 1 else 0) + (if (genreLabel != null) 1 else 0)) { showFilters = true }
                     }
                 }
                 val list = browse
@@ -247,7 +237,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     }
                 } else if (list.isEmpty()) item {
                     Text(
-                        if (mode == "soon") "Nothing coming up for this filter yet. Try another genre or Shows & Movies."
+                        if (mode == "soon") "Nothing coming up for this filter yet. Try another genre in Filters, or All."
                         else "Nothing here on your apps right now.",
                         color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp),
                     )
@@ -312,14 +302,14 @@ private fun PosterTile(hit: SearchHit, modifier: Modifier, onClick: () -> Unit) 
 }
 
 @Composable
-private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
+private fun Chip(label: String, on: Boolean, compact: Boolean = false, onClick: () -> Unit) {
     Text(
         label,
         color = if (on) Palette.Background else Palette.Text,
         style = MaterialTheme.typography.labelLarge,
         maxLines = 1,
         modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Palette.Text else Palette.SurfaceHigh)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+            .clickable(onClick = onClick).padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp),
     )
 }
 
@@ -457,5 +447,70 @@ private fun SmallAction(text: String, modifier: Modifier, filled: Boolean = fals
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = if (filled) Palette.Background else Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
+    }
+}
+
+/** Sort for the Watch list: a small text button that opens a menu. Coming soon is always soonest first. */
+@Composable
+private fun SortMenu(sort: String, soonOnly: Boolean, onSort: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val labels = listOf("trending" to "Trending", "popular" to "Popular", "new" to "Newest")
+    Box {
+        Row(
+            Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = !soonOnly) { open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.Sort, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(if (soonOnly) "Soonest" else labels.first { it.first == sort }.second, style = MaterialTheme.typography.labelLarge, color = Palette.Text)
+        }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Palette.SurfaceHigh) {
+            labels.forEach { (k, label) ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(label, fontWeight = if (k == sort) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = { onSort(k); open = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterButton(active: Int, onClick: () -> Unit) {
+    Box(Modifier.size(36.dp).clip(CircleShape).background(if (active > 0) Palette.Text else Palette.Surface).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(Icons.Rounded.Tune, "Filters", tint = if (active > 0) Palette.Background else Palette.Text, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** Everything beyond type and sort: when (out now or coming soon) and genre. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun FiltersSheet(
+    trendType: String, soonOnly: Boolean, genreLabel: String?,
+    onSoon: (Boolean) -> Unit, onGenre: (String?) -> Unit, onClear: () -> Unit, onClose: () -> Unit,
+) {
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, containerColor = Palette.Surface) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Filters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                if (soonOnly || genreLabel != null) Text(
+                    "Clear", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClear).padding(6.dp),
+                )
+            }
+            Text("WHEN", style = SectionLabel)
+            Segmented(listOf("now" to "On your apps now", "soon" to "Coming soon"), if (soonOnly) "soon" else "now") { onSoon(it == "soon") }
+            Text("GENRE", style = SectionLabel)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Any", genreLabel == null) { onGenre(null) }
+                app.tvremote.core.search.Tmdb.genres
+                    .filter { g -> trendType == "all" || (if (trendType == "tv") g.tv else g.movie).isNotEmpty() }
+                    .forEach { g -> Chip(g.label, genreLabel == g.label) { onGenre(g.label) } }
+            }
+            Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Text).clickable(onClick = onClose).padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("Show results", color = Palette.Background, fontWeight = FontWeight.SemiBold) }
+        }
     }
 }
