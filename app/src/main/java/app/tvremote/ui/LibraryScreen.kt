@@ -586,11 +586,11 @@ private fun PosterCard(
                     ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.Black, modifier = Modifier.size(20.dp)) }
                 }
                 if (corner != null) Text(
-                    corner, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black, letterSpacing = 0.5.sp,
+                    corner, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black, letterSpacing = 0.4.sp,
                     maxLines = 1, softWrap = false,
                     modifier = Modifier.align(Alignment.TopEnd)
-                        .clip(RoundedCornerShape(bottomStart = 10.dp)).background(Palette.Amber)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .clip(RoundedCornerShape(bottomStart = 8.dp)).background(Palette.Amber)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
                 if (progress != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.5f))) {
                     Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Palette.Accent))
@@ -599,13 +599,13 @@ private fun PosterCard(
             // The date strip is always the same height and the text never shares its width,
             // so every card in a row lines up and a date is never cut short.
             if (badge != null) Box(
-                Modifier.fillMaxWidth().height(if (compact) 22.dp else 30.dp).background(badgeColor)
-                    .padding(horizontal = if (compact) 6.dp else 10.dp),
+                Modifier.fillMaxWidth().height(if (compact) 18.dp else 22.dp).background(badgeColor)
+                    .padding(horizontal = if (compact) 5.dp else 8.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    badge, fontSize = if (compact) 10.sp else 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White,
-                    letterSpacing = 0.5.sp, maxLines = 1, softWrap = false,
+                    badge, fontSize = if (compact) 9.sp else 11.sp, fontWeight = FontWeight.ExtraBold, color = Color.White,
+                    letterSpacing = 0.4.sp, maxLines = 1, softWrap = false,
                 )
             }
         }
