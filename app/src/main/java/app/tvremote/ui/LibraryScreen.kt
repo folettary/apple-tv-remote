@@ -152,7 +152,10 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val showMovies = filter != "tv"
     // On All, shows and movies share sections; a small tag on the poster says which is which.
     fun tagFor(t: SavedTitle) = if (filter != "all") null else if (t.isSeries) "SHOW" else "MOVIE"
-    val readyNow = (if (showShows) ready else emptyList()) + (if (showMovies) moviesReady else emptyList())
+    // Continue = shows you've started. Start = shows you saved but haven't begun, and movies ready to play.
+    fun started(t: SavedTitle) = t.watched.any { it != MOVIE_KEY }
+    val readyNow = if (showShows) ready.filter { started(it) } else emptyList()
+    val startNow = (if (showShows) ready.filterNot { started(it) } else emptyList()) + (if (showMovies) moviesReady else emptyList())
     val comingAll = ((if (showShows) upcoming else emptyList()) + (if (showMovies) moviesComing else emptyList()))
         .sortedBy { if (it.isSeries) st(it)?.nextDate else coming(it)?.date }
     val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
@@ -226,6 +229,36 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         line1 = if (n > 1) "$n to watch" else "1 to watch", line1Color = Palette.Accent,
                         // How it's released is a detail, not a section.
                         line2 = "Next: ${ep.code} · " + releaseLabel(s),
+                        // The strip keeps the next episode's date while the season is still airing.
+                        badge = date?.let { dateBadge(it) } ?: "$n NEW",
+                        badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
+                        onClick = { onOpen(t.toRef()) },
+                    )
+                }
+            }
+        }
+        if (startNow.isNotEmpty()) {
+            item { Header(if (filter == "movie") "READY TO WATCH" else "START WATCHING", startNow.size) }
+            item {
+                PosterRow(startNow) { t, m ->
+                    if (!t.isSeries) {
+                        val opt = playable(t) ?: return@PosterRow
+                        PosterCard(
+                            t.poster, t.title, modifier = m, tag = tagFor(t),
+                            line1 = "On ${opt.serviceName}", line2 = listOfNotNull("Movie", t.year?.toString()).joinToString(" · "),
+                            onClick = { onOpen(t.toRef()) },
+                        )
+                        return@PosterRow
+                    }
+                    val s = st(t) ?: return@PosterRow
+                    val ep = s.nextUp ?: return@PosterRow
+                    val date = s.nextDate?.takeIf { stillAiring(s) }
+                    val n = s.unwatched.size
+                    PosterCard(
+                        t.poster, t.title, modifier = m, tag = tagFor(t),
+                        line1 = if (n > 1) "$n episodes" else "1 episode", line1Color = Palette.Accent,
+                        // How it's released is a detail, not a section.
+                        line2 = "Starts at ${ep.code} · " + releaseLabel(s),
                         // The strip keeps the next episode's date while the season is still airing.
                         badge = date?.let { dateBadge(it) } ?: "$n NEW",
                         badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
