@@ -249,36 +249,6 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 }
             }
         }
-        if (startNow.isNotEmpty()) {
-            item { Header(if (filter == "movie") "READY TO WATCH" else "START WATCHING", startNow.size) }
-            item {
-                PosterRow(startNow) { t, m ->
-                    if (!t.isSeries) {
-                        val opt = playable(t) ?: return@PosterRow
-                        PosterCard(
-                            t.poster, t.title, modifier = m, tag = tagFor(t),
-                            line1 = "On ${opt.serviceName}", line2 = listOfNotNull("Movie", t.year?.toString()).joinToString(" · "),
-                            onClick = { onOpen(t.toRef()) },
-                        )
-                        return@PosterRow
-                    }
-                    val s = st(t) ?: return@PosterRow
-                    val ep = s.nextUp ?: return@PosterRow
-                    val date = s.nextDate?.takeIf { stillAiring(s) }
-                    val n = s.unwatched.size
-                    PosterCard(
-                        t.poster, t.title, modifier = m, tag = tagFor(t),
-                        line1 = if (n > 1) "$n episodes" else "1 episode", line1Color = Palette.Accent,
-                        // How it's released is a detail, not a section.
-                        line2 = "Starts at ${ep.code} · " + releaseLabel(s),
-                        // The strip keeps the next episode's date while the season is still airing.
-                        badge = date?.let { dateBadge(it) } ?: "$n NEW",
-                        badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
-                        onClick = { onOpen(t.toRef()) },
-                    )
-                }
-            }
-        }
         // This week: everything arriving in the next 7 days, soonest first.
         if (thisWeekRow.isNotEmpty()) {
             item { Header("THIS WEEK", thisWeekRow.size) }
@@ -308,6 +278,36 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         line2 = if (stillAiring(s)) "✓ Up to date" else null, line2Color = Palette.Green,
                         badge = dateBadge(date), badgeColor = Palette.Accent,
                         corner = if (!s.released) "NEW SHOW" else null,
+                        onClick = { onOpen(t.toRef()) },
+                    )
+                }
+            }
+        }
+        if (startNow.isNotEmpty()) {
+            item { Header(if (filter == "movie") "READY TO WATCH" else "START WATCHING", startNow.size) }
+            item {
+                PosterRow(startNow) { t, m ->
+                    if (!t.isSeries) {
+                        val opt = playable(t) ?: return@PosterRow
+                        PosterCard(
+                            t.poster, t.title, modifier = m, tag = tagFor(t),
+                            line1 = "On ${opt.serviceName}", line2 = listOfNotNull("Movie", t.year?.toString()).joinToString(" · "),
+                            onClick = { onOpen(t.toRef()) },
+                        )
+                        return@PosterRow
+                    }
+                    val s = st(t) ?: return@PosterRow
+                    val ep = s.nextUp ?: return@PosterRow
+                    val date = s.nextDate?.takeIf { stillAiring(s) }
+                    val n = s.unwatched.size
+                    PosterCard(
+                        t.poster, t.title, modifier = m, tag = tagFor(t),
+                        line1 = if (n > 1) "$n episodes" else "1 episode", line1Color = Palette.Accent,
+                        // How it's released is a detail, not a section.
+                        line2 = "Starts at ${ep.code} · " + releaseLabel(s),
+                        // The strip keeps the next episode's date while the season is still airing.
+                        badge = date?.let { dateBadge(it) } ?: "$n NEW",
+                        badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
                         onClick = { onOpen(t.toRef()) },
                     )
                 }
