@@ -144,6 +144,8 @@ data class WatchOption(
     val included: Boolean,
     /** A Hulu title that will be opened in Disney+. */
     val viaHulu: Boolean = false,
+    /** The same title's page in the Apple TV app, if it's listed there; a fallback for apps that ignore links. */
+    val appleTvUrl: String? = null,
 ) {
     val label: String
         get() = when (kind) {
@@ -275,6 +277,7 @@ class StreamingSearch(
         val rank = mapOf("subscription" to 0, "free" to 0, "addon" to 2, "rent" to 3, "buy" to 4)
         val raw = byCountry[country].orEmpty()
         val hasDisney = raw.any { it.service.id == "disney" && it.type == "subscription" }
+        val appleTvUrl = raw.firstOrNull { it.service.id == "apple" && it.link.contains("tv.apple.com") }?.link
         return raw
             .mapNotNull { o ->
                 // Hulu titles are watched inside Disney+ when the user has Disney+ (the Hulu tile in Disney+).
@@ -291,6 +294,7 @@ class StreamingSearch(
                     price = o.price?.formatted,
                     included = included,
                     viaHulu = huluInDisney,
+                    appleTvUrl = appleTvUrl,
                 )
             }
             .distinctBy { it.serviceId to it.kind }

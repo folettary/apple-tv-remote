@@ -34,6 +34,9 @@ import java.io.IOException
  * leaving the app and coming back never loses the link; the foreground service keeps the
  * process alive while the notification remote is showing.
  */
+/** Services whose Apple TV app ignores links to a specific title. */
+private val NO_TITLE_LINKS = setOf("paramount")
+
 class DeviceHub(context: Context, val prefs: Prefs) {
     private val app = context.applicationContext
 
@@ -221,6 +224,22 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 ?: throw IOException("Disney+ isn't installed on the Apple TV")
             appleTv.withClient { it.launchApp(bundle) }
             _messages.tryEmit("Opened Disney+. ${title?.let { "Find \"$it\" in" } ?: "Open"} the Hulu section there.")
+            return@act
+        }
+        if (option.serviceId in NO_TITLE_LINKS) {
+            // Paramount+ on Apple TV refuses every kind of link to a title, so open the app itself,
+            // and offer the title's page in the Apple TV app when there is one.
+            val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }
+                ?: throw IOException("${option.serviceName} isn't installed on the Apple TV")
+            appleTv.withClient { it.launchApp(bundle) }
+            val apple = option.appleTvUrl
+            if (apple != null) {
+                _offers.tryEmit(Offer("${option.serviceName} can't open titles directly, so it opened its home screen.", "Try Apple TV app") {
+                    act { appleTv.withClient { it.openUrl(apple) } }
+                })
+            } else {
+                _messages.tryEmit("${option.serviceName} can't open titles directly, so it opened its home screen${title?.let { ". Search for \"$it\" there" } ?: ""}.")
+            }
             return@act
         }
         val opened = runCatching { appleTv.withClient { it.openUrl(option.url) } }
