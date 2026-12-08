@@ -323,7 +323,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             // Up to the bar, all the way left onto the profile picture, one step right onto Search.
             // No Back/Menu presses here: on Netflix those leave the app.
             val routes: List<suspend () -> Unit> = listOf(
-                { keys(*Array(6) { AtvButton.UP }); keys(*Array(7) { AtvButton.LEFT }); keys(AtvButton.RIGHT, AtvButton.SELECT) },
+                {
+                    keys(*Array(6) { AtvButton.UP }); keys(*Array(7) { AtvButton.LEFT }); keys(AtvButton.RIGHT, AtvButton.SELECT)
+                    // Select opens the Search page with focus still on the bar; one step down
+                    // reaches Netflix's letter row, which is where its text field takes typing.
+                    delay(1200); keys(AtvButton.DOWN)
+                },
             )
             for (route in routes) {
                 if (tryType(a.text)) break
