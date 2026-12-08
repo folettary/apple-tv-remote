@@ -557,8 +557,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     val g = genre?.let { if (ty == "tv") it.tv else it.movie }
                     when {
                         genre != null && g.isNullOrEmpty() -> emptyList()
-                        // Soon: series premieres on each service's own network. Movies aren't tracked:
-                        // TMDB only ties a movie to an app once it's out there.
+                        // Soon: series premieres on each service's own network (movies are below).
                         soon && (ty == "movie" || Tmdb.networkIds[sid].isNullOrEmpty()) -> emptyList()
                         soon -> listOf(async { sid to tmdbCall { t.discoverSoon(ty, Tmdb.networkIds[sid].orEmpty(), emptyList(), g.orEmpty(), page) }.orEmpty() })
                         else -> listOf(async { sid to tmdbCall { t.discover(ty, byService[sid].orEmpty(), g.orEmpty(), mode, page) }.orEmpty() })
@@ -566,7 +565,31 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 }
             }.awaitAll()
         }
-        val raw = found.sumOf { it.second.size }
+        // Soon, movies: their coming digital release (streaming or on demand) in the US.
+        val soonMovies = if (soon && "movie" in types && !(genre != null && genre.movie.isEmpty())) {
+            tmdbCall { t.discoverDigitalSoon(genre?.movie.orEmpty(), page) }.orEmpty()
+        } else emptyList()
+        val movieHits = coroutineScope {
+            soonMovies.filter { it.posterPath != null }.map { item ->
+                async {
+                    val show = item.toShow()
+                    val release = tmdbCall { t.digitalRelease(item.id) } ?: return@async null
+                    // Already watchable anywhere (streaming, rent or buy) means it's out, not soon.
+                    if (tmdbOptions(show.id).isNotEmpty()) return@async null
+                    // The app only when TMDB names it and it's one of yours; otherwise just the date.
+                    val named = release.note?.let { Tmdb.serviceId(it) }
+                    val sid = if (named == "hulu") "disney" else named
+                    val opts = if (sid != null && sid in mine) listOf(
+                        WatchOption(
+                            serviceId = sid, serviceName = Services.byApiId(sid)?.displayName ?: sid, service = Services.byApiId(sid),
+                            url = "", kind = "subscription", price = null, included = true, viaHulu = named == "hulu", showId = show.id,
+                        ),
+                    ) else emptyList()
+                    SearchHit(show, opts, release.date.toString())
+                }
+            }.awaitAll().filterNotNull()
+        }
+        val raw = found.sumOf { it.second.size } + soonMovies.size
         val merged = LinkedHashMap<String, Pair<app.tvremote.core.search.TmdbItem, MutableList<WatchOption>>>()
         for ((sid, items) in found) for (item in items) {
             if (item.posterPath == null) continue
@@ -591,8 +614,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                         else SearchHit(show, opts, item.firstAirDate)
                     }
                 }.awaitAll().filterNotNull()
-            }.sortedBy { it.releaseDate }
-            return raw to hits
+            }
+            return raw to (hits + movieHits).sortedBy { it.releaseDate }
         }
         val hits = merged.values
             .sortedByDescending { (item, _) -> if (mode == "new") (item.firstAirDate ?: item.releaseDate ?: "") else "%012.3f".format(item.popularity) }

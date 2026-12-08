@@ -39,4 +39,17 @@ class TmdbTest {
         )
         assertEquals(2, Tmdb.rank("the office", items).first().id)
     }
+
+    @Test
+    fun nextDigitalReleaseSkipsTitlesAlreadyOut() {
+        val today = java.time.LocalDate.parse("2026-12-08")
+        val upcoming = listOf(
+            TmdbReleaseDate(3, "2026-11-20T00:00:00.000Z"),
+            TmdbReleaseDate(4, "2026-12-19T00:00:00.000Z", "Netflix"),
+        )
+        assertEquals(DigitalRelease(java.time.LocalDate.parse("2026-12-19"), "Netflix"), Tmdb.nextDigital(upcoming, today))
+        val alreadyOut = listOf(TmdbReleaseDate(4, "2026-11-01T00:00:00.000Z"), TmdbReleaseDate(4, "2026-12-31T00:00:00.000Z"))
+        assertEquals(null, Tmdb.nextDigital(alreadyOut, today))
+        assertEquals(null, Tmdb.nextDigital(listOf(TmdbReleaseDate(3, "2027-01-01")), today))
+    }
 }

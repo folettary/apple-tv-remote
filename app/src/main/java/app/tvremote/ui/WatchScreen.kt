@@ -248,7 +248,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     }
                 } else if (list.isEmpty()) item {
                     Text(
-                        if (mode == "soon" && trendType == "movie") "Coming soon covers new series. Movies show up under New once they're on your apps."
+                        if (mode == "soon") "Nothing coming up for this filter yet. Try another genre or Shows & Movies."
                         else "Nothing here on your apps right now.",
                         color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp),
                     )

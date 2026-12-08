@@ -95,6 +95,22 @@ internal data class TmdbFind(
 )
 
 @Serializable
+internal data class TmdbReleaseDate(
+    val type: Int = 0,
+    @SerialName("release_date") val releaseDate: String? = null,
+    val note: String? = null,
+)
+
+@Serializable
+internal data class TmdbCountryReleases(@SerialName("iso_3166_1") val country: String = "", @SerialName("release_dates") val dates: List<TmdbReleaseDate> = emptyList())
+
+@Serializable
+internal data class TmdbReleaseDates(val results: List<TmdbCountryReleases> = emptyList())
+
+/** A movie's coming streaming/digital release: the date, and the app when TMDB's note names one. */
+data class DigitalRelease(val date: java.time.LocalDate, val note: String?)
+
+@Serializable
 internal data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
 
 /**
@@ -193,6 +209,29 @@ class Tmdb(
             json.decodeFromString<TmdbPage>(get("discover/$type", params)).results.map { it.copy(mediaType = type) }
         }
 
+    /** Movies with a digital (streaming/on-demand) release in the country over the next four months. */
+    suspend fun discoverDigitalSoon(genreIds: List<Int>, page: Int = 1): List<TmdbItem> = withContext(Dispatchers.IO) {
+        val today = java.time.LocalDate.now()
+        val params = buildMap {
+            put("language", "en-US")
+            put("page", "$page")
+            put("include_adult", "false")
+            put("region", country.uppercase())
+            put("with_release_type", "4")
+            put("release_date.gte", today.plusDays(1).toString())
+            put("release_date.lte", today.plusMonths(4).toString())
+            put("sort_by", "popularity.desc")
+            if (genreIds.isNotEmpty()) put("with_genres", genreIds.joinToString("|"))
+        }
+        json.decodeFromString<TmdbPage>(get("discover/movie", params)).results.map { it.copy(mediaType = "movie") }
+    }
+
+    /** The movie's next digital release in the country (after today), or null if none is listed. */
+    suspend fun digitalRelease(movieId: Int): DigitalRelease? = withContext(Dispatchers.IO) {
+        val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
+        Tmdb.nextDigital(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), java.time.LocalDate.now())
+    }
+
     /** Every streaming provider TMDB lists for the country, to find the ids of yours. */
     suspend fun allProviders(type: String): List<TmdbProvider> = withContext(Dispatchers.IO) {
         json.decodeFromString<TmdbProviderList>(get("watch/providers/$type", mapOf("watch_region" to country))).results
@@ -237,6 +276,15 @@ class Tmdb(
             Genre("Reality", listOf(10764), emptyList()),
             Genre("Family", listOf(10751, 10762), listOf(10751)),
         )
+
+        /** The earliest digital (type 4) release after [today]; null if it's already out digitally. */
+        internal fun nextDigital(dates: List<TmdbReleaseDate>, today: java.time.LocalDate): DigitalRelease? {
+            val digital = dates.filter { it.type == 4 }.mapNotNull { d ->
+                d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { it to d.note }
+            }
+            if (digital.any { !it.first.isAfter(today) }) return null
+            return digital.minByOrNull { it.first }?.let { DigitalRelease(it.first, it.second?.takeIf { n -> n.isNotBlank() }) }
+        }
 
         /** Our service id for a TMDB provider name, or null for services the app doesn't open. */
         fun serviceId(providerName: String): String? {
