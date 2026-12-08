@@ -152,7 +152,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Apple TV on and the TV on, switched to the Apple TV's input. */
     fun allOn() = act {
         coroutineScope {
-            val atv = async { runCatching { appleTv.withClient { it.wake() } } }
+            val atv = async { runCatching { wakeAppleTvPatiently() } }
             val tvOn = async { runCatching { tv.powerOn() } }
             atv.await()
             tvOn.await().getOrThrow()
@@ -200,10 +200,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Opens a streaming app on the Apple TV, making sure the TV is on the Apple TV first. */
     fun launchService(service: StreamingService) = act {
+        ensureWatching()
         val bundle = Services.resolveBundle(service, installedApps())
             ?: Services.resolveBundle(service, installedApps(refresh = true))
             ?: throw IOException("${service.displayName} isn't installed on the Apple TV")
-        ensureWatching()
         appleTv.withClient { it.launchApp(bundle) }
     }
 
@@ -263,16 +263,31 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     private suspend fun ensureWatching() {
         val tvWasOff = prefs.tvIp != null && runCatching { tv.refreshPower() }.getOrNull() != true
-        appleTv.withClient { it.wake() }
-        if (tvWasOff) {
-            scope.launch {
-                runCatching {
-                    tv.powerOn()
-                    if (tv.waitUntilAwake()) { delay(1500); tv.setInput(prefs.appleTvInput) }
-                }
+        // Turn the TV on first, without waiting on the Apple TV: when everything is off, the Apple TV
+        // in deep sleep often doesn't answer on the network until the TV wakes it over HDMI.
+        val tvJob = if (tvWasOff) scope.launch {
+            runCatching {
+                tv.powerOn()
+                if (tv.waitUntilAwake()) { delay(1500); tv.setInput(prefs.appleTvInput) }
             }
-            delay(1500) // give the Apple TV a moment to wake before opening the app
+        } else null
+        if (tvWasOff) _messages.tryEmit("Turning on the TV and Apple TV…")
+        wakeAppleTvPatiently()
+        if (tvJob != null) delay(1500) // give the Apple TV a moment to finish waking before opening the app
+    }
+
+    /** Keeps trying to reach and wake the Apple TV for up to [timeoutMs], since it can take a while to come up from sleep. */
+    private suspend fun wakeAppleTvPatiently(timeoutMs: Long = 40_000) {
+        val end = System.currentTimeMillis() + timeoutMs
+        var last: Throwable? = null
+        while (System.currentTimeMillis() < end) {
+            val r = runCatching { appleTv.withClient { it.wake() } }
+            if (r.isSuccess) { appleTv.setAwake(true); return }
+            last = r.exceptionOrNull()
+            if (last is NotSetUpException) throw last
+            delay(2000)
         }
+        throw IOException("The Apple TV didn't come on. Check that it's plugged in and on the network.", last)
     }
 
     private fun searchClient(): StreamingSearch =
