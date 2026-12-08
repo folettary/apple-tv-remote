@@ -63,6 +63,8 @@ class SoonLiveAudit {
         val out = StringBuilder()
         for (name in listOf("Futurama", "South Park", "Saturday Night Live")) {
             val s = TvMaze().series(null, name) ?: continue
+            if (name == "Saturday Night Live") s.episodes.filter { it.season >= 51 && (it.airdate.isNullOrBlank() || it.airdate!! >= java.time.LocalDate.now().minusDays(20).toString()) }
+                .forEach { out.appendLine("SNLEP S${it.season}E${it.number} airdate='${it.airdate}' name=${it.name}") }
             out.appendLine("SEASONS $name (${s.show.outlet}): " + s.episodes.groupBy { it.season }.map { (k, v) -> "S$k=${v.size}(${v.first().airdate?.take(4)})" }.joinToString(" "))
         }
         println(out)
