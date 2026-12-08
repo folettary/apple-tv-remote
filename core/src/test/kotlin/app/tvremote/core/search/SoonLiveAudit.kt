@@ -44,7 +44,7 @@ class SoonLiveAudit {
             if (item.mediaType == "tv") {
                 val imdb = runCatching { t.imdbId(id) }.getOrNull()
                 val series = runCatching { maze.series(imdb, name ?: "") }.getOrNull()
-                aired = series?.episodes?.count { e -> e.airdate?.let { !LocalDate.parse(it).isAfter(today.minusDays(1)) } == true } ?: 0
+                aired = series?.episodes?.count { e -> e.airdate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let { !it.isAfter(today.minusDays(1)) } == true } ?: 0
                 Thread.sleep(600) // TVmaze allows 20 calls per 10 seconds
             }
             val line = "SHOW  [$sid] $name date=${up.date} note=${up.note} listed=$listed providers=$providers tvmazeAired=$aired"
