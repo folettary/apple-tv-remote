@@ -238,11 +238,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             if (err != null) {
                 item { Text(err, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) }
             } else if (eps == null || status == null) {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Palette.Text, strokeWidth = 2.dp)
-                    }
-                }
+                // Placeholders shaped like what's coming (the episode card and rows), not a spinner.
+                item { Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(150.dp).clip(RoundedCornerShape(22.dp)).background(Palette.Surface)) }
+                items(4) { Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(62.dp).clip(RoundedCornerShape(16.dp)).background(Palette.Surface)) }
             } else {
                 run {
                     val st = status
