@@ -490,7 +490,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val option = looked?.getOrNull() ?: picked
         ensureRokuOn()
         val serviceId = if (option.viaHulu) "disney" else option.serviceId
-        val service = (if (option.viaHulu) null else option.service) ?: app.tvremote.core.search.Services.byApiId(serviceId)
+        val service = (if (option.viaHulu) null else option.service) ?: Services.byApiId(serviceId)
         val serviceName = if (option.viaHulu) "Disney+" else option.serviceName
         val installed = runCatching { roku.apps() }.getOrDefault(emptyMap())
         val appId = service?.let { RokuLinks.resolveApp(it, installed) }
