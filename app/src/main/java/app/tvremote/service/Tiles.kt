@@ -41,8 +41,8 @@ class PowerTileService : TileService() {
     override fun onStartListening() {
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         scope = s
-        job = s.launch { hub.tv.isOn.collect { render(it) } }
-        hub.act { tv.refreshPower() }
+        job = s.launch { hub.activeOn.collect { render(it) } }
+        hub.act { refreshActivePower() }
     }
 
     override fun onStopListening() {
@@ -62,7 +62,7 @@ class PowerTileService : TileService() {
     }
 
     override fun onClick() {
-        val turnOn = hub.tv.isOn.value != true
+        val turnOn = hub.activeOn.value != true
         render(turnOn)
         if (turnOn) hub.allOn() else hub.allOff()
     }

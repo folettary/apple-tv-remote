@@ -67,7 +67,8 @@ fun SettingsScreen(hub: DeviceHub) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Button(onClick = { prefs.setupDone = false }, modifier = Modifier.fillMaxWidth()) { Text("Run guided setup") }
+            TvsSetup(hub)
+            Button(onClick = { prefs.setupDone = false }, modifier = Modifier.fillMaxWidth()) { Text("Run Living Room setup") }
             AppleTvSetup(hub)
             TvSetup(hub)
             SonosSetup(hub)
@@ -122,6 +123,60 @@ fun SettingsScreen(hub: DeviceHub) {
     }
 }
 
+// -------------------------------------------------------------------------- TVs
+
+/** Every TV, which one the remote is on, and adding, renaming or removing one. */
+@Composable
+private fun TvsSetup(hub: DeviceHub) {
+    val activeId by hub.activeTvId.collectAsState()
+    var renaming by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
+    Section("TVs") {
+        Text(
+            "The remote, Apps and Play go to the TV that's picked. My Shows and Watch are the same on every TV.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        hub.allTvs().forEach { (id, name) ->
+            val active = id == activeId
+            val kind = if (id == app.tvremote.data.LIVING_ROOM) "Apple TV + Samsung TV" else "Roku TV · " + (hub.prefs.extraTvs.firstOrNull { it.id == id }?.ip ?: "")
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(if (active) Palette.SurfaceHighest else Palette.SurfaceHigh)
+                    .clickable { if (!active) hub.switchTo(id) }
+                    .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(name + if (active) "  ✓" else "", style = MaterialTheme.typography.titleSmall)
+                    Text(kind, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                }
+                TextButton(onClick = { renaming = id to name }) { Text("Rename") }
+                if (id != app.tvremote.data.LIVING_ROOM) TextButton(onClick = { removing = id to name }) { Text("Remove", color = Palette.Red) }
+            }
+        }
+        OutlinedButton(onClick = { AddTv.open(hub) }, modifier = Modifier.fillMaxWidth()) { Text("Add a TV") }
+    }
+    renaming?.let { (id, old) ->
+        var name by remember(id) { mutableStateOf(old) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename TV") },
+            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
+            confirmButton = { TextButton(onClick = { hub.renameTv(id, name); renaming = null }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+        )
+    }
+    removing?.let { (id, name) ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove $name?") },
+            text = { Text("The app stops controlling it. My Shows and everything else stay. You can add it again any time.") },
+            confirmButton = { TextButton(onClick = { hub.removeTv(id); removing = null }) { Text("Remove", color = Palette.Red) } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
+    }
+}
+
 // --------------------------------------------------------------------- Apple TV
 
 @Composable
@@ -154,7 +209,7 @@ private fun AppleTvSetup(hub: DeviceHub) {
         }
         if (searching) CircularProgressIndicator()
         found?.forEach { atv ->
-            Choice(atv.name, "${atv.host}:${atv.port}") {
+            SettingsChoice(atv.name, "${atv.host}:${atv.port}") {
                 error = null
                 scope.launch {
                     try {
@@ -259,7 +314,7 @@ private fun TvSetup(hub: DeviceHub) {
             }
         }) { Text("Find TV") }
         if (searching) CircularProgressIndicator()
-        found?.forEach { tv -> Choice(tv.name, "${tv.model} · ${tv.ip}") { choose(tv.ip, tv.name, tv.mac) } }
+        found?.forEach { tv -> SettingsChoice(tv.name, "${tv.model} · ${tv.ip}") { choose(tv.ip, tv.name, tv.mac) } }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 manualIp, { manualIp = it.trim() }, label = { Text("TV IP address") }, singleLine = true, modifier = Modifier.weight(1f),
@@ -324,7 +379,7 @@ private fun SonosSetup(hub: DeviceHub) {
         found?.let { list ->
             if (list.isEmpty()) Text("No Sonos found. Check that your phone is on the same Wi-Fi.", color = MaterialTheme.colorScheme.error)
             list.forEach { s ->
-                Choice(s.room, "${s.model} · ${s.ip}") {
+                SettingsChoice(s.room, "${s.model} · ${s.ip}") {
                     prefs.sonosIp = s.ip
                     prefs.sonosName = s.room
                     hub.sonos.reset()
@@ -349,7 +404,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Choice(title: String, subtitle: String, onClick: () -> Unit) {
+private fun SettingsChoice(title: String, subtitle: String, onClick: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick).padding(12.dp),

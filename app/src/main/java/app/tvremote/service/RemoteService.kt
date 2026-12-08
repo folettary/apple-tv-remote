@@ -51,8 +51,21 @@ class RemoteService : Service() {
         @OptIn(kotlinx.coroutines.FlowPreview::class)
         scope.launch {
             combine(
-                hub.appleTv.status, hub.tv.isOn, hub.appleTv.awake, hub.sonos.volume, hub.sonos.muted,
-            ) { atv, tvOn, atvAwake, vol, muted ->
+                combine(hub.activeTvId, hub.roku.status, hub.prefs.changes) { id, rs, _ -> id to rs },
+                hub.appleTv.status, hub.activeOn, hub.appleTv.awake,
+                combine(hub.sonos.volume, hub.sonos.muted) { v, m -> v to m },
+            ) { (activeId, rokuStatus), atv, tvOn, atvAwake, (vol, muted) ->
+                if (activeId != app.tvremote.data.LIVING_ROOM) {
+                    // An added TV (Roku): one device, named.
+                    val name = hub.activeName
+                    val part = when {
+                        tvOn == true -> "$name on"
+                        rokuStatus == LinkStatus.OFFLINE -> "$name off or unreachable"
+                        tvOn == false -> "$name off"
+                        else -> "$name …"
+                    }
+                    return@combine Status(tvOn == true, part, false, null, null)
+                }
                 val tvPart = when (tvOn) { true -> "TV on"; false -> "TV off"; null -> "TV …" }
                 val atvPart = when {
                     atv == LinkStatus.NOT_SET_UP -> "Apple TV not set up"
@@ -90,7 +103,7 @@ class RemoteService : Service() {
     }
 
     /** What the notification shows about each device. */
-    private data class Status(val tvOn: Boolean, val tv: String, val atvOn: Boolean, val atv: String, val volume: String?) {
+    private data class Status(val tvOn: Boolean, val tv: String, val atvOn: Boolean, val atv: String?, val volume: String?) {
         val plain: String get() = listOfNotNull(tv, atv, volume).joinToString(" · ")
 
         /** "● TV on   ● Apple TV asleep   Vol 23", dots green when on and gray when off. */
@@ -104,7 +117,7 @@ class RemoteService : Service() {
                 sb.append(text)
             }
             part(tvOn, tv)
-            part(atvOn, atv)
+            atv?.let { part(atvOn, it) }
             volume?.let { sb.append("     ").append(it) }
             return sb
         }

@@ -6,6 +6,10 @@ import android.os.Build
 import app.tvremote.core.atv.ClientIdentity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /** Everything the app remembers between launches. Pairings live here, so they survive restarts. */
 class Prefs(context: Context) {
@@ -99,6 +103,29 @@ class Prefs(context: Context) {
             ?: setOf("hbo", "netflix", "apple", "disney", "paramount", "peacock", "youtubetv", "prime")
         set(v) = edit { putStringSet("my_services", v) }
 
+    // ----------------------------------------------------------------- TVs
+    /**
+     * The TVs besides the Living Room (whose Apple TV, Samsung and Sonos settings above are
+     * unchanged), as JSON. Living Room is always there and has the id [LIVING_ROOM].
+     */
+    var extraTvs: List<TvEntry>
+        get() = str("extra_tvs")?.let { runCatching { tvJson.decodeFromString<List<TvEntry>>(it) }.getOrNull() } ?: emptyList()
+        set(v) = edit { putString("extra_tvs", tvJson.encodeToString(v)) }
+
+    fun updateTv(id: String, change: (TvEntry) -> TvEntry) {
+        extraTvs = extraTvs.map { if (it.id == id) change(it) else it }
+    }
+
+    /** Which TV the remote, Apps and Play go to. */
+    var activeTvId: String
+        get() = str("active_tv")?.takeIf { id -> id == LIVING_ROOM || extraTvs.any { it.id == id } } ?: LIVING_ROOM
+        set(v) = edit { putString("active_tv", v) }
+
+    /** The Living Room's name in the TV switcher. */
+    var livingRoomName: String
+        get() = str("living_name") ?: atvName ?: "Living Room"
+        set(v) = edit { putString("living_name", v) }
+
     // ----------------------------------------------------------------- App
     var setupDone: Boolean
         get() = sp.getBoolean("setup_done", false)
@@ -137,4 +164,23 @@ class Prefs(context: Context) {
         get() = str("apps")?.lines()?.mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()
             ?: emptyMap()
         set(v) = edit { putString("apps", v.entries.joinToString("\n") { "${it.key}\t${it.value}" }) }
+}
+
+const val LIVING_ROOM = "living"
+
+private val tvJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+/** A TV added with "Add a TV". [kind] is "roku" (and later "googletv"). */
+@Serializable
+data class TvEntry(
+    val id: String,
+    val kind: String,
+    val name: String,
+    val ip: String,
+    val serial: String? = null,
+    val mac: String? = null,
+    /** Friendly names for inputs, e.g. "InputHDMI2" to "Xbox". */
+    val inputLabels: Map<String, String> = emptyMap(),
+) {
+    fun inputLabel(input: String): String = inputLabels[input] ?: input.removePrefix("Input").replace("HDMI", "HDMI ")
 }

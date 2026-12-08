@@ -132,13 +132,13 @@ fun SetupWizard(hub: DeviceHub, onCancel: (() -> Unit)? = null, onFinished: () -
 // --------------------------------------------------------------------------- pieces
 
 @Composable
-private fun Title(text: String, sub: String? = null) {
+internal fun Title(text: String, sub: String? = null) {
     Text(text, style = MaterialTheme.typography.headlineMedium)
     if (sub != null) Text(sub, style = MaterialTheme.typography.bodyLarge, color = Palette.TextDim)
 }
 
 @Composable
-private fun Primary(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun Primary(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -149,12 +149,12 @@ private fun Primary(text: String, enabled: Boolean = true, onClick: () -> Unit) 
 }
 
 @Composable
-private fun Secondary(text: String, onClick: () -> Unit) {
+internal fun Secondary(text: String, onClick: () -> Unit) {
     TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) { Text(text, color = Palette.TextDim) }
 }
 
 @Composable
-private fun Working(text: String) {
+internal fun Working(text: String) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -166,7 +166,7 @@ private fun Working(text: String) {
 }
 
 @Composable
-private fun Success(text: String) {
+internal fun Success(text: String) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Green.copy(alpha = 0.12f)).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -178,7 +178,7 @@ private fun Success(text: String) {
 }
 
 @Composable
-private fun Problem(text: String) {
+internal fun Problem(text: String) {
     Text(
         text,
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Red.copy(alpha = 0.12f)).padding(18.dp),
@@ -186,7 +186,7 @@ private fun Problem(text: String) {
 }
 
 @Composable
-private fun Choice(title: String, subtitle: String, onClick: () -> Unit) {
+internal fun Choice(title: String, subtitle: String, onClick: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface)
             .border(1.dp, Palette.Outline, RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(18.dp),
@@ -197,7 +197,7 @@ private fun Choice(title: String, subtitle: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Numbered(vararg lines: String) {
+internal fun Numbered(vararg lines: String) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -215,7 +215,7 @@ private fun Numbered(vararg lines: String) {
 }
 
 @Composable
-private fun TextInput(value: String, onChange: (String) -> Unit, placeholder: String, keyboard: KeyboardType = KeyboardType.Text) {
+internal fun TextInput(value: String, onChange: (String) -> Unit, placeholder: String, keyboard: KeyboardType = KeyboardType.Text) {
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(18.dp)) {
         if (value.isEmpty()) Text(placeholder, color = Palette.TextDim)
