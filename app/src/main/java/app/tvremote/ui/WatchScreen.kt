@@ -126,12 +126,6 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         browse = next
         switching = false
     }
-    // Coming soon, surfaced as a row at the top of the normal list (same type and genre).
-    var soonRail by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
-    LaunchedEffect("soon|$trendType|$genreLabel", soonOnly) {
-        if (soonOnly || !hub.hasFreeSearch) return@LaunchedEffect
-        soonRail = runCatching { hub.browse("soon", trendType, genre) }.getOrDefault(emptyList()).take(15)
-    }
     val gridAlpha by androidx.compose.animation.core.animateFloatAsState(if (switching) 0.35f else 1f, label = "grid")
     // Endless list: the next batch loads as you near the bottom.
     fun loadMore() {
@@ -207,7 +201,18 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            Text("Watch", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 8.dp))
+            // The page title doubles as the switch: what's out now, or what's coming. Takes no extra room.
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                listOf(false to "Watch", true to "Coming soon").forEach { (soon, label) ->
+                    val on = soonOnly == soon
+                    Text(
+                        label,
+                        style = if (on) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
+                        color = if (on) Palette.Text else Palette.TextDim,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { if (!on) { Haptics.tick(); soonOnly = soon } },
+                    )
+                }
+            }
         }
         item {
             SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null }, onVoice = {
@@ -240,26 +245,8 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) -> Chip(label, trendType == k, compact = true) { trendType = k } }
                         Spacer(Modifier.weight(1f))
-                        if (soonOnly) Chip("Coming soon  ✕", true, compact = true) { soonOnly = false } else SortMenu(sort, false) { sort = it }
+                        SortMenu(sort, soonOnly) { sort = it }
                         FilterButton(if (genreLabel != null) 1 else 0) { showFilters = true }
-                    }
-                }
-                val rail = soonRail
-                if (!soonOnly && rail.isNotEmpty()) item(key = "soon-rail") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("COMING SOON", style = SectionLabel, modifier = Modifier.weight(1f))
-                            Text(
-                                "See all", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { soonOnly = true }.padding(6.dp),
-                            )
-                        }
-                        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(rail.size, key = { "rail-" + rail[it].show.id }) { i ->
-                                PosterTile(rail[i], Modifier.width(96.dp)) { onOpen(rail[i].show.toRef(rail[i].options)) }
-                            }
-                        }
-                        Text(if (sort == "trending") "TRENDING" else if (sort == "popular") "POPULAR" else "NEWEST", style = SectionLabel, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
                 val list = browse

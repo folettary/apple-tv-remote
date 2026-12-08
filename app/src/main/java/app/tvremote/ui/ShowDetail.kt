@@ -133,9 +133,13 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     LaunchedEffect(ref.id) {
         if (!ref.isSeries) {
             // Same answer as Soon, search and My List (free): watchable now, or when and where.
-            val a = if (ref.options.isEmpty()) runCatching { hub.availability(ref.id, ref.imdbId) }.getOrNull() else null
-            if (a is DeviceHub.Availability.Streaming) movieOptions = a.options
-            if (a is DeviceHub.Availability.Coming) upcoming = a
+            val a = runCatching { hub.availability(ref.id, ref.imdbId) }.getOrNull()
+            if (a is DeviceHub.Availability.Streaming && ref.options.isEmpty()) movieOptions = a.options
+            // Not out yet: no Play buttons, just when and where (the app it's coming to, if known).
+            if (a is DeviceHub.Availability.Coming) {
+                upcoming = a.copy(option = a.option ?: ref.options.firstOrNull { it.included })
+                movieOptions = emptyList()
+            }
             // Only if TMDB couldn't answer: the paid catalog (saved for a month).
             if (ref.options.isEmpty() && a == null) runCatching { hub.seriesDetails(ref.id) }
                 .onSuccess { show = it; movieOptions = hub.watchOptions(it.streamingOptions) }
@@ -231,7 +235,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             val coming = upcoming
             item {
                 Box(Modifier.padding(horizontal = 20.dp)) {
-                    if (coming != null && movieOptions.isEmpty()) ComingCard(coming) else WatchOptions(hub, movieOptions, ref.title)
+                    if (coming != null) ComingCard(coming) else WatchOptions(hub, movieOptions, ref.title)
                 }
             }
         } else {
@@ -244,7 +248,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             } else {
                 run {
                     val st = status
-                    if (!st.released) item { NotOutCard(st) }
+                    if (!st.released) item { NotOutCard(st, ref.options.firstOrNull { it.included }) }
                     // Big "continue" card: next unwatched episode, or the latest one.
                     val hero = if (savedTitle != null) st.nextUp ?: st.latest else st.latest
                     if (hero != null) item {
@@ -366,17 +370,20 @@ fun HeroEpisode(label: String, ep: EpisodeItem, newCount: Int, onPlay: (WatchOpt
 
 /** Shown for a series with nothing out yet: when it premieres, if anyone knows. */
 @Composable
-private fun NotOutCard(st: SeriesStatus) {
+private fun NotOutCard(st: SeriesStatus, app: WatchOption?) {
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
             .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("NEW SHOW", style = SectionLabel)
-        Text(
-            st.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Premiere date not announced",
-            style = MaterialTheme.typography.titleMedium,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            app?.let { ServiceBadge(it, 26); Spacer(Modifier.width(10.dp)) }
+            Text(
+                (st.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Premiere date not announced") + (app?.let { " on ${it.serviceName}" } ?: ""),
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
         st.scheduleDetail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         Text(
             if (st.nextDate != null) "${relativeDays(st.nextDate)}. Save it to My List and it'll move to the top when episodes arrive."
@@ -474,7 +481,7 @@ private fun EpisodeRow(
     title: String,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val best = ep.options.firstOrNull()
+    val best = if (ep.aired) ep.options.firstOrNull() else null
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(12.dp),
     ) {
@@ -488,7 +495,7 @@ private fun EpisodeRow(
                 )
                 Spacer(Modifier.width(10.dp))
             }
-            val canExpand = ep.summary != null || ep.options.size > 1
+            val canExpand = ep.summary != null || (ep.aired && ep.options.size > 1)
             Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = canExpand) { expanded = !expanded }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("E${ep.number}", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
@@ -518,7 +525,7 @@ private fun EpisodeRow(
         AnimatedVisibility(expanded) {
             Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
-                if (ep.options.size > 1) WatchOptions(hub, ep.options.drop(1), title)
+                if (ep.aired && ep.options.size > 1) WatchOptions(hub, ep.options.drop(1), title)
             }
         }
     }
