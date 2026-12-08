@@ -236,19 +236,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             return@act
         }
         if (option.serviceId in NO_TITLE_LINKS) {
-            // Paramount+ on Apple TV refuses every kind of link to a title, so open the app itself,
-            // and offer the title's page in the Apple TV app when there is one.
+            // These apps ignore links to a title. The Apple TV app's page for the same title does work
+            // (it hands off to the service at the right episode), so go there when it has one.
             val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }
-                ?: throw IOException("${option.serviceName} isn't installed on the Apple TV")
-            appleTv.withClient { it.launchApp(bundle) }
             val apple = option.appleTvUrl
-            if (apple != null) {
-                _offers.tryEmit(Offer("${option.serviceName} can't open titles directly, so it opened its home screen.", "Try Apple TV app") {
-                    act { appleTv.withClient { it.openUrl(apple) } }
+            if (apple != null && runCatching { appleTv.withClient { it.openUrl(apple) } }.isSuccess) {
+                if (bundle != null) _offers.tryEmit(Offer("Opened in the Apple TV app. Press Play there to watch in ${option.serviceName}.", "Open ${option.serviceName}") {
+                    act { appleTv.withClient { it.launchApp(bundle) } }
                 })
-            } else {
-                _messages.tryEmit("${option.serviceName} can't open titles directly, so it opened its home screen${title?.let { ". Search for \"$it\" there" } ?: ""}.")
+                return@act
             }
+            bundle ?: throw IOException("${option.serviceName} isn't installed on the Apple TV")
+            appleTv.withClient { it.launchApp(bundle) }
+            _messages.tryEmit("${option.serviceName} can't open titles directly, so it opened its home screen${title?.let { ". Search for \"$it\" there" } ?: ""}.")
             return@act
         }
         val opened = runCatching { appleTv.withClient { it.openUrl(option.url) } }
