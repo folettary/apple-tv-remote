@@ -606,7 +606,8 @@ internal fun dateBadge(d: LocalDate): String {
     return when {
         days == 0L -> "TODAY"
         days == 1L -> "TOMORROW"
-        days in 2..6 -> d.format(badgeDow)
+        // This week: the weekday, with how far off it is as a clarifier ("FRI · 3 DAYS").
+        days in 2..6 -> "${d.format(badgeDow)} · $days days"
         d.year != now.year && (days > 180 || days < -180) -> d.format(badgeYear)
         else -> d.format(badgeMonth)
     }.uppercase()
