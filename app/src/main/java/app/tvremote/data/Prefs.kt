@@ -115,6 +115,17 @@ class Prefs(context: Context) {
     var batteryAsked: Boolean
         get() = sp.getBoolean("battery_asked", false)
         set(v) = edit { putBoolean("battery_asked", v) }
+    /** Notify when a show in My Shows gets a new episode. */
+    var episodeAlerts: Boolean
+        get() = sp.getBoolean("episode_alerts", true)
+        set(v) = edit { putBoolean("episode_alerts", v) }
+    /** "showId|S2E5" for every episode already announced (or there before alerts started). */
+    var alertedEpisodes: Set<String>
+        get() = sp.getStringSet("alerted_episodes", null)?.toSet() ?: emptySet()
+        set(v) = edit { putStringSet("alerted_episodes", v) }
+    var alertsSeeded: Boolean
+        get() = sp.getBoolean("alerts_seeded", false)
+        set(v) = edit { putBoolean("alerts_seeded", v) }
     var haptics: Boolean
         get() = sp.getBoolean("haptics", true)
         set(v) = edit { putBoolean("haptics", v) }

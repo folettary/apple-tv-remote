@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -78,6 +79,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    // Voice search: whatever you say becomes the search, and live search takes it from there.
+    val voice = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { r ->
+        r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { query = it }
+    }
     var results by remember { mutableStateOf<List<SearchHit>?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -131,7 +138,17 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             Text("Watch", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 8.dp))
         }
         item {
-            SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null })
+            SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null }, onVoice = {
+                try {
+                    voice.launch(
+                        android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a show or movie"),
+                    )
+                } catch (e: android.content.ActivityNotFoundException) {
+                    error = "Voice search isn't available on this phone."
+                }
+            })
         }
         if (loading && results == null) item {
             Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -179,7 +196,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 }
 
 @Composable
-private fun SearchField(value: String, loading: Boolean, onChange: (String) -> Unit, onSearch: () -> Unit, onClear: () -> Unit) {
+private fun SearchField(value: String, loading: Boolean, onChange: (String) -> Unit, onSearch: () -> Unit, onClear: () -> Unit, onVoice: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -201,6 +218,7 @@ private fun SearchField(value: String, loading: Boolean, onChange: (String) -> U
         }
         if (loading) CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
         if (value.isNotEmpty()) IconButton(onClick = onClear) { Icon(Icons.Rounded.Clear, "Clear", tint = Palette.TextDim) }
+        else IconButton(onClick = onVoice) { Icon(Icons.Rounded.Mic, "Voice search", tint = Palette.Text) }
     }
 }
 

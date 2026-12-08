@@ -1,0 +1,120 @@
+package app.tvremote.service
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.toBitmap
+import app.tvremote.R
+import app.tvremote.TvRemoteApp
+import app.tvremote.devices.EpisodeItem
+import app.tvremote.devices.SavedTitle
+import app.tvremote.ui.MainActivity
+import coil.ImageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+
+/**
+ * Checks My Shows every few hours and posts a notification when an episode you haven't
+ * watched comes out, with a button that plays it on the TV.
+ */
+class EpisodeAlerts(private val app: TvRemoteApp) {
+    private val prefs get() = app.prefs
+    private val library get() = app.hub.library
+
+    fun start(scope: CoroutineScope) {
+        scope.launch {
+            delay(30_000) // let the app settle first
+            while (true) {
+                runCatching { check() }
+                delay(3 * 3600_000L)
+            }
+        }
+    }
+
+    suspend fun check() {
+        if (!prefs.episodeAlerts) return
+        val seen = prefs.alertedEpisodes
+        val seeded = prefs.alertsSeeded
+        val nowSeen = seen.toMutableSet()
+        val today = LocalDate.now()
+        for (t in library.items.value.filter { it.isSeries }) {
+            val data = runCatching { library.episodes(t.id, t.imdbId, t.title, refresh = true) }.getOrNull() ?: continue
+            // Out in the last few days, not watched, not announced yet.
+            val fresh = data.episodes.filter { ep ->
+                val d = ep.airDate
+                ep.aired && d != null && !d.isBefore(today.minusDays(3)) &&
+                    ep.key !in t.watched && "${t.id}|${ep.key}" !in seen
+            }
+            fresh.forEach { nowSeen += "${t.id}|${it.key}" }
+            // The first check only learns what's already out, so turning this on doesn't set off a pile of alerts.
+            if (seeded && fresh.isNotEmpty()) post(t, fresh)
+        }
+        prefs.alertedEpisodes = if (nowSeen.size > 600) nowSeen.toList().takeLast(400).toSet() else nowSeen
+        prefs.alertsSeeded = true
+    }
+
+    private suspend fun post(t: SavedTitle, fresh: List<EpisodeItem>) {
+        createChannel(app)
+        val ep = fresh.first()
+        val title = if (fresh.size == 1) "New episode of ${t.title}" else "${fresh.size} new episodes of ${t.title}"
+        val text = buildString {
+            append(ep.code)
+            if (!ep.title.startsWith("Episode ")) append(" · ").append(ep.title)
+            if (fresh.size > 1) append(" and more")
+        }
+        val id = t.id.hashCode()
+        val open = PendingIntent.getActivity(
+            app, id,
+            Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MY_SHOWS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val play = PendingIntent.getBroadcast(
+            app, id,
+            Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.PLAY_EPISODE)
+                .putExtra(ActionReceiver.EXTRA_SHOW, t.id).putExtra(ActionReceiver.EXTRA_EPISODE, ep.key),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(app, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_tv_on)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setLargeIcon(poster(t.poster))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .addAction(0, "Play on TV", play)
+            .build()
+        runCatching { app.getSystemService(NotificationManager::class.java).notify(id, n) }
+    }
+
+    private suspend fun poster(url: String?): Bitmap? = url?.let {
+        runCatching {
+            val r = ImageLoader(app).execute(ImageRequest.Builder(app).data(it).size(256).allowHardware(false).build())
+            (r as? SuccessResult)?.drawable?.toBitmap()
+        }.getOrNull()
+    }
+
+    companion object {
+        const val CHANNEL_ID = "episodes"
+
+        fun createChannel(context: Context) {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL_ID, "New episodes", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                        description = "When a show in My Shows has a new episode"
+                    },
+                )
+            }
+        }
+    }
+}

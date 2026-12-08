@@ -27,6 +27,22 @@ class ActionReceiver : BroadcastReceiver() {
             SELECT -> hub.press(AtvButton.SELECT)
             BACK -> hub.press(AtvButton.MENU)
             HOME -> hub.press(AtvButton.HOME)
+            PLAY_EPISODE -> {
+                val showId = intent.getStringExtra(EXTRA_SHOW) ?: return
+                val key = intent.getStringExtra(EXTRA_EPISODE) ?: return
+                context.getSystemService(android.app.NotificationManager::class.java).cancel(showId.hashCode())
+                val pending = goAsync()
+                hub.act {
+                    try {
+                        val t = library.items.value.firstOrNull { it.id == showId } ?: return@act
+                        val data = library.episodes(t.id, t.imdbId, t.title)
+                        val ep = data.episodes.firstOrNull { it.key == key } ?: return@act
+                        library.play(t.id, t.title, ep)
+                    } finally {
+                        pending.finish()
+                    }
+                }
+            }
             POWER_TOGGLE -> hub.act {
                 if (tv.refreshPower() == true) allOff() else allOn()
             }
@@ -51,5 +67,8 @@ class ActionReceiver : BroadcastReceiver() {
         const val BACK = "app.tvremote.BACK"
         const val HOME = "app.tvremote.HOME"
         const val POWER_TOGGLE = "app.tvremote.POWER_TOGGLE"
+        const val PLAY_EPISODE = "app.tvremote.PLAY_EPISODE"
+        const val EXTRA_SHOW = "show"
+        const val EXTRA_EPISODE = "episode"
     }
 }

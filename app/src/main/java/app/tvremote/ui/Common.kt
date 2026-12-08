@@ -92,12 +92,12 @@ fun RemoteButtonContent(
                 interactionSource = interaction,
                 indication = ripple(),
                 onClick = {
-                    if (haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    if (haptics) Haptics.click()
                     onClick()
                 },
                 onLongClick = onLongClick?.let { lc ->
                     {
-                        if (haptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        if (haptics) Haptics.heavy()
                         lc()
                     }
                 },

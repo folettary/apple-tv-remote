@@ -136,7 +136,7 @@ class RemoteService : Service() {
         big.setOnClickPendingIntent(R.id.n_open, quickRemoteIntent(this))
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_tile)
+            .setSmallIcon(if (status.tvOn) R.drawable.ic_tv_on else R.drawable.ic_tv_off)
             .setContentTitle("TV Remote")
             .setContentText(status.plain)
             .setSubText(status.plain)

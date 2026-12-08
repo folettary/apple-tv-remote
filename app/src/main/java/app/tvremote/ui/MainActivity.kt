@@ -48,6 +48,19 @@ import app.tvremote.TvRemoteApp
 import app.tvremote.service.RemoteService
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_TAB = "tab"
+        const val TAB_MY_SHOWS = 4
+    }
+
+    /** A tab asked for by a notification, applied once the screen is up. */
+    private val pendingTab = androidx.compose.runtime.mutableIntStateOf(-1)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getIntExtra(EXTRA_TAB, -1).takeIf { it >= 0 }?.let { pendingTab.intValue = it }
+    }
+
     private val hub get() = (application as TvRemoteApp).hub
     private val prefs get() = (application as TvRemoteApp).prefs
 
@@ -59,6 +72,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         requestPermissions()
+        intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { pendingTab.intValue = it }
         if (prefs.setupDone && !prefs.batteryAsked) { prefs.batteryAsked = true; askToRunInBackground(this) }
         if (prefs.keepRunning) RemoteService.start(this)
 
@@ -68,6 +82,8 @@ class MainActivity : ComponentActivity() {
                 // Declared before the wizard so re-running setup from Settings returns to Settings.
                 var tab by rememberSaveable { mutableIntStateOf(0) }
                 var detail by remember { mutableStateOf<TitleRef?>(null) }
+                val askedTab = pendingTab.intValue
+                LaunchedEffect(askedTab) { if (askedTab >= 0) { tab = askedTab; detail = null; pendingTab.intValue = -1 } }
                 // Keeps each tab's saved state (search text, scroll position) while you're on another tab.
                 val tabStates = rememberSaveableStateHolder()
                 if (changes >= 0 && !prefs.setupDone) {

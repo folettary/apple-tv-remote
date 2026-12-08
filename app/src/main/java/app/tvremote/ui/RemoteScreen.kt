@@ -164,7 +164,7 @@ internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.height(40.dp).clip(RoundedCornerShape(50)).background(bg)
             .clickable {
-                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                Haptics.heavy()
                 onClick()
             }
             .padding(horizontal = 14.dp),
@@ -216,7 +216,7 @@ private fun SourceBar(hub: DeviceHub) {
 private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
     val view = LocalView.current
     val haptics = hub.prefs.haptics
-    fun tick() { if (haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+    fun tick() { if (haptics) Haptics.tick() }
     var touch by remember { mutableStateOf<Offset?>(null) }
     val glow by animateFloatAsState(if (touch != null) 1f else 0f, label = "glow")
     var lastTouch by remember { mutableStateOf(Offset.Zero) }
@@ -271,7 +271,7 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { p ->
-                        tick()
+                        Haptics.click()
                         val dx = p.x - size.width / 2f
                         val dy = p.y - size.height / 2f
                         val inner = minOf(size.width, size.height) * 0.30f
@@ -289,7 +289,7 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
                             )
                         }
                     },
-                    onLongPress = { tick(); hub.longPress(AtvButton.SELECT) },
+                    onLongPress = { Haptics.heavy(); hub.longPress(AtvButton.SELECT) },
                 )
             },
         contentAlignment = Alignment.Center,
@@ -388,11 +388,11 @@ internal fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector,
         modifier.background(bg).pointerInput(Unit) {
             detectTapGestures(onPress = {
                 pressed = true
-                if (haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (haptics) Haptics.click()
                 action()
                 val repeater = scope.launch {
                     delay(420)
-                    while (true) { action(); if (haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); delay(130) }
+                    while (true) { action(); if (haptics) Haptics.tick(); delay(130) }
                 }
                 tryAwaitRelease()
                 repeater.cancel()

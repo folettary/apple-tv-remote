@@ -48,6 +48,8 @@ class TvRemoteApp : Application() {
         }
 
         if (prefs.keepRunning) RemoteService.start(this)
+        // The remote's background service keeps the app alive, so this keeps checking.
+        app.tvremote.service.EpisodeAlerts(this).start(CoroutineScope(SupervisorJob() + Dispatchers.Default))
     }
 
     companion object {
