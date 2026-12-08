@@ -248,7 +248,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
             bundle ?: throw IOException("${option.serviceName} isn't installed on the Apple TV")
             appleTv.withClient { it.launchApp(bundle) }
-            _messages.tryEmit("${option.serviceName} can't open titles directly, so it opened its home screen${title?.let { ". Search for \"$it\" there" } ?: ""}.")
+            if (title != null) {
+                // Netflix isn't in the Apple TV app, so meet it halfway: once its search box is open,
+                // type the title in for you.
+                typeWhenSearchOpens(title, option.serviceName)
+            } else {
+                _messages.tryEmit("${option.serviceName} can't open titles directly, so it opened its home screen.")
+            }
             return@act
         }
         val opened = runCatching { appleTv.withClient { it.openUrl(option.url) } }
@@ -263,6 +269,27 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 ?: throw opened.exceptionOrNull()!!
             appleTv.withClient { it.launchApp(bundle) }
             _messages.tryEmit("Opened ${option.serviceName}; it didn't accept a direct link, so pick the title there.")
+        }
+    }
+
+    private var typingJob: kotlinx.coroutines.Job? = null
+
+    /** Watches for a text field on the Apple TV for a while and types [text] into the first one that opens. */
+    private fun typeWhenSearchOpens(text: String, serviceName: String) {
+        typingJob?.cancel()
+        _offers.tryEmit(Offer("Opened $serviceName. Go to Search there and \"$text\" will be typed for you.", "Type it now") {
+            act { if (!appleTv.withClient { it.typeText(text) }) _messages.tryEmit("Open the search box in $serviceName first.") }
+        })
+        typingJob = scope.launch {
+            val end = System.currentTimeMillis() + 90_000
+            delay(2500)
+            while (System.currentTimeMillis() < end) {
+                if (runCatching { appleTv.withClient { it.typeText(text) } }.getOrDefault(false)) {
+                    _messages.tryEmit("Typed \"$text\" into $serviceName search.")
+                    return@launch
+                }
+                delay(1500)
+            }
         }
     }
 

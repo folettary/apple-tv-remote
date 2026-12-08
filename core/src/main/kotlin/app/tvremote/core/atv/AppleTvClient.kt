@@ -279,6 +279,20 @@ class AppleTvClient(
     }
 
     /** Opens a URL (universal link or custom scheme) on the Apple TV, which routes it to the right app. */
+    /**
+     * Types [text] into the text field that has focus on the Apple TV (search boxes included),
+     * replacing what's there. Returns false when no text field is focused right now.
+     */
+    suspend fun typeText(text: String, replace: Boolean = true): Boolean {
+        runCatching { conn.request("_tiStop", emptyMap()) }
+        val resp = conn.request("_tiStart", emptyMap())
+        val tiD = (resp["_c"] as? Map<*, *>)?.get("_tiD") as? ByteArray ?: return false
+        val session = Rti.sessionUuid(tiD) ?: return false
+        if (replace) conn.event("_tiC", mapOf("_tiV" to 1, "_tiD" to Rti.clearPayload(session)))
+        if (text.isNotEmpty()) conn.event("_tiC", mapOf("_tiV" to 1, "_tiD" to Rti.inputPayload(session, text)))
+        return true
+    }
+
     suspend fun openUrl(url: String) {
         conn.request("_launchApp", mapOf("_urlS" to url))
     }
