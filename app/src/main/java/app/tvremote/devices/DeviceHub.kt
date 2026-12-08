@@ -35,7 +35,7 @@ import java.io.IOException
  * process alive while the notification remote is showing.
  */
 /** Services whose Apple TV app ignores links to a specific title. */
-private val NO_TITLE_LINKS = setOf("paramount")
+private val NO_TITLE_LINKS = setOf("paramount", "netflix") // Netflix stopped honoring title links on tvOS in 2025
 
 class DeviceHub(context: Context, val prefs: Prefs) {
     private val app = context.applicationContext
