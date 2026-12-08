@@ -148,12 +148,12 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         if (binge.isNotEmpty()) {
             item { Header("BINGE READY", binge.size) }
             item {
-                PosterRow(binge) { t ->
+                PosterRow(binge) { t, m ->
                     val s = st(t) ?: return@PosterRow
                     val ep = s.nextUp ?: return@PosterRow
                     val dropped = s.unwatched.lastOrNull()?.airDate
                     PosterCard(
-                        t.poster, t.title,
+                        t.poster, t.title, modifier = m,
                         line1 = if (s.release == Release.IN_PARTS) "New batch" else "Full season",
                         line2 = dropped?.let { "Out ${friendlyDate(it)}" },
                         badge = "${s.unwatched.size} LEFT", badgeColor = Palette.Accent,
@@ -166,11 +166,11 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         if (airing.isNotEmpty()) {
             item { Header("NEW EPISODES", airing.size) }
             item {
-                PosterRow(airing) { t ->
+                PosterRow(airing) { t, m ->
                     val s = st(t) ?: return@PosterRow
                     val ep = s.nextUp ?: return@PosterRow
                     PosterCard(
-                        t.poster, t.title,
+                        t.poster, t.title, modifier = m,
                         line1 = ep.code,
                         line2 = ep.airDate?.let { "Out ${friendlyDate(it)}" },
                         badge = if (s.unwatched.size > 1) "${s.unwatched.size} NEW" else "NEW", badgeColor = Palette.Accent,
@@ -185,13 +185,13 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         if (upcoming.isNotEmpty()) {
             item { Header("COMING UP", upcoming.size) }
             item {
-                PosterRow(upcoming) { t ->
+                PosterRow(upcoming) { t, m ->
                     val s = st(t) ?: return@PosterRow
                     val date = s.nextDate
                     val next = s.upcoming
                     val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
                     PosterCard(
-                        t.poster, t.title,
+                        t.poster, t.title, modifier = m,
                         line1 = listOfNotNull(
                             when {
                                 !s.released -> "Premiere"
@@ -217,36 +217,18 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         if (notOut.isNotEmpty()) {
             item { Header("NO DATE YET", notOut.size) }
             item {
-                PosterRow(notOut) { t ->
-                    PosterCard(t.poster, t.title, line1 = "New show", line2 = "Date TBA", corner = "NEW SHOW", onClick = { onOpen(t.toRef()) })
+                PosterRow(notOut) { t, m ->
+                    PosterCard(t.poster, t.title, modifier = m, line1 = "New show", line2 = "Date TBA", corner = "NEW SHOW", onClick = { onOpen(t.toRef()) })
                 }
             }
         }
         if (caughtUp.isNotEmpty()) {
             item { Header("CAUGHT UP", caughtUp.size) }
-            item {
-                PosterRow(caughtUp) { t ->
-                    val s = st(t)
-                    PosterCard(
-                        t.poster, t.title,
-                        line1 = when {
-                            s == null && failed[t.id] == true -> "Couldn't check"
-                            s == null -> "Checking…"
-                            s.phase == Phase.ENDED -> "Ended"
-                            else -> "Caught up"
-                        },
-                        line2 = s?.latest?.airDate?.let { "Last ${friendlyDate(it)}" },
-                        dim = true,
-                        onClick = { onOpen(t.toRef()) },
-                    )
-                }
-            }
+            item { SmallPosterStrip(caughtUp) { onOpen(it.toRef()) } }
         }
         if (movies.isNotEmpty()) {
             item { Header("MOVIES", movies.size) }
-            item {
-                PosterRow(movies) { t -> PosterCard(t.poster, t.title, line1 = t.year?.toString() ?: "Movie", onClick = { onOpen(t.toRef()) }) }
-            }
+            item { SmallPosterStrip(movies) { onOpen(it.toRef()) } }
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
@@ -513,10 +495,26 @@ private val badgeMonth = DateTimeFormatter.ofPattern("MMM d")
 private fun dateBadge(d: LocalDate): String =
     (if (ChronoUnit.DAYS.between(LocalDate.now(), d) <= 6) d.format(badgeDow) else d.format(badgeMonth)).uppercase()
 
+/** Active sections show every title, three across, so nothing hides off-screen. */
 @Composable
-private fun PosterRow(titles: List<SavedTitle>, card: @Composable (SavedTitle) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(titles, key = { it.id }) { t -> card(t) }
+private fun PosterRow(titles: List<SavedTitle>, card: @Composable (SavedTitle, Modifier) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        titles.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { t -> Box(Modifier.weight(1f)) { card(t, Modifier.fillMaxWidth()) } }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** Caught up and movies: small posters in one swipeable strip, out of the way. */
+@Composable
+private fun SmallPosterStrip(titles: List<SavedTitle>, onOpen: (SavedTitle) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(titles, key = { it.id }) { t ->
+            PosterCard(t.poster, t.title, compact = true, dim = true, modifier = Modifier.width(76.dp)) { onOpen(t) }
+        }
     }
 }
 
@@ -536,12 +534,15 @@ private fun PosterCard(
     corner: String? = null,
     progress: Float? = null,
     dim: Boolean = false,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier.width(124.dp),
     onPlay: (() -> Unit)? = null,
     onCheck: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    Column(Modifier.width(124.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh)) {
+    val corners = RoundedCornerShape(if (compact) 10.dp else 14.dp)
+    Column(modifier.clip(corners).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(corners).background(Palette.SurfaceHigh)) {
             AsyncImage(
                 model = poster, contentDescription = null, contentScale = ContentScale.Crop,
                 alpha = if (dim) 0.75f else 1f,
@@ -571,8 +572,12 @@ private fun PosterCard(
                 Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Palette.Accent))
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
+        Text(
+            title, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.SemiBold,
+            color = if (compact) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        if (compact) return@Column
         if (line1 != null) Text(line1, color = Palette.TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
