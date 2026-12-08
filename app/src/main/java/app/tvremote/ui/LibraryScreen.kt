@@ -276,15 +276,16 @@ private fun DatedRow(t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(what, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                date?.let { relativeDays(it) } ?: (t.year?.takeIf { it > LocalDate.now().year }?.let { "Expected $it" } ?: "Date not announced"),
-                color = if (date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.TextDim,
-                style = MaterialTheme.typography.bodySmall,
-            )
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (st.release != Release.NOT_OUT) ReleaseTag(st.release)
-                ScheduleTag(st.schedule)
+            // When, and how it comes out, on one line.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    date?.let { relativeDays(it) } ?: (t.year?.takeIf { it > LocalDate.now().year }?.let { "Expected $it" } ?: "Date TBA"),
+                    color = if (date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.TextDim,
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                )
+                // A coming season is described by its own schedule; the old season's badge would contradict it.
+                if (st.schedule != null) ScheduleTag(st.schedule) else if (st.release != Release.NOT_OUT) ReleaseTag(st.release)
             }
         }
         Spacer(Modifier.width(10.dp))
@@ -370,7 +371,7 @@ fun ScheduleTag(schedule: Schedule?) {
     schedule ?: return
     val color = if (schedule == Schedule.TBA) Palette.TextDim else Palette.Text
     Text(
-        schedule.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1,
+        schedule.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, softWrap = false,
         modifier = Modifier.border(1.dp, Palette.Outline, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }

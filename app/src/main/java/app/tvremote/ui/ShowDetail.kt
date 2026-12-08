@@ -170,8 +170,7 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                         }
                     if (status != null && (status.release != null || status.schedule != null)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ReleaseTag(status.release)
-                            ScheduleTag(status.schedule)
+                            if (status.schedule != null) ScheduleTag(status.schedule) else ReleaseTag(status.release)
                         }
                         Spacer(Modifier.height(4.dp))
                     }
