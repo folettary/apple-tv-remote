@@ -507,7 +507,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                         val g = genre?.let { if (ty == "tv") it.tv else it.movie }
                         val nets = Tmdb.networkIds[sid].orEmpty()
                         val provs = byService[sid].orEmpty()
-                        if ((genre != null && g.isNullOrEmpty()) || (ty == "tv" && nets.isEmpty()) || (ty == "movie" && provs.isEmpty())) emptyList()
+                        // Movies aren't tracked: TMDB only knows a movie is on an app once it's out,
+                        // and its future dates are often re-releases elsewhere.
+                        if ((genre != null && g.isNullOrEmpty()) || ty == "movie" || nets.isEmpty()) emptyList()
                         else (1..2).map { p -> async { sid to tmdbCall { t.discoverSoon(ty, nets, provs, g.orEmpty(), p) }.orEmpty() } }
                     }
                 }.awaitAll()
@@ -522,8 +524,18 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 val entry = merged.getOrPut(show.id) { item to mutableListOf() }
                 if (entry.second.none { it.serviceId == opt.serviceId }) entry.second += opt
             }
-            merged.values.sortedBy { (item, _) -> item.firstAirDate ?: item.releaseDate ?: "9999" }
-                .map { (item, opts) -> SearchHit(item.toShow(), opts, item.firstAirDate ?: item.releaseDate) }
+            val today = java.time.LocalDate.now().toString()
+            coroutineScope {
+                merged.values.filter { (item, _) -> (item.firstAirDate ?: "") > today }
+                    .map { (item, opts) ->
+                        async {
+                            // Anything already streaming isn't "soon", whatever its listed date says.
+                            val show = item.toShow()
+                            if (tmdbOptions(show.id).any { it.kind == "subscription" || it.kind == "free" }) null
+                            else SearchHit(show, opts, item.firstAirDate)
+                        }
+                    }.awaitAll().filterNotNull()
+            }.sortedBy { it.releaseDate }
         } else if (mode == "trending") {
             val pages = if (genre != null) 1..8 else 1..5
             val items = coroutineScope { pages.map { p -> async { tmdbCall { t.trending(type, p) }.orEmpty() } }.awaitAll() }.flatten()

@@ -219,7 +219,11 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                     }
                 } else if (list.isEmpty()) item {
-                    Text("Nothing here on your apps right now.", color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp))
+                    Text(
+                        if (mode == "soon" && trendType == "movie") "Coming soon covers new series. Movies show up under New once they're on your apps."
+                        else "Nothing here on your apps right now.",
+                        color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp),
+                    )
                 } else {
                     val rows = list.chunked(3)
                     items(rows.size, key = { "browse-$mode-$trendType-$genreLabel-$it" }) { i ->
