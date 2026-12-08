@@ -63,6 +63,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Short user-facing error messages. */
     val messages: SharedFlow<String> = _messages
 
+    /** A short note at the bottom of the screen (what a button just did). */
+    fun say(text: String) { _messages.tryEmit(text) }
+
     /** A message with a button, e.g. "Open again" after sending a title to the TV. */
     class Offer(val text: String, val actionLabel: String, val action: () -> Unit)
     private val _offers = MutableSharedFlow<Offer>(extraBufferCapacity = 4)
