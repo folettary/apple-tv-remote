@@ -567,34 +567,43 @@ private fun PosterCard(
 ) {
     val corners = RoundedCornerShape(if (compact) 10.dp else 14.dp)
     Column(modifier.clip(corners).clickable(onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(corners).background(Palette.SurfaceHigh)) {
-            AsyncImage(
-                model = poster, contentDescription = title, contentScale = ContentScale.Crop,
-                alpha = if (dim) 0.75f else 1f,
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (badge != null) Text(
-                badge, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = 0.3.sp,
-                modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(8.dp))
-                    .background(badgeColor.copy(alpha = 0.92f)).padding(horizontal = 7.dp, vertical = 3.dp),
-            )
-            if (corner != null) Text(
-                corner, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Black, letterSpacing = 0.5.sp,
-                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(6.dp))
-                    .background(Palette.Amber).padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-            Row(Modifier.align(Alignment.BottomEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (onCheck != null) Box(
-                    Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onCheck),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.Check, "Mark watched", tint = Color.White, modifier = Modifier.size(18.dp)) }
-                if (onPlay != null) Box(
-                    Modifier.size(34.dp).clip(CircleShape).background(Color.White).clickable(onClick = onPlay),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.Black, modifier = Modifier.size(20.dp)) }
+        // Badges sit in a solid strip attached under the art, so they never cover the poster's title.
+        Column(Modifier.fillMaxWidth().clip(corners)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
+                AsyncImage(
+                    model = poster, contentDescription = title, contentScale = ContentScale.Crop,
+                    alpha = if (dim) 0.75f else 1f,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Row(Modifier.align(Alignment.BottomEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (onCheck != null) Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onCheck),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.Check, "Mark watched", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                    if (onPlay != null) Box(
+                        Modifier.size(34.dp).clip(CircleShape).background(Color.White).clickable(onClick = onPlay),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.Black, modifier = Modifier.size(20.dp)) }
+                }
+                if (progress != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.5f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Palette.Accent))
+                }
             }
-            if (progress != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.5f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Palette.Accent))
+            if (badge != null || corner != null) Row(
+                Modifier.fillMaxWidth().background(badge?.let { badgeColor } ?: Palette.SurfaceHighest)
+                    .padding(horizontal = if (compact) 6.dp else 9.dp, vertical = if (compact) 4.dp else 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (badge != null) Text(
+                    badge, fontSize = if (compact) 10.sp else 12.sp, fontWeight = FontWeight.ExtraBold, color = Color.White,
+                    letterSpacing = 0.5.sp, maxLines = 1, modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.weight(1f))
+                // Next to a date there's only room for the short form.
+                if (corner != null) Text(
+                    if (badge != null) corner.substringBefore(' ') else corner, fontSize = if (badge != null) 10.sp else 11.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black, letterSpacing = 0.4.sp, maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Palette.Amber).padding(horizontal = 5.dp, vertical = 2.dp),
+                )
             }
         }
         Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
