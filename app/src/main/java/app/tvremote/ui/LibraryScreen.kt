@@ -1,5 +1,7 @@
 package app.tvremote.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -141,48 +143,110 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             }
         }
 
+        // Every section is a row of posters, like the Apple TV app: what it is at a glance,
+        // one badge on the poster for the thing that matters, two short lines underneath.
         if (binge.isNotEmpty()) {
-            // A row of its own at the top, so drops never get pushed down by weekly shows.
             item { Header("BINGE READY", binge.size) }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(binge, key = { "binge-" + it.id }) { t -> st(t)?.let { BingeCard(hub, t, it) { onOpen(t.toRef()) } } }
+                PosterRow(binge) { t ->
+                    val s = st(t) ?: return@PosterRow
+                    val ep = s.nextUp ?: return@PosterRow
+                    val dropped = s.unwatched.lastOrNull()?.airDate
+                    PosterCard(
+                        t.poster, t.title,
+                        line1 = if (s.release == Release.IN_PARTS) "New batch" else "Full season",
+                        line2 = dropped?.let { "Out ${friendlyDate(it)}" },
+                        badge = "${s.unwatched.size} LEFT", badgeColor = Palette.Accent,
+                        onPlay = ep.options.firstOrNull()?.let { opt -> { hub.library.play(t.id, t.title, ep, opt) } },
+                        onClick = { onOpen(t.toRef()) },
+                    )
                 }
             }
         }
         if (airing.isNotEmpty()) {
             item { Header("NEW EPISODES", airing.size) }
-            items(airing, key = { "air-" + it.id }) { t -> st(t)?.let { ReadyCard(hub, t, it) { onOpen(t.toRef()) } } }
+            item {
+                PosterRow(airing) { t ->
+                    val s = st(t) ?: return@PosterRow
+                    val ep = s.nextUp ?: return@PosterRow
+                    PosterCard(
+                        t.poster, t.title,
+                        line1 = ep.code,
+                        line2 = ep.airDate?.let { "Out ${friendlyDate(it)}" },
+                        badge = if (s.unwatched.size > 1) "${s.unwatched.size} NEW" else "NEW", badgeColor = Palette.Accent,
+                        progress = if (s.airedCount > 0) s.watchedCount.toFloat() / s.airedCount else null,
+                        onPlay = ep.options.firstOrNull()?.let { opt -> { hub.library.play(t.id, t.title, ep, opt) } },
+                        onCheck = { hub.library.setWatched(t.id, listOf(ep.key), true) },
+                        onClick = { onOpen(t.toRef()) },
+                    )
+                }
+            }
         }
         if (upcoming.isNotEmpty()) {
             item { Header("COMING UP", upcoming.size) }
-            item { Group(upcoming) { t -> st(t)?.let { DatedRow(t, it) { onOpen(t.toRef()) } } } }
+            item {
+                PosterRow(upcoming) { t ->
+                    val s = st(t) ?: return@PosterRow
+                    val date = s.nextDate
+                    val next = s.upcoming
+                    val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
+                    PosterCard(
+                        t.poster, t.title,
+                        line1 = listOfNotNull(
+                            when {
+                                !s.released -> "Premiere"
+                                next != null && next.number == 1 -> "Season ${next.season}"
+                                next != null -> next.code
+                                else -> "New episodes"
+                            },
+                            s.schedule?.label ?: when (s.release) {
+                                Release.WEEKLY -> "Weekly"
+                                Release.IN_PARTS -> "In parts"
+                                else -> null
+                            },
+                        ).joinToString(" · "),
+                        line2 = date?.let { relativeDays(it) },
+                        line2Color = if (soon) Palette.Accent else Palette.TextDim,
+                        badge = date?.let { dateBadge(it) }, badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
+                        corner = if (!s.released) "NEW SHOW" else null,
+                        onClick = { onOpen(t.toRef()) },
+                    )
+                }
+            }
         }
         if (notOut.isNotEmpty()) {
             item { Header("NO DATE YET", notOut.size) }
-            item { Group(notOut) { t -> st(t)?.let { DatedRow(t, it) { onOpen(t.toRef()) } } } }
+            item {
+                PosterRow(notOut) { t ->
+                    PosterCard(t.poster, t.title, line1 = "New show", line2 = "Date TBA", corner = "NEW SHOW", onClick = { onOpen(t.toRef()) })
+                }
+            }
         }
         if (caughtUp.isNotEmpty()) {
             item { Header("CAUGHT UP", caughtUp.size) }
             item {
-                Group(caughtUp) { t ->
+                PosterRow(caughtUp) { t ->
                     val s = st(t)
-                    CompactRow(
-                        t,
-                        when {
-                            s == null && failed[t.id] == true -> "Couldn't check episodes"
-                            s == null -> "Checking for new episodes…"
-                            s.phase == Phase.ENDED -> "Ended · watched ${s.watchedCount} of ${s.airedCount}"
-                            else -> "All caught up" + (s.latest?.airDate?.let { " · last ${friendlyDate(it)}" } ?: "")
+                    PosterCard(
+                        t.poster, t.title,
+                        line1 = when {
+                            s == null && failed[t.id] == true -> "Couldn't check"
+                            s == null -> "Checking…"
+                            s.phase == Phase.ENDED -> "Ended"
+                            else -> "Caught up"
                         },
-                        s?.release,
-                    ) { onOpen(t.toRef()) }
+                        line2 = s?.latest?.airDate?.let { "Last ${friendlyDate(it)}" },
+                        dim = true,
+                        onClick = { onOpen(t.toRef()) },
+                    )
                 }
             }
         }
         if (movies.isNotEmpty()) {
             item { Header("MOVIES", movies.size) }
-            item { Group(movies) { t -> CompactRow(t, listOfNotNull("Movie", t.year?.toString()).joinToString(" · ")) { onOpen(t.toRef()) } } }
+            item {
+                PosterRow(movies) { t -> PosterCard(t.poster, t.title, line1 = t.year?.toString() ?: "Movie", onClick = { onOpen(t.toRef()) }) }
+            }
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
@@ -439,5 +503,77 @@ private fun BingeCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: (
             )
             Text("Up next ${ep.code}", color = Palette.TextDim, fontSize = 12.sp, maxLines = 1)
         }
+    }
+}
+
+private val badgeDow = DateTimeFormatter.ofPattern("EEE d")
+private val badgeMonth = DateTimeFormatter.ofPattern("MMM d")
+
+/** "TUE 8" this month or soon, "JAN 14" further out. */
+private fun dateBadge(d: LocalDate): String =
+    (if (ChronoUnit.DAYS.between(LocalDate.now(), d) <= 6) d.format(badgeDow) else d.format(badgeMonth)).uppercase()
+
+@Composable
+private fun PosterRow(titles: List<SavedTitle>, card: @Composable (SavedTitle) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(titles, key = { it.id }) { t -> card(t) }
+    }
+}
+
+/**
+ * A poster with at most one badge on top (date, "3 NEW"), an optional corner ribbon, quick
+ * actions on the poster itself, and two short lines below. Nothing else.
+ */
+@Composable
+private fun PosterCard(
+    poster: String?,
+    title: String,
+    line1: String? = null,
+    line2: String? = null,
+    line2Color: Color = Palette.TextDim,
+    badge: String? = null,
+    badgeColor: Color = Palette.Accent,
+    corner: String? = null,
+    progress: Float? = null,
+    dim: Boolean = false,
+    onPlay: (() -> Unit)? = null,
+    onCheck: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    Column(Modifier.width(124.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh)) {
+            AsyncImage(
+                model = poster, contentDescription = null, contentScale = ContentScale.Crop,
+                alpha = if (dim) 0.75f else 1f,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (badge != null) Text(
+                badge, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = 0.3.sp,
+                modifier = Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(8.dp))
+                    .background(badgeColor.copy(alpha = 0.92f)).padding(horizontal = 7.dp, vertical = 3.dp),
+            )
+            if (corner != null) Text(
+                corner, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Black, letterSpacing = 0.5.sp,
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(6.dp))
+                    .background(Palette.Amber).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            Row(Modifier.align(Alignment.BottomEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (onCheck != null) Box(
+                    Modifier.size(34.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).clickable(onClick = onCheck),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Check, "Mark watched", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                if (onPlay != null) Box(
+                    Modifier.size(34.dp).clip(CircleShape).background(Color.White).clickable(onClick = onPlay),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.Black, modifier = Modifier.size(20.dp)) }
+            }
+            if (progress != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.5f))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Palette.Accent))
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (line1 != null) Text(line1, color = Palette.TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
