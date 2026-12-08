@@ -37,6 +37,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -70,9 +72,18 @@ import java.time.temporal.ChronoUnit
 @Composable
 fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val items by hub.library.items.collectAsState()
-    val data = remember { mutableStateMapOf<String, SeriesData>() }
+    // Start from whatever is already loaded, so coming back to the tab draws the finished page at once.
+    val data = remember {
+        mutableStateMapOf<String, SeriesData>().apply {
+            items.forEach { t -> hub.library.cached(t.id)?.let { put(t.id, it) } }
+        }
+    }
     val failed = remember { mutableStateMapOf<String, Boolean>() }
     var refreshTick by remember { mutableIntStateOf(0) }
+    // The first load shows placeholders until every show is in, instead of drawing a half-sorted
+    // page that reshuffles. A slow show doesn't hold it up for more than a few seconds.
+    var gaveUpWaiting by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(8000); gaveUpWaiting = true }
 
     LaunchedEffect(items.map { it.id }, refreshTick) {
         val refresh = refreshTick > 0
@@ -89,6 +100,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 
     // Everything below is plain values computed once per composition.
     val series = items.filter { it.isSeries }
+    val pending = series.filter { it.id !in data && it.id !in failed }
+    val firstLoad = pending.isNotEmpty() && !gaveUpWaiting && pending.size > series.size / 4
+    if (firstLoad) { LibrarySkeleton(); return }
     val statuses: Map<String, SeriesStatus> = series.mapNotNull { t -> data[t.id]?.let { t.id to hub.library.status(t, it) } }.toMap()
     fun st(t: SavedTitle) = statuses[t.id]
     val ready = series.filter { st(it)?.phase == Phase.READY }
@@ -114,7 +128,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     // Only shows with no date at all are left here.
     val notOut = series.filter { st(it)?.phase == Phase.NOT_RELEASED && st(it)?.nextDate == null }
         .sortedBy { it.title.lowercase() }
-    val caughtUp = series.filter { it !in ready && it !in airing && it !in upcoming && it !in notOut }
+    val caughtUp = series.filter { it !in pending && it !in ready && it !in airing && it !in upcoming && it !in notOut }
         .sortedWith(compareBy({ st(it)?.phase == Phase.ENDED }, { it.title.lowercase() }))
     val movies = items.filter { !it.isSeries }.sortedBy { it.title.lowercase() }
 
@@ -184,7 +198,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
                     PosterCard(
                         t.poster, t.title, modifier = m,
-                        line1 = "S${ep.season} · Ep ${ep.number} of $inSeason",
+                        line1 = "S${ep.season} · E${ep.number} of $inSeason",
                         line2 = if (waiting) (if (s.unwatched.size > 1) "${s.unwatched.size} to watch" else "Ready to watch")
                             else (s.release?.let { if (it == Release.IN_PARTS) "In parts" else "Weekly" } ?: "Weekly"),
                         line2Color = if (waiting) Palette.Accent else Palette.TextDim,
@@ -210,7 +224,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         t.poster, t.title, modifier = m,
                         line1 = when {
                             !s.released -> "Series premiere"
-                            next != null && next.number == 1 -> "Season ${next.season} premiere"
+                            next != null && next.number == 1 -> "S${next.season} premiere"
                             else -> "New episodes"
                         },
                         line2 = s.schedule?.label ?: "Schedule TBA",
@@ -590,5 +604,40 @@ private fun PosterCard(
         }
         if (line1 != null) Text(line1, color = Palette.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+
+/** First-load placeholder: the page's shape with softly pulsing posters. */
+@Composable
+private fun LibrarySkeleton() {
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "skeleton")
+    val alpha by pulse.animateFloat(
+        0.35f, 0.7f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(800),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "alpha",
+    )
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(top = 8.dp)) {
+            Text("My Shows", style = MaterialTheme.typography.headlineMedium)
+            Text("Checking for new episodes…", color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
+        }
+        repeat(2) { section ->
+            Box(Modifier.padding(top = 12.dp).width(if (section == 0) 110.dp else 90.dp).height(12.dp)
+                .clip(RoundedCornerShape(6.dp)).background(Palette.Surface.copy(alpha = alpha * 1.4f)))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(3) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp))
+                            .background(Palette.SurfaceHigh.copy(alpha = alpha)))
+                        Box(Modifier.fillMaxWidth(0.8f).height(11.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Surface.copy(alpha = alpha * 1.4f)))
+                        Box(Modifier.fillMaxWidth(0.5f).height(10.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Surface.copy(alpha = alpha)))
+                    }
+                }
+            }
+        }
     }
 }

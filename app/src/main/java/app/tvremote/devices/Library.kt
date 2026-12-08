@@ -169,6 +169,9 @@ class Library(context: Context, private val hub: DeviceHub) {
     }
 
     /** Every episode of a series, oldest first, with air dates and watch options. */
+    /** What's already loaded for this show (any age), so a screen can draw it at once. */
+    fun cached(showId: String): SeriesData? = cache[showId]?.data
+
     suspend fun episodes(showId: String, imdbId: String?, title: String = "", refresh: Boolean = false): SeriesData {
         cache[showId]?.takeIf { !refresh && System.currentTimeMillis() - it.at < 3 * 3600_000L }?.let { return it.data }
         return coroutineScope {
