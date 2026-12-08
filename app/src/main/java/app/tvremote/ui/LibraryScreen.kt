@@ -199,10 +199,11 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
                     PosterCard(
                         t.poster, t.title, modifier = m,
-                        line1 = "S${ep.season} · E${ep.number} of $inSeason",
-                        line2 = if (waiting) (if (s.unwatched.size > 1) "${s.unwatched.size} to watch" else "Ready to watch")
-                            else (s.release?.let { if (it == Release.IN_PARTS) "In parts" else "Weekly" } ?: "Weekly"),
-                        line2Color = if (waiting) Palette.Accent else Palette.TextDim,
+                        // Say plainly whether there's something to watch or you're caught up.
+                        line1 = if (waiting) (if (s.unwatched.size > 1) "${s.unwatched.size} to watch" else "1 to watch") else "✓ Caught up",
+                        line1Color = if (waiting) Palette.Accent else Palette.Green,
+                        line2 = if (waiting) "Next: S${ep.season} E${ep.number} of $inSeason"
+                            else "E${ep.number} of $inSeason · " + (if (s.release == Release.IN_PARTS) "in parts" else "weekly"),
                         badge = if (waiting) (if (s.unwatched.size > 1) "${s.unwatched.size} NEW" else "NEW") else date?.let { dateBadge(it) },
                         badgeColor = if (waiting || soon) Palette.Accent else Palette.SurfaceHighest,
                         progress = if (inSeason > 0) s.episodes.count { it.season == ep.season && it.key in t.watched }.toFloat() / inSeason else null,
@@ -553,6 +554,7 @@ private fun PosterCard(
     title: String,
     line1: String? = null,
     line2: String? = null,
+    line1Color: Color = Palette.Text,
     line2Color: Color = Palette.TextDim,
     badge: String? = null,
     badgeColor: Color = Palette.Accent,
@@ -615,7 +617,7 @@ private fun PosterCard(
             Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             return@Column
         }
-        if (line1 != null) Text(line1, color = Palette.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (line1 != null) Text(line1, color = line1Color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

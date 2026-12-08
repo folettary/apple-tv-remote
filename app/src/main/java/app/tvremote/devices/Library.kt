@@ -221,6 +221,18 @@ class Library(context: Context, private val hub: DeviceHub) {
                         options = hub.watchOptions(ep.streamingOptions),
                     )
                 }
+            }.let { list ->
+                // Listed in the saved links but without a link yet (it just came out when they were
+                // saved): playable, with its link fetched on play.
+                val anyLinks = list.any { it.options.isNotEmpty() } || show.streamingOptions.isNotEmpty()
+                val tmpl = (list.lastOrNull { it.options.isNotEmpty() }?.options?.firstOrNull()
+                    ?: hub.watchOptions(show.streamingOptions).firstOrNull())?.copy(url = "")
+                list.map { e ->
+                    val d = e.airDate
+                    if (e.options.isEmpty() && anyLinks && tmpl != null && d != null && !d.isAfter(LocalDate.now()) && !d.isBefore(LocalDate.now().minusDays(30)))
+                        e.copy(options = listOf(tmpl), pendingLink = true)
+                    else e
+                }
             }
             // Episodes TVmaze knows about that the saved links don't cover: next week's, a whole new
             // show, or ones that came out since the links were saved (their link is fetched on play).
