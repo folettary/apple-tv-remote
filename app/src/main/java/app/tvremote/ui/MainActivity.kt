@@ -27,7 +27,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarResult
+import kotlinx.coroutines.launch
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +80,14 @@ class MainActivity : ComponentActivity() {
                 BackHandler(enabled = detail == null && tab != 0) { tab = 0 }
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(Unit) { hub.messages.collect { snackbar.showSnackbar(it) } }
+                LaunchedEffect(Unit) {
+                    hub.offers.collect { offer ->
+                        launch {
+                            val r = snackbar.showSnackbar(offer.text, actionLabel = offer.actionLabel, duration = SnackbarDuration.Long)
+                            if (r == SnackbarResult.ActionPerformed) offer.action()
+                        }
+                    }
+                }
 
                 Scaffold(
                     snackbarHost = { SnackbarHost(snackbar) },

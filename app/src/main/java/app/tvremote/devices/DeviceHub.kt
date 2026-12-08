@@ -41,6 +41,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Short user-facing error messages. */
     val messages: SharedFlow<String> = _messages
 
+    /** A message with a button, e.g. "Open again" after sending a title to the TV. */
+    class Offer(val text: String, val actionLabel: String, val action: () -> Unit)
+    private val _offers = MutableSharedFlow<Offer>(extraBufferCapacity = 4)
+    val offers: SharedFlow<Offer> = _offers
+
     private val errors = CoroutineExceptionHandler { _, e -> report(e) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errors)
 
@@ -199,7 +204,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             return@act
         }
         val opened = runCatching { appleTv.withClient { it.openUrl(option.url) } }
-        if (opened.isFailure) {
+        if (opened.isSuccess) {
+            // Streaming apps drop a link when they start on the profile picker (Netflix especially)
+            // or are still loading. Sending it again once the app is up goes straight to the title.
+            _offers.tryEmit(Offer("Opening in ${option.serviceName}. Stuck on profiles or the home screen?", "Open again") {
+                act { appleTv.withClient { it.openUrl(option.url) } }
+            })
+        } else {
             val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }
                 ?: throw opened.exceptionOrNull()!!
             appleTv.withClient { it.launchApp(bundle) }
