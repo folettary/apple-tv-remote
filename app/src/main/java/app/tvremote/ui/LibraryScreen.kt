@@ -122,19 +122,13 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     fun st(t: SavedTitle) = statuses[t.id]
     val ready = series.filter { st(it)?.phase == Phase.READY }
         .sortedByDescending { st(it)?.unwatched?.lastOrNull()?.airDate ?: LocalDate.MIN }
-    // Shows mid-season get new episodes every week; full-season drops would sink under them,
-    // so drops (and anything with a finished season to catch up on) get their own section.
-    // Weekly shows trickle in; everything else that's waiting (a season dropped all at once,
-    // a new batch of a show released in parts, a finished season) is a binge, kept apart.
-    val binge = ready.filter { st(it)?.release != Release.WEEKLY }
-    // Airing now: mid-season shows, whether you have an episode waiting or are waiting on the
-    // next one. Waiting episodes first, then by when the next one comes.
-    fun midSeason(x: SeriesStatus?) = x != null && x.released &&
-        (x.release == Release.WEEKLY || x.release == Release.IN_PARTS) && x.upcoming?.number != 1
-    val airing = series.filter { t ->
-        val x = st(t)
-        (x?.phase == Phase.READY && x.release == Release.WEEKLY) || (x?.phase == Phase.UPCOMING && midSeason(x))
-    }.sortedWith(compareBy<SavedTitle> { st(it)?.phase != Phase.READY }.thenBy { st(it)?.nextDate })
+    // Grouped by what you can do, never by how a season is released (that's a line on the card):
+    //  Continue watching = episodes waiting for you (newest first), whatever the release style.
+    //  Up to date        = caught up on a show that's still airing, by when the next episode comes.
+    fun stillAiring(x: SeriesStatus?) = x != null && x.released && x.upcoming != null && x.upcoming.number != 1
+    val upToDate = series.filter { t -> val x = st(t); x?.phase == Phase.UPCOMING && stillAiring(x) }
+        .sortedBy { st(it)?.nextDate }
+    val airing = upToDate
     fun coming(t: SavedTitle) = movieState[t.id] as? DeviceHub.Availability.Coming
     // Coming up: premieres only (new seasons and new shows), by date.
     val upcoming = series.filter { t ->
@@ -158,7 +152,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val showMovies = filter != "tv"
     // On All, shows and movies share sections; a small tag on the poster says which is which.
     fun tagFor(t: SavedTitle) = if (filter != "all") null else if (t.isSeries) "SHOW" else "MOVIE"
-    val readyNow = (if (showShows) binge else emptyList()) + (if (showMovies) moviesReady else emptyList())
+    val readyNow = (if (showShows) ready else emptyList()) + (if (showMovies) moviesReady else emptyList())
     val comingAll = ((if (showShows) upcoming else emptyList()) + (if (showMovies) moviesComing else emptyList()))
         .sortedBy { if (it.isSeries) st(it)?.nextDate else coming(it)?.date }
     val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
@@ -211,7 +205,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         // one badge on the poster for the thing that matters, two short lines underneath.
         // Ready to watch: shows with a batch waiting and movies on your apps, side by side.
         if (readyNow.isNotEmpty()) {
-            item { Header(if (filter == "tv") "BINGE READY" else "READY TO WATCH", readyNow.size) }
+            item { Header(if (filter == "movie") "READY TO WATCH" else "CONTINUE WATCHING", readyNow.size) }
             item {
                 PosterRow(readyNow) { t, m ->
                     if (!t.isSeries) {
@@ -225,37 +219,35 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     }
                     val s = st(t) ?: return@PosterRow
                     val ep = s.nextUp ?: return@PosterRow
-                    val dropped = s.unwatched.lastOrNull()?.airDate
+                    val date = s.nextDate?.takeIf { stillAiring(s) }
+                    val n = s.unwatched.size
                     PosterCard(
                         t.poster, t.title, modifier = m, tag = tagFor(t),
-                        line1 = if (s.release == Release.IN_PARTS) "New batch" else "Full season",
-                        line2 = dropped?.let { "Out ${friendlyDate(it)}" },
-                        badge = "${s.unwatched.size} LEFT", badgeColor = Palette.Accent,
+                        line1 = if (n > 1) "$n to watch" else "1 to watch", line1Color = Palette.Accent,
+                        // How it's released is a detail, not a section.
+                        line2 = "Next: ${ep.code} · " + releaseLabel(s),
+                        // The strip keeps the next episode's date while the season is still airing.
+                        badge = date?.let { dateBadge(it) } ?: "$n NEW",
+                        badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
                         onClick = { onOpen(t.toRef()) },
                     )
                 }
             }
         }
-        if (showShows && airing.isNotEmpty()) {
-            item { Header("AIRING NOW", airing.size) }
+        if (showShows && upToDate.isNotEmpty()) {
+            item { Header("UP TO DATE", upToDate.size) }
             item {
-                PosterRow(airing) { t, m ->
+                PosterRow(upToDate) { t, m ->
                     val s = st(t) ?: return@PosterRow
-                    val ep = s.nextUp ?: s.upcoming ?: return@PosterRow
+                    val ep = s.upcoming ?: return@PosterRow
                     val inSeason = s.episodes.count { it.season == ep.season }
-                    val waiting = s.phase == Phase.READY
                     val date = s.nextDate
                     val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
                     PosterCard(
                         t.poster, t.title, modifier = m,
-                        // Say plainly whether there's something to watch or you're caught up.
-                        line1 = if (waiting) (if (s.unwatched.size > 1) "${s.unwatched.size} to watch" else "1 to watch") else "✓ Caught up",
-                        line1Color = if (waiting) Palette.Accent else Palette.Green,
-                        line2 = if (waiting) "Next: S${ep.season} E${ep.number} of $inSeason"
-                            else "E${ep.number} of $inSeason · " + (if (s.release == Release.IN_PARTS) "in parts" else "weekly"),
-                        // The strip always keeps the next episode's date; what's waiting is said in the line below.
-                        badge = date?.let { dateBadge(it) } ?: if (waiting) "${s.unwatched.size} NEW" else null,
-                        badgeColor = if (soon || (date == null && waiting)) Palette.Accent else Palette.SurfaceHighest,
+                        line1 = "✓ Caught up", line1Color = Palette.Green,
+                        line2 = "E${ep.number} of $inSeason · " + releaseLabel(s),
+                        badge = date?.let { dateBadge(it) }, badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
                         progress = if (inSeason > 0) s.episodes.count { it.season == ep.season && it.key in t.watched }.toFloat() / inSeason else null,
                         onClick = { onOpen(t.toRef()) },
                     )
@@ -717,4 +709,11 @@ private fun LibrarySkeleton() {
             }
         }
     }
+}
+
+/** "Weekly", "In parts" or "Full season": how the current season comes out, shown on the card. */
+private fun releaseLabel(s: SeriesStatus): String = when (s.release) {
+    Release.WEEKLY -> "Weekly"
+    Release.IN_PARTS -> "In parts"
+    else -> "Full season"
 }
