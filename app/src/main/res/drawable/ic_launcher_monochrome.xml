@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Themed icon (Android 13+): the same mark in one color, tinted by the system. -->
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6" android:strokeLineJoin="round"
+        android:pathData="M37,35h34a7,7 0,0 1,7 7v20a7,7 0,0 1,-7 7h-34a7,7 0,0 1,-7 -7v-20a7,7 0,0 1,7 -7z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3.6" android:strokeLineCap="round" android:pathData="M45,76h18" />
+    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.5" android:strokeLineJoin="round"
+        android:pathData="M49,44.5L61.5,52L49,59.5Z" />
+</vector>

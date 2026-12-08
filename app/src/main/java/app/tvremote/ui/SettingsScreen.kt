@@ -106,7 +106,7 @@ fun SettingsScreen(hub: DeviceHub) {
                 }
                 Toggle("Phone volume buttons control the TV volume while the app is open", prefs.volumeKeys) { prefs.volumeKeys = it }
                 Toggle("Vibrate on button press", prefs.haptics) { prefs.haptics = it }
-                Toggle("Notify me about new episodes of My Shows", prefs.episodeAlerts) { prefs.episodeAlerts = it }
+                Toggle("Notify me about new episodes of My List", prefs.episodeAlerts) { prefs.episodeAlerts = it }
                 val ctx = androidx.compose.ui.platform.LocalContext.current
                 OutlinedButton(onClick = { askToRunInBackground(ctx) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Let the remote run in the background (no battery limits)")
@@ -133,7 +133,7 @@ private fun TvsSetup(hub: DeviceHub) {
     var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
     Section("TVs") {
         Text(
-            "The remote, Apps and Play go to the TV that's picked. My Shows and Watch are the same on every TV.",
+            "The remote, Apps and Play go to the TV that's picked. My List and Watch are the same on every TV.",
             style = MaterialTheme.typography.bodySmall,
         )
         hub.allTvs().forEach { (id, name) ->
@@ -170,7 +170,7 @@ private fun TvsSetup(hub: DeviceHub) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Remove $name?") },
-            text = { Text("The app stops controlling it. My Shows and everything else stay. You can add it again any time.") },
+            text = { Text("The app stops controlling it. My List and everything else stay. You can add it again any time.") },
             confirmButton = { TextButton(onClick = { hub.removeTv(id); removing = null }) { Text("Remove", color = Palette.Red) } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
         )

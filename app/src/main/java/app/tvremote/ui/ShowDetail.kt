@@ -107,7 +107,7 @@ fun friendlyDate(d: LocalDate): String {
 fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
     val saved by hub.library.items.collectAsState()
     // A title opened from search may be saved under another catalog's id: use the saved entry's
-    // id so the page shows it as saved, with the same watched episodes as My Shows.
+    // id so the page shows it as saved, with the same watched episodes as My List.
     val match = remember(saved, ref) { hub.library.find(ref.id, ref.imdbId, ref.title, ref.isSeries, ref.year) }
     val page = if (match != null && match.id != ref.id) ref.copy(id = match.id, imdbId = match.imdbId ?: ref.imdbId, poster = ref.poster ?: match.poster) else ref
     ShowDetailPage(hub, page, match, onClose)
@@ -128,7 +128,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     var upcoming by remember(ref.id) { mutableStateOf<DeviceHub.Availability.Coming?>(null) }
     LaunchedEffect(ref.id) {
         if (!ref.isSeries) {
-            // Same answer as Soon, search and My Shows (free): watchable now, or when and where.
+            // Same answer as Soon, search and My List (free): watchable now, or when and where.
             val a = if (ref.options.isEmpty()) runCatching { hub.availability(ref.id, ref.imdbId) }.getOrNull() else null
             if (a is DeviceHub.Availability.Streaming) movieOptions = a.options
             if (a is DeviceHub.Availability.Coming) upcoming = a
@@ -325,7 +325,7 @@ fun SaveButton(saved: Boolean, onClick: () -> Unit) {
     ) {
         Icon(if (saved) Icons.Rounded.Check else Icons.Rounded.Add, null, tint = if (saved) Palette.Text else Palette.Background, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(if (saved) "In My Shows" else "My Shows", color = if (saved) Palette.Text else Palette.Background, style = MaterialTheme.typography.labelLarge)
+        Text(if (saved) "In My List" else "My List", color = if (saved) Palette.Text else Palette.Background, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -363,8 +363,8 @@ private fun NotOutCard(st: SeriesStatus) {
         )
         st.scheduleDetail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         Text(
-            if (st.nextDate != null) "${relativeDays(st.nextDate)}. Save it to My Shows and it'll move to the top when episodes arrive."
-            else "Save it to My Shows and it'll show the date once it's announced.",
+            if (st.nextDate != null) "${relativeDays(st.nextDate)}. Save it to My List and it'll move to the top when episodes arrive."
+            else "Save it to My List and it'll show the date once it's announced.",
             color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
         )
     }

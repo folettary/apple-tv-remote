@@ -276,7 +276,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 
 /** A full-width switch where exactly one option is on. */
 @Composable
-private fun Segmented(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+internal fun Segmented(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -303,7 +303,7 @@ private fun PosterTile(hit: SearchHit, modifier: Modifier, onClick: () -> Unit) 
     ) {
         AsyncImage(model = hit.show.poster, contentDescription = hit.show.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         if (app != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { ServiceBadge(app, 22) }
-        // Coming soon: when it arrives, in the same strip style as My Shows.
+        // Coming soon: when it arrives, in the same strip style as My List.
         hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }?.let { d ->
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp).background(Palette.Accent).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
                 Text(dateBadge(d), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.4.sp, maxLines = 1, softWrap = false)
@@ -435,7 +435,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
             }) {
                 Icon(
                     if (isSaved) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
-                    if (isSaved) "Remove from My Shows" else "Add to My Shows",
+                    if (isSaved) "Remove from My List" else "Add to My List",
                     tint = if (isSaved) Palette.Accent else Palette.TextDim,
                 )
             }

@@ -123,7 +123,7 @@ class MainActivity : ComponentActivity() {
                             listOf(
                                 Triple("Remote", Icons.Filled.SettingsRemote, 0),
                                 Triple("Watch", Icons.Filled.Movie, 1),
-                                Triple("My Shows", Icons.Filled.VideoLibrary, 4),
+                                Triple("My List", Icons.Filled.VideoLibrary, 4),
                                 Triple("TV", Icons.Filled.Tv, 2),
                                 Triple("Settings", Icons.Filled.Settings, 3),
                             ).forEach { (label, icon, index) ->

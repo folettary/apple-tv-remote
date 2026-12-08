@@ -121,7 +121,7 @@ fun AddTvWizard(hub: DeviceHub, onFinished: () -> Unit) {
 @Composable
 private fun KindStep(onRoku: () -> Unit) {
     Spacer(Modifier.height(24.dp))
-    Title("Add a TV", "Pick the kind of TV. The remote, Watch and My Shows all work on it the same way.")
+    Title("Add a TV", "Pick the kind of TV. The remote, Watch and My List all work on it the same way.")
     Choice("Roku TV", "TCL, Hisense, onn., Sharp and other TVs with Roku built in. Roku streaming sticks work too.", onRoku)
     Text(
         "Google TV is coming soon.",
@@ -280,7 +280,7 @@ private fun AddDone(name: String, onFinished: () -> Unit) {
     Numbered(
         "The remote now controls $name.",
         "To switch TVs, tap the TV's name at the top of the Remote tab.",
-        "Watch and My Shows are the same everywhere. Play sends the show to whichever TV you picked.",
+        "Watch and My List are the same everywhere. Play sends the show to whichever TV you picked.",
     )
     Primary("Start using it", onClick = onFinished)
 }

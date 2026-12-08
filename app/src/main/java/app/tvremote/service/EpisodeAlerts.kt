@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 /**
- * Checks My Shows every few hours and posts a notification when an episode you haven't
+ * Checks My List every few hours and posts a notification when an episode you haven't
  * watched comes out, with a button that plays it on the TV.
  */
 class EpisodeAlerts(private val app: TvRemoteApp) {
@@ -111,7 +111,7 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 nm.createNotificationChannel(
                     NotificationChannel(CHANNEL_ID, "New episodes", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                        description = "When a show in My Shows has a new episode"
+                        description = "When a show in My List has a new episode"
                     },
                 )
             }
