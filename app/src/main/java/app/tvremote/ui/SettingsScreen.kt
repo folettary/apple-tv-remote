@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(hub: DeviceHub) {
+    val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
     val prefs = hub.prefs
     val changes by prefs.changes.collectAsState()
     val context = LocalContext.current
@@ -81,6 +82,8 @@ fun SettingsScreen(hub: DeviceHub) {
                 OutlinedTextField(
                     key, { key = it; prefs.searchApiKey = it.trim() },
                     label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focusMgr.clearFocus() }),
                 )
                 Text("My services", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -123,6 +126,7 @@ fun SettingsScreen(hub: DeviceHub) {
 
 @Composable
 private fun AppleTvSetup(hub: DeviceHub) {
+    val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
     val prefs = hub.prefs
     val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(false) }
@@ -177,7 +181,8 @@ private fun AppleTvSetup(hub: DeviceHub) {
                     OutlinedTextField(
                         pin, { pin = it.filter(Char::isDigit).take(4) },
                         label = { Text("4-digit code") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focusMgr.clearFocus() }),
                     )
                     pinError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
@@ -216,6 +221,7 @@ private fun AppleTvSetup(hub: DeviceHub) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TvSetup(hub: DeviceHub) {
+    val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
     val prefs = hub.prefs
     val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(false) }
@@ -255,7 +261,11 @@ private fun TvSetup(hub: DeviceHub) {
         if (searching) CircularProgressIndicator()
         found?.forEach { tv -> Choice(tv.name, "${tv.model} · ${tv.ip}") { choose(tv.ip, tv.name, tv.mac) } }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(manualIp, { manualIp = it.trim() }, label = { Text("TV IP address") }, singleLine = true, modifier = Modifier.weight(1f))
+            OutlinedTextField(
+                manualIp, { manualIp = it.trim() }, label = { Text("TV IP address") }, singleLine = true, modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focusMgr.clearFocus() }),
+            )
             OutlinedButton(enabled = manualIp.isNotBlank(), onClick = { choose(manualIp, null, null) }) { Text("Use") }
         }
 

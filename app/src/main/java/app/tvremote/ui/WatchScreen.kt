@@ -80,11 +80,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    var submitted by remember { mutableStateOf("") }
     // Voice search: whatever you say becomes the search, and live search takes it from there.
     val voice = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
     ) { r ->
-        r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { query = it }
+        r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { query = it; submitted = it }
     }
     var results by remember { mutableStateOf<List<SearchHit>?>(null) }
     var loading by remember { mutableStateOf(false) }
@@ -95,7 +96,6 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val focus = LocalFocusManager.current
     // Live search only with the free catalog; otherwise search when you press Search, to spare the paid quota.
     val live = hub.hasFreeSearch
-    var submitted by remember { mutableStateOf("") }
     var mode by rememberSaveable { mutableStateOf("trending") }
     var trendType by rememberSaveable { mutableStateOf("all") }
     var genreLabel by rememberSaveable { mutableStateOf<String?>(null) }
@@ -104,9 +104,36 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         val g = genre ?: return@LaunchedEffect
         if (trendType != "all" && (if (trendType == "tv") g.tv else g.movie).isEmpty()) genreLabel = null
     }
-    val browse by androidx.compose.runtime.produceState<List<SearchHit>?>(null, mode, trendType, genreLabel) {
-        value = null
-        value = if (hub.hasFreeSearch) runCatching { hub.browse(mode, trendType, genre) }.getOrDefault(emptyList()) else emptyList()
+    var browse by remember { mutableStateOf<List<SearchHit>?>(null) }
+    var loadingMore by remember { mutableStateOf(false) }
+    val filterKey = "$mode|$trendType|$genreLabel"
+    LaunchedEffect(filterKey) {
+        browse = null
+        loadingMore = false
+        browse = if (hub.hasFreeSearch) runCatching { hub.browse(mode, trendType, genre) }.getOrDefault(emptyList()) else emptyList()
+    }
+    // Endless list: the next batch loads as you near the bottom.
+    fun loadMore() {
+        if (loadingMore || browse == null || !hub.hasFreeSearch || !hub.browseHasMore(mode, trendType, genre)) return
+        val forKey = filterKey
+        loadingMore = true
+        scope.launch {
+            val more = runCatching { hub.browse(mode, trendType, genre, more = true) }.getOrNull()
+            if (forKey == filterKey && more != null) browse = more
+            loadingMore = false
+        }
+    }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    // Scrolling the results puts the keyboard away.
+    LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { if (it) { focus.clearFocus(); keyboard?.hide() } }
+    }
+    LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow {
+            val info = listState.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 4
+        }.collect { nearEnd -> if (nearEnd) loadMore() }
     }
 
     fun runSearch() {
@@ -150,6 +177,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        state = listState,
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
@@ -230,6 +258,11 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             rows[i].forEach { hit -> PosterTile(hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
                             repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    if (loadingMore) item {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                         }
                     }
                 }

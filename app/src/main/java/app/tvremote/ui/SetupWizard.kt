@@ -216,13 +216,15 @@ private fun Numbered(vararg lines: String) {
 
 @Composable
 private fun TextInput(value: String, onChange: (String) -> Unit, placeholder: String, keyboard: KeyboardType = KeyboardType.Text) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(18.dp)) {
         if (value.isEmpty()) Text(placeholder, color = Palette.TextDim)
         BasicTextField(
             value, onChange, singleLine = true,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = Palette.Text),
             cursorBrush = SolidColor(Palette.Accent),
-            keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+            keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focus.clearFocus() }),
             modifier = Modifier.fillMaxWidth(),
         )
     }

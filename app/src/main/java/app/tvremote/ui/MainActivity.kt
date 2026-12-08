@@ -82,6 +82,10 @@ class MainActivity : ComponentActivity() {
                 // Declared before the wizard so re-running setup from Settings returns to Settings.
                 var tab by rememberSaveable { mutableIntStateOf(0) }
                 var detail by remember { mutableStateOf<TitleRef?>(null) }
+                // Changing tabs or opening/closing a title puts the keyboard away.
+                val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+                val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+                LaunchedEffect(tab, detail?.id) { focusManager.clearFocus(true); keyboard?.hide() }
                 val askedTab = pendingTab.intValue
                 LaunchedEffect(askedTab) { if (askedTab >= 0) { tab = askedTab; detail = null; pendingTab.intValue = -1 } }
                 // Keeps each tab's saved state (search text, scroll position) while you're on another tab.
@@ -128,7 +132,12 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 ) { padding ->
-                    Box(Modifier.padding(padding)) {
+                    Box(
+                        Modifier.padding(padding).pointerInput(Unit) {
+                            // A tap on empty space (not on a button or field) closes the keyboard.
+                            androidx.compose.foundation.gestures.detectTapGestures(onTap = { focusManager.clearFocus(); keyboard?.hide() })
+                        },
+                    ) {
                         // The tab stays underneath a show page, so going back lands exactly where you were
                         // (same search results, same scroll position).
                         tabStates.SaveableStateProvider(tab) {

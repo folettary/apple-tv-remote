@@ -138,7 +138,13 @@ fun TvScreen(hub: DeviceHub) {
         AlertDialog(
             onDismissRequest = { renaming = null },
             title = { Text("Name for $input") },
-            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
+            text = {
+                OutlinedTextField(
+                    name, { name = it }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { prefs.setInputLabel(input, name.trim()); renaming = null }),
+                )
+            },
             confirmButton = { TextButton(onClick = { prefs.setInputLabel(input, name.trim()); renaming = null }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
         )

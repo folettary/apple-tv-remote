@@ -12,6 +12,7 @@ import app.tvremote.core.search.SearchHit
 import app.tvremote.core.search.TvMaze
 import app.tvremote.core.search.toShow
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.withLock
 import app.tvremote.core.search.Services
 import app.tvremote.core.search.StreamingSearch
 import app.tvremote.core.search.StreamingService
@@ -464,7 +465,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return runCatching { t.imdbId(showId) }.getOrNull()
     }
 
-    private val browseCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SearchHit>>>()
     private var providerIdsFor: Pair<Set<String>, Map<String, List<Int>>>? = null
 
     /** TMDB's provider ids for each of your services (Hulu counts when you watch it inside Disney+). */
@@ -488,60 +488,54 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return null
     }
 
+    /** A browse list loaded page by page, so it can keep going as you scroll. */
+    private class BrowseList(val at: Long) {
+        val hits = mutableListOf<SearchHit>()
+        val seen = mutableSetOf<String>()
+        var batch = 0
+        var done = false
+    }
+    private val browseLists = java.util.concurrent.ConcurrentHashMap<String, BrowseList>()
+    private val browseLock = kotlinx.coroutines.sync.Mutex()
+
     /**
-     * Titles to browse on your apps. [mode] is "trending" (this week), "popular" or "new";
-     * [type] is "all", "tv" or "movie"; [genre] narrows it. Only titles included with your apps.
+     * Titles to browse on your apps. [mode] is "trending" (this week), "popular", "new" or
+     * "soon"; [type] is "all", "tv" or "movie"; [genre] narrows it. With [more], loads the next
+     * batch and returns the longer list. Only titles included with your apps.
      */
-    suspend fun browse(mode: String, type: String, genre: app.tvremote.core.search.Genre?): List<SearchHit> {
+    suspend fun browse(mode: String, type: String, genre: app.tvremote.core.search.Genre?, more: Boolean = false): List<SearchHit> = browseLock.withLock {
         val t = tmdb ?: throw IOException("Browsing needs the free TMDB key.")
-        val key = "$mode|$type|${genre?.label}"
-        browseCache[key]?.takeIf { System.currentTimeMillis() - it.first < 3 * 3600_000L }?.let { return it.second }
+        val key = "$mode|$type|${genre?.label}|${prefs.myServices.sorted()}"
+        var list = browseLists[key]?.takeIf { System.currentTimeMillis() - it.at < 3 * 3600_000L }
+        if (list == null) { list = BrowseList(System.currentTimeMillis()); browseLists[key] = list }
+        if (list.hits.isNotEmpty() && !more) return@withLock list.hits.toList()
+        // Keep loading batches until there's a screenful of new titles (or nothing left).
+        val before = list.hits.size
+        var tries = 0
+        while (!list.done && list.hits.size - before < 18 && tries < 4) {
+            val (raw, hits) = browseBatch(t, mode, type, genre, list.batch)
+            list.batch++
+            tries++
+            if (raw == 0 || list.batch >= 25) list.done = true
+            hits.forEach { h -> if (list.seen.add(h.show.id)) list.hits += h }
+        }
+        list.hits.toList()
+    }
+
+    /** Whether the list for these filters has more to load. */
+    fun browseHasMore(mode: String, type: String, genre: app.tvremote.core.search.Genre?): Boolean =
+        browseLists["$mode|$type|${genre?.label}|${prefs.myServices.sorted()}"]?.done != true
+
+    /** One batch: how many titles TMDB returned (0 = the end), and those on your apps. */
+    private suspend fun browseBatch(t: Tmdb, mode: String, type: String, genre: app.tvremote.core.search.Genre?, batch: Int): Pair<Int, List<SearchHit>> {
         val types = if (type == "all") listOf("tv", "movie") else listOf(type)
         val mine = prefs.myServices
-        val hits: List<SearchHit> = if (mode == "soon") {
-            val byService = myProviderIds(t)
-            val services = (byService.keys + mine.filter { it in Tmdb.networkIds }).distinct()
-            val found = coroutineScope {
-                services.flatMap { sid ->
-                    types.flatMap { ty ->
-                        val g = genre?.let { if (ty == "tv") it.tv else it.movie }
-                        val nets = Tmdb.networkIds[sid].orEmpty()
-                        val provs = byService[sid].orEmpty()
-                        // Movies aren't tracked: TMDB only knows a movie is on an app once it's out,
-                        // and its future dates are often re-releases elsewhere.
-                        if ((genre != null && g.isNullOrEmpty()) || ty == "movie" || nets.isEmpty()) emptyList()
-                        else (1..2).map { p -> async { sid to tmdbCall { t.discoverSoon(ty, nets, provs, g.orEmpty(), p) }.orEmpty() } }
-                    }
-                }.awaitAll()
-            }
-            val merged = LinkedHashMap<String, Pair<app.tvremote.core.search.TmdbItem, MutableList<WatchOption>>>()
-            for ((sid, items) in found) for (item in items) {
-                if (item.posterPath == null) continue
-                val show = item.toShow()
-                val id = if (sid == "hulu") "disney" else sid
-                val opt = WatchOption(id, Services.byApiId(id)?.displayName ?: id, Services.byApiId(id), "", "subscription", null,
-                    included = true, viaHulu = sid == "hulu", showId = show.id)
-                val entry = merged.getOrPut(show.id) { item to mutableListOf() }
-                if (entry.second.none { it.serviceId == opt.serviceId }) entry.second += opt
-            }
-            val today = java.time.LocalDate.now().toString()
-            coroutineScope {
-                merged.values.filter { (item, _) -> (item.firstAirDate ?: "") > today }
-                    .map { (item, opts) ->
-                        async {
-                            // Anything already streaming isn't "soon", whatever its listed date says.
-                            val show = item.toShow()
-                            if (tmdbOptions(show.id).any { it.kind == "subscription" || it.kind == "free" }) null
-                            else SearchHit(show, opts, item.firstAirDate)
-                        }
-                    }.awaitAll().filterNotNull()
-            }.sortedBy { it.releaseDate }
-        } else if (mode == "trending") {
-            val pages = if (genre != null) 1..8 else 1..5
-            val items = coroutineScope { pages.map { p -> async { tmdbCall { t.trending(type, p) }.orEmpty() } }.awaitAll() }.flatten()
-                .filter { genre == null || genre.matches(it, it.mediaType ?: "tv") }
+        if (mode == "trending") {
+            val pages = (batch * 3 + 1)..(batch * 3 + 3)
+            val raw = coroutineScope { pages.map { p -> async { tmdbCall { t.trending(type, p) }.orEmpty() } }.awaitAll() }.flatten()
+            val items = raw.filter { genre == null || genre.matches(it, it.mediaType ?: "tv") }
                 .distinctBy { "${it.mediaType}/${it.id}" }.filter { it.posterPath != null }
-            coroutineScope {
+            val hits = coroutineScope {
                 items.map { item ->
                     async {
                         val show = item.toShow()
@@ -550,37 +544,60 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     }
                 }.awaitAll().filterNotNull()
             }
-        } else {
-            // One query per service, so each result already says which of your apps has it.
-            val byService = myProviderIds(t)
-            val found = coroutineScope {
-                byService.flatMap { (sid, ids) ->
-                    types.flatMap { ty ->
-                        val g = genre?.let { if (ty == "tv") it.tv else it.movie }
-                        if (genre != null && g.isNullOrEmpty()) emptyList()
-                        else (1..2).map { p -> async { sid to tmdbCall { t.discover(ty, ids, g.orEmpty(), mode, p) }.orEmpty() } }
-                    }
-                }.awaitAll()
-            }
-            val merged = LinkedHashMap<String, Pair<app.tvremote.core.search.TmdbItem, MutableList<WatchOption>>>()
-            for ((sid, items) in found) for (item in items) {
-                if (item.posterPath == null) continue
-                val show = item.toShow()
-                val viaHulu = sid == "hulu"
-                val id = if (viaHulu) "disney" else sid
-                val opt = WatchOption(
-                    serviceId = id, serviceName = Services.byApiId(id)?.displayName ?: id, service = Services.byApiId(id),
-                    url = "", kind = "subscription", price = null, included = id in mine || viaHulu, viaHulu = viaHulu, showId = show.id,
-                )
-                val entry = merged.getOrPut(show.id) { item to mutableListOf() }
-                if (entry.second.none { it.serviceId == opt.serviceId }) entry.second += opt
-            }
-            merged.values
-                .sortedByDescending { (item, _) -> if (mode == "new") (item.firstAirDate ?: item.releaseDate ?: "") else "%012.3f".format(item.popularity) }
-                .map { (item, opts) -> SearchHit(item.toShow(), opts) }
+            return raw.size to hits
         }
-        if (hits.isNotEmpty()) browseCache[key] = System.currentTimeMillis() to hits
-        return hits
+        // Popular, New and Soon: one query per service, so each result already says which app has it.
+        val byService = myProviderIds(t)
+        val soon = mode == "soon"
+        val services = if (soon) (byService.keys + mine.filter { it in Tmdb.networkIds }).distinct() else byService.keys.toList()
+        val page = batch + 1
+        val found = coroutineScope {
+            services.flatMap { sid ->
+                types.flatMap { ty ->
+                    val g = genre?.let { if (ty == "tv") it.tv else it.movie }
+                    when {
+                        genre != null && g.isNullOrEmpty() -> emptyList()
+                        // Soon: series premieres on each service's own network. Movies aren't tracked:
+                        // TMDB only ties a movie to an app once it's out there.
+                        soon && (ty == "movie" || Tmdb.networkIds[sid].isNullOrEmpty()) -> emptyList()
+                        soon -> listOf(async { sid to tmdbCall { t.discoverSoon(ty, Tmdb.networkIds[sid].orEmpty(), emptyList(), g.orEmpty(), page) }.orEmpty() })
+                        else -> listOf(async { sid to tmdbCall { t.discover(ty, byService[sid].orEmpty(), g.orEmpty(), mode, page) }.orEmpty() })
+                    }
+                }
+            }.awaitAll()
+        }
+        val raw = found.sumOf { it.second.size }
+        val merged = LinkedHashMap<String, Pair<app.tvremote.core.search.TmdbItem, MutableList<WatchOption>>>()
+        for ((sid, items) in found) for (item in items) {
+            if (item.posterPath == null) continue
+            val show = item.toShow()
+            val viaHulu = sid == "hulu"
+            val id = if (viaHulu) "disney" else sid
+            val opt = WatchOption(
+                serviceId = id, serviceName = Services.byApiId(id)?.displayName ?: id, service = Services.byApiId(id),
+                url = "", kind = "subscription", price = null, included = true, viaHulu = viaHulu, showId = show.id,
+            )
+            val entry = merged.getOrPut(show.id) { item to mutableListOf() }
+            if (entry.second.none { it.serviceId == opt.serviceId }) entry.second += opt
+        }
+        if (soon) {
+            val today = java.time.LocalDate.now().toString()
+            val hits = coroutineScope {
+                merged.values.filter { (item, _) -> (item.firstAirDate ?: "") > today }.map { (item, opts) ->
+                    async {
+                        // Anything already streaming isn't "soon", whatever its listed date says.
+                        val show = item.toShow()
+                        if (tmdbOptions(show.id).any { it.kind == "subscription" || it.kind == "free" }) null
+                        else SearchHit(show, opts, item.firstAirDate)
+                    }
+                }.awaitAll().filterNotNull()
+            }.sortedBy { it.releaseDate }
+            return raw to hits
+        }
+        val hits = merged.values
+            .sortedByDescending { (item, _) -> if (mode == "new") (item.firstAirDate ?: item.releaseDate ?: "") else "%012.3f".format(item.popularity) }
+            .map { (item, opts) -> SearchHit(item.toShow(), opts) }
+        return raw to hits
     }
 
     // ------------------------------------------------------------- where-to-watch links (paid)

@@ -53,6 +53,8 @@ import app.tvremote.devices.DeviceHub.SearchAssist.Stage
 @Composable
 fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
     val a by hub.assist.collectAsState()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    androidx.compose.runtime.LaunchedEffect(a != null) { if (a != null) focusManager.clearFocus(true) }
     BackHandler(enabled = a != null) { hub.assistDismiss() }
     AnimatedVisibility(a != null, modifier, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         val s = a ?: return@AnimatedVisibility
