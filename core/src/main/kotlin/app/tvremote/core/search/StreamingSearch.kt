@@ -296,8 +296,12 @@ class StreamingSearch(
         val raw = byCountry[country].orEmpty()
         // Hulu titles inside Disney+ are listed as a Disney+ "add-on" (the Hulu tile). With Disney+
         // that's a normal Disney+ title with its own Disney+ link, so it counts as included.
-        fun disneyHulu(o: StreamingOption) = o.service.id == "disney" && o.type == "addon" && "disney" in myServices
+        // Only the Hulu add-on: other Disney+ add-ons (like Paramount+ with Showtime through Hulu)
+        // are separate paid subscriptions and must not be treated as Disney+ titles.
+        fun isHuluAddon(a: Addon?) = a == null || listOfNotNull(a.id, a.name).any { "hulu" in it.lowercase() }
+        fun disneyHulu(o: StreamingOption) = o.service.id == "disney" && o.type == "addon" && isHuluAddon(o.addon) && "disney" in myServices
         val hasDisney = raw.any { it.service.id == "disney" && (it.type == "subscription" || disneyHulu(it)) }
+        val huluAddonUrls = raw.filter { disneyHulu(it) }.map { it.videoLink ?: it.link }.toSet()
         val appleTvUrl = raw.firstOrNull { it.service.id == "apple" && it.link.contains("tv.apple.com") }?.link
         return raw
             .mapNotNull { o ->
@@ -321,6 +325,8 @@ class StreamingSearch(
             .distinctBy { it.serviceId to it.kind }
             .sortedWith(
                 compareBy<WatchOption> { if (it.included) 0 else 1 }
+                    // A title's own app beats reaching it through Hulu in Disney+.
+                    .thenBy { if (it.viaHulu || it.url in huluAddonUrls) 1 else 0 }
                     .thenBy { rank[it.kind] ?: 9 }
                     .thenBy { it.price?.filter { c -> c.isDigit() || c == '.' }?.toDoubleOrNull() ?: 0.0 },
             )

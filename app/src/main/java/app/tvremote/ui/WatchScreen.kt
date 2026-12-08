@@ -381,7 +381,8 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
     val show = hit.show
     val ref = show.toRef(hit.options)
     val saved by hub.library.items.collectAsState()
-    val isSaved = saved.any { it.id == show.id }
+    val savedEntry = remember(saved, show.id) { hub.library.find(show) }
+    val isSaved = savedEntry != null
     val best = hit.included.firstOrNull()
     val cheapest = hit.other.firstOrNull { it.price != null }
 
@@ -417,7 +418,11 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
                     if (hit.options.isEmpty()) Text(if (TvMazeIds.of(show.id) != null) "Coming soon" else "Not streaming", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                 }
             }
-            IconButton(onClick = { if (isSaved) hub.library.remove(show.id) else onOpen(ref) }) {
+            // One tap adds (or removes) without leaving search.
+            IconButton(onClick = {
+                Haptics.click()
+                if (savedEntry != null) hub.library.remove(savedEntry.id) else hub.library.add(show)
+            }) {
                 Icon(
                     if (isSaved) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
                     if (isSaved) "Remove from My Shows" else "Add to My Shows",

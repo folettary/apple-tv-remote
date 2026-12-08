@@ -63,6 +63,7 @@ import app.tvremote.core.search.WatchOption
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.EpisodeItem
 import app.tvremote.devices.Release
+import app.tvremote.devices.SavedTitle
 import app.tvremote.devices.SeriesData
 import app.tvremote.devices.SeriesStatus
 import coil.compose.AsyncImage
@@ -104,9 +105,18 @@ fun friendlyDate(d: LocalDate): String {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
     val saved by hub.library.items.collectAsState()
-    val savedTitle = saved.firstOrNull { it.id == ref.id }
+    // A title opened from search may be saved under another catalog's id: use the saved entry's
+    // id so the page shows it as saved, with the same watched episodes as My Shows.
+    val match = remember(saved, ref) { hub.library.find(ref.id, ref.imdbId, ref.title, ref.isSeries, ref.year) }
+    val page = if (match != null && match.id != ref.id) ref.copy(id = match.id, imdbId = match.imdbId ?: ref.imdbId, poster = ref.poster ?: match.poster) else ref
+    ShowDetailPage(hub, page, match, onClose)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle?, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
     var data by remember(ref.id) { mutableStateOf<SeriesData?>(null) }
     var show by remember(ref.id) { mutableStateOf<Show?>(null) }
     var error by remember(ref.id) { mutableStateOf<String?>(null) }

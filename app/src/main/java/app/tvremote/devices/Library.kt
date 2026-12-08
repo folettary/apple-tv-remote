@@ -152,8 +152,28 @@ class Library(context: Context, private val hub: DeviceHub) {
 
     fun isSaved(id: String) = _items.value.any { it.id == id }
 
+    /**
+     * The saved entry for a title, even when it was saved under a different id (search uses TMDB
+     * ids, older saves use other catalogs): matched by id, then IMDb id, then title, type and year.
+     */
+    fun find(id: String, imdbId: String?, title: String, isSeries: Boolean, year: Int?): SavedTitle? {
+        val list = _items.value
+        list.firstOrNull { it.id == id }?.let { return it }
+        if (!imdbId.isNullOrBlank()) list.firstOrNull { it.imdbId == imdbId }?.let { return it }
+        val n = norm(title)
+        if (n.isEmpty()) return null
+        return list.firstOrNull {
+            it.isSeries == isSeries && norm(it.title) == n &&
+                (it.year == null || year == null || kotlin.math.abs(it.year - year) <= 1)
+        }
+    }
+
+    fun find(show: Show) = find(show.id, show.imdbId, show.title, show.isSeries, show.year)
+
+    private fun norm(t: String) = t.lowercase().replace("&", "and").filter { it.isLetterOrDigit() }
+
     fun add(show: Show, caughtUpTo: Set<String> = emptySet()) {
-        if (isSaved(show.id)) return
+        if (find(show) != null) return
         save(
             listOf(
                 SavedTitle(show.id, show.title, show.imdbId, show.poster, show.isSeries, show.year, watched = caughtUpTo),

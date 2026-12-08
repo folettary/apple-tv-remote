@@ -64,4 +64,26 @@ class StreamingSearchTest {
         assertEquals(true, "4" in ids)
         assertEquals("1", ids.last())
     }
+
+    @Test
+    fun otherDisneyAddonsAreNotDisneyTitles() {
+        // Dexter: Resurrection: on Paramount+, and also sold as the Paramount+ with Showtime add-on
+        // inside Hulu/Disney+. It must play on Paramount+, never "Play on Disney+".
+        val body = """[{"itemType":"show","showType":"series","id":"5","title":"Dexter: Resurrection","streamingOptions":{"us":[
+            {"service":{"id":"disney","name":"Disney+"},"type":"addon","link":"https://www.disneyplus.com/x","addon":{"id":"paramountplusshowtime","name":"Paramount+ with Showtime"}},
+            {"service":{"id":"paramount","name":"Paramount+"},"type":"subscription","link":"https://www.paramountplus.com/x"}]}}]"""
+        val opts = StreamingSearch("k").parse(body, setOf("disney", "paramount")).single().options
+        assertEquals("paramount", opts.first().serviceId)
+        assertEquals(listOf("paramount"), opts.filter { it.included }.map { it.serviceId })
+        assertEquals("addon", opts.single { it.serviceId == "disney" }.kind)
+    }
+
+    @Test
+    fun huluAddonInDisneyCountsAsDisneyButLosesToTheTitlesOwnApp() {
+        val body = """[{"itemType":"show","showType":"series","id":"6","title":"X","streamingOptions":{"us":[
+            {"service":{"id":"disney","name":"Disney+"},"type":"addon","link":"https://www.disneyplus.com/x","addon":{"id":"hulu","name":"Hulu"}},
+            {"service":{"id":"paramount","name":"Paramount+"},"type":"subscription","link":"https://www.paramountplus.com/x"}]}}]"""
+        val opts = StreamingSearch("k").parse(body, setOf("disney", "paramount")).single().options
+        assertEquals(listOf("paramount" to true, "disney" to true), opts.map { it.serviceId to it.included })
+    }
 }
