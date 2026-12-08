@@ -138,8 +138,14 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     // Only shows with no date at all are left here.
     val notOut = series.filter { st(it)?.phase == Phase.NOT_RELEASED && st(it)?.nextDate == null }
         .sortedBy { it.title.lowercase() }
-    val caughtUp = series.filter { it !in pending && it !in ready && it !in airing && it !in upcoming && it !in notOut }
+    // Caught up only when confirmed: everything watched and nothing scheduled. A show that couldn't
+    // be checked is never assumed caught up; it waits in its own small row until it can be.
+    val caughtUp = series.filter { val p = st(it)?.phase; p == Phase.CAUGHT_UP || p == Phase.ENDED }
+        .filter { it !in ready && it !in airing && it !in upcoming && it !in notOut }
         .sortedWith(compareBy({ st(it)?.phase == Phase.ENDED }, { it.title.lowercase() }))
+    val unchecked = series.filter { it !in pending && st(it) == null }
+    // Anything with a date that didn't fit a row above still belongs with what's coming.
+    val strayDated = series.filter { t -> val x = st(t); x != null && x.nextDate != null && x.phase == Phase.UPCOMING && t !in airing && t !in upcoming }
     // Movies have their own sections: coming (by date), ready on your apps, and the rest.
     val allMovies = items.filter { !it.isSeries }
     val moviesComing = allMovies.filter { coming(it) != null }.sortedBy { coming(it)?.date }
@@ -156,7 +162,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     fun started(t: SavedTitle) = t.watched.any { it != MOVIE_KEY }
     val readyNow = if (showShows) ready.filter { started(it) } else emptyList()
     val startNow = (if (showShows) ready.filterNot { started(it) } else emptyList()) + (if (showMovies) moviesReady else emptyList())
-    val comingAll = ((if (showShows) upcoming else emptyList()) + (if (showMovies) moviesComing else emptyList()))
+    val comingAll = ((if (showShows) upcoming + strayDated else emptyList()) + (if (showMovies) moviesComing else emptyList()))
         .sortedBy { if (it.isSeries) st(it)?.nextDate else coming(it)?.date }
     val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
 
@@ -334,6 +340,10 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         if (doneAll.isNotEmpty()) {
             item { Header(when (filter) { "movie" -> "WATCHED"; "tv" -> "CAUGHT UP"; else -> "CAUGHT UP & WATCHED" }, doneAll.size) }
             item { SmallPosterStrip(doneAll) { onOpen(it.toRef()) } }
+        }
+        if (showShows && unchecked.isNotEmpty()) {
+            item { Header("COULDN'T CHECK", unchecked.size) }
+            item { SmallPosterStrip(unchecked) { onOpen(it.toRef()) } }
         }
         if (showMovies && movies.isNotEmpty()) {
             item { Header("NOT ON YOUR APPS", movies.size) }
