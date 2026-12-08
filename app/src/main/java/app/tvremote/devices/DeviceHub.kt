@@ -394,7 +394,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val hasFreeSearch: Boolean get() = tmdb != null
 
     private val providerCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<WatchOption>>>()
-    private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(6)
+    private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(4)
 
     /** Where a TMDB title streams, as options whose link is looked up when played. */
     private suspend fun tmdbOptions(showId: String): List<WatchOption> {
@@ -402,7 +402,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         providerCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
         val mine = prefs.myServices
         val rank = mapOf("subscription" to 0, "free" to 0, "rent" to 3, "buy" to 4)
-        val list = tmdbLimit.withPermit { runCatching { t.providers(showId) }.getOrDefault(emptyList()) }
+        // TMDB allows bursts of about 40 a second; back off and retry instead of treating a
+        // throttled answer as "not streaming anywhere".
+        var raw: List<Pair<app.tvremote.core.search.TmdbProvider, String>>? = null
+        for (attempt in 0 until 4) {
+            raw = tmdbLimit.withPermit { runCatching { t.providers(showId) }.getOrNull() }
+            if (raw != null) break
+            delay(400L * (attempt + 1))
+        }
+        val fetched = raw ?: return emptyList()
+        val list = fetched
             .mapNotNull { (p, kind) ->
                 val sid = Tmdb.serviceId(p.name) ?: return@mapNotNull null
                 val huluInDisney = sid == "hulu" && kind == "subscription" && "disney" in mine && "hulu" !in mine
@@ -428,20 +437,27 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     private val browseCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SearchHit>>>()
-    private var providerIdsFor: Pair<Set<String>, List<Int>>? = null
+    private var providerIdsFor: Pair<Set<String>, Map<String, List<Int>>>? = null
 
-    /** TMDB's ids for the services you have (Hulu counts when you watch it inside Disney+). */
-    private suspend fun myProviderIds(t: Tmdb): List<Int> {
+    /** TMDB's provider ids for each of your services (Hulu counts when you watch it inside Disney+). */
+    private suspend fun myProviderIds(t: Tmdb): Map<String, List<Int>> {
         val mine = prefs.myServices
         providerIdsFor?.takeIf { it.first == mine }?.let { return it.second }
         val all = coroutineScope { listOf("tv", "movie").map { async { runCatching { t.allProviders(it) }.getOrDefault(emptyList()) } }.awaitAll() }
             .flatten().distinctBy { it.id }
-        val ids = all.filter { p ->
-            val sid = Tmdb.serviceId(p.name) ?: return@filter false
-            sid in mine || (sid == "hulu" && "disney" in mine)
-        }.map { it.id }
+        val ids = all.mapNotNull { p -> Tmdb.serviceId(p.name)?.let { it to p.id } }
+            .filter { (sid, _) -> sid in mine || (sid == "hulu" && "disney" in mine && "hulu" !in mine) }
+            .groupBy({ it.first }, { it.second })
         if (ids.isNotEmpty()) providerIdsFor = mine to ids
         return ids
+    }
+
+    private suspend fun <T> tmdbCall(block: suspend () -> T): T? {
+        for (attempt in 0 until 4) {
+            tmdbLimit.withPermit { runCatching { block() }.getOrNull() }?.let { return it }
+            delay(400L * (attempt + 1))
+        }
+        return null
     }
 
     /**
@@ -451,35 +467,53 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     suspend fun browse(mode: String, type: String, genre: app.tvremote.core.search.Genre?): List<SearchHit> {
         val t = tmdb ?: throw IOException("Browsing needs the free TMDB key.")
         val key = "$mode|$type|${genre?.label}"
-        browseCache[key]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
+        browseCache[key]?.takeIf { System.currentTimeMillis() - it.first < 3 * 3600_000L }?.let { return it.second }
         val types = if (type == "all") listOf("tv", "movie") else listOf(type)
-        val items = coroutineScope {
-            if (mode == "trending") {
-                val pages = if (genre != null) 1..5 else 1..3
-                pages.map { p -> async { runCatching { t.trending(type, p) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
-                    .filter { genre == null || genre.matches(it, it.mediaType ?: "tv") }
-            } else {
-                val providers = myProviderIds(t)
-                types.flatMap { ty ->
-                    val ids = genre?.let { if (ty == "tv") it.tv else it.movie }
-                    if (genre != null && ids.isNullOrEmpty()) emptyList()
-                    else (1..2).map { p -> async { runCatching { t.discover(ty, providers, ids.orEmpty(), mode, p) }.getOrDefault(emptyList()) } }
-                }.awaitAll().flatten().let { list ->
-                    if (mode == "new") list.sortedByDescending { it.firstAirDate ?: it.releaseDate ?: "" }
-                    else list.sortedByDescending { it.popularity }
-                }
+        val mine = prefs.myServices
+        val hits: List<SearchHit> = if (mode == "trending") {
+            val pages = if (genre != null) 1..8 else 1..5
+            val items = coroutineScope { pages.map { p -> async { tmdbCall { t.trending(type, p) }.orEmpty() } }.awaitAll() }.flatten()
+                .filter { genre == null || genre.matches(it, it.mediaType ?: "tv") }
+                .distinctBy { "${it.mediaType}/${it.id}" }.filter { it.posterPath != null }
+            coroutineScope {
+                items.map { item ->
+                    async {
+                        val show = item.toShow()
+                        val opts = tmdbOptions(show.id)
+                        if (opts.any { it.included }) SearchHit(show, opts) else null
+                    }
+                }.awaitAll().filterNotNull()
             }
-        }.distinctBy { "${it.mediaType}/${it.id}" }.filter { it.posterPath != null }
-        val hits = coroutineScope {
-            items.take(60).map { item ->
-                async {
-                    val show = item.toShow()
-                    val opts = tmdbOptions(show.id)
-                    if (opts.any { it.included }) SearchHit(show, opts) else null
-                }
-            }.awaitAll().filterNotNull()
+        } else {
+            // One query per service, so each result already says which of your apps has it.
+            val byService = myProviderIds(t)
+            val found = coroutineScope {
+                byService.flatMap { (sid, ids) ->
+                    types.flatMap { ty ->
+                        val g = genre?.let { if (ty == "tv") it.tv else it.movie }
+                        if (genre != null && g.isNullOrEmpty()) emptyList()
+                        else (1..2).map { p -> async { sid to tmdbCall { t.discover(ty, ids, g.orEmpty(), mode, p) }.orEmpty() } }
+                    }
+                }.awaitAll()
+            }
+            val merged = LinkedHashMap<String, Pair<app.tvremote.core.search.TmdbItem, MutableList<WatchOption>>>()
+            for ((sid, items) in found) for (item in items) {
+                if (item.posterPath == null) continue
+                val show = item.toShow()
+                val viaHulu = sid == "hulu"
+                val id = if (viaHulu) "disney" else sid
+                val opt = WatchOption(
+                    serviceId = id, serviceName = Services.byApiId(id)?.displayName ?: id, service = Services.byApiId(id),
+                    url = "", kind = "subscription", price = null, included = id in mine || viaHulu, viaHulu = viaHulu, showId = show.id,
+                )
+                val entry = merged.getOrPut(show.id) { item to mutableListOf() }
+                if (entry.second.none { it.serviceId == opt.serviceId }) entry.second += opt
+            }
+            merged.values
+                .sortedByDescending { (item, _) -> if (mode == "new") (item.firstAirDate ?: item.releaseDate ?: "") else "%012.3f".format(item.popularity) }
+                .map { (item, opts) -> SearchHit(item.toShow(), opts) }
         }
-        browseCache[key] = System.currentTimeMillis() to hits
+        if (hits.isNotEmpty()) browseCache[key] = System.currentTimeMillis() to hits
         return hits
     }
 

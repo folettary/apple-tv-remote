@@ -83,7 +83,6 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
     ) {
         Header(hub, compact)
         SourceBar(hub)
-        if (!compact) AppLauncherRow(hub)
         Touchpad(
             hub,
             if (compact) Modifier.fillMaxWidth().aspectRatio(1.45f)
@@ -121,22 +120,26 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
         }
     }
 
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+    // Name with Apps and power on one line; device states get the full width below.
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 hub.prefs.atvName ?: "Living Room",
                 style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (tvChip == null && atvChip == null) DeviceChip("Not set up", Palette.TextDim, "")
-                tvChip?.let { (c, t) -> DeviceChip("TV", c, t) }
-                atvChip?.let { (c, t) -> DeviceChip("Apple TV", c, t) }
-            }
+            if (!compact) { AppsButton(hub); Spacer(Modifier.width(8.dp)) }
+            PowerButton(on = isOn == true) { if (isOn == true) hub.allOff() else hub.allOn() }
         }
-        PowerButton(on = isOn == true) { if (isOn == true) hub.allOff() else hub.allOn() }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (tvChip == null && atvChip == null) DeviceChip("Not set up", Palette.TextDim, "")
+            tvChip?.let { (c, t) -> DeviceChip("TV", c, t) }
+            atvChip?.let { (c, t) -> DeviceChip("Apple TV", c, t) }
+        }
     }
 }
 
@@ -411,47 +414,73 @@ internal fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector,
 
 // ------------------------------------------------------------------------------- apps
 
-/** Your streaming apps as a slim row of real icons; the last tile lists every Apple TV app. */
+/** "Apps" pill beside power: opens your streaming apps as a big icon grid, plus every Apple TV app. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun AppLauncherRow(hub: DeviceHub) {
-    val mine = app.tvremote.core.search.Services.all.filter { it.apiId in hub.prefs.myServices }
-    var sheet by remember { mutableStateOf(false) }
+private fun AppsButton(hub: DeviceHub) {
+    var open by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.height(40.dp).clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh)
+            .clickable { Haptics.click(); open = true }.padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        mine.forEach { svc ->
-            AppIconImage(
-                svc, RoundedCornerShape(12.dp),
-                Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); hub.launchService(svc) },
-                fallbackText = 12.sp,
-            )
-        }
-        Box(
-            Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh).clickable { sheet = true },
-            contentAlignment = Alignment.Center,
-        ) { Text("All", color = Palette.TextDim, style = MaterialTheme.typography.labelMedium) }
+        Icon(androidx.compose.material.icons.Icons.Rounded.Apps, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Apps", color = Palette.Text, style = MaterialTheme.typography.labelLarge)
     }
-    if (sheet) {
-        val apps by androidx.compose.runtime.produceState<Map<String, String>?>(null) {
-            value = runCatching { hub.installedApps(refresh = true) }.getOrDefault(emptyMap())
-        }
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheet = false }, containerColor = Palette.Surface) {
-            val list = apps
-            if (list == null) Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                androidx.compose.material3.CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp)
-            } else androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                items(list.entries.sortedBy { it.value.lowercase() }.size) { i ->
-                    val (bundle, name) = list.entries.sortedBy { it.value.lowercase() }[i]
-                    Text(
-                        name, color = Palette.Text, style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .clickable { hub.launchBundle(bundle); sheet = false }.padding(horizontal = 12.dp, vertical = 14.dp),
-                    )
+    if (open) AppsSheet(hub) { open = false }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
+    val mine = app.tvremote.core.search.Services.all.filter { it.apiId in hub.prefs.myServices }
+    var showAll by remember { mutableStateOf(false) }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, containerColor = Palette.Surface) {
+        androidx.compose.foundation.lazy.LazyColumn(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item { Text("Open on Apple TV", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            val rows = mine.chunked(4)
+            items(rows.size) { i ->
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    rows[i].forEach { svc ->
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { Haptics.click(); hub.launchService(svc); onClose() },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            AppIconImage(svc, RoundedCornerShape(18.dp), Modifier.fillMaxWidth().aspectRatio(1f))
+                            Spacer(Modifier.height(6.dp))
+                            Text(svc.displayName, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1)
+                        }
+                    }
+                    repeat(4 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                 }
-                item { Spacer(Modifier.height(24.dp)) }
             }
+            item {
+                Text(
+                    if (showAll) "Hide other apps" else "All Apple TV apps", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showAll = !showAll }.padding(vertical = 6.dp),
+                )
+            }
+            if (showAll) item {
+                val apps by androidx.compose.runtime.produceState<Map<String, String>?>(null) {
+                    value = runCatching { hub.installedApps(refresh = true) }.getOrDefault(emptyMap())
+                }
+                val list = apps
+                if (list == null) androidx.compose.material3.CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                else Column {
+                    list.entries.sortedBy { it.value.lowercase() }.forEach { (bundle, name) ->
+                        Text(
+                            name, color = Palette.Text, style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .clickable { hub.launchBundle(bundle); onClose() }.padding(vertical = 12.dp),
+                        )
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(24.dp)) }
         }
     }
 }

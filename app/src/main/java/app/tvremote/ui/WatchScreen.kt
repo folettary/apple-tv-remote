@@ -100,6 +100,10 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     var trendType by rememberSaveable { mutableStateOf("all") }
     var genreLabel by rememberSaveable { mutableStateOf<String?>(null) }
     val genre = app.tvremote.core.search.Tmdb.genres.firstOrNull { it.label == genreLabel }
+    LaunchedEffect(trendType) {
+        val g = genre ?: return@LaunchedEffect
+        if (trendType != "all" && (if (trendType == "tv") g.tv else g.movie).isEmpty()) genreLabel = null
+    }
     val browse by androidx.compose.runtime.produceState<List<SearchHit>?>(null, mode, trendType, genreLabel) {
         value = null
         value = if (hub.hasFreeSearch) runCatching { hub.browse(mode, trendType, genre) }.getOrDefault(emptyList()) else emptyList()
@@ -177,38 +181,36 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             items(hits.distinctBy { it.show.id }, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
         } else {
             if (hub.hasFreeSearch) {
+                // Three clear choices that stack: what kind of list, shows or movies, and a genre.
                 item {
-                    // Trending / Popular / New
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        listOf("trending" to "Trending", "popular" to "Popular", "new" to "New").forEach { (k, label) ->
-                            val on = mode == k
-                            Text(
-                                label, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                color = if (on) Palette.Text else Palette.TextDim, style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                                    .background(if (on) Palette.SurfaceHighest else Color.Transparent)
-                                    .clickable { mode = k }.padding(vertical = 9.dp),
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+                        Segmented(listOf("trending" to "Trending", "popular" to "Popular", "new" to "New"), mode) { mode = it }
+                        Segmented(listOf("all" to "Shows & Movies", "tv" to "Shows", "movie" to "Movies"), trendType) { trendType = it }
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Chip("Any genre", genreLabel == null) { genreLabel = null }
+                            app.tvremote.core.search.Tmdb.genres
+                                .filter { g -> trendType == "all" || (if (trendType == "tv") g.tv else g.movie).isNotEmpty() }
+                                .forEach { g -> Chip(g.label, genreLabel == g.label) { genreLabel = g.label } }
                         }
                     }
                 }
                 item {
-                    // Shows / Movies, then genres, in one swipeable row.
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) ->
-                            Chip(label, trendType == k) { trendType = k }
-                        }
-                        Box(Modifier.width(1.dp).height(20.dp).background(Palette.Outline))
-                        app.tvremote.core.search.Tmdb.genres.forEach { g ->
-                            Chip(g.label, genreLabel == g.label) { genreLabel = if (genreLabel == g.label) null else g.label }
-                        }
+                    // Says in words what the filters add up to.
+                    val what = when (trendType) { "tv" -> "shows"; "movie" -> "movies"; else -> "shows & movies" }
+                    val modeWord = when (mode) { "popular" -> "Popular"; "new" -> "New"; else -> "Trending" }
+                    val count = browse?.size
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "$modeWord ${genreLabel?.lowercase()?.let { "$it " } ?: ""}$what on your apps" + (count?.let { " · $it" } ?: ""),
+                            color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+                        )
+                        if (mode != "trending" || trendType != "all" || genreLabel != null) Text(
+                            "Reset", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { mode = "trending"; trendType = "all"; genreLabel = null }.padding(6.dp),
+                        )
                     }
                 }
                 val list = browse
@@ -232,6 +234,26 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** A full-width switch where exactly one option is on. */
+@Composable
+private fun Segmented(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { (k, label) ->
+            val on = selected == k
+            Text(
+                label, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
+                color = if (on) Palette.Text else Palette.TextDim, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                    .background(if (on) Palette.SurfaceHighest else Color.Transparent)
+                    .clickable { onSelect(k) }.padding(vertical = 9.dp),
+            )
+        }
     }
 }
 
