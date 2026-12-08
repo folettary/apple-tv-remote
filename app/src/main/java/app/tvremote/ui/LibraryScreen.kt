@@ -156,11 +156,11 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         }
         if (upcoming.isNotEmpty()) {
             item { Header("COMING UP", upcoming.size) }
-            items(upcoming, key = { "up-" + it.id }) { t -> st(t)?.let { DatedRow(t, it) { onOpen(t.toRef()) } } }
+            item { Group(upcoming) { t -> st(t)?.let { DatedRow(t, it) { onOpen(t.toRef()) } } } }
         }
         if (notOut.isNotEmpty()) {
             item { Header("NO DATE YET", notOut.size) }
-            items(notOut, key = { "soon-" + it.id }) { t -> st(t)?.let { DatedRow(t, it) { onOpen(t.toRef()) } } }
+            item { Group(notOut) { t -> st(t)?.let { DatedRow(t, it) { onOpen(t.toRef()) } } } }
         }
         if (caughtUp.isNotEmpty()) {
             item { Header("CAUGHT UP", caughtUp.size) }
@@ -240,9 +240,7 @@ private fun ReadyCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: (
                     listOfNotNull(ep.airDate?.let { "Out ${friendlyDate(it)}" }, best?.serviceName).joinToString(" · "),
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                 )
-                Spacer(Modifier.height(6.dp))
-                ReleaseTag(st.release)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Progress(st.watchedCount, st.airedCount)
             }
         }
@@ -271,45 +269,64 @@ private fun Progress(watched: Int, total: Int) {
 }
 
 /** A coming-up or not-out-yet show, with a calendar tile for its date. */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * One quiet row: poster, title, one line of what/how, and the when on the right.
+ * Status that used to be pills is plain text, with a colored dot only where it matters.
+ */
 @Composable
 private fun DatedRow(t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
     val next = st.upcoming
     val date = st.nextDate
     val what = when {
-        !st.released && (next == null || next.season <= 1) -> "Series premiere"
+        !st.released && (next == null || next.season <= 1) -> null // "New show" says it
         next != null && next.number == 1 -> "Season ${next.season} premiere"
-        next != null -> "${next.code} · ${next.title}"
+        next != null -> next.code + (next.title.takeUnless { it.startsWith("Episode ") }?.let { " · $it" } ?: "")
         else -> "New episodes"
     }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface).clickable(onClick = onOpen).padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Poster(t.poster, 48)
+    val how = when {
+        st.schedule != null -> st.schedule.label
+        st.release == Release.WEEKLY || st.release == Release.IN_PARTS -> st.release?.label
+        else -> null
+    }
+    val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Poster(t.poster, 44)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(what, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(4.dp))
-            // When, and how it comes out, on one line.
-            // Wraps onto a second line instead of cutting a tag off when space runs out.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!st.released) {
+                    Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(Palette.Amber))
+                    Spacer(Modifier.width(5.dp))
+                    Text("New show", color = Palette.Amber, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    if (how != null) Text(" · ", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
+                }
                 Text(
-                    modifier = Modifier.align(Alignment.CenterVertically),
-                    text = date?.let { relativeDays(it) } ?: (t.year?.takeIf { it > LocalDate.now().year }?.let { "Expected $it" } ?: "Date TBA"),
-                    color = if (date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.TextDim,
-                    style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                    listOfNotNull(what, how).joinToString(" · "),
+                    color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                if (!st.released) ReleaseTag(Release.NOT_OUT) // "New show"
-                // A coming season is described by its own schedule; the old season's badge would contradict it.
-                if (st.schedule != null) ScheduleTag(st.schedule) else if (st.released) ReleaseTag(st.release)
             }
         }
         Spacer(Modifier.width(10.dp))
-        DateTile(date)
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                date?.let { relativeDays(it) } ?: "TBA",
+                color = if (soon) Palette.Accent else Palette.Text,
+                style = MaterialTheme.typography.labelLarge, maxLines = 1,
+            )
+            Text(
+                date?.let { shortDate(it) } ?: (t.year?.takeIf { it > LocalDate.now().year }?.let { "$it" } ?: ""),
+                color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+            )
+        }
     }
 }
+
+private val shortDateFormat = DateTimeFormatter.ofPattern("EEE, MMM d")
+private val farDateFormat = DateTimeFormatter.ofPattern("MMM d, yyyy")
+private fun shortDate(d: LocalDate): String =
+    if (ChronoUnit.DAYS.between(LocalDate.now(), d) > 300) d.format(farDateFormat) else d.format(shortDateFormat)
 
 @Composable
 private fun DateTile(date: LocalDate?) {
