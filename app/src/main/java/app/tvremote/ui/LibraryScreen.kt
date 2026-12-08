@@ -512,14 +512,24 @@ private fun BingeCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: (
     }
 }
 
-private val badgeDow = DateTimeFormatter.ofPattern("EEE d")
+private val badgeDow = DateTimeFormatter.ofPattern("EEE")
 private val badgeMonth = DateTimeFormatter.ofPattern("MMM d")
+private val badgeYear = DateTimeFormatter.ofPattern("MMM d ''yy")
 
-/** "TUE 8" this month or soon, "JAN 14" further out. */
-private fun dateBadge(d: LocalDate): String = when (ChronoUnit.DAYS.between(LocalDate.now(), d)) {
-    0L -> "TODAY"
-    1L -> "TOMORROW"
-    else -> (if (ChronoUnit.DAYS.between(LocalDate.now(), d) <= 6) d.format(badgeDow) else d.format(badgeMonth)).uppercase()
+/**
+ * "TODAY", "TOMORROW", the weekday alone within the next 6 days ("FRI"), otherwise month and day
+ * ("JAN 10"). The year shows only when the date is far enough out (or back) to be ambiguous.
+ */
+internal fun dateBadge(d: LocalDate): String {
+    val now = LocalDate.now()
+    val days = ChronoUnit.DAYS.between(now, d)
+    return when {
+        days == 0L -> "TODAY"
+        days == 1L -> "TOMORROW"
+        days in 2..6 -> d.format(badgeDow)
+        d.year != now.year && (days > 180 || days < -180) -> d.format(badgeYear)
+        else -> d.format(badgeMonth)
+    }.uppercase()
 }
 
 /** Active sections show every title, three across, so nothing hides off-screen. */

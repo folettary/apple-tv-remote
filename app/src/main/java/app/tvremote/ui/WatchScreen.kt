@@ -306,7 +306,7 @@ private fun PosterTile(hit: SearchHit, modifier: Modifier, onClick: () -> Unit) 
         // Coming soon: when it arrives, in the same strip style as My Shows.
         hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }?.let { d ->
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp).background(Palette.Accent).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
-                Text(d.format(java.time.format.DateTimeFormatter.ofPattern("MMM d")).uppercase(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.4.sp, maxLines = 1, softWrap = false)
+                Text(dateBadge(d), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.4.sp, maxLines = 1, softWrap = false)
             }
         }
     }

@@ -1,5 +1,6 @@
 package app.tvremote.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -135,7 +136,7 @@ class MainActivity : ComponentActivity() {
                     Box(
                         Modifier.padding(padding).pointerInput(Unit) {
                             // A tap on empty space (not on a button or field) closes the keyboard.
-                            androidx.compose.foundation.gestures.detectTapGestures(onTap = { focusManager.clearFocus(); keyboard?.hide() })
+                            detectTapGestures(onTap = { focusManager.clearFocus(); keyboard?.hide() })
                         },
                     ) {
                         // The tab stays underneath a show page, so going back lands exactly where you were
