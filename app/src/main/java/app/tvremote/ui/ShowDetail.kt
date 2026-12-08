@@ -62,6 +62,7 @@ import app.tvremote.core.search.Show
 import app.tvremote.core.search.WatchOption
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.EpisodeItem
+import app.tvremote.devices.Release
 import app.tvremote.devices.SeriesData
 import app.tvremote.devices.SeriesStatus
 import coil.compose.AsyncImage
@@ -163,14 +164,15 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     val note = when {
                             status == null -> ""
-                            !status.released -> status.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Not out yet"
+                            !status.released -> status.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Premiere date TBA"
                             status.ended -> "Ended"
                             status.nextDate != null -> "Next episode ${friendlyDate(status.nextDate)}"
                             else -> ""
                         }
                     if (status != null && (status.release != null || status.schedule != null)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (status.schedule != null) ScheduleTag(status.schedule) else ReleaseTag(status.release)
+                            if (!status.released) ReleaseTag(Release.NOT_OUT)
+                            if (status.schedule != null) ScheduleTag(status.schedule) else if (status.released) ReleaseTag(status.release)
                         }
                         Spacer(Modifier.height(4.dp))
                     }
@@ -333,7 +335,7 @@ private fun NotOutCard(st: SeriesStatus) {
             .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text("NOT OUT YET", style = SectionLabel)
+        Text("NEW SHOW", style = SectionLabel)
         Text(
             st.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Premiere date not announced",
             style = MaterialTheme.typography.titleMedium,

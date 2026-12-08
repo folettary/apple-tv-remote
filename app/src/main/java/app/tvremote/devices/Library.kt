@@ -64,7 +64,7 @@ enum class Phase {
 
 /** How a series is coming out right now, shown as a small badge. */
 enum class Release(val label: String) {
-    NOT_OUT("Not out yet"),
+    NOT_OUT("New show"),
     /** Mid-season, one episode at a time. */
     WEEKLY("Airing weekly"),
     /** Mid-season, released in batches (e.g. part 1 now, part 2 later). */
@@ -262,13 +262,31 @@ class Library(context: Context, private val hub: DeviceHub) {
         val coming = episodes.filter { it.season == season && !it.aired }
         val dated = coming.mapNotNull { it.airDate }.sorted()
         val n = dated.size
-        if (n < 2) return Schedule.TBA to null
-        val days = dated.distinct()
         val fmt = java.time.format.DateTimeFormatter.ofPattern("MMM d")
-        return when {
-            days.size == 1 -> Schedule.ALL_AT_ONCE to "All $n episodes ${days[0].format(fmt)}"
-            days.size <= maxOf(1, n / 3) -> Schedule.IN_PARTS to "$n episodes in ${days.size} parts, starting ${days[0].format(fmt)}"
+        if (n < 2) {
+            // Only the premiere is listed so far. Shows rarely change how they release, so go by
+            // the most recent season that's fully out.
+            val past = (season - 1 downTo 1).firstNotNullOfOrNull { s ->
+                episodes.filter { it.season == s }.mapNotNull { it.airDate }.takeIf { it.size >= 2 }?.let { pattern(it) }
+            } ?: return Schedule.TBA to null
+            return past to "Expected ${past.label.lowercase()}, like last season"
+        }
+        val days = dated.distinct()
+        return when (pattern(dated)) {
+            Schedule.ALL_AT_ONCE -> Schedule.ALL_AT_ONCE to "All $n episodes ${days[0].format(fmt)}"
+            Schedule.IN_PARTS -> Schedule.IN_PARTS to "$n episodes in ${days.size} parts, starting ${days[0].format(fmt)}"
             else -> Schedule.WEEKLY to "$n episodes, weekly through ${days.last().format(fmt)}"
+        }
+    }
+
+    /** Weekly, all at once or in parts, from a season's air dates. */
+    private fun pattern(dates: List<LocalDate>): Schedule {
+        val n = dates.size
+        val days = dates.distinct().size
+        return when {
+            days == 1 -> Schedule.ALL_AT_ONCE
+            days <= maxOf(1, n / 3) -> Schedule.IN_PARTS
+            else -> Schedule.WEEKLY
         }
     }
 

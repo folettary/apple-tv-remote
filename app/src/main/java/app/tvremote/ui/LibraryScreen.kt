@@ -91,9 +91,12 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     // so drops (and anything with a finished season to catch up on) get their own section.
     val airing = ready.filter { st(it)?.release == Release.WEEKLY || st(it)?.release == Release.IN_PARTS }
     val binge = ready.filter { it !in airing }
-    val upcoming = series.filter { st(it)?.phase == Phase.UPCOMING }.sortedBy { st(it)?.nextDate }
-    val notOut = series.filter { st(it)?.phase == Phase.NOT_RELEASED }
-        .sortedWith(compareBy<SavedTitle> { st(it)?.nextDate == null }.thenBy { st(it)?.nextDate })
+    // New shows with a premiere date sit in Coming up with everything else, by date.
+    val upcoming = series.filter { st(it)?.phase == Phase.UPCOMING || (st(it)?.phase == Phase.NOT_RELEASED && st(it)?.nextDate != null) }
+        .sortedBy { st(it)?.nextDate }
+    // Only shows with no date at all are left here.
+    val notOut = series.filter { st(it)?.phase == Phase.NOT_RELEASED && st(it)?.nextDate == null }
+        .sortedBy { it.title.lowercase() }
     val caughtUp = series.filter { it !in ready && it !in upcoming && it !in notOut }
         .sortedWith(compareBy({ st(it)?.phase == Phase.ENDED }, { it.title.lowercase() }))
     val movies = items.filter { !it.isSeries }.sortedBy { it.title.lowercase() }
@@ -145,7 +148,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             items(upcoming, key = { "up-" + it.id }) { t -> st(t)?.let { DatedRow(t, it) { onOpen(t.toRef()) } } }
         }
         if (notOut.isNotEmpty()) {
-            item { Header("NOT OUT YET", notOut.size) }
+            item { Header("NO DATE YET", notOut.size) }
             items(notOut, key = { "soon-" + it.id }) { t -> st(t)?.let { DatedRow(t, it) { onOpen(t.toRef()) } } }
         }
         if (caughtUp.isNotEmpty()) {
@@ -284,8 +287,9 @@ private fun DatedRow(t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
                     color = if (date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.TextDim,
                     style = MaterialTheme.typography.bodySmall, maxLines = 1,
                 )
+                if (!st.released) ReleaseTag(Release.NOT_OUT) // "New show"
                 // A coming season is described by its own schedule; the old season's badge would contradict it.
-                if (st.schedule != null) ScheduleTag(st.schedule) else if (st.release != Release.NOT_OUT) ReleaseTag(st.release)
+                if (st.schedule != null) ScheduleTag(st.schedule) else if (st.released) ReleaseTag(st.release)
             }
         }
         Spacer(Modifier.width(10.dp))
@@ -348,7 +352,8 @@ private fun Poster(url: String?, widthDp: Int) {
 /** Tiny "Airing weekly" / "All episodes out" tag with a colored dot. */
 @Composable
 fun ReleaseTag(release: Release?) {
-    release ?: return
+    // "All episodes out" says nothing the sections don't already say, so it isn't shown.
+    if (release == null || release == Release.ALL_OUT) return
     val color = when (release) {
         Release.WEEKLY, Release.IN_PARTS -> Palette.Green
         Release.ALL_OUT -> Palette.Accent
