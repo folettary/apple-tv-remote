@@ -204,8 +204,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         line1Color = if (waiting) Palette.Accent else Palette.Green,
                         line2 = if (waiting) "Next: S${ep.season} E${ep.number} of $inSeason"
                             else "E${ep.number} of $inSeason · " + (if (s.release == Release.IN_PARTS) "in parts" else "weekly"),
-                        badge = if (waiting) (if (s.unwatched.size > 1) "${s.unwatched.size} NEW" else "NEW") else date?.let { dateBadge(it) },
-                        badgeColor = if (waiting || soon) Palette.Accent else Palette.SurfaceHighest,
+                        // The strip always keeps the next episode's date; what's waiting is said in the line below.
+                        badge = date?.let { dateBadge(it) } ?: if (waiting) "${s.unwatched.size} NEW" else null,
+                        badgeColor = if (soon || (date == null && waiting)) Palette.Accent else Palette.SurfaceHighest,
                         progress = if (inSeason > 0) s.episodes.count { it.season == ep.season && it.key in t.watched }.toFloat() / inSeason else null,
                         onPlay = if (waiting) ep.options.firstOrNull()?.let { opt -> { hub.library.play(t.id, t.title, ep, opt) } } else null,
                         onCheck = if (waiting) ({ hub.library.setWatched(t.id, listOf(ep.key), true) }) else null,
