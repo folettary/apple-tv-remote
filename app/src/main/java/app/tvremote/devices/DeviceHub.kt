@@ -753,7 +753,20 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val types = if (type == "all") listOf("tv", "movie") else listOf(type)
         val mine = prefs.myServices
         if (mode == "trending") {
-            val pages = (batch * 3 + 1)..(batch * 3 + 3)
+            // Trending is a sort, not a filter: the same full list as Popular, with what's
+            // trending this week (on your apps) moved to the front.
+            val popular = browseBatch(t, "popular", type, genre, batch)
+            if (batch > 0) return popular
+            val hot = trendingHits(t, type, genre)
+            return (popular.first + hot.size) to (hot + popular.second)
+        }
+        return browseBatchByService(t, mode, type, genre, batch)
+    }
+
+    /** This week's trending titles that are on your apps, hottest first. */
+    private suspend fun trendingHits(t: Tmdb, type: String, genre: app.tvremote.core.search.Genre?): List<SearchHit> {
+        run {
+            val pages = 1..5
             val raw = coroutineScope { pages.map { p -> async { tmdbCall { t.trending(type, p) }.orEmpty() } }.awaitAll() }.flatten()
             val items = raw.filter { genre == null || genre.matches(it, it.mediaType ?: "tv") }
                 .distinctBy { "${it.mediaType}/${it.id}" }.filter { it.posterPath != null }
@@ -766,8 +779,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     }
                 }.awaitAll().filterNotNull()
             }
-            return raw.size to hits
+            return hits
         }
+    }
+
+    private suspend fun browseBatchByService(t: Tmdb, mode: String, type: String, genre: app.tvremote.core.search.Genre?, batch: Int): Pair<Int, List<SearchHit>> {
+        val types = if (type == "all") listOf("tv", "movie") else listOf(type)
+        val mine = prefs.myServices
         // Popular, New and Soon: one query per service, so each result already says which app has it.
         val byService = myProviderIds(t)
         val soon = mode == "soon"
