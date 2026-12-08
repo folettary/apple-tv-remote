@@ -240,7 +240,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     fun watch(picked: WatchOption, title: String? = null) = act {
         // A TMDB option gets its link here; if the catalog has none, the later steps still work.
-        val option = if (picked.url.isNotBlank()) picked else runCatching { resolve(picked) }.getOrNull() ?: picked
+        val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
+        val option = looked?.getOrNull() ?: picked
         val appleUrl = option.appleTvUrl ?: picked.showId?.let { id -> cachedDetails(id) }?.let { watchOptions(it.streamingOptions).firstNotNullOfOrNull { o -> o.appleTvUrl } }
         ensureWatching()
         val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }
@@ -265,11 +266,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             return@act
         }
 
-        // 3. Open the app and type the title into its search.
+        // 3. Open the app. Searching in it is the plan only for apps that can't take links
+        // (Netflix, Hulu inside Disney+); for the rest, say why the link didn't work.
         bundle ?: throw IOException("${option.serviceName} isn't installed on the Apple TV")
         appleTv.withClient { it.launchApp(bundle) }
-        if (title != null) typeWhenSearchOpens(title, option.serviceName, option.serviceId)
-        else _messages.tryEmit("Opened ${option.serviceName}.")
+        if (route == Route.SEARCH && title != null) {
+            typeWhenSearchOpens(title, option.serviceName, option.serviceId)
+        } else {
+            val why = looked?.exceptionOrNull()?.message ?: "its link didn't open"
+            _messages.tryEmit("Opened ${option.serviceName}, but couldn't go straight to ${title ?: "the title"}: $why")
+        }
     }
 
     /** The "find it in Netflix" helper shown over any screen while it's working. */
@@ -486,7 +492,33 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         browseCache[key]?.takeIf { System.currentTimeMillis() - it.first < 3 * 3600_000L }?.let { return it.second }
         val types = if (type == "all") listOf("tv", "movie") else listOf(type)
         val mine = prefs.myServices
-        val hits: List<SearchHit> = if (mode == "trending") {
+        val hits: List<SearchHit> = if (mode == "soon") {
+            val byService = myProviderIds(t)
+            val services = (byService.keys + mine.filter { it in Tmdb.networkIds }).distinct()
+            val found = coroutineScope {
+                services.flatMap { sid ->
+                    types.flatMap { ty ->
+                        val g = genre?.let { if (ty == "tv") it.tv else it.movie }
+                        val nets = Tmdb.networkIds[sid].orEmpty()
+                        val provs = byService[sid].orEmpty()
+                        if ((genre != null && g.isNullOrEmpty()) || (ty == "tv" && nets.isEmpty()) || (ty == "movie" && provs.isEmpty())) emptyList()
+                        else (1..2).map { p -> async { sid to tmdbCall { t.discoverSoon(ty, nets, provs, g.orEmpty(), p) }.orEmpty() } }
+                    }
+                }.awaitAll()
+            }
+            val merged = LinkedHashMap<String, Pair<app.tvremote.core.search.TmdbItem, MutableList<WatchOption>>>()
+            for ((sid, items) in found) for (item in items) {
+                if (item.posterPath == null) continue
+                val show = item.toShow()
+                val id = if (sid == "hulu") "disney" else sid
+                val opt = WatchOption(id, Services.byApiId(id)?.displayName ?: id, Services.byApiId(id), "", "subscription", null,
+                    included = true, viaHulu = sid == "hulu", showId = show.id)
+                val entry = merged.getOrPut(show.id) { item to mutableListOf() }
+                if (entry.second.none { it.serviceId == opt.serviceId }) entry.second += opt
+            }
+            merged.values.sortedBy { (item, _) -> item.firstAirDate ?: item.releaseDate ?: "9999" }
+                .map { (item, opts) -> SearchHit(item.toShow(), opts, item.firstAirDate ?: item.releaseDate) }
+        } else if (mode == "trending") {
             val pages = if (genre != null) 1..8 else 1..5
             val items = coroutineScope { pages.map { p -> async { tmdbCall { t.trending(type, p) }.orEmpty() } }.awaitAll() }.flatten()
                 .filter { genre == null || genre.matches(it, it.mediaType ?: "tv") }
@@ -572,7 +604,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private suspend fun resolve(option: WatchOption): WatchOption {
         if (option.url.isNotBlank()) return option
         val id = option.showId ?: throw IOException("Couldn't find a link for this title.")
-        val opts = watchOptions(seriesDetails(id).streamingOptions)
+        val details = try {
+            seriesDetails(id)
+        } catch (e: IOException) {
+            // Some titles are only found by their IMDb id.
+            val imdb = tmdbImdb(id) ?: throw e
+            seriesDetails(imdb)
+        }
+        val opts = watchOptions(details.streamingOptions)
         return opts.firstOrNull { it.serviceId == option.serviceId && it.kind == option.kind }
             ?: opts.firstOrNull { it.serviceId == option.serviceId }
             ?: throw IOException("Couldn't find this title's link on ${option.serviceName}.")

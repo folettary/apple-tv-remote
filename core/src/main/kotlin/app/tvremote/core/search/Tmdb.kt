@@ -165,6 +165,34 @@ class Tmdb(
             json.decodeFromString<TmdbPage>(get("discover/$type", params)).results.map { it.copy(mediaType = type) }
         }
 
+    /**
+     * Coming soon: series premiering on a streaming service's own network ([networkIds]), or
+     * movies already scheduled on [providerIds]. Soonest first.
+     */
+    suspend fun discoverSoon(type: String, networkIds: List<Int>, providerIds: List<Int>, genreIds: List<Int>, page: Int = 1): List<TmdbItem> =
+        withContext(Dispatchers.IO) {
+            val today = java.time.LocalDate.now()
+            val params = buildMap {
+                put("language", "en-US")
+                put("page", "$page")
+                put("include_adult", "false")
+                if (genreIds.isNotEmpty()) put("with_genres", genreIds.joinToString("|"))
+                if (type == "tv") {
+                    put("with_networks", networkIds.joinToString("|"))
+                    put("first_air_date.gte", today.plusDays(1).toString())
+                    put("first_air_date.lte", today.plusMonths(6).toString())
+                    put("sort_by", "popularity.desc")
+                } else {
+                    put("watch_region", country)
+                    put("with_watch_providers", providerIds.joinToString("|"))
+                    put("primary_release_date.gte", today.plusDays(1).toString())
+                    put("primary_release_date.lte", today.plusMonths(6).toString())
+                    put("sort_by", "popularity.desc")
+                }
+            }
+            json.decodeFromString<TmdbPage>(get("discover/$type", params)).results.map { it.copy(mediaType = type) }
+        }
+
     /** Every streaming provider TMDB lists for the country, to find the ids of yours. */
     suspend fun allProviders(type: String): List<TmdbProvider> = withContext(Dispatchers.IO) {
         json.decodeFromString<TmdbProviderList>(get("watch/providers/$type", mapOf("watch_region" to country))).results
@@ -189,6 +217,12 @@ class Tmdb(
     }
 
     companion object {
+        /** TMDB network ids of each service's own originals, for what's premiering there. */
+        val networkIds = mapOf(
+            "netflix" to listOf(213), "hbo" to listOf(49, 3186), "apple" to listOf(2552), "disney" to listOf(2739),
+            "paramount" to listOf(4330), "peacock" to listOf(3353), "prime" to listOf(1024), "hulu" to listOf(453),
+        )
+
         val genres = listOf(
             Genre("Drama", listOf(18), listOf(18)),
             Genre("Comedy", listOf(35), listOf(35)),

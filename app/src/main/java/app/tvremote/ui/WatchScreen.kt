@@ -184,7 +184,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 // Three clear choices that stack: what kind of list, shows or movies, and a genre.
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
-                        Segmented(listOf("trending" to "Trending", "popular" to "Popular", "new" to "New"), mode) { mode = it }
+                        Segmented(listOf("trending" to "Trending", "popular" to "Popular", "new" to "New", "soon" to "Soon"), mode) { mode = it }
                         Segmented(listOf("all" to "Shows & Movies", "tv" to "Shows", "movie" to "Movies"), trendType) { trendType = it }
                         Row(
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -200,7 +200,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 item {
                     // Says in words what the filters add up to.
                     val what = when (trendType) { "tv" -> "shows"; "movie" -> "movies"; else -> "shows & movies" }
-                    val modeWord = when (mode) { "popular" -> "Popular"; "new" -> "New"; else -> "Trending" }
+                    val modeWord = when (mode) { "popular" -> "Popular"; "new" -> "New"; "soon" -> "Coming soon:"; else -> "Trending" }
                     val count = browse?.size
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -266,6 +266,12 @@ private fun PosterTile(hit: SearchHit, modifier: Modifier, onClick: () -> Unit) 
     ) {
         AsyncImage(model = hit.show.poster, contentDescription = hit.show.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         if (app != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { ServiceBadge(app, 22) }
+        // Coming soon: when it arrives, in the same strip style as My Shows.
+        hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }?.let { d ->
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp).background(Palette.Accent).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
+                Text(d.format(java.time.format.DateTimeFormatter.ofPattern("MMM d")).uppercase(), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.4.sp, maxLines = 1, softWrap = false)
+            }
+        }
     }
 }
 

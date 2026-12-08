@@ -163,7 +163,7 @@ data class WatchOption(
         }
 }
 
-data class SearchHit(val show: Show, val options: List<WatchOption>) {
+data class SearchHit(val show: Show, val options: List<WatchOption>, val releaseDate: String? = null) {
     val included: List<WatchOption> get() = options.filter { it.included }
     val other: List<WatchOption> get() = options.filterNot { it.included }
 }
