@@ -146,6 +146,8 @@ data class WatchOption(
     val viaHulu: Boolean = false,
     /** The same title's page in the Apple TV app, if it's listed there; a fallback for apps that ignore links. */
     val appleTvUrl: String? = null,
+    /** Set when [url] is still unknown (where-to-watch came from TMDB): the title to look the link up for. */
+    val showId: String? = null,
 ) {
     val label: String
         get() = when (kind) {
@@ -226,7 +228,7 @@ class StreamingSearch(
         return http.newCall(req).execute().use { resp ->
                 when (resp.code) {
                     401, 403 -> throw IOException("The search API key was rejected. Check it in Settings.")
-                    429 -> throw IOException("Search limit reached for today on the free plan.")
+                    429 -> throw IOException("The streaming-links API is out of free requests for this month.")
                 }
                 if (!resp.isSuccessful) throw IOException("Search failed (HTTP ${resp.code})")
                 resp.body!!.string()
@@ -263,13 +265,29 @@ class StreamingSearch(
     }
 
     /** Full details of a series, with every season and episode and where each one streams. */
-    suspend fun details(showId: String): Show = withContext(Dispatchers.IO) {
+    suspend fun details(showId: String): Show = parseShow(detailsJson(showId))
+
+    /** The raw reply for [details], so the app can keep it on disk and not ask again. */
+    suspend fun detailsJson(showId: String): String = withContext(Dispatchers.IO) {
         val url = "$base/shows/$showId".toHttpUrl().newBuilder()
             .addQueryParameter("country", country)
             .addQueryParameter("series_granularity", "episode")
             .addQueryParameter("output_language", "en")
             .build()
-        json.decodeFromString<Show>(get(url))
+        get(url)
+    }
+
+    fun parseShow(body: String): Show = json.decodeFromString<Show>(body)
+
+    /** Title search only (one request), for when there's no TMDB key. */
+    suspend fun searchTitle(title: String, myServices: Set<String>): List<SearchHit> = withContext(Dispatchers.IO) {
+        val url = "$base/shows/search/title".toHttpUrl().newBuilder()
+            .addQueryParameter("title", title)
+            .addQueryParameter("country", country)
+            .addQueryParameter("series_granularity", "show")
+            .addQueryParameter("output_language", "en")
+            .build()
+        rank(title, json.decodeFromString<List<Show>>(get(url)), emptyList(), myServices)
     }
 
     /** Every way to watch, sorted: included with your services first, then add-ons, rent, buy (cheapest first). */

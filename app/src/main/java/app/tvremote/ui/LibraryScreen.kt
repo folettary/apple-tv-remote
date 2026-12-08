@@ -91,7 +91,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         coroutineScope {
             items.filter { it.isSeries && (refresh || it.id !in data) }.map { t ->
                 async {
-                    runCatching { hub.library.episodes(t.id, t.imdbId, t.title, refresh = refresh) }
+                    runCatching { hub.library.episodes(t.id, t.imdbId, t.title, refresh = refresh, allowPaid = false) }
                         .onSuccess { data[t.id] = it; failed.remove(t.id) }
                         .onFailure { failed[t.id] = true }
                 }

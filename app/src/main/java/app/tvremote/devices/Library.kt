@@ -37,8 +37,11 @@ data class EpisodeItem(
     val title: String,
     val airDate: LocalDate?,
     val options: List<WatchOption>,
+    /** Out (per TVmaze) but its link isn't saved yet; looked up when played. */
+    val pendingLink: Boolean = false,
 ) {
     val key: String get() = key(season, number)
+    val playable: Boolean get() = options.isNotEmpty()
     val aired: Boolean get() = airDate?.let { !it.isAfter(LocalDate.now()) } ?: options.isNotEmpty()
     val isNew: Boolean get() = airDate?.let { !it.isBefore(LocalDate.now().minusDays(7)) && aired } ?: false
     val code: String get() = "S$season E$number"
@@ -172,21 +175,33 @@ class Library(context: Context, private val hub: DeviceHub) {
     /** What's already loaded for this show (any age), so a screen can draw it at once. */
     fun cached(showId: String): SeriesData? = cache[showId]?.data
 
-    suspend fun episodes(showId: String, imdbId: String?, title: String = "", refresh: Boolean = false): SeriesData {
+    /**
+     * Episodes and air dates come from TVmaze (free) on every refresh. Links come from the paid
+     * catalog, saved on the phone for [linkMaxAgeMs]; with [allowPaid] false only saved links are used.
+     */
+    suspend fun episodes(
+        showId: String, imdbId: String?, title: String = "", refresh: Boolean = false,
+        allowPaid: Boolean = true, linkMaxAgeMs: Long = 30L * 24 * 3600_000,
+    ): SeriesData {
         cache[showId]?.takeIf { !refresh && System.currentTimeMillis() - it.at < 3 * 3600_000L }?.let { return it.data }
         return coroutineScope {
             val mazeId = TvMazeIds.of(showId)
-            val details = async { if (mazeId == null) hub.seriesDetails(showId) else null }
-            val mazeAsync = async { runCatching { tvMaze.series(imdbId, title, mazeId) }.getOrNull() }
+            val details = async {
+                if (mazeId != null) null
+                else if (allowPaid) runCatching { hub.seriesDetails(showId, linkMaxAgeMs) }.getOrNull() ?: hub.cachedDetails(showId)
+                else hub.cachedDetails(showId)
+            }
+            val imdbKnown = imdbId ?: hub.cachedDetails(showId)?.imdbId ?: if (mazeId == null) hub.tmdbImdb(showId) else null
+            val mazeAsync = async { runCatching { tvMaze.series(imdbKnown, title, mazeId) }.getOrNull() }
             val apiShow = details.await()
             val first = mazeAsync.await()
             val show = apiShow ?: run {
                 // Found only on TVmaze. Once it has premiered, the streaming catalog may carry it.
                 val premiered = first?.show?.premiered?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                val imdb = first?.show?.imdbId ?: imdbId
-                (if (imdb != null && premiered != null && !premiered.isAfter(LocalDate.now())) runCatching { hub.seriesDetails(imdb) }.getOrNull() else null)
-                    ?: first?.show?.toShow()
-                    ?: Show(id = showId, title = title, imdbId = imdbId, showType = "series")
+                val imdb = first?.show?.imdbId ?: imdbKnown
+                (if (allowPaid && mazeId != null && imdb != null && premiered != null && !premiered.isAfter(LocalDate.now())) runCatching { hub.seriesDetails(imdb) }.getOrNull() else null)
+                    ?: first?.show?.toShow()?.takeIf { mazeId != null }
+                    ?: Show(id = showId, title = title.ifBlank { first?.show?.name ?: "" }, imdbId = imdb, showType = "series")
             }
             val series = first ?: if (title.isBlank()) runCatching { tvMaze.series(null, show.title) }.getOrNull() else null
             val maze = series?.episodes.orEmpty().filter { it.number != null && it.season > 0 }
@@ -207,12 +222,21 @@ class Library(context: Context, private val hub: DeviceHub) {
                     )
                 }
             }
-            // Episodes TVmaze knows about that aren't streaming yet (next week's, or a whole new show).
+            // Episodes TVmaze knows about that the saved links don't cover: next week's, a whole new
+            // show, or ones that came out since the links were saved (their link is fetched on play).
             val known = fromApi.map { it.season to it.number }.toSet()
+            val streams = fromApi.any { it.options.isNotEmpty() } || show.streamingOptions.isNotEmpty() || (mazeId == null && apiShow == null)
+            // Stand-in for a pending episode's link: the same app as the latest saved one.
+            val template = (fromApi.lastOrNull { it.options.isNotEmpty() }?.options?.firstOrNull()
+                ?: hub.watchOptions(show.streamingOptions).firstOrNull())?.copy(url = "")
+                ?: WatchOption("", "your app", null, "", "subscription", null, included = true)
             val future = maze.values.filter { (it.season to it.number!!) !in known }.mapNotNull { m ->
                 val d = date(m.airdate)
-                if (d != null && d.isBefore(LocalDate.now().minusDays(1))) return@mapNotNull null
-                EpisodeItem(m.season, m.number!!, m.name?.takeIf { it.isNotBlank() } ?: "Episode ${m.number}", d, emptyList())
+                val recent = d != null && !d.isBefore(LocalDate.now().minusDays(30))
+                if (d != null && d.isBefore(LocalDate.now().minusDays(1)) && !(streams && recent)) return@mapNotNull null
+                val out = d != null && !d.isAfter(LocalDate.now())
+                EpisodeItem(m.season, m.number!!, m.name?.takeIf { it.isNotBlank() } ?: "Episode ${m.number}", d,
+                    if (out && streams && mazeId == null) listOf(template) else emptyList(), pendingLink = out && streams && mazeId == null)
             }
             val all = (fromApi + future).distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
             val poster = if (series?.show?.imdbId != null && series.show.imdbId == (imdbId ?: show.imdbId)) series.show.poster ?: show.poster
@@ -227,7 +251,7 @@ class Library(context: Context, private val hub: DeviceHub) {
 
     fun status(saved: SavedTitle?, data: SeriesData): SeriesStatus {
         val episodes = data.episodes
-        val aired = episodes.filter { it.aired && it.options.isNotEmpty() }
+        val aired = episodes.filter { it.aired && it.playable }
         val watched = saved?.watched.orEmpty()
         val lastWatchedIndex = aired.indexOfLast { it.key in watched }
         val unwatched = aired.drop(lastWatchedIndex + 1).filter { it.key !in watched }
@@ -323,8 +347,19 @@ class Library(context: Context, private val hub: DeviceHub) {
 
     /** Plays an episode and remembers it as watched. */
     fun play(showId: String, title: String, episode: EpisodeItem, option: WatchOption? = episode.options.firstOrNull()) {
-        option ?: return
-        hub.watch(option, title)
+        if (option == null) return
+        if (!(episode.pendingLink && option.url.isBlank())) {
+            hub.watch(option, title)
+        } else {
+            // Came out after the links were saved: get fresh links for this show once, then play.
+            hub.act {
+                val saved = items.value.firstOrNull { it.id == showId }
+                val fresh = episodes(showId, saved?.imdbId, title, refresh = true, linkMaxAgeMs = 6 * 3600_000L)
+                val opt = fresh.episodes.firstOrNull { it.key == episode.key }?.options?.firstOrNull { it.url.isNotBlank() }
+                    ?: throw java.io.IOException("${episode.code} isn't streaming yet. Try again a bit later.")
+                hub.watch(opt, title)
+            }
+        }
         if (isSaved(showId)) setWatched(showId, listOf(episode.key), true)
     }
 }

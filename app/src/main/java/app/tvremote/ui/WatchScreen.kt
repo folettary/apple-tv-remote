@@ -64,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.tvremote.core.search.SearchHit
 import app.tvremote.core.search.Season
 import app.tvremote.core.search.Services
@@ -92,22 +93,32 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     var allApps by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    // Live search only with the free catalog; otherwise search when you press Search, to spare the paid quota.
+    val live = hub.hasFreeSearch
+    var submitted by remember { mutableStateOf("") }
+    var trendType by rememberSaveable { mutableStateOf("all") }
+    val trending by androidx.compose.runtime.produceState<List<SearchHit>?>(null, trendType) {
+        value = null
+        value = if (hub.hasFreeSearch) runCatching { hub.trending(trendType) }.getOrDefault(emptyList()) else emptyList()
+    }
 
     fun runSearch() {
         if (query.isBlank()) return
+        submitted = query
         focus.clearFocus()
     }
 
     // Live search: results follow the text as you type. Waits for a short pause so each
     // keystroke doesn't spend a search from the free daily quota; repeats come from a cache.
-    LaunchedEffect(query) {
-        val q = query.trim()
+    LaunchedEffect(if (live) query else submitted, query.isBlank()) {
+        val q = (if (live) query else submitted).trim()
+        if (query.isBlank()) { results = null; error = null; loading = false; return@LaunchedEffect }
         if (q.length < 2) {
             results = null; error = null; loading = false
             return@LaunchedEffect
         }
         hub.cachedSearch(q)?.let { results = it; error = null; loading = false; return@LaunchedEffect }
-        delay(450)
+        if (live) delay(350)
         loading = true
         try {
             results = hub.search(q)
@@ -178,6 +189,41 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     }.padding(vertical = 8.dp),
                 )
             }
+            val trend = trending
+            if (hub.hasFreeSearch) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("TRENDING ON YOUR APPS", style = SectionLabel, modifier = Modifier.weight(1f))
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) ->
+                            val on = trendType == k
+                            Text(
+                                label,
+                                color = if (on) Palette.Background else Palette.Text,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Palette.Text else Palette.SurfaceHigh)
+                                    .clickable { trendType = k }.padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+                if (trend == null) item {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                    }
+                } else {
+                    val rows = trend.take(30).chunked(3)
+                    items(rows.size, key = { "trend-$trendType-$it" }) { i ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rows[i].forEach { hit -> TrendingCard(hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
+                            repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
             if (showAllApps) {
                 items(allApps.entries.sortedBy { it.value.lowercase() }, key = { it.key }) { (bundle, name) ->
                     Row(
@@ -192,6 +238,21 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** A poster with the app it's on, for the trending grid. */
+@Composable
+private fun TrendingCard(hit: SearchHit, modifier: Modifier, onClick: () -> Unit) {
+    val app = hit.included.firstOrNull()
+    Column(modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh)) {
+            AsyncImage(model = hit.show.poster, contentDescription = hit.show.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (app != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { ServiceBadge(app, 22) }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(hit.show.title, color = Palette.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (hit.show.isSeries) "Series" else "Movie", color = Palette.TextDim, fontSize = 11.sp, maxLines = 1)
     }
 }
 

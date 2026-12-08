@@ -46,7 +46,7 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
         val nowSeen = seen.toMutableSet()
         val today = LocalDate.now()
         for (t in library.items.value.filter { it.isSeries }) {
-            val data = runCatching { library.episodes(t.id, t.imdbId, t.title, refresh = true) }.getOrNull() ?: continue
+            val data = runCatching { library.episodes(t.id, t.imdbId, t.title, refresh = true, allowPaid = false) }.getOrNull() ?: continue
             // Out in the last few days, not watched, not announced yet.
             val fresh = data.episodes.filter { ep ->
                 val d = ep.airDate

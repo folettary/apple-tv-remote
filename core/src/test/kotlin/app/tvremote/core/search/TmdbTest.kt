@@ -1,0 +1,42 @@
+package app.tvremote.core.search
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class TmdbTest {
+    @Test fun mapsProviderNames() {
+        assertEquals("netflix", Tmdb.serviceId("Netflix"))
+        assertEquals("netflix", Tmdb.serviceId("Netflix basic with Ads"))
+        assertEquals("hbo", Tmdb.serviceId("HBO Max"))
+        assertEquals("hbo", Tmdb.serviceId("Max"))
+        assertEquals("apple", Tmdb.serviceId("Apple TV+"))
+        assertEquals("disney", Tmdb.serviceId("Disney Plus"))
+        assertEquals("paramount", Tmdb.serviceId("Paramount Plus Premium"))
+        assertEquals("peacock", Tmdb.serviceId("Peacock Premium"))
+        assertEquals("prime", Tmdb.serviceId("Amazon Prime Video"))
+        assertEquals("hulu", Tmdb.serviceId("Hulu"))
+        assertNull(Tmdb.serviceId("Paramount+ Amazon Channel"))
+        assertNull(Tmdb.serviceId("Cinemax Amazon Channel"))
+        assertNull(Tmdb.serviceId("Fandango At Home"))
+    }
+
+    @Test fun toShowUsesTmdbIds() {
+        val tv = TmdbItem(id = 1399, mediaType = "tv", name = "Game of Thrones", firstAirDate = "2011-04-17", posterPath = "/x.jpg", voteAverage = 8.4, voteCount = 2000)
+        val s = tv.toShow()
+        assertEquals("tv/1399", s.id)
+        assertEquals("series", s.showType)
+        assertEquals(2011, s.year)
+        assertEquals(84, s.rating)
+        assertEquals("https://image.tmdb.org/t/p/w342/x.jpg", s.poster)
+        assertEquals("movie/603", TmdbItem(id = 603, title = "The Matrix").toShow("movie").id)
+    }
+
+    @Test fun ranksExactPopularMatchFirst() {
+        val items = listOf(
+            TmdbItem(id = 1, mediaType = "tv", name = "The Office Mix", popularity = 2.0),
+            TmdbItem(id = 2, mediaType = "tv", name = "The Office", popularity = 250.0, voteAverage = 8.5, voteCount = 4000, firstAirDate = "2005-03-24"),
+        )
+        assertEquals(2, Tmdb.rank("the office", items).first().id)
+    }
+}

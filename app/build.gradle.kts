@@ -20,6 +20,8 @@ android {
         // Search key baked in at build time from the SEARCH_API_KEY secret, so a fresh
         // install works without typing it. A key typed in Settings takes priority.
         buildConfigField("String", "SEARCH_API_KEY", "\"${System.getenv("SEARCH_API_KEY") ?: ""}\"")
+        // Free TMDB token (TMDB_TOKEN secret) for search, trending and where-to-watch lists.
+        buildConfigField("String", "TMDB_TOKEN", "\"${System.getenv("TMDB_TOKEN") ?: ""}\"")
     }
 
     signingConfigs {

@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -225,7 +226,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * Opens a show/movie link on the Apple TV. tvOS hands the link to the service's app.
      * If the app can't handle links, opening the app itself is the fallback.
      */
-    fun watch(option: WatchOption, title: String? = null) = act {
+    fun watch(picked: WatchOption, title: String? = null) = act {
+        val option = resolve(picked)
         ensureWatching()
         if (option.viaHulu) {
             // Hulu content lives inside Disney+ for this household; the Hulu link would open the Hulu app.
@@ -377,6 +379,120 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private fun searchClient(): StreamingSearch =
         StreamingSearch(prefs.searchApiKey ?: throw IOException("Add a search API key in Settings to search across services."))
 
+    // ------------------------------------------------------------------ free catalog (TMDB)
+
+    /**
+     * TMDB is free with no monthly cap, so it does search, trending and where-to-watch. The
+     * Streaming Availability API (monthly quota) is only asked for the link that opens a title
+     * in its app, and every answer is kept on the phone.
+     */
+    private val tmdb: app.tvremote.core.search.Tmdb? by lazy {
+        app.tvremote.BuildConfig.TMDB_TOKEN.takeIf { it.isNotBlank() }?.let { app.tvremote.core.search.Tmdb(it) }
+    }
+    val hasFreeSearch: Boolean get() = tmdb != null
+
+    private val providerCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<WatchOption>>>()
+    private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(6)
+
+    /** Where a TMDB title streams, as options whose link is looked up when played. */
+    private suspend fun tmdbOptions(showId: String): List<WatchOption> {
+        val t = tmdb ?: return emptyList()
+        providerCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
+        val mine = prefs.myServices
+        val rank = mapOf("subscription" to 0, "free" to 0, "rent" to 3, "buy" to 4)
+        val list = tmdbLimit.withPermit { runCatching { t.providers(showId) }.getOrDefault(emptyList()) }
+            .mapNotNull { (p, kind) ->
+                val sid = app.tvremote.core.search.Tmdb.serviceId(p.name) ?: return@mapNotNull null
+                val huluInDisney = sid == "hulu" && kind == "subscription" && "disney" in mine && "hulu" !in mine
+                val id = if (huluInDisney) "disney" else sid
+                WatchOption(
+                    serviceId = id, serviceName = Services.byApiId(id)?.displayName ?: p.name, service = Services.byApiId(id),
+                    url = "", kind = kind, price = null,
+                    included = kind == "free" || (kind == "subscription" && id in mine),
+                    viaHulu = huluInDisney, showId = showId,
+                )
+            }
+            .distinctBy { it.serviceId to it.kind }
+            .sortedWith(compareBy<WatchOption> { if (it.included) 0 else 1 }.thenBy { rank[it.kind] ?: 9 })
+        providerCache[showId] = System.currentTimeMillis() to list
+        return list
+    }
+
+    /** The IMDb id for a TMDB title ("tv/1399"), for matching it on TVmaze. Null for other ids. */
+    suspend fun tmdbImdb(showId: String): String? {
+        val t = tmdb ?: return null
+        if (!showId.startsWith("tv/") && !showId.startsWith("movie/")) return null
+        return runCatching { t.imdbId(showId) }.getOrNull()
+    }
+
+    private val trendingCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SearchHit>>>()
+
+    /** Trending this week ([type] "all", "tv" or "movie"), only titles included with your apps. */
+    suspend fun trending(type: String): List<SearchHit> {
+        val t = tmdb ?: throw IOException("Trending needs the free TMDB key.")
+        trendingCache[type]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
+        val items = coroutineScope { (1..3).map { p -> async { runCatching { t.trending(type, p) }.getOrDefault(emptyList()) } }.awaitAll() }
+            .flatten().distinctBy { "${it.mediaType}/${it.id}" }
+        val hits = coroutineScope {
+            items.map { item ->
+                async {
+                    val show = item.toShow()
+                    val opts = tmdbOptions(show.id)
+                    if (opts.any { it.included }) SearchHit(show, opts) else null
+                }
+            }.awaitAll().filterNotNull()
+        }
+        trendingCache[type] = System.currentTimeMillis() to hits
+        return hits
+    }
+
+    // ------------------------------------------------------------- where-to-watch links (paid)
+
+    private val linksDir by lazy { java.io.File(app.filesDir, "links").apply { mkdirs() } }
+    private val linksMem = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, app.tvremote.core.search.Show>>()
+    private fun linksFile(id: String) = java.io.File(linksDir, id.replace(Regex("[^A-Za-z0-9]"), "_") + ".json")
+
+    /** Saved where-to-watch details for a title, any age, without asking the API. */
+    fun cachedDetails(showId: String): app.tvremote.core.search.Show? {
+        linksMem[showId]?.let { return it.second }
+        val f = linksFile(showId)
+        if (!f.exists()) return null
+        return runCatching { searchClient().parseShow(f.readText()) }.getOrNull()?.also { linksMem[showId] = f.lastModified() to it }
+    }
+
+    /**
+     * A title's seasons, episodes and links. Saved on the phone and reused for [maxAgeMs]
+     * (a month by default: links rarely change); asks the API only when there's nothing newer.
+     * If the API can't answer (no quota left), an older saved copy is used.
+     */
+    suspend fun seriesDetails(showId: String, maxAgeMs: Long = 30L * 24 * 3600_000): app.tvremote.core.search.Show {
+        val now = System.currentTimeMillis()
+        linksMem[showId]?.takeIf { now - it.first < maxAgeMs }?.let { return it.second }
+        val f = linksFile(showId)
+        if (f.exists() && now - f.lastModified() < maxAgeMs) cachedDetails(showId)?.let { return it }
+        return try {
+            val body = searchClient().detailsJson(showId)
+            val show = searchClient().parseShow(body)
+            runCatching { f.writeText(body) }
+            linksMem[showId] = now to show
+            show
+        } catch (e: IOException) {
+            cachedDetails(showId) ?: throw e
+        }
+    }
+
+    /** Fills in the link of an option that came from TMDB's where-to-watch list. */
+    private suspend fun resolve(option: WatchOption): WatchOption {
+        if (option.url.isNotBlank()) return option
+        val id = option.showId ?: throw IOException("Couldn't find a link for this title.")
+        val opts = watchOptions(seriesDetails(id).streamingOptions)
+        return opts.firstOrNull { it.serviceId == option.serviceId && it.kind == option.kind }
+            ?: opts.firstOrNull { it.serviceId == option.serviceId }
+            ?: throw IOException("Couldn't find this title's link on ${option.serviceName}.")
+    }
+
+    // -------------------------------------------------------------------------- search
+
     private val searchCache = object : LinkedHashMap<String, Pair<Long, List<SearchHit>>>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<SearchHit>>>) = size > 40
     }
@@ -389,13 +505,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val tvMaze = TvMaze()
 
     /**
-     * Searches the streaming catalog and TVmaze together. TVmaze adds shows the catalog
-     * doesn't carry yet (announced or upcoming series), so they can still be saved to My Shows.
+     * Searches TMDB (free) and TVmaze together. TVmaze adds shows not out yet, so they can
+     * still be saved to My Shows. Without a TMDB key it falls back to one paid title search.
      */
     suspend fun search(query: String): List<SearchHit> {
         cachedSearch(query)?.let { return it }
         val hits = coroutineScope {
-            val api = async { runCatching { searchClient().search(query, prefs.myServices) } }
+            val t = tmdb
+            val api = async {
+                runCatching {
+                    if (t != null) {
+                        app.tvremote.core.search.Tmdb.rank(query, t.search(query)).take(12)
+                            .map { item -> async { item.toShow().let { s -> SearchHit(s, tmdbOptions(s.id)) } } }.awaitAll()
+                    } else searchClient().searchTitle(query, prefs.myServices)
+                }
+            }
             val maze = async { runCatching { tvMaze.search(query) }.getOrDefault(emptyList()) }
             val fromApi = api.await()
             val apiHits = fromApi.getOrDefault(emptyList())
@@ -437,8 +561,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (url != null) posterCache[imdb] = url
         return url ?: show.poster
     }
-
-    suspend fun seriesDetails(showId: String): app.tvremote.core.search.Show = searchClient().details(showId)
 
     fun watchOptions(byCountry: Map<String, List<app.tvremote.core.search.StreamingOption>>) =
         searchClient().options(byCountry, prefs.myServices)

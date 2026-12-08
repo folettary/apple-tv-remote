@@ -28,6 +28,7 @@ jobs:
       - name: Build APK
         env:
           SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
         run: ./gradlew :app:assembleRelease
 
       - name: Rename APK
