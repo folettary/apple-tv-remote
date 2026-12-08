@@ -97,15 +97,24 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     // so drops (and anything with a finished season to catch up on) get their own section.
     // Weekly shows trickle in; everything else that's waiting (a season dropped all at once,
     // a new batch of a show released in parts, a finished season) is a binge, kept apart.
-    val airing = ready.filter { st(it)?.release == Release.WEEKLY }
-    val binge = ready.filter { it !in airing }
-    // New shows with a premiere date sit in Coming up with everything else, by date.
-    val upcoming = series.filter { st(it)?.phase == Phase.UPCOMING || (st(it)?.phase == Phase.NOT_RELEASED && st(it)?.nextDate != null) }
-        .sortedBy { st(it)?.nextDate }
+    val binge = ready.filter { st(it)?.release != Release.WEEKLY }
+    // Airing now: mid-season shows, whether you have an episode waiting or are waiting on the
+    // next one. Waiting episodes first, then by when the next one comes.
+    fun midSeason(x: SeriesStatus?) = x != null && x.released &&
+        (x.release == Release.WEEKLY || x.release == Release.IN_PARTS) && x.upcoming?.number != 1
+    val airing = series.filter { t ->
+        val x = st(t)
+        (x?.phase == Phase.READY && x.release == Release.WEEKLY) || (x?.phase == Phase.UPCOMING && midSeason(x))
+    }.sortedWith(compareBy<SavedTitle> { st(it)?.phase != Phase.READY }.thenBy { st(it)?.nextDate })
+    // Coming up: premieres only (new seasons and new shows), by date.
+    val upcoming = series.filter { t ->
+        val x = st(t)
+        t !in airing && (x?.phase == Phase.UPCOMING || (x?.phase == Phase.NOT_RELEASED && x.nextDate != null))
+    }.sortedBy { st(it)?.nextDate }
     // Only shows with no date at all are left here.
     val notOut = series.filter { st(it)?.phase == Phase.NOT_RELEASED && st(it)?.nextDate == null }
         .sortedBy { it.title.lowercase() }
-    val caughtUp = series.filter { it !in ready && it !in upcoming && it !in notOut }
+    val caughtUp = series.filter { it !in ready && it !in airing && it !in upcoming && it !in notOut }
         .sortedWith(compareBy({ st(it)?.phase == Phase.ENDED }, { it.title.lowercase() }))
     val movies = items.filter { !it.isSeries }.sortedBy { it.title.lowercase() }
 
@@ -164,19 +173,26 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             }
         }
         if (airing.isNotEmpty()) {
-            item { Header("NEW EPISODES", airing.size) }
+            item { Header("AIRING NOW", airing.size) }
             item {
                 PosterRow(airing) { t, m ->
                     val s = st(t) ?: return@PosterRow
-                    val ep = s.nextUp ?: return@PosterRow
+                    val ep = s.nextUp ?: s.upcoming ?: return@PosterRow
+                    val inSeason = s.episodes.count { it.season == ep.season }
+                    val waiting = s.phase == Phase.READY
+                    val date = s.nextDate
+                    val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
                     PosterCard(
                         t.poster, t.title, modifier = m,
-                        line1 = ep.code,
-                        line2 = ep.airDate?.let { "Out ${friendlyDate(it)}" },
-                        badge = if (s.unwatched.size > 1) "${s.unwatched.size} NEW" else "NEW", badgeColor = Palette.Accent,
-                        progress = if (s.airedCount > 0) s.watchedCount.toFloat() / s.airedCount else null,
-                        onPlay = ep.options.firstOrNull()?.let { opt -> { hub.library.play(t.id, t.title, ep, opt) } },
-                        onCheck = { hub.library.setWatched(t.id, listOf(ep.key), true) },
+                        line1 = "S${ep.season} · Ep ${ep.number} of $inSeason",
+                        line2 = if (waiting) (if (s.unwatched.size > 1) "${s.unwatched.size} to watch" else "Ready to watch")
+                            else (s.release?.let { if (it == Release.IN_PARTS) "In parts" else "Weekly" } ?: "Weekly"),
+                        line2Color = if (waiting) Palette.Accent else Palette.TextDim,
+                        badge = if (waiting) (if (s.unwatched.size > 1) "${s.unwatched.size} NEW" else "NEW") else date?.let { dateBadge(it) },
+                        badgeColor = if (waiting || soon) Palette.Accent else Palette.SurfaceHighest,
+                        progress = if (inSeason > 0) s.episodes.count { it.season == ep.season && it.key in t.watched }.toFloat() / inSeason else null,
+                        onPlay = if (waiting) ep.options.firstOrNull()?.let { opt -> { hub.library.play(t.id, t.title, ep, opt) } } else null,
+                        onCheck = if (waiting) ({ hub.library.setWatched(t.id, listOf(ep.key), true) }) else null,
                         onClick = { onOpen(t.toRef()) },
                     )
                 }
@@ -192,21 +208,12 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
                     PosterCard(
                         t.poster, t.title, modifier = m,
-                        line1 = listOfNotNull(
-                            when {
-                                !s.released -> "Premiere"
-                                next != null && next.number == 1 -> "Season ${next.season}"
-                                next != null -> next.code
-                                else -> "New episodes"
-                            },
-                            s.schedule?.label ?: when (s.release) {
-                                Release.WEEKLY -> "Weekly"
-                                Release.IN_PARTS -> "In parts"
-                                else -> null
-                            },
-                        ).joinToString(" · "),
-                        line2 = date?.let { relativeDays(it) },
-                        line2Color = if (soon) Palette.Accent else Palette.TextDim,
+                        line1 = when {
+                            !s.released -> "Series premiere"
+                            next != null && next.number == 1 -> "Season ${next.season} premiere"
+                            else -> "New episodes"
+                        },
+                        line2 = s.schedule?.label ?: "Schedule TBA",
                         badge = date?.let { dateBadge(it) }, badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
                         corner = if (!s.released) "NEW SHOW" else null,
                         onClick = { onOpen(t.toRef()) },
@@ -492,8 +499,11 @@ private val badgeDow = DateTimeFormatter.ofPattern("EEE d")
 private val badgeMonth = DateTimeFormatter.ofPattern("MMM d")
 
 /** "TUE 8" this month or soon, "JAN 14" further out. */
-private fun dateBadge(d: LocalDate): String =
-    (if (ChronoUnit.DAYS.between(LocalDate.now(), d) <= 6) d.format(badgeDow) else d.format(badgeMonth)).uppercase()
+private fun dateBadge(d: LocalDate): String = when (ChronoUnit.DAYS.between(LocalDate.now(), d)) {
+    0L -> "TODAY"
+    1L -> "TOMORROW"
+    else -> (if (ChronoUnit.DAYS.between(LocalDate.now(), d) <= 6) d.format(badgeDow) else d.format(badgeMonth)).uppercase()
+}
 
 /** Active sections show every title, three across, so nothing hides off-screen. */
 @Composable
@@ -544,7 +554,7 @@ private fun PosterCard(
     Column(modifier.clip(corners).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(corners).background(Palette.SurfaceHigh)) {
             AsyncImage(
-                model = poster, contentDescription = null, contentScale = ContentScale.Crop,
+                model = poster, contentDescription = title, contentScale = ContentScale.Crop,
                 alpha = if (dim) 0.75f else 1f,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -573,12 +583,12 @@ private fun PosterCard(
             }
         }
         Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
-        Text(
-            title, fontSize = if (compact) 11.sp else 13.sp, fontWeight = FontWeight.SemiBold,
-            color = if (compact) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        if (compact) return@Column
-        if (line1 != null) Text(line1, color = Palette.TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // The poster already shows the title; only the small strips repeat it as text.
+        if (compact) {
+            Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            return@Column
+        }
+        if (line1 != null) Text(line1, color = Palette.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
