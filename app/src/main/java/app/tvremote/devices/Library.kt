@@ -67,10 +67,8 @@ enum class Release(val label: String) {
     WEEKLY("Airing weekly"),
     /** Mid-season, released in batches (e.g. part 1 now, part 2 later). */
     IN_PARTS("Airing in parts"),
-    /** The latest season came out all at once. */
+    /** Every episode of the latest season is out (dropped at once or finished airing); more may come. */
     ALL_OUT("All episodes out"),
-    /** The latest season finished airing weekly; the show isn't over. */
-    SEASON_DONE("Season complete"),
     ENDED("Ended"),
 }
 
@@ -231,8 +229,7 @@ class Library(context: Context, private val hub: DeviceHub) {
         return when {
             inProgress -> if (batched) Release.IN_PARTS else Release.WEEKLY
             ended -> Release.ENDED
-            season.size >= 2 && season.map { it.airDate }.distinct().size <= 2 -> Release.ALL_OUT
-            else -> Release.SEASON_DONE
+            else -> Release.ALL_OUT
         }
     }
 

@@ -347,7 +347,7 @@ fun ReleaseTag(release: Release?) {
         Release.WEEKLY, Release.IN_PARTS -> Palette.Green
         Release.ALL_OUT -> Palette.Accent
         Release.NOT_OUT -> Palette.Amber
-        Release.SEASON_DONE, Release.ENDED -> Palette.TextDim
+        Release.ENDED -> Palette.TextDim
     }
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(color.copy(alpha = 0.13f)).padding(horizontal = 8.dp, vertical = 3.dp),
