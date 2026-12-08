@@ -86,6 +86,10 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     fun st(t: SavedTitle) = statuses[t.id]
     val ready = series.filter { st(it)?.phase == Phase.READY }
         .sortedByDescending { st(it)?.unwatched?.lastOrNull()?.airDate ?: LocalDate.MIN }
+    // Shows mid-season get new episodes every week; full-season drops would sink under them,
+    // so drops (and anything with a finished season to catch up on) get their own section.
+    val airing = ready.filter { st(it)?.release == Release.WEEKLY || st(it)?.release == Release.IN_PARTS }
+    val binge = ready.filter { it !in airing }
     val upcoming = series.filter { st(it)?.phase == Phase.UPCOMING }.sortedBy { st(it)?.nextDate }
     val notOut = series.filter { st(it)?.phase == Phase.NOT_RELEASED }
         .sortedWith(compareBy<SavedTitle> { st(it)?.nextDate == null }.thenBy { st(it)?.nextDate })
@@ -127,9 +131,13 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             }
         }
 
-        if (ready.isNotEmpty()) {
-            item { Header("READY TO WATCH", ready.size) }
-            items(ready, key = { "ready-" + it.id }) { t -> st(t)?.let { ReadyCard(hub, t, it) { onOpen(t.toRef()) } } }
+        if (airing.isNotEmpty()) {
+            item { Header("NEW EPISODES · AIRING NOW", airing.size) }
+            items(airing, key = { "air-" + it.id }) { t -> st(t)?.let { ReadyCard(hub, t, it) { onOpen(t.toRef()) } } }
+        }
+        if (binge.isNotEmpty()) {
+            item { Header("BINGE READY · FULL SEASONS OUT", binge.size) }
+            items(binge, key = { "binge-" + it.id }) { t -> st(t)?.let { ReadyCard(hub, t, it) { onOpen(t.toRef()) } } }
         }
         if (upcoming.isNotEmpty()) {
             item { Header("COMING UP", upcoming.size) }
@@ -209,7 +217,8 @@ private fun ReadyCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: (
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     Spacer(Modifier.width(8.dp))
-                    if (st.unwatched.size > 1) Badge("${st.unwatched.size} NEW") else if (ep.isNew) Badge("NEW")
+                    val weekly = st.release == Release.WEEKLY || st.release == Release.IN_PARTS
+                    if (st.unwatched.size > 1) Badge("${st.unwatched.size} ${if (weekly) "NEW" else "LEFT"}") else if (ep.isNew) Badge("NEW")
                 }
                 Text("${ep.code} · ${ep.title}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 Text(
