@@ -9,7 +9,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Movie
@@ -55,12 +61,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             TvRemoteTheme {
                 val changes by prefs.changes.collectAsState()
-                if (changes >= 0 && !prefs.setupDone) {
-                    SetupWizard(hub) { prefs.setupDone = true }
-                    return@TvRemoteTheme
-                }
+                // Declared before the wizard so re-running setup from Settings returns to Settings.
                 var tab by rememberSaveable { mutableIntStateOf(0) }
                 var detail by remember { mutableStateOf<TitleRef?>(null) }
+                // Keeps each tab's saved state (search text, scroll position) while you're on another tab.
+                val tabStates = rememberSaveableStateHolder()
+                if (changes >= 0 && !prefs.setupDone) {
+                    // Re-run from Settings (devices already set up): back on the first step returns to the app.
+                    val canLeave = prefs.atvCredentials != null || prefs.tvIp != null
+                    SetupWizard(hub, onCancel = if (canLeave) ({ prefs.setupDone = true }) else null) { prefs.setupDone = true }
+                    return@TvRemoteTheme
+                }
+                // Back on any tab but Remote goes to Remote; back on Remote leaves the app as usual.
+                // (A show page and anything open inside a tab handle back first.)
+                BackHandler(enabled = detail == null && tab != 0) { tab = 0 }
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(Unit) { hub.messages.collect { snackbar.showSnackbar(it) } }
 
@@ -87,15 +101,26 @@ class MainActivity : ComponentActivity() {
                     },
                 ) { padding ->
                     Box(Modifier.padding(padding)) {
+                        // The tab stays underneath a show page, so going back lands exactly where you were
+                        // (same search results, same scroll position).
+                        tabStates.SaveableStateProvider(tab) {
+                            when (tab) {
+                                0 -> RemoteScreen(hub)
+                                1 -> WatchScreen(hub) { detail = it }
+                                4 -> LibraryScreen(hub) { detail = it }
+                                2 -> TvScreen(hub)
+                                else -> SettingsScreen(hub)
+                            }
+                        }
                         val d = detail
                         if (d != null) {
-                            ShowDetail(hub, d) { detail = null }
-                        } else when (tab) {
-                            0 -> RemoteScreen(hub)
-                            1 -> WatchScreen(hub) { detail = it }
-                            4 -> LibraryScreen(hub) { detail = it }
-                            2 -> TvScreen(hub)
-                            else -> SettingsScreen(hub)
+                            Box(
+                                Modifier.fillMaxSize().background(Palette.Background)
+                                    // Taps on the page must never reach the list underneath.
+                                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
+                            ) {
+                                key(d.id) { ShowDetail(hub, d) { detail = null } }
+                            }
                         }
                         VolumeHud(hub, Modifier.align(Alignment.TopCenter))
                     }

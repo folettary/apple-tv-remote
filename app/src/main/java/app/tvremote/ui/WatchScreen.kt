@@ -1,5 +1,6 @@
 package app.tvremote.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -110,6 +111,15 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             error = e.message ?: "Search failed"
         } finally {
             loading = false
+        }
+    }
+
+    // Back steps out of whatever you're in on this tab before leaving it:
+    // search results go back to your apps, and the full app list folds away.
+    BackHandler(enabled = query.isNotEmpty() || showAllApps) {
+        when {
+            query.isNotEmpty() -> { query = ""; results = null; error = null; focus.clearFocus() }
+            else -> showAllApps = false
         }
     }
 

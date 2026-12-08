@@ -2,6 +2,7 @@ package app.tvremote.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -76,11 +77,22 @@ private enum class Step { WELCOME, APPLE_TV, TV, TV_EXTRAS, INPUT, SONOS, SEARCH
  * on the TV, checks that it worked, and offers a way out (retry, type it in, or skip).
  */
 @Composable
-fun SetupWizard(hub: DeviceHub, onFinished: () -> Unit) {
+fun SetupWizard(hub: DeviceHub, onCancel: (() -> Unit)? = null, onFinished: () -> Unit) {
     var step by rememberSaveable { mutableStateOf(Step.WELCOME) }
     val steps = Step.entries
     fun next() { step = steps[(step.ordinal + 1).coerceAtMost(steps.lastIndex)] }
     fun back() { step = steps[(step.ordinal - 1).coerceAtLeast(0)] }
+
+    // Phone back = the wizard's Back: one step at a time. On the last screen it finishes setup
+    // (everything is already saved); on the first it leaves only if setup was run from Settings,
+    // otherwise Android closes the app as usual.
+    BackHandler(enabled = step != Step.WELCOME || onCancel != null) {
+        when (step) {
+            Step.WELCOME -> onCancel?.invoke()
+            Step.DONE -> onFinished()
+            else -> back()
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(Palette.Background).statusBarsPadding().navigationBarsPadding()) {
         if (step != Step.WELCOME && step != Step.DONE) {
