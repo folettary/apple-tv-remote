@@ -270,8 +270,11 @@ class Library(context: Context, private val hub: DeviceHub) {
         val episodes = data.episodes
         val aired = episodes.filter { it.aired && it.playable }
         val watched = saved?.watched.orEmpty()
-        val lastWatchedIndex = aired.indexOfLast { it.key in watched }
-        val unwatched = aired.drop(lastWatchedIndex + 1).filter { it.key !in watched }
+        // Everything out that you haven't watched, even before an episode you have (watching a
+        // finale first leaves the earlier ones waiting). Seasons before the first one you
+        // watched anything in are left alone, so starting a show midway doesn't flood the list.
+        val firstWatchedSeason = aired.filter { it.key in watched }.minOfOrNull { it.season }
+        val unwatched = aired.filter { it.key !in watched && (firstWatchedSeason == null || it.season >= firstWatchedSeason) }
         val upcoming = episodes.firstOrNull { !it.aired }
         val today = LocalDate.now()
         val released = aired.isNotEmpty() || episodes.any { it.aired && it.airDate != null } ||
