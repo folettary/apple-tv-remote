@@ -219,8 +219,6 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         PosterCard(
                             t.poster, t.title, modifier = m, tag = tagFor(t),
                             line1 = "On ${opt.serviceName}", line2 = listOfNotNull("Movie", t.year?.toString()).joinToString(" · "),
-                            onPlay = { hub.say("Playing ${t.title} on ${opt.serviceName}…"); hub.watch(opt, t.title) },
-                            onCheck = { hub.library.setWatched(t.id, listOf(MOVIE_KEY), true); hub.say("Marked ${t.title} as watched") },
                             onClick = { onOpen(t.toRef()) },
                         )
                         return@PosterRow
@@ -233,7 +231,6 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         line1 = if (s.release == Release.IN_PARTS) "New batch" else "Full season",
                         line2 = dropped?.let { "Out ${friendlyDate(it)}" },
                         badge = "${s.unwatched.size} LEFT", badgeColor = Palette.Accent,
-                        onPlay = ep.options.firstOrNull()?.let { opt -> { hub.say("Playing ${ep.code} of ${t.title}…"); hub.library.play(t.id, t.title, ep, opt) } },
                         onClick = { onOpen(t.toRef()) },
                     )
                 }
@@ -260,8 +257,6 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         badge = date?.let { dateBadge(it) } ?: if (waiting) "${s.unwatched.size} NEW" else null,
                         badgeColor = if (soon || (date == null && waiting)) Palette.Accent else Palette.SurfaceHighest,
                         progress = if (inSeason > 0) s.episodes.count { it.season == ep.season && it.key in t.watched }.toFloat() / inSeason else null,
-                        onPlay = if (waiting) ep.options.firstOrNull()?.let { opt -> { hub.say("Playing ${ep.code} of ${t.title}…"); hub.library.play(t.id, t.title, ep, opt) } } else null,
-                        onCheck = if (waiting) ({ hub.library.setWatched(t.id, listOf(ep.key), true); hub.say("Marked ${ep.code} of ${t.title} as watched") }) else null,
                         onClick = { onOpen(t.toRef()) },
                     )
                 }
@@ -560,11 +555,6 @@ private fun BingeCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: (
                 modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh),
             )
             Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { Badge("${st.unwatched.size} LEFT") }
-            if (best != null) Box(
-                Modifier.align(Alignment.BottomEnd).padding(8.dp).size(40.dp).clip(RoundedCornerShape(50))
-                    .background(Palette.Text).clickable { hub.library.play(t.id, t.title, ep, best) },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.PlayArrow, "Play ${ep.code}", tint = Palette.Background) }
         }
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -640,8 +630,6 @@ private fun PosterCard(
     dim: Boolean = false,
     compact: Boolean = false,
     modifier: Modifier = Modifier.width(124.dp),
-    onPlay: (() -> Unit)? = null,
-    onCheck: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val corners = RoundedCornerShape(if (compact) 10.dp else 14.dp)
@@ -654,20 +642,6 @@ private fun PosterCard(
                     alpha = if (dim) 0.75f else 1f,
                     modifier = Modifier.fillMaxSize(),
                 )
-                Row(Modifier.align(Alignment.BottomEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    // Real buttons, not decoration: ✓ marks it watched, ▶ plays it on the TV.
-                    if (onCheck != null) Box(
-                        Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))
-                            .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
-                            .clickable { Haptics.click(); onCheck() },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.Check, "Mark as watched", tint = Color.White, modifier = Modifier.size(20.dp)) }
-                    if (onPlay != null) Box(
-                        Modifier.size(40.dp).clip(CircleShape).background(Color.White).clickable { Haptics.click(); onPlay() },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Rounded.PlayArrow, "Play on TV", tint = Color.Black, modifier = Modifier.size(22.dp)) }
-                }
-                // Small, quiet "SHOW" / "MOVIE" label in mixed rows.
                 if (tag != null) Text(
                     tag, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.9f), letterSpacing = 0.6.sp,
                     maxLines = 1, softWrap = false,
