@@ -169,20 +169,53 @@ class SamsungLink(private val prefs: Prefs, private val scope: CoroutineScope) {
      * Switches to an input such as "HDMI1". Tries IP Control first (direct, verifiable), then
      * the KEY_HDMIx remote key. Remembers which one works on this TV.
      */
+    /**
+     * Switches to [input] ("HDMI2"). Samsung has two ways to ask for an input and which one a
+     * given TV honors varies; on some models one of them fails with "could not find HDMI 2".
+     * So each attempt is checked against the input the TV reports, and the next way is tried
+     * if it didn't take. The way that worked is remembered for next time.
+     */
     suspend fun setInput(input: String) {
         val ipc = ipControl()
-        if (ipc != null && prefs.inputMethod != "ws") {
-            try {
-                ipc.setInput(input)
-                prefs.inputMethod = "ipc"
-                return
+        val order = when {
+            ipc == null -> listOf("ws")
+            prefs.inputMethod == "ws" -> listOf("ws", "ipc")
+            else -> listOf("ipc", "ws")
+        }
+        for (method in order) {
+            val sent = try {
+                if (method == "ipc") ipc!!.setInput(input) else key("KEY_$input")
+                true
             } catch (e: SamsungRpcException) {
-                if (e.methodMissing) prefs.inputMethod = "ws"
-            } catch (_: IOException) {
+                false
+            } catch (e: IOException) {
+                false
+            }
+            if (!sent) continue
+            val landed = verifyInput(input)
+            if (landed != false) { // true, or the TV can't tell us: trust it
+                prefs.inputMethod = method
+                return
             }
         }
-        key("KEY_$input")
-        if (prefs.inputMethod == null) prefs.inputMethod = "ws"
+        // Last resort: step through the HDMI inputs one at a time until the TV reports the right one.
+        if (ipc != null) repeat(4) {
+            runCatching { key("KEY_HDMI") }
+            if (verifyInput(input, tries = 2) == true) return
+        }
+        throw IOException("The TV wouldn't switch to ${prefs.inputLabel(input)}. Is the device on that input plugged in and on?")
+    }
+
+    /** True if the TV now reports [input], false if it reports another one, null if it can't say. */
+    private suspend fun verifyInput(input: String, tries: Int = 4): Boolean? {
+        val want = input.lowercase().filter { it.isLetterOrDigit() }
+        repeat(tries) {
+            kotlinx.coroutines.delay(700)
+            val now = currentInput()?.lowercase()?.filter { it.isLetterOrDigit() } ?: return null
+            if (!now.startsWith("hdmi") && now != "tv") return null // reported by device name; can't compare
+            if (now == want) return true
+        }
+        return false
     }
 
     suspend fun currentInput(): String? = ipControl()?.currentInput()

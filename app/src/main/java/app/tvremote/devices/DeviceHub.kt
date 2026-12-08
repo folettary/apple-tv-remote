@@ -77,7 +77,24 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         appleTv.nudge()
         tv.warmUp()
         scope.launch { sonos.refresh() }
+        refreshPowerStates()
+    }
+
+    /** Re-reads whether the TV is on and the Apple TV is awake. */
+    fun refreshPowerStates() {
         scope.launch { runCatching { tv.refreshPower() } }
+        scope.launch { appleTv.refreshAwake() }
+    }
+
+    init {
+        // Keep the on/off states current while anyone can see them (app open or notification running),
+        // so a TV turned on with its own remote shows up as on here too.
+        scope.launch {
+            while (true) {
+                delay(15_000)
+                if (appleTv.keepAlive || appleTv.inForeground) refreshPowerStates()
+            }
+        }
     }
 
     private fun watchNetwork() {
@@ -140,6 +157,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 delay(1500) // the TV ignores input changes for a moment after waking
                 tv.setInput(prefs.appleTvInput)
             }
+            if (atv.await().isSuccess) appleTv.setAwake(true)
             atv.await().getOrThrow()
         }
         scope.launch { sonos.refresh() }
@@ -147,14 +165,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun allOff() = act {
         val atv = runCatching { appleTv.withClient { it.sleep() } }
+        if (atv.isSuccess) appleTv.setAwake(false)
         tv.powerOff()
+        scope.launch { delay(4000); runCatching { tv.refreshPower() } }
         atv.getOrThrow()
     }
 
     /** Turns the TV on (if needed) and goes to [input]. Wakes the Apple TV too if that's its input. */
     fun tvOnTo(input: String) = act {
         val wasOn = tv.refreshPower() == true
-        if (input == prefs.appleTvInput) scope.launch { runCatching { appleTv.withClient { it.wake() } } }
+        if (input == prefs.appleTvInput) scope.launch { if (runCatching { appleTv.withClient { it.wake() } }.isSuccess) appleTv.setAwake(true) }
         if (!wasOn) {
             tv.powerOn()
             if (!tv.waitUntilAwake()) throw IOException("The TV didn't turn on. Check that it's on the network.")
@@ -165,8 +185,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun tvInput(input: String) = act { tv.setInput(input) }
     fun tvKey(key: String) = act { tv.key(key) }
-    fun tvPower(on: Boolean) = act { if (on) tv.powerOn() else tv.powerOff() }
-    fun appleTvPower(on: Boolean) = act { appleTv.withClient { if (on) it.wake() else it.sleep() } }
+    fun tvPower(on: Boolean) = act { if (on) tv.powerOn() else tv.powerOff(); delay(3000); runCatching { tv.refreshPower() } }
+    fun appleTvPower(on: Boolean) = act { appleTv.withClient { if (on) it.wake() else it.sleep() }; appleTv.setAwake(on) }
 
     // ---------------------------------------------------------- watching
 

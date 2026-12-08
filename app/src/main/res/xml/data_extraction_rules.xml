@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+: the My Shows list goes into the phone's Google backup and transfers to a new
-     phone, so it survives an uninstall or a new phone. Device pairings stay on this phone. -->
+<!-- Android 12+: My Shows and the device setup (pairings, TV and Sonos addresses) go into the
+     phone's Google backup, so an uninstall/reinstall or a new phone doesn't mean setting up again. -->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="sharedpref" path="library.xml" />
+        <include domain="sharedpref" path="tvremote.xml" />
     </cloud-backup>
     <device-transfer>
         <include domain="sharedpref" path="library.xml" />
+        <include domain="sharedpref" path="tvremote.xml" />
     </device-transfer>
 </data-extraction-rules>

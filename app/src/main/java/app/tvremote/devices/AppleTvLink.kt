@@ -46,6 +46,18 @@ class AppleTvLink(
 
     private val wanted get() = keepAlive || inForeground
 
+    /** Whether the Apple TV is awake (true), asleep (false) or unknown (null). */
+    private val _awake = MutableStateFlow<Boolean?>(null)
+    val awake: StateFlow<Boolean?> = _awake
+
+    fun setAwake(v: Boolean?) { _awake.value = v }
+
+    /** Asks the Apple TV whether it's awake; keeps the last answer if it can't be reached. */
+    suspend fun refreshAwake() {
+        if (prefs.atvCredentials == null) return
+        runCatching { withClient { it.isAwake() } }.getOrNull()?.let { _awake.value = it }
+    }
+
     /** Last time the Apple TV answered us; a link quiet for long gets checked before use. */
     @Volatile private var lastOk = 0L
 

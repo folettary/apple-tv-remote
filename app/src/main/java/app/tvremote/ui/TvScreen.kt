@@ -1,5 +1,11 @@
 package app.tvremote.ui
 
+import app.tvremote.devices.LinkStatus
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,11 +51,13 @@ fun TvScreen(hub: DeviceHub) {
     val prefs = hub.prefs
     val changes by prefs.changes.collectAsState()
     val isOn by hub.tv.isOn.collectAsState()
+    val awake by hub.appleTv.awake.collectAsState()
+    val atvStatus by hub.appleTv.status.collectAsState()
     var current by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        runCatching { hub.tv.refreshPower() }
+        hub.refreshPowerStates()
         current = runCatching { hub.tv.currentInput() }.getOrNull()
     }
 
@@ -57,18 +65,23 @@ fun TvScreen(hub: DeviceHub) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(
-            "TV is " + when (isOn) { true -> "on"; false -> "off"; null -> "…" },
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = { hub.tvPower(true) }, Modifier.weight(1f)) { Text("TV on") }
-            OutlinedButton(onClick = { hub.tvPower(false) }, Modifier.weight(1f)) { Text("TV off") }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton(onClick = { hub.appleTvPower(true) }, Modifier.weight(1f)) { Text("Apple TV on") }
-            OutlinedButton(onClick = { hub.appleTvPower(false) }, Modifier.weight(1f)) { Text("Apple TV off") }
-        }
+        Text("Devices", style = MaterialTheme.typography.titleMedium)
+        PowerCard(
+            name = prefs.tvName ?: "TV",
+            state = when (isOn) { true -> "On"; false -> "Off"; null -> "Checking…" },
+            on = isOn == true,
+        ) { hub.tvPower(isOn != true) }
+        if (prefs.atvCredentials != null) PowerCard(
+            name = prefs.atvName ?: "Apple TV",
+            state = when {
+                atvStatus == LinkStatus.OFFLINE -> "Can't reach"
+                atvStatus == LinkStatus.CONNECTING -> "Connecting…"
+                awake == true -> "On"
+                awake == false -> "Asleep"
+                else -> "Connected"
+            },
+            on = awake == true,
+        ) { hub.appleTvPower(awake != true) }
 
         Spacer(Modifier.height(4.dp))
         Text("Inputs", style = MaterialTheme.typography.titleMedium)
@@ -134,3 +147,26 @@ fun TvScreen(hub: DeviceHub) {
 
 @Composable
 private fun key(k: Any, content: @Composable () -> Unit) = androidx.compose.runtime.key(k) { content() }
+
+/** A device with its on/off state in color and one button to flip it. */
+@Composable
+private fun PowerCard(name: String, state: String, on: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(if (on) Palette.Green else Palette.TextDim))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleSmall)
+            Text(state, color = if (on) Palette.Green else Palette.TextDim, style = MaterialTheme.typography.bodySmall)
+        }
+        Button(
+            onClick = onToggle,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (on) Palette.SurfaceHighest else Palette.Text,
+                contentColor = if (on) Palette.Text else Palette.Background,
+            ),
+        ) { Text(if (on) "Turn off" else "Turn on") }
+    }
+}

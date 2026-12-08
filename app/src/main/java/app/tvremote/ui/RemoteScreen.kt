@@ -99,13 +99,25 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
     val atv by hub.appleTv.status.collectAsState()
     val tv by hub.tv.status.collectAsState()
     val isOn by hub.tv.isOn.collectAsState()
+    val awake by hub.appleTv.awake.collectAsState()
 
-    val (dot, text) = when {
-        atv == LinkStatus.NOT_SET_UP && tv == LinkStatus.NOT_SET_UP -> Palette.TextDim to "Not set up"
-        atv == LinkStatus.CONNECTED -> Palette.Green to "Connected"
-        atv == LinkStatus.CONNECTING -> Palette.Amber to "Connecting"
-        atv == LinkStatus.NOT_SET_UP -> Palette.TextDim to "Apple TV not paired"
-        else -> Palette.Amber to "Reconnecting"
+    // Each device's on/off state, spelled out. Connection problems replace the state so
+    // "off" never hides "can't reach it".
+    val tvChip: Pair<Color, String>? = when {
+        hub.prefs.tvIp == null -> null
+        isOn == true -> Palette.Green to "On"
+        isOn == false -> Palette.TextDim to "Off"
+        else -> Palette.Amber to "Checking"
+    }
+    val atvChip: Pair<Color, String>? = when (atv) {
+        LinkStatus.NOT_SET_UP -> null
+        LinkStatus.CONNECTING -> Palette.Amber to "Connecting"
+        LinkStatus.OFFLINE -> Palette.Red to "Can't reach"
+        LinkStatus.CONNECTED -> when (awake) {
+            true -> Palette.Green to "On"
+            false -> Palette.TextDim to "Asleep"
+            null -> Palette.Green to "Connected"
+        }
     }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -116,14 +128,31 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
             )
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
-                Spacer(Modifier.width(6.dp))
-                Text(text, style = MaterialTheme.typography.labelMedium, color = Palette.TextDim)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (tvChip == null && atvChip == null) DeviceChip("Not set up", Palette.TextDim, "")
+                tvChip?.let { (c, t) -> DeviceChip("TV", c, t) }
+                atvChip?.let { (c, t) -> DeviceChip("Apple TV", c, t) }
             }
         }
         PowerButton(on = isOn == true) { if (isOn == true) hub.allOff() else hub.allOn() }
+    }
+}
+
+/** "● TV  On" with the dot and state in the state's color. */
+@Composable
+private fun DeviceChip(device: String, color: Color, state: String) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(Palette.Surface).padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(6.dp))
+        Text(device, style = MaterialTheme.typography.labelMedium, color = Palette.Text)
+        if (state.isNotEmpty()) {
+            Spacer(Modifier.width(5.dp))
+            Text(state, style = MaterialTheme.typography.labelMedium, color = color)
+        }
     }
 }
 

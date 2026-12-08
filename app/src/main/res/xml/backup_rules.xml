@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older: back up only the My Shows list. -->
+<!-- Android 11 and older: back up the My Shows list and device setup. -->
 <full-backup-content>
     <include domain="sharedpref" path="library.xml" />
+    <include domain="sharedpref" path="tvremote.xml" />
 </full-backup-content>

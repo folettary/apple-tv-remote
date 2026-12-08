@@ -42,7 +42,7 @@ class RemoteService : Service() {
         super.onCreate()
         createChannel(this)
         ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, build("Connecting…"),
+            this, NOTIFICATION_ID, build(Status(false, "TV …", false, "Apple TV connecting", null)),
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0,
         )
         hub.appleTv.keepAlive = true
@@ -50,21 +50,26 @@ class RemoteService : Service() {
 
         @OptIn(kotlinx.coroutines.FlowPreview::class)
         scope.launch {
-            combine(hub.appleTv.status, hub.tv.status, hub.sonos.volume, hub.sonos.muted) { atv, _, vol, muted ->
-                val atvText = when (atv) {
-                    LinkStatus.CONNECTED -> "Apple TV connected"
-                    LinkStatus.CONNECTING -> "Connecting to Apple TV…"
-                    LinkStatus.NOT_SET_UP -> "Apple TV not set up"
-                    LinkStatus.OFFLINE -> "Apple TV offline, will reconnect"
+            combine(
+                hub.appleTv.status, hub.tv.isOn, hub.appleTv.awake, hub.sonos.volume, hub.sonos.muted,
+            ) { atv, tvOn, atvAwake, vol, muted ->
+                val tvPart = when (tvOn) { true -> "TV on"; false -> "TV off"; null -> "TV …" }
+                val atvPart = when {
+                    atv == LinkStatus.NOT_SET_UP -> "Apple TV not set up"
+                    atv == LinkStatus.CONNECTING -> "Apple TV connecting"
+                    atv == LinkStatus.OFFLINE -> "Apple TV offline"
+                    atvAwake == true -> "Apple TV on"
+                    atvAwake == false -> "Apple TV asleep"
+                    else -> "Apple TV connected"
                 }
-                val volText = when {
-                    muted -> " · Muted"
-                    vol != null -> " · Volume $vol"
-                    else -> ""
+                val volPart = when {
+                    muted -> "Muted"
+                    vol != null -> "Vol $vol"
+                    else -> null
                 }
-                atvText + volText
-            }.distinctUntilChanged().debounce(250).collect { text ->
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(text))
+                Status(tvOn == true, tvPart, atvAwake == true && atv == LinkStatus.CONNECTED, atvPart, volPart)
+            }.distinctUntilChanged().debounce(250).collect { st ->
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(st))
             }
         }
     }
@@ -84,9 +89,35 @@ class RemoteService : Service() {
         super.onDestroy()
     }
 
-    private fun build(status: String): Notification {
+    /** What the notification shows about each device. */
+    private data class Status(val tvOn: Boolean, val tv: String, val atvOn: Boolean, val atv: String, val volume: String?) {
+        val plain: String get() = listOfNotNull(tv, atv, volume).joinToString(" · ")
+
+        /** "● TV on   ● Apple TV asleep   Vol 23", dots green when on and gray when off. */
+        fun styled(): CharSequence {
+            val sb = android.text.SpannableStringBuilder()
+            fun part(on: Boolean, text: String) {
+                if (sb.isNotEmpty()) sb.append("     ")
+                val start = sb.length
+                sb.append("● ")
+                sb.setSpan(android.text.style.ForegroundColorSpan(if (on) 0xFF30D158.toInt() else 0xFF8E8E93.toInt()), start, start + 1, 0)
+                sb.append(text)
+            }
+            part(tvOn, tv)
+            part(atvOn, atv)
+            volume?.let { sb.append("     ").append(it) }
+            return sb
+        }
+    }
+
+    private fun build(status: Status): Notification {
         val small = RemoteViews(packageName, R.layout.notification_small)
         val big = RemoteViews(packageName, R.layout.notification_big)
+        big.setTextViewText(R.id.n_status, status.styled())
+        // Power button shows the TV's state: green when it's on.
+        val powerTint = if (status.tvOn) 0xFF30D158.toInt() else 0xFFFFFFFF.toInt()
+        small.setInt(R.id.n_power, "setColorFilter", powerTint)
+        big.setInt(R.id.n_power, "setColorFilter", powerTint)
         for (views in listOf(small, big)) {
             bind(views, R.id.n_vol_down, ActionReceiver.VOL_DOWN)
             bind(views, R.id.n_vol_up, ActionReceiver.VOL_UP)
@@ -107,8 +138,8 @@ class RemoteService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile)
             .setContentTitle("TV Remote")
-            .setContentText(status)
-            .setSubText(status)
+            .setContentText(status.plain)
+            .setSubText(status.plain)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(small)
             .setCustomBigContentView(big)
