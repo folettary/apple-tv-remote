@@ -433,9 +433,9 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
         when {
             show.isSeries -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallAction("Episodes", Modifier.weight(1f)) { onOpen(ref) }
-                if (best != null) SmallAction("Play on ${best.serviceName}", Modifier.weight(1f), filled = true) { hub.watch(best, show.title) }
+                if (best != null) SmallAction("Play on ${best.serviceName}", Modifier.weight(1f), filled = true) { hub.watch(best, show.title, series = true) }
             }
-            best != null -> PlayPill(best) { hub.watch(best, show.title) }
+            best != null -> PlayPill(best) { hub.watch(best, show.title, series = show.isSeries) }
             cheapest != null -> SmallAction("${cheapest.label} on ${cheapest.serviceName}", Modifier.fillMaxWidth()) { onOpen(ref) }
         }
     }

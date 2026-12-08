@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -97,20 +99,24 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
 
 @Composable
 private fun Header(hub: DeviceHub, compact: Boolean) {
+    val activeId by hub.activeTvId.collectAsState()
     val atv by hub.appleTv.status.collectAsState()
-    val tv by hub.tv.status.collectAsState()
-    val isOn by hub.tv.isOn.collectAsState()
+    val isOn by hub.activeOn.collectAsState()
     val awake by hub.appleTv.awake.collectAsState()
+    val rokuStatus by hub.roku.status.collectAsState()
+    val rokuControl by hub.roku.controlAllowed.collectAsState()
+    val roku = activeId != app.tvremote.data.LIVING_ROOM && hub.isRoku
 
     // Each device's on/off state, spelled out. Connection problems replace the state so
     // "off" never hides "can't reach it".
     val tvChip: Pair<Color, String>? = when {
+        roku -> null
         hub.prefs.tvIp == null -> null
         isOn == true -> Palette.Green to "On"
         isOn == false -> Palette.TextDim to "Off"
         else -> Palette.Amber to "Checking"
     }
-    val atvChip: Pair<Color, String>? = when (atv) {
+    val atvChip: Pair<Color, String>? = if (roku) null else when (atv) {
         LinkStatus.NOT_SET_UP -> null
         LinkStatus.CONNECTING -> Palette.Amber to "Connecting"
         LinkStatus.OFFLINE -> Palette.Red to "Can't reach"
@@ -120,26 +126,75 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
             null -> Palette.Green to "Connected"
         }
     }
+    val rokuChip: Pair<Color, String>? = if (!roku) null else when {
+        isOn == true -> Palette.Green to "On"
+        isOn == false && rokuStatus == LinkStatus.OFFLINE -> Palette.TextDim to "Off or unreachable"
+        isOn == false -> Palette.TextDim to "Off"
+        else -> Palette.Amber to "Checking"
+    }
 
     // Name with Apps and power on one line; device states get the full width below.
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                hub.prefs.atvName ?: "Living Room",
-                style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            TvSwitcher(hub, compact, Modifier.weight(1f))
             if (!compact) { AppsButton(hub); Spacer(Modifier.width(8.dp)) }
             PowerButton(on = isOn == true) { if (isOn == true) hub.allOff() else hub.allOn() }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (tvChip == null && atvChip == null) DeviceChip("Not set up", Palette.TextDim, "")
+            if (tvChip == null && atvChip == null && rokuChip == null) DeviceChip("Not set up", Palette.TextDim, "")
             tvChip?.let { (c, t) -> DeviceChip("TV", c, t) }
             atvChip?.let { (c, t) -> DeviceChip("Apple TV", c, t) }
+            rokuChip?.let { (c, t) -> DeviceChip("Roku TV", c, t) }
+            if (roku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
+        }
+    }
+}
+
+/**
+ * The TV's name, which doubles as the switcher: tap it to pick another TV or add one.
+ * Everything (remote, Apps, Play, notification) follows the TV picked here.
+ */
+@Composable
+private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier) {
+    val activeId by hub.activeTvId.collectAsState()
+    val changes by hub.prefs.changes.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    val tvs = remember(changes, activeId) { hub.allTvs() }
+    val name = remember(changes, activeId) { hub.activeName }
+    Box(modifier) {
+        Row(
+            Modifier.clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); open = true }.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                name,
+                style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(androidx.compose.material.icons.Icons.Rounded.ExpandMore, "Switch TV", tint = Palette.TextDim)
+        }
+        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.SurfaceHigh) {
+            tvs.forEach { (id, label) ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(label, fontWeight = if (id == activeId) FontWeight.Bold else FontWeight.Normal) },
+                    leadingIcon = {
+                        Icon(
+                            if (id == activeId) Icons.Rounded.CheckCircle else Icons.Rounded.Tv, null,
+                            tint = if (id == activeId) Palette.Green else Palette.TextDim,
+                        )
+                    },
+                    onClick = { open = false; if (id != activeId) { Haptics.click(); hub.switchTo(id) } },
+                )
+            }
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text("Add a TV") },
+                leadingIcon = { Icon(Icons.Rounded.Add, null, tint = Palette.Accent) },
+                onClick = { open = false; AddTv.open(hub) },
+            )
         }
     }
 }
@@ -187,7 +242,32 @@ internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
 @Composable
 private fun SourceBar(hub: DeviceHub) {
     val changes by hub.prefs.changes.collectAsState()
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val activeId by hub.activeTvId.collectAsState()
+    var selected by rememberSaveable(activeId) { mutableStateOf<String?>(null) }
+    val roku = hub.activeRoku
+    if (roku != null) {
+        // Roku TV: its own home screen, then the HDMI inputs.
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface)
+                .horizontalScroll(rememberScrollState()).padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            (listOf(app.tvremote.devices.ROKU_HOME) + app.tvremote.devices.RokuLink.INPUTS).forEach { input ->
+                val active = selected == input
+                val bg by animateColorAsState(if (active) Palette.SurfaceHighest else Color.Transparent, label = "src")
+                Text(
+                    if (input == app.tvremote.devices.ROKU_HOME) "Roku" else roku.inputLabel(input),
+                    color = if (active) Palette.Text else Palette.TextDim,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(bg)
+                        .clickable { selected = input; hub.tvOnTo(input) }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                )
+            }
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface)
             .horizontalScroll(rememberScrollState()).padding(4.dp),
@@ -321,7 +401,9 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
 
 @Composable
 private fun Controls(hub: DeviceHub, size: Dp) {
-    val muted by hub.sonos.muted.collectAsState()
+    val sonosMuted by hub.sonos.muted.collectAsState()
+    val activeId by hub.activeTvId.collectAsState()
+    val muted = sonosMuted && activeId == app.tvremote.data.LIVING_ROOM
     val gap = 14.dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -364,7 +446,8 @@ private fun PlayPauseButton(size: Dp, onClick: () -> Unit) {
 @Composable
 private fun VolumeRocker(hub: DeviceHub, width: Dp, height: Dp) {
     val volume by hub.sonos.volume.collectAsState()
-    val hasSonos = hub.prefs.sonosIp != null
+    val activeId by hub.activeTvId.collectAsState()
+    val hasSonos = hub.prefs.sonosIp != null && activeId == app.tvremote.data.LIVING_ROOM
     Column(
         Modifier.width(width).height(height).clip(RoundedCornerShape(50))
             .background(Brush.verticalGradient(listOf(Color(0xFF2A2A30), Color(0xFF202025))))
@@ -442,7 +525,7 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
             Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item { Text("Open on Apple TV", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
+            item { Text("Open on ${hub.activeName}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
             val rows = mine.chunked(4)
             items(rows.size) { i ->
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -461,7 +544,7 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
             }
             item {
                 Text(
-                    if (showAll) "Hide other apps" else "All Apple TV apps", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                    if (showAll) "Hide other apps" else if (hub.isRoku) "All Roku apps" else "All Apple TV apps", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showAll = !showAll }.padding(vertical = 6.dp),
                 )
             }

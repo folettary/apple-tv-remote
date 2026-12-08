@@ -1,0 +1,209 @@
+package app.tvremote.devices
+
+import app.tvremote.core.atv.AtvButton
+import app.tvremote.core.roku.RokuApp
+import app.tvremote.core.roku.RokuClient
+import app.tvremote.core.roku.RokuControlOffException
+import app.tvremote.core.roku.RokuInfo
+import app.tvremote.core.samsung.WakeOnLan
+import app.tvremote.data.Prefs
+import app.tvremote.data.TvEntry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.IOException
+
+/** The Roku's own home screen, listed with the inputs. */
+const val ROKU_HOME = "Home"
+
+/** A Roku found on the network. */
+data class FoundRoku(val ip: String, val info: RokuInfo)
+
+/**
+ * The Roku TV the remote is pointed at. Roku control is plain HTTP, so there's no connection
+ * to keep alive: each press is one request. If the TV's address changes, it's found again by
+ * its serial number.
+ */
+class RokuLink(private val prefs: Prefs, private val discovery: Discovery, private val scope: CoroutineScope) {
+    private val _isOn = MutableStateFlow<Boolean?>(null)
+    val isOn: StateFlow<Boolean?> = _isOn
+
+    private val _status = MutableStateFlow(LinkStatus.NOT_SET_UP)
+    val status: StateFlow<LinkStatus> = _status
+
+    /** False when the TV answers but won't take key presses ("Control by mobile apps" is limited). */
+    private val _controlAllowed = MutableStateFlow(true)
+    val controlAllowed: StateFlow<Boolean> = _controlAllowed
+
+    /** The TV this link drives; set by the hub when the active TV changes. */
+    @Volatile var entry: TvEntry? = null
+        set(v) {
+            if (field?.id != v?.id) { _isOn.value = null; _controlAllowed.value = true; apps = emptyMap() }
+            field = v
+            _status.value = if (v == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
+        }
+
+    private fun client(): RokuClient = RokuClient((entry ?: throw NotSetUpException("The Roku TV")).ip)
+
+    /** Runs [block] against the TV; if it can't be reached, looks for it at a new address once. */
+    private suspend fun <T> call(block: suspend (RokuClient) -> T): T {
+        try {
+            return block(client()).also { _status.value = LinkStatus.CONNECTED; _controlAllowed.value = true }
+        } catch (e: NotSetUpException) {
+            throw e
+        } catch (e: RokuControlOffException) {
+            _status.value = LinkStatus.CONNECTED
+            _controlAllowed.value = false
+            throw e
+        } catch (e: IOException) {
+            val moved = relocate()
+            if (moved == null) {
+                _status.value = LinkStatus.OFFLINE
+                throw IOException("Couldn't reach ${entry?.name ?: "the Roku TV"}. Is it plugged in and on Wi-Fi?", e)
+            }
+            return block(RokuClient(moved)).also { _status.value = LinkStatus.CONNECTED }
+        }
+    }
+
+    /** Finds the TV again by serial number after a router hands it a new address. */
+    private suspend fun relocate(): String? {
+        val e = entry ?: return null
+        val serial = e.serial ?: return null
+        val found = runCatching { discovery.rokus(timeoutMs = 2000) }.getOrDefault(emptyList())
+        val match = found.firstOrNull { it.info.serial == serial } ?: return null
+        if (match.ip == e.ip) return null
+        prefs.updateTv(e.id) { it.copy(ip = match.ip) }
+        entry = e.copy(ip = match.ip)
+        return match.ip
+    }
+
+    // ------------------------------------------------------------------ keys
+
+    suspend fun key(name: String) = call { it.key(name) }
+    suspend fun longPress(name: String) = call { it.longPress(name) }
+    suspend fun typeText(text: String) = call { it.typeText(text) }
+
+    suspend fun press(button: AtvButton) = key(keyFor(button))
+    suspend fun longPress(button: AtvButton) = when (button) {
+        // Long-press Home on the Siri remote opens Control Center; the nearest Roku thing is Options.
+        AtvButton.HOME -> key("Info")
+        else -> longPress(keyFor(button))
+    }
+
+    // ----------------------------------------------------------------- power
+
+    suspend fun refresh(): RokuInfo? {
+        if (entry == null) return null
+        val info = runCatching { client().deviceInfo() }.getOrNull()
+        if (info == null) {
+            // A Roku TV in deep standby drops off the network, which also means "off".
+            _isOn.value = false
+            _status.value = LinkStatus.OFFLINE
+            return null
+        }
+        _status.value = LinkStatus.CONNECTED
+        _isOn.value = info.isOn
+        val e = entry
+        if (e != null && info.mac != null && e.mac != info.mac) {
+            prefs.updateTv(e.id) { it.copy(mac = info.mac) }
+            entry = e.copy(mac = info.mac)
+        }
+        return info
+    }
+
+    suspend fun refreshPower(): Boolean? = refresh()?.isOn ?: _isOn.value
+
+    /**
+     * Turns the TV on: PowerOn over the network (works while the TV is in standby with Fast TV
+     * start on), with Wake-on-LAN for a TV whose Wi-Fi is asleep.
+     */
+    suspend fun powerOn() {
+        val e = entry ?: throw NotSetUpException("The Roku TV")
+        val sent = runCatching { client().key("PowerOn") }
+        sent.exceptionOrNull()?.let { if (it is RokuControlOffException) { _controlAllowed.value = false; throw it } }
+        if (sent.isFailure) {
+            val mac = e.mac ?: throw IOException("${e.name} is fully off. Turn on Fast TV start on the TV (Settings > System > Power) so the app can wake it.")
+            WakeOnLan.send(mac, e.ip)
+            // Once the network side wakes up, ask again so the screen comes on.
+            val end = System.currentTimeMillis() + 15_000
+            while (System.currentTimeMillis() < end) {
+                delay(1200)
+                if (runCatching { client().key("PowerOn") }.isSuccess) break
+            }
+        }
+        _isOn.value = true
+    }
+
+    suspend fun powerOff() {
+        call { it.key("PowerOff") }
+        _isOn.value = false
+    }
+
+    suspend fun waitUntilOn(timeoutMs: Long = 20_000): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            if (refresh()?.isOn == true) return true
+            delay(800)
+        }
+        return false
+    }
+
+    // ------------------------------------------------------------------ apps
+
+    /** Installed apps, id to name (cached until the TV changes or [refresh] is asked for). */
+    @Volatile private var apps: Map<String, String> = emptyMap()
+
+    suspend fun apps(refresh: Boolean = false): Map<String, String> {
+        if (!refresh && apps.isNotEmpty()) return apps
+        return call { c -> c.apps() }.filter { it.type == "appl" }.associate { it.id to it.name }.also { apps = it }
+    }
+
+    suspend fun launch(appId: String, contentId: String? = null, mediaType: String? = null) =
+        call { it.launch(appId, contentId, mediaType) }
+
+    suspend fun activeApp(): RokuApp? = runCatching { call { it.activeApp() } }.getOrNull()
+
+    suspend fun icon(appId: String): ByteArray? = runCatching { client().icon(appId) }.getOrNull()
+
+    /** True when the TV takes key presses; updates [controlAllowed]. */
+    suspend fun checkControl(): Boolean = client().canControl().also { _controlAllowed.value = it; _status.value = LinkStatus.CONNECTED }
+
+    companion object {
+        val INPUTS = listOf("InputHDMI1", "InputHDMI2", "InputHDMI3", "InputHDMI4")
+
+        /** The Roku key that does what [button] does on the Siri remote. */
+        fun keyFor(button: AtvButton): String = when (button) {
+            AtvButton.UP -> "Up"
+            AtvButton.DOWN -> "Down"
+            AtvButton.LEFT -> "Left"
+            AtvButton.RIGHT -> "Right"
+            AtvButton.SELECT -> "Select"
+            AtvButton.MENU -> "Back"
+            AtvButton.HOME -> "Home"
+            AtvButton.PLAY_PAUSE -> "Play"
+            AtvButton.VOLUME_UP -> "VolumeUp"
+            AtvButton.VOLUME_DOWN -> "VolumeDown"
+            AtvButton.CHANNEL_UP -> "ChannelUp"
+            AtvButton.CHANNEL_DOWN -> "ChannelDown"
+            AtvButton.SIRI -> "Search"
+            AtvButton.SLEEP -> "PowerOff"
+            AtvButton.WAKE -> "PowerOn"
+            AtvButton.GUIDE -> "Info"
+            AtvButton.PAGE_UP -> "Rev"
+            AtvButton.PAGE_DOWN -> "Fwd"
+            AtvButton.SCREENSAVER -> "Home"
+        }
+
+        /** Samsung remote key names (used by the TV remote page) to Roku keys. */
+        fun keyForSamsung(key: String): String? = when (key) {
+            "KEY_UP" -> "Up"; "KEY_DOWN" -> "Down"; "KEY_LEFT" -> "Left"; "KEY_RIGHT" -> "Right"
+            "KEY_ENTER" -> "Select"; "KEY_RETURN" -> "Back"; "KEY_EXIT" -> "Home"; "KEY_HOME" -> "Home"
+            "KEY_MENU" -> "Info"; "KEY_PLAY", "KEY_PAUSE" -> "Play"; "KEY_REWIND" -> "Rev"; "KEY_FF" -> "Fwd"
+            "KEY_CHUP" -> "ChannelUp"; "KEY_CHDOWN" -> "ChannelDown"
+            "KEY_VOLUP" -> "VolumeUp"; "KEY_VOLDOWN" -> "VolumeDown"; "KEY_MUTE" -> "VolumeMute"
+            "KEY_POWER" -> "PowerOff"; "KEY_SOURCE" -> "InputTuner"
+            else -> if (key.startsWith("KEY_HDMI")) "InputHDMI" + key.removePrefix("KEY_HDMI") else null
+        }
+    }
+}

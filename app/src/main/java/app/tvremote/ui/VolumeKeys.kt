@@ -41,7 +41,7 @@ import kotlinx.coroutines.delay
 object VolumeKeys {
     fun handle(hub: DeviceHub, event: KeyEvent): Boolean {
         val prefs = hub.prefs
-        if (!prefs.volumeKeys || (prefs.sonosIp == null && prefs.atvCredentials == null)) return false
+        if (!prefs.volumeKeys || (!hub.isRoku && prefs.sonosIp == null && prefs.atvCredentials == null)) return false
         val dir = when (event.keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP -> +1
             KeyEvent.KEYCODE_VOLUME_DOWN -> -1
@@ -83,7 +83,7 @@ fun VolumeHud(hub: DeviceHub, modifier: Modifier = Modifier) {
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                if (hub.prefs.sonosIp != null && level != null) "Volume $level" else if (pulse.second >= 0) "Volume up" else "Volume down",
+                if (!hub.isRoku && hub.prefs.sonosIp != null && level != null) "Volume $level" else if (pulse.second >= 0) "Volume up" else "Volume down",
                 style = MaterialTheme.typography.labelLarge,
             )
         }

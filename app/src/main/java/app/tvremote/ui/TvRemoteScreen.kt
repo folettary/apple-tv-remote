@@ -63,7 +63,9 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun RemotePager(hub: DeviceHub) {
-    val hasTv = hub.prefs.tvIp != null
+    val activeId by hub.activeTvId.collectAsState()
+    // A Roku TV is one device, so its remote is the whole page; the TV page is the Samsung's.
+    val hasTv = hub.prefs.tvIp != null && activeId == app.tvremote.data.LIVING_ROOM
     if (!hasTv) { RemoteScreen(hub); return }
     val pager = rememberPagerState { 2 } // saveable, so the tab comes back on the same page
     val scope = rememberCoroutineScope()

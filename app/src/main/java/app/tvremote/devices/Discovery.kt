@@ -93,6 +93,15 @@ class Discovery(private val context: Context) {
         }
     }
 
+    /** Roku players and TVs answer SSDP for "roku:ecp". */
+    suspend fun rokus(timeoutMs: Int = 2500): List<FoundRoku> = withMulticast {
+        coroutineScope {
+            Ssdp.search("roku:ecp", timeoutMs).map { dev ->
+                async { runCatching { FoundRoku(dev.ip, app.tvremote.core.roku.RokuClient(dev.ip).deviceInfo()) }.getOrNull() }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
     private suspend fun <T> withMulticast(block: suspend () -> T): T {
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         val lock = wifi.createMulticastLock("tvremote-discovery").apply { setReferenceCounted(false); acquire() }

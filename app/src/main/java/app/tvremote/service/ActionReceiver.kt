@@ -44,7 +44,7 @@ class ActionReceiver : BroadcastReceiver() {
                 }
             }
             POWER_TOGGLE -> hub.act {
-                if (tv.refreshPower() == true) allOff() else allOn()
+                if (refreshActivePower() == true) allOff() else allOn()
             }
         }
     }

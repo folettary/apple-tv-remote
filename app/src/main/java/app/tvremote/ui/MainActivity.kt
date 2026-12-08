@@ -97,6 +97,10 @@ class MainActivity : ComponentActivity() {
                     SetupWizard(hub, onCancel = if (canLeave) ({ prefs.setupDone = true }) else null) { prefs.setupDone = true }
                     return@TvRemoteTheme
                 }
+                if (AddTv.showing.value) {
+                    AddTvWizard(hub) { AddTv.showing.value = false; tab = 0 }
+                    return@TvRemoteTheme
+                }
                 // Back on any tab but Remote goes to Remote; back on Remote leaves the app as usual.
                 // (A show page and anything open inside a tab handle back first.)
                 BackHandler(enabled = detail == null && tab != 0) { tab = 0 }

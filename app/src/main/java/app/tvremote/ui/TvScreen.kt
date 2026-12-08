@@ -48,6 +48,8 @@ val INPUTS = listOf("HDMI1", "HDMI2", "HDMI3", "HDMI4")
 /** TV power and inputs. Picking an input turns the TV on first if it's off. */
 @Composable
 fun TvScreen(hub: DeviceHub) {
+    val activeId by hub.activeTvId.collectAsState()
+    if (activeId != app.tvremote.data.LIVING_ROOM && hub.activeRoku != null) { RokuTvScreen(hub); return }
     val prefs = hub.prefs
     val changes by prefs.changes.collectAsState()
     val isOn by hub.tv.isOn.collectAsState()
@@ -146,6 +148,76 @@ fun TvScreen(hub: DeviceHub) {
                 )
             },
             confirmButton = { TextButton(onClick = { prefs.setInputLabel(input, name.trim()); renaming = null }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Power and inputs for a Roku TV. */
+@Composable
+private fun RokuTvScreen(hub: DeviceHub) {
+    val changes by hub.prefs.changes.collectAsState()
+    val isOn by hub.activeOn.collectAsState()
+    val control by hub.roku.controlAllowed.collectAsState()
+    var current by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    val roku = remember(changes) { hub.activeRoku } ?: return
+    LaunchedEffect(Unit) { hub.refreshPowerStates() }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("Devices", style = MaterialTheme.typography.titleMedium)
+        PowerCard(
+            name = roku.name,
+            state = when (isOn) { true -> "On"; false -> "Off"; null -> "Checking…" },
+            on = isOn == true,
+        ) { hub.tvPower(isOn != true) }
+        if (!control) Text(
+            "The TV is blocking the app's button presses. On the TV: Settings > System > Advanced system settings > Control by mobile apps > Network access > Enabled.",
+            style = MaterialTheme.typography.bodySmall, color = Palette.Red,
+        )
+
+        Spacer(Modifier.height(4.dp))
+        Text("Inputs", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Tap an input to switch to it. If the TV is off, it turns on first.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        (listOf(app.tvremote.devices.ROKU_HOME) + app.tvremote.devices.RokuLink.INPUTS).forEach { input ->
+            val home = input == app.tvremote.devices.ROKU_HOME
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(if (current == input) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else Palette.Surface)
+                    .clickable { current = input; hub.tvOnTo(input) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Input, null)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(if (home) "Roku home" else roku.inputLabel(input), style = MaterialTheme.typography.titleSmall)
+                    if (!home) Text(input.removePrefix("Input"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!home) TextButton(onClick = { renaming = input }) { Text("Rename") }
+            }
+        }
+        Text("TV menu keys", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("KEY_HOME" to "Home", "KEY_MENU" to "Options", "KEY_RETURN" to "Back", "KEY_ENTER" to "OK").forEach { (k, l) ->
+                OutlinedButton(onClick = { hub.tvKey(k) }, Modifier.weight(1f)) { Text(l, maxLines = 1) }
+            }
+        }
+    }
+
+    renaming?.let { input ->
+        var name by remember(input) { mutableStateOf(roku.inputLabel(input)) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Name for ${input.removePrefix("Input")}") },
+            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
+            confirmButton = { TextButton(onClick = { hub.setRokuInputLabel(input, name); renaming = null }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
         )
     }

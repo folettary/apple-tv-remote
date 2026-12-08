@@ -399,7 +399,7 @@ class Library(context: Context, private val hub: DeviceHub) {
     fun play(showId: String, title: String, episode: EpisodeItem, option: WatchOption? = episode.options.firstOrNull()) {
         if (option == null) return
         if (!(episode.pendingLink && option.url.isBlank())) {
-            hub.watch(option, title)
+            hub.watch(option, title, series = true, episode = option.url.isNotBlank())
         } else {
             // Came out after the links were saved: get fresh links for this show once, then play.
             hub.act {
@@ -408,7 +408,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 // Still no episode link: open the show in its app (link, Apple TV app or search).
                 val opt = fresh.episodes.firstOrNull { it.key == episode.key }?.options?.firstOrNull { it.url.isNotBlank() }
                     ?: option
-                hub.watch(opt, title)
+                hub.watch(opt, title, series = true, episode = opt !== option)
             }
         }
         if (isSaved(showId)) setWatched(showId, listOf(episode.key), true)
