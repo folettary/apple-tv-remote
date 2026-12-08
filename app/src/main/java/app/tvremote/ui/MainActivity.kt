@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         VolumeHud(hub, Modifier.align(Alignment.TopCenter))
+                        SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter))
                     }
                 }
             }

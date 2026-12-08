@@ -272,26 +272,67 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
-    private var typingJob: kotlinx.coroutines.Job? = null
+    /** The "find it in Netflix" helper shown over any screen while it's working. */
+    data class SearchAssist(val text: String, val service: String, val stage: Stage) {
+        enum class Stage { WAITING, NAVIGATING, TYPED, NOT_FOUND }
+    }
+    private val _assist = kotlinx.coroutines.flow.MutableStateFlow<SearchAssist?>(null)
+    val assist: kotlinx.coroutines.flow.StateFlow<SearchAssist?> = _assist
 
-    /** Watches for a text field on the Apple TV for a while and types [text] into the first one that opens. */
+    private var typingJob: kotlinx.coroutines.Job? = null
+    private var navJob: kotlinx.coroutines.Job? = null
+
+    private fun setStage(stage: SearchAssist.Stage) { _assist.value = _assist.value?.copy(stage = stage) }
+
+    /** Tries to type into a focused text field; true when it did. */
+    private suspend fun tryType(text: String) = runCatching { appleTv.withClient { it.typeText(text) } }.getOrDefault(false)
+
+    /**
+     * Shows the helper and watches for the service's search box: the moment one has focus on the
+     * Apple TV (opened by "Search for me" or by hand), the title is typed into it.
+     */
     private fun typeWhenSearchOpens(text: String, serviceName: String) {
-        typingJob?.cancel()
-        _offers.tryEmit(Offer("Opened $serviceName. Go to Search there and \"$text\" will be typed for you.", "Type it now") {
-            act { if (!appleTv.withClient { it.typeText(text) }) _messages.tryEmit("Open the search box in $serviceName first.") }
-        })
+        typingJob?.cancel(); navJob?.cancel()
+        _assist.value = SearchAssist(text, serviceName, SearchAssist.Stage.WAITING)
         typingJob = scope.launch {
-            val end = System.currentTimeMillis() + 90_000
+            val end = System.currentTimeMillis() + 180_000
             delay(2500)
-            while (System.currentTimeMillis() < end) {
-                if (runCatching { appleTv.withClient { it.typeText(text) } }.getOrDefault(false)) {
-                    _messages.tryEmit("Typed \"$text\" into $serviceName search.")
-                    return@launch
-                }
-                delay(1500)
+            while (System.currentTimeMillis() < end && _assist.value?.text == text) {
+                if (tryType(text)) { navJob?.cancel(); setStage(SearchAssist.Stage.TYPED); return@launch }
+                delay(1200)
             }
         }
     }
+
+    /**
+     * Moves to the service's Search from its home screen with remote presses. Netflix's 2025 TV design
+     * has Search at the left end of the top bar; older layouts have it at the top of a side menu.
+     * Each route is checked by whether a search box actually got focus.
+     */
+    fun assistGoToSearch() {
+        val a = _assist.value ?: return
+        navJob?.cancel()
+        setStage(SearchAssist.Stage.NAVIGATING)
+        navJob = scope.launch {
+            suspend fun keys(vararg b: AtvButton) = b.forEach { appleTv.withClient { c -> c.press(it) }; delay(220) }
+            suspend fun landed(): Boolean {
+                repeat(4) { if (tryType(a.text)) return true; delay(600) }
+                return false
+            }
+            val routes: List<suspend () -> Unit> = listOf(
+                { keys(*Array(6) { AtvButton.UP }); keys(*Array(6) { AtvButton.LEFT }); keys(AtvButton.SELECT) },
+                { keys(AtvButton.MENU); delay(500); keys(*Array(8) { AtvButton.UP }); keys(AtvButton.SELECT) },
+            )
+            for (route in routes) {
+                if (tryType(a.text)) break
+                runCatching { route() }
+                if (landed()) { setStage(SearchAssist.Stage.TYPED); return@launch }
+            }
+            if (_assist.value?.stage != SearchAssist.Stage.TYPED) setStage(SearchAssist.Stage.NOT_FOUND)
+        }
+    }
+
+    fun assistDismiss() { typingJob?.cancel(); navJob?.cancel(); _assist.value = null }
 
     /**
      * Gets everything ready to watch on the Apple TV: wakes it, and if the TV is off turns it
