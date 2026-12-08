@@ -575,6 +575,34 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val hasFreeSearch: Boolean get() = tmdb != null
 
     private val providerCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<WatchOption>>>()
+
+    /** A title that isn't out yet: when it arrives, and on which of your apps if TMDB says. */
+    data class Upcoming(val date: java.time.LocalDate, val option: WatchOption?)
+    private val upcomingCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Upcoming?>>()
+
+    /** For a TMDB id ("movie/123", "tv/45") that isn't watchable yet: its coming release, or null. Free (TMDB). */
+    suspend fun upcomingRelease(showId: String): Upcoming? {
+        val t = tmdb ?: return null
+        upcomingCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
+        val type = showId.substringBefore('/', "")
+        val num = showId.substringAfter('/').toIntOrNull()
+        if (type !in setOf("movie", "tv") || num == null) return null
+        val r = tmdbCall { listOfNotNull(t.upcoming(app.tvremote.core.search.TmdbItem(id = num, mediaType = type))) }
+            ?: return null // couldn't ask; try again next time
+        val rel = r.firstOrNull()
+        val named = rel?.note?.let { Tmdb.serviceId(it) }
+        val sid = if (named == "hulu") "disney" else named
+        val up = rel?.let {
+            Upcoming(it.date, sid?.let { s ->
+                WatchOption(
+                    serviceId = s, serviceName = Services.byApiId(s)?.displayName ?: s, service = Services.byApiId(s),
+                    url = "", kind = "subscription", price = null, included = s in prefs.myServices || named == "hulu", viaHulu = named == "hulu", showId = showId,
+                )
+            })
+        }
+        upcomingCache[showId] = System.currentTimeMillis() to up
+        return up
+    }
     private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(4)
 
     /** Where a TMDB title streams, as options whose link is looked up when played. */

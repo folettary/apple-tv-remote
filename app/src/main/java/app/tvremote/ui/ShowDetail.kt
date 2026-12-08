@@ -125,10 +125,13 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val scope = rememberCoroutineScope()
 
     var movieOptions by remember(ref.id) { mutableStateOf(ref.options) }
+    var upcoming by remember(ref.id) { mutableStateOf<DeviceHub.Upcoming?>(null) }
     LaunchedEffect(ref.id) {
         if (!ref.isSeries) {
+            // Not out yet: say when and where (free), and skip the paid link lookup.
+            if (ref.options.isEmpty()) upcoming = runCatching { hub.upcomingRelease(ref.id) }.getOrNull()
             // Saved movies don't store where they stream (it changes); look it up fresh.
-            if (ref.options.isEmpty()) runCatching { hub.seriesDetails(ref.id) }
+            if (ref.options.isEmpty() && upcoming == null) runCatching { hub.seriesDetails(ref.id) }
                 .onSuccess { show = it; movieOptions = hub.watchOptions(it.streamingOptions) }
                 .onFailure { error = it.message }
             return@LaunchedEffect
@@ -205,7 +208,12 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
 
         if (!ref.isSeries) {
             err?.let { e -> item { Text(e, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) } }
-            item { Box(Modifier.padding(horizontal = 20.dp)) { WatchOptions(hub, movieOptions, ref.title) } }
+            val coming = upcoming
+            item {
+                Box(Modifier.padding(horizontal = 20.dp)) {
+                    if (coming != null && movieOptions.isEmpty()) ComingCard(coming) else WatchOptions(hub, movieOptions, ref.title)
+                }
+            }
         } else {
             if (err != null) {
                 item { Text(err, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) }
@@ -494,6 +502,21 @@ private fun EpisodeRow(
                 ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
                 if (ep.options.size > 1) WatchOptions(hub, ep.options.drop(1), title)
             }
+        }
+    }
+}
+
+/** "Coming to Netflix · Fri, Dec 18" for a title that isn't out yet. */
+@Composable
+fun ComingCard(up: DeviceHub.Upcoming) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        up.option?.let { ServiceBadge(it, 30); Spacer(Modifier.width(12.dp)) }
+        Column(Modifier.weight(1f)) {
+            Text(up.option?.let { "Coming to ${it.serviceName}" } ?: "Coming soon", fontWeight = FontWeight.SemiBold)
+            Text(friendlyDate(up.date), color = Palette.Accent, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
