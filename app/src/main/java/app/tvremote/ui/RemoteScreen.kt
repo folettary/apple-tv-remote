@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -424,7 +425,7 @@ private fun AppsButton(hub: DeviceHub) {
             .clickable { Haptics.click(); open = true }.padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(androidx.compose.material.icons.Icons.Rounded.Apps, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
+        Icon(Icons.Rounded.Apps, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text("Apps", color = Palette.Text, style = MaterialTheme.typography.labelLarge)
     }
