@@ -16,6 +16,8 @@ import app.tvremote.core.search.Services
 import app.tvremote.core.search.StreamingSearch
 import app.tvremote.core.search.StreamingService
 import app.tvremote.core.search.WatchOption
+import app.tvremote.core.search.Tmdb
+import app.tvremote.BuildConfig
 import app.tvremote.data.Prefs
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -386,8 +388,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * Streaming Availability API (monthly quota) is only asked for the link that opens a title
      * in its app, and every answer is kept on the phone.
      */
-    private val tmdb: app.tvremote.core.search.Tmdb? by lazy {
-        app.tvremote.BuildConfig.TMDB_TOKEN.takeIf { it.isNotBlank() }?.let { app.tvremote.core.search.Tmdb(it) }
+    private val tmdb: Tmdb? by lazy {
+        BuildConfig.TMDB_TOKEN.takeIf { it.isNotBlank() }?.let { Tmdb(it) }
     }
     val hasFreeSearch: Boolean get() = tmdb != null
 
@@ -402,7 +404,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val rank = mapOf("subscription" to 0, "free" to 0, "rent" to 3, "buy" to 4)
         val list = tmdbLimit.withPermit { runCatching { t.providers(showId) }.getOrDefault(emptyList()) }
             .mapNotNull { (p, kind) ->
-                val sid = app.tvremote.core.search.Tmdb.serviceId(p.name) ?: return@mapNotNull null
+                val sid = Tmdb.serviceId(p.name) ?: return@mapNotNull null
                 val huluInDisney = sid == "hulu" && kind == "subscription" && "disney" in mine && "hulu" !in mine
                 val id = if (huluInDisney) "disney" else sid
                 WatchOption(
@@ -515,7 +517,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             val api = async {
                 runCatching {
                     if (t != null) {
-                        app.tvremote.core.search.Tmdb.rank(query, t.search(query)).take(12)
+                        Tmdb.rank(query, t.search(query)).take(12)
                             .map { item -> async { item.toShow().let { s -> SearchHit(s, tmdbOptions(s.id)) } } }.awaitAll()
                     } else searchClient().searchTitle(query, prefs.myServices)
                 }
