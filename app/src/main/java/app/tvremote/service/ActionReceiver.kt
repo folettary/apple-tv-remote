@@ -1,5 +1,7 @@
 package app.tvremote.service
 
+import app.tvremote.devices.DeviceHub
+import app.tvremote.devices.MOVIE_KEY
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -35,6 +37,12 @@ class ActionReceiver : BroadcastReceiver() {
                 hub.act {
                     try {
                         val t = library.byId(showId) ?: return@act
+                        if (key == MOVIE_KEY) {
+                            // A movie that just arrived: play it on the app the shared availability names.
+                            val a = hub.availability(t.id, t.imdbId) as? DeviceHub.Availability.Streaming
+                            a?.options?.firstOrNull { it.included }?.let { hub.watch(it, t.title) }
+                            return@act
+                        }
                         val data = library.episodes(t.id, t.imdbId, t.title)
                         val ep = data.episodes.firstOrNull { it.key == key } ?: return@act
                         library.play(t.id, t.title, ep)

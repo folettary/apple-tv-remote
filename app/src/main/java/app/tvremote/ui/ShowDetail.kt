@@ -47,6 +47,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -61,6 +62,7 @@ import androidx.compose.ui.unit.sp
 import app.tvremote.core.search.Show
 import app.tvremote.core.search.WatchOption
 import app.tvremote.devices.DeviceHub
+import app.tvremote.devices.MOVIE_KEY
 import app.tvremote.devices.EpisodeItem
 import app.tvremote.devices.Release
 import app.tvremote.devices.SavedTitle
@@ -126,6 +128,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
 
     var movieOptions by remember(ref.id) { mutableStateOf(ref.options) }
     var upcoming by remember(ref.id) { mutableStateOf<DeviceHub.Availability.Coming?>(null) }
+    // The shared title record: poster and description for shows and movies alike.
+    val info by produceState<Show?>(null, ref.id) { value = runCatching { hub.titleInfo(ref.id) }.getOrNull() }
     LaunchedEffect(ref.id) {
         if (!ref.isSeries) {
             // Same answer as Soon, search and My List (free): watchable now, or when and where.
@@ -167,7 +171,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         item {
             Row(Modifier.padding(horizontal = 20.dp)) {
                 AsyncImage(
-                    model = loaded?.poster ?: ref.poster, contentDescription = null, contentScale = ContentScale.Crop,
+                    model = info?.poster ?: loaded?.poster ?: ref.poster, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.width(110.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh),
                 )
                 Spacer(Modifier.width(16.dp))
@@ -200,10 +204,24 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                         else if (ref.isSeries && (status?.airedCount ?: 0) > 0) askCaughtUp = true
                         else hub.library.add(asShow(ref, show))
                     }
+                    // Movies track "watched" like episodes do.
+                    if (!ref.isSeries && savedTitle != null) {
+                        val seen = MOVIE_KEY in savedTitle.watched
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.clip(RoundedCornerShape(50)).clickable { hub.library.setWatched(ref.id, listOf(MOVIE_KEY), !seen) }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(if (seen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, tint = if (seen) Palette.Green else Palette.TextDim, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (seen) "Watched" else "Mark as watched", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
             }
         }
-        val overview = ref.overview.ifBlank { show?.overview.orEmpty() }
+        val overview = ref.overview.ifBlank { info?.overview?.takeIf { it.isNotBlank() } ?: show?.overview.orEmpty() }
         if (overview.isNotBlank()) item {
             Text(overview, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 20.dp))
         }

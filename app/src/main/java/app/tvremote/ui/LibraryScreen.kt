@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tvremote.devices.DeviceHub
+import app.tvremote.devices.MOVIE_KEY
 import app.tvremote.devices.Phase
 import app.tvremote.devices.Release
 import app.tvremote.devices.Schedule
@@ -95,6 +96,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             items.filter { !it.isSeries }.map { t ->
                 async { runCatching { hub.availability(t.id, t.imdbId) }.getOrNull()?.let { movieState[t.id] = it } }
             }.awaitAll()
+            // Posters and ids for every saved title, shows and movies alike, from the shared record.
+            items.filter { it.poster == null || it.imdbId == null }.map { t -> async { runCatching { hub.library.refreshInfo(t) } } }.awaitAll()
         }
     }
     LaunchedEffect(items.map { it.id }, refreshTick) {
@@ -147,10 +150,18 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val allMovies = items.filter { !it.isSeries }
     val moviesComing = allMovies.filter { coming(it) != null }.sortedBy { coming(it)?.date }
     fun playable(t: SavedTitle) = (movieState[t.id] as? DeviceHub.Availability.Streaming)?.options?.firstOrNull { it.included }
-    val moviesReady = allMovies.filter { playable(it) != null }.sortedByDescending { it.addedAt }
-    val movies = allMovies.filter { it !in moviesComing && it !in moviesReady }.sortedBy { it.title.lowercase() }
+    fun watchedMovie(t: SavedTitle) = MOVIE_KEY in t.watched
+    val moviesReady = allMovies.filter { playable(it) != null && !watchedMovie(it) && it !in moviesComing }.sortedByDescending { it.addedAt }
+    val moviesWatched = allMovies.filter { watchedMovie(it) && it !in moviesComing }.sortedBy { it.title.lowercase() }
+    val movies = allMovies.filter { it !in moviesComing && it !in moviesReady && it !in moviesWatched }.sortedBy { it.title.lowercase() }
     val showShows = filter != "movie"
     val showMovies = filter != "tv"
+    // On All, shows and movies share sections; a small tag on the poster says which is which.
+    fun tagFor(t: SavedTitle) = if (filter != "all") null else if (t.isSeries) "SHOW" else "MOVIE"
+    val readyNow = (if (showShows) binge else emptyList()) + (if (showMovies) moviesReady else emptyList())
+    val comingAll = ((if (showShows) upcoming else emptyList()) + (if (showMovies) moviesComing else emptyList()))
+        .sortedBy { if (it.isSeries) st(it)?.nextDate else coming(it)?.date }
+    val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
 
     val newCount = if (!showShows) 0 else ready.sumOf { st(it)?.unwatched?.size ?: 0 }
     val thisWeek = ((if (showShows) upcoming + notOut else emptyList()) + (if (showMovies) moviesComing else emptyList())).count { t -> (st(t)?.nextDate ?: coming(t)?.date)?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) in 0..7 } == true }
@@ -198,15 +209,27 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 
         // Every section is a row of posters, like the Apple TV app: what it is at a glance,
         // one badge on the poster for the thing that matters, two short lines underneath.
-        if (showShows && binge.isNotEmpty()) {
-            item { Header("BINGE READY", binge.size) }
+        // Ready to watch: shows with a batch waiting and movies on your apps, side by side.
+        if (readyNow.isNotEmpty()) {
+            item { Header(if (filter == "tv") "BINGE READY" else "READY TO WATCH", readyNow.size) }
             item {
-                PosterRow(binge) { t, m ->
+                PosterRow(readyNow) { t, m ->
+                    if (!t.isSeries) {
+                        val opt = playable(t) ?: return@PosterRow
+                        PosterCard(
+                            t.poster, t.title, modifier = m, tag = tagFor(t),
+                            line1 = "On ${opt.serviceName}", line2 = listOfNotNull("Movie", t.year?.toString()).joinToString(" · "),
+                            onPlay = { hub.watch(opt, t.title) },
+                            onCheck = { hub.library.setWatched(t.id, listOf(MOVIE_KEY), true) },
+                            onClick = { onOpen(t.toRef()) },
+                        )
+                        return@PosterRow
+                    }
                     val s = st(t) ?: return@PosterRow
                     val ep = s.nextUp ?: return@PosterRow
                     val dropped = s.unwatched.lastOrNull()?.airDate
                     PosterCard(
-                        t.poster, t.title, modifier = m,
+                        t.poster, t.title, modifier = m, tag = tagFor(t),
                         line1 = if (s.release == Release.IN_PARTS) "New batch" else "Full season",
                         line2 = dropped?.let { "Out ${friendlyDate(it)}" },
                         badge = "${s.unwatched.size} LEFT", badgeColor = Palette.Accent,
@@ -244,16 +267,29 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 }
             }
         }
-        if (showShows && upcoming.isNotEmpty()) {
-            item { Header("COMING UP", upcoming.size) }
+        // Coming up: show premieres and movies on their way, in one row by date.
+        if (comingAll.isNotEmpty()) {
+            item { Header(if (filter == "movie") "COMING SOON" else "COMING UP", comingAll.size) }
             item {
-                PosterRow(upcoming) { t, m ->
+                PosterRow(comingAll) { t, m ->
+                    if (!t.isSeries) {
+                        val c = coming(t) ?: return@PosterRow
+                        PosterCard(
+                            t.poster, t.title, modifier = m, tag = tagFor(t),
+                            line1 = c.option?.let { "On ${it.serviceName}" } ?: "Movie",
+                            line2 = if (c.option != null) "Movie" else "Streaming date",
+                            badge = dateBadge(c.date),
+                            badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
+                            onClick = { onOpen(t.toRef()) },
+                        )
+                        return@PosterRow
+                    }
                     val s = st(t) ?: return@PosterRow
                     val date = s.nextDate
                     val next = s.upcoming
                     val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
                     PosterCard(
-                        t.poster, t.title, modifier = m,
+                        t.poster, t.title, modifier = m, tag = tagFor(t),
                         line1 = when {
                             !s.released -> "Series premiere"
                             next != null && next.number == 1 -> "S${next.season} premiere"
@@ -271,46 +307,16 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             item { Header("NO DATE YET", notOut.size) }
             item {
                 PosterRow(notOut) { t, m ->
-                    PosterCard(t.poster, t.title, modifier = m, line1 = "New show", line2 = "Date TBA", corner = "NEW SHOW", onClick = { onOpen(t.toRef()) })
+                    PosterCard(t.poster, t.title, modifier = m, tag = tagFor(t), line1 = "New show", line2 = "Date TBA", corner = "NEW SHOW", onClick = { onOpen(t.toRef()) })
                 }
             }
         }
-        if (showShows && caughtUp.isNotEmpty()) {
-            item { Header("CAUGHT UP", caughtUp.size) }
-            item { SmallPosterStrip(caughtUp) { onOpen(it.toRef()) } }
-        }
-        if (showMovies && moviesComing.isNotEmpty()) {
-            item { Header(if (showShows) "MOVIES COMING SOON" else "COMING SOON", moviesComing.size) }
-            item {
-                PosterRow(moviesComing) { t, m ->
-                    val c = coming(t) ?: return@PosterRow
-                    PosterCard(
-                        t.poster, t.title, modifier = m,
-                        line1 = c.option?.let { "On ${it.serviceName}" } ?: "Streaming date",
-                        line2 = friendlyDate(c.date),
-                        badge = dateBadge(c.date),
-                        badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
-                        onClick = { onOpen(t.toRef()) },
-                    )
-                }
-            }
-        }
-        if (showMovies && moviesReady.isNotEmpty()) {
-            item { Header(if (showShows) "MOVIES READY TO WATCH" else "READY TO WATCH", moviesReady.size) }
-            item {
-                PosterRow(moviesReady) { t, m ->
-                    val opt = playable(t) ?: return@PosterRow
-                    PosterCard(
-                        t.poster, t.title, modifier = m,
-                        line1 = "On ${opt.serviceName}", line2 = t.year?.toString(),
-                        onPlay = { hub.watch(opt, t.title) },
-                        onClick = { onOpen(t.toRef()) },
-                    )
-                }
-            }
+        if (doneAll.isNotEmpty()) {
+            item { Header(when (filter) { "movie" -> "WATCHED"; "tv" -> "CAUGHT UP"; else -> "CAUGHT UP & WATCHED" }, doneAll.size) }
+            item { SmallPosterStrip(doneAll) { onOpen(it.toRef()) } }
         }
         if (showMovies && movies.isNotEmpty()) {
-            item { Header(if (showShows) "OTHER MOVIES" else "NOT ON YOUR APPS", movies.size) }
+            item { Header("NOT ON YOUR APPS", movies.size) }
             item { SmallPosterStrip(movies) { onOpen(it.toRef()) } }
         }
         item { Spacer(Modifier.height(24.dp)) }
@@ -629,6 +635,7 @@ private fun PosterCard(
     badge: String? = null,
     badgeColor: Color = Palette.Accent,
     corner: String? = null,
+    tag: String? = null,
     progress: Float? = null,
     dim: Boolean = false,
     compact: Boolean = false,
@@ -657,6 +664,14 @@ private fun PosterCard(
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = Color.Black, modifier = Modifier.size(20.dp)) }
                 }
+                // Small, quiet "SHOW" / "MOVIE" label in mixed rows.
+                if (tag != null) Text(
+                    tag, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.9f), letterSpacing = 0.6.sp,
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+                        .clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
                 if (corner != null) Text(
                     corner, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black, letterSpacing = 0.4.sp,
                     maxLines = 1, softWrap = false,

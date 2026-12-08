@@ -32,6 +32,9 @@ data class SavedTitle(
     val aliases: Set<String> = emptySet(),
 )
 
+/** A movie's "watched" mark, kept with episode keys so shows and movies share one watched record. */
+const val MOVIE_KEY = "MOVIE"
+
 /** The one id every screen uses for a title: TMDB's ("tv/1399", "movie/603"). */
 fun isCanonicalId(id: String) = id.startsWith("tv/") || id.startsWith("movie/")
 
@@ -428,6 +431,16 @@ class Library(context: Context, private val hub: DeviceHub) {
     }
 
     /** Keeps a saved title's poster in step with the better one found later. */
+    /** Fills a saved title's poster and IMDb id from the shared title record (shows and movies alike). */
+    suspend fun refreshInfo(t: SavedTitle) {
+        val info = hub.titleInfo(t.id) ?: return
+        updatePoster(t.id, info.poster)
+        if (t.imdbId == null) {
+            val imdb = info.imdbId ?: runCatching { hub.tmdbImdb(t.id) }.getOrNull() ?: return
+            save(_items.value.map { if (it.id == t.id) it.copy(imdbId = imdb) else it })
+        }
+    }
+
     private fun updatePoster(id: String, poster: String?) {
         poster ?: return
         val list = _items.value

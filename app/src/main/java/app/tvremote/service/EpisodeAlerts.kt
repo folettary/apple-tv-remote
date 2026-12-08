@@ -1,5 +1,7 @@
 package app.tvremote.service
 
+import app.tvremote.devices.DeviceHub
+import app.tvremote.devices.MOVIE_KEY
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -57,8 +59,45 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
             // The first check only learns what's already out, so turning this on doesn't set off a pile of alerts.
             if (seeded && fresh.isNotEmpty()) post(t, fresh)
         }
+        // Movies get the same alert when they arrive on one of your apps.
+        for (t in library.items.value.filter { !it.isSeries && MOVIE_KEY !in it.watched }) {
+            val key = "${t.id}|${MOVIE_KEY}"
+            if (key in seen) continue
+            val a = runCatching { app.hub.availability(t.id, t.imdbId) }.getOrNull() as? DeviceHub.Availability.Streaming ?: continue
+            val opt = a.options.firstOrNull { it.included } ?: continue
+            nowSeen += key
+            if (seeded) postMovie(t, opt.serviceName)
+        }
         prefs.alertedEpisodes = if (nowSeen.size > 600) nowSeen.toList().takeLast(400).toSet() else nowSeen
         prefs.alertsSeeded = true
+    }
+
+    private suspend fun postMovie(t: SavedTitle, service: String) {
+        createChannel(app)
+        val id = t.id.hashCode()
+        val open = PendingIntent.getActivity(
+            app, id,
+            Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MY_SHOWS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val play = PendingIntent.getBroadcast(
+            app, id,
+            Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.PLAY_EPISODE)
+                .putExtra(ActionReceiver.EXTRA_SHOW, t.id).putExtra(ActionReceiver.EXTRA_EPISODE, MOVIE_KEY),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(app, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_tv_on)
+            .setContentTitle("${t.title} is out")
+            .setContentText("Now on $service")
+            .setLargeIcon(poster(t.poster))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .addAction(0, "Play on TV", play)
+            .build()
+        runCatching { app.getSystemService(NotificationManager::class.java).notify(id, n) }
     }
 
     private suspend fun post(t: SavedTitle, fresh: List<EpisodeItem>) {

@@ -229,10 +229,9 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     // Says in words what the filters add up to.
                     val what = when (trendType) { "tv" -> "shows"; "movie" -> "movies"; else -> "shows & movies" }
                     val modeWord = when (mode) { "popular" -> "Popular"; "new" -> "New"; "soon" -> "Coming soon:"; else -> "Trending" }
-                    val count = browse?.size
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "$modeWord ${genreLabel?.lowercase()?.let { "$it " } ?: ""}$what on your apps" + (count?.let { " · $it" } ?: ""),
+                            "$modeWord ${genreLabel?.lowercase()?.let { "$it " } ?: ""}$what on your apps",
                             color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
                         )
                         if (mode != "trending" || trendType != "all" || genreLabel != null) Text(
