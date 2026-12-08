@@ -294,7 +294,10 @@ class StreamingSearch(
     fun options(byCountry: Map<String, List<StreamingOption>>, myServices: Set<String>): List<WatchOption> {
         val rank = mapOf("subscription" to 0, "free" to 0, "addon" to 2, "rent" to 3, "buy" to 4)
         val raw = byCountry[country].orEmpty()
-        val hasDisney = raw.any { it.service.id == "disney" && it.type == "subscription" }
+        // Hulu titles inside Disney+ are listed as a Disney+ "add-on" (the Hulu tile). With Disney+
+        // that's a normal Disney+ title with its own Disney+ link, so it counts as included.
+        fun disneyHulu(o: StreamingOption) = o.service.id == "disney" && o.type == "addon" && "disney" in myServices
+        val hasDisney = raw.any { it.service.id == "disney" && (it.type == "subscription" || disneyHulu(it)) }
         val appleTvUrl = raw.firstOrNull { it.service.id == "apple" && it.link.contains("tv.apple.com") }?.link
         return raw
             .mapNotNull { o ->
@@ -302,13 +305,13 @@ class StreamingSearch(
                 val huluInDisney = o.service.id == "hulu" && o.type == "subscription" && "disney" in myServices && "hulu" !in myServices
                 if (huluInDisney && hasDisney) return@mapNotNull null // Disney+ already lists it directly
                 val serviceId = if (huluInDisney) "disney" else o.service.id
-                val included = o.type == "free" || (o.type == "subscription" && serviceId in myServices)
+                val included = o.type == "free" || (o.type == "subscription" && serviceId in myServices) || disneyHulu(o)
                 WatchOption(
                     serviceId = serviceId,
                     serviceName = Services.byApiId(serviceId)?.displayName ?: o.service.name,
                     service = Services.byApiId(serviceId),
                     url = o.videoLink ?: o.link,
-                    kind = o.type,
+                    kind = if (disneyHulu(o)) "subscription" else o.type,
                     price = o.price?.formatted,
                     included = included,
                     viaHulu = huluInDisney,

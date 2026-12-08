@@ -44,8 +44,11 @@ private val ROUTES = mapOf(
     "netflix" to Route.SEARCH,          // ignores title links and isn't in the Apple TV app
     "paramount" to Route.APPLE_TV_APP,  // ignores title links; its Apple TV app page plays the right episode
 )
-/** Everything else honors its own links. Hulu titles watched inside Disney+ are searched there. */
-private fun routeFor(o: WatchOption) = if (o.viaHulu) Route.SEARCH else ROUTES[o.serviceId] ?: Route.DIRECT
+/**
+ * Everything else honors its own links. A Hulu title with only a Hulu link (no Disney+ one)
+ * goes through the Apple TV app, which hands it to Disney+.
+ */
+private fun routeFor(o: WatchOption) = if (o.viaHulu) Route.APPLE_TV_APP else ROUTES[o.serviceId] ?: Route.DIRECT
 
 class DeviceHub(context: Context, val prefs: Prefs) {
     private val app = context.applicationContext
@@ -234,9 +237,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /**
      * Plays a title on the Apple TV by the route known to work for its app ([ROUTES]):
      *  1. the app's own link to the title (most apps);
-     *  2. the title's page in the Apple TV app (Paramount+), also the backup if a link fails;
-     *  3. opening the app and typing the title into its search (Netflix, Hulu inside Disney+),
-     *     also the last resort for the others.
+     *  2. the title's page in the Apple TV app (Paramount+, Hulu titles with no Disney+ link),
+     *     which is also the first backup when a direct link fails;
+     *  3. opening the app and typing the title into its search (Netflix, which isn't in the
+     *     Apple TV app). Apps that take links just open, with a note on what went wrong.
      */
     fun watch(picked: WatchOption, title: String? = null) = act {
         // A TMDB option gets its link here; if the catalog has none, the later steps still work.
@@ -270,7 +274,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // (Netflix, Hulu inside Disney+); for the rest, say why the link didn't work.
         bundle ?: throw IOException("${option.serviceName} isn't installed on the Apple TV")
         appleTv.withClient { it.launchApp(bundle) }
-        if (route == Route.SEARCH && title != null) {
+        // Search is for apps that aren't in the Apple TV app (Netflix), or when the Apple TV app
+        // route was the plan but there was no page for it.
+        if ((route == Route.SEARCH || route == Route.APPLE_TV_APP) && title != null) {
             typeWhenSearchOpens(title, option.serviceName, option.serviceId)
         } else {
             val why = looked?.exceptionOrNull()?.message ?: "its link didn't open"
