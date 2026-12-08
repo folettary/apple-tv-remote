@@ -83,6 +83,7 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
     ) {
         Header(hub, compact)
         SourceBar(hub)
+        if (!compact) AppLauncherRow(hub)
         Touchpad(
             hub,
             if (compact) Modifier.fillMaxWidth().aspectRatio(1.45f)
@@ -406,3 +407,51 @@ internal fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector,
 }
 
 
+
+
+// ------------------------------------------------------------------------------- apps
+
+/** Your streaming apps as a slim row of real icons; the last tile lists every Apple TV app. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun AppLauncherRow(hub: DeviceHub) {
+    val mine = app.tvremote.core.search.Services.all.filter { it.apiId in hub.prefs.myServices }
+    var sheet by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        mine.forEach { svc ->
+            AppIconImage(
+                svc, RoundedCornerShape(12.dp),
+                Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); hub.launchService(svc) },
+                fallbackText = 12.sp,
+            )
+        }
+        Box(
+            Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh).clickable { sheet = true },
+            contentAlignment = Alignment.Center,
+        ) { Text("All", color = Palette.TextDim, style = MaterialTheme.typography.labelMedium) }
+    }
+    if (sheet) {
+        val apps by androidx.compose.runtime.produceState<Map<String, String>?>(null) {
+            value = runCatching { hub.installedApps(refresh = true) }.getOrDefault(emptyMap())
+        }
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { sheet = false }, containerColor = Palette.Surface) {
+            val list = apps
+            if (list == null) Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                androidx.compose.material3.CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp)
+            } else androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                items(list.entries.sortedBy { it.value.lowercase() }.size) { i ->
+                    val (bundle, name) = list.entries.sortedBy { it.value.lowercase() }[i]
+                    Text(
+                        name, color = Palette.Text, style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .clickable { hub.launchBundle(bundle); sheet = false }.padding(horizontal = 12.dp, vertical = 14.dp),
+                    )
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}

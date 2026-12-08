@@ -427,16 +427,51 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return runCatching { t.imdbId(showId) }.getOrNull()
     }
 
-    private val trendingCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SearchHit>>>()
+    private val browseCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SearchHit>>>()
+    private var providerIdsFor: Pair<Set<String>, List<Int>>? = null
 
-    /** Trending this week ([type] "all", "tv" or "movie"), only titles included with your apps. */
-    suspend fun trending(type: String): List<SearchHit> {
-        val t = tmdb ?: throw IOException("Trending needs the free TMDB key.")
-        trendingCache[type]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
-        val items = coroutineScope { (1..3).map { p -> async { runCatching { t.trending(type, p) }.getOrDefault(emptyList()) } }.awaitAll() }
-            .flatten().distinctBy { "${it.mediaType}/${it.id}" }
+    /** TMDB's ids for the services you have (Hulu counts when you watch it inside Disney+). */
+    private suspend fun myProviderIds(t: Tmdb): List<Int> {
+        val mine = prefs.myServices
+        providerIdsFor?.takeIf { it.first == mine }?.let { return it.second }
+        val all = coroutineScope { listOf("tv", "movie").map { async { runCatching { t.allProviders(it) }.getOrDefault(emptyList()) } }.awaitAll() }
+            .flatten().distinctBy { it.id }
+        val ids = all.filter { p ->
+            val sid = Tmdb.serviceId(p.name) ?: return@filter false
+            sid in mine || (sid == "hulu" && "disney" in mine)
+        }.map { it.id }
+        if (ids.isNotEmpty()) providerIdsFor = mine to ids
+        return ids
+    }
+
+    /**
+     * Titles to browse on your apps. [mode] is "trending" (this week), "popular" or "new";
+     * [type] is "all", "tv" or "movie"; [genre] narrows it. Only titles included with your apps.
+     */
+    suspend fun browse(mode: String, type: String, genre: app.tvremote.core.search.Genre?): List<SearchHit> {
+        val t = tmdb ?: throw IOException("Browsing needs the free TMDB key.")
+        val key = "$mode|$type|${genre?.label}"
+        browseCache[key]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
+        val types = if (type == "all") listOf("tv", "movie") else listOf(type)
+        val items = coroutineScope {
+            if (mode == "trending") {
+                val pages = if (genre != null) 1..5 else 1..3
+                pages.map { p -> async { runCatching { t.trending(type, p) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
+                    .filter { genre == null || genre.matches(it, it.mediaType ?: "tv") }
+            } else {
+                val providers = myProviderIds(t)
+                types.flatMap { ty ->
+                    val ids = genre?.let { if (ty == "tv") it.tv else it.movie }
+                    if (genre != null && ids.isNullOrEmpty()) emptyList()
+                    else (1..2).map { p -> async { runCatching { t.discover(ty, providers, ids.orEmpty(), mode, p) }.getOrDefault(emptyList()) } }
+                }.awaitAll().flatten().let { list ->
+                    if (mode == "new") list.sortedByDescending { it.firstAirDate ?: it.releaseDate ?: "" }
+                    else list.sortedByDescending { it.popularity }
+                }
+            }
+        }.distinctBy { "${it.mediaType}/${it.id}" }.filter { it.posterPath != null }
         val hits = coroutineScope {
-            items.map { item ->
+            items.take(60).map { item ->
                 async {
                     val show = item.toShow()
                     val opts = tmdbOptions(show.id)
@@ -444,7 +479,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 }
             }.awaitAll().filterNotNull()
         }
-        trendingCache[type] = System.currentTimeMillis() to hits
+        browseCache[key] = System.currentTimeMillis() to hits
         return hits
     }
 

@@ -96,10 +96,13 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     // Live search only with the free catalog; otherwise search when you press Search, to spare the paid quota.
     val live = hub.hasFreeSearch
     var submitted by remember { mutableStateOf("") }
+    var mode by rememberSaveable { mutableStateOf("trending") }
     var trendType by rememberSaveable { mutableStateOf("all") }
-    val trending by androidx.compose.runtime.produceState<List<SearchHit>?>(null, trendType) {
+    var genreLabel by rememberSaveable { mutableStateOf<String?>(null) }
+    val genre = app.tvremote.core.search.Tmdb.genres.firstOrNull { it.label == genreLabel }
+    val browse by androidx.compose.runtime.produceState<List<SearchHit>?>(null, mode, trendType, genreLabel) {
         value = null
-        value = if (hub.hasFreeSearch) runCatching { hub.trending(trendType) }.getOrDefault(emptyList()) else emptyList()
+        value = if (hub.hasFreeSearch) runCatching { hub.browse(mode, trendType, genre) }.getOrDefault(emptyList()) else emptyList()
     }
 
     fun runSearch() {
@@ -173,87 +176,87 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             if (hits.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
             items(hits.distinctBy { it.show.id }, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
         } else {
-            item { Text("YOUR APPS", style = SectionLabel) }
-            item { AppGrid(hub) }
-            item {
-                Text(
-                    if (showAllApps) "Hide other Apple TV apps" else "All Apple TV apps",
-                    color = Palette.Accent,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
-                        showAllApps = !showAllApps
-                        if (showAllApps) scope.launch {
-                            allApps = runCatching { hub.installedApps(refresh = true) }
-                                .onFailure { error = it.message }.getOrDefault(emptyMap())
-                        }
-                    }.padding(vertical = 8.dp),
-                )
-            }
-            val trend = trending
             if (hub.hasFreeSearch) {
                 item {
-                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("TRENDING ON YOUR APPS", style = SectionLabel, modifier = Modifier.weight(1f))
-                    }
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) ->
-                            val on = trendType == k
+                    // Trending / Popular / New
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf("trending" to "Trending", "popular" to "Popular", "new" to "New").forEach { (k, label) ->
+                            val on = mode == k
                             Text(
-                                label,
-                                color = if (on) Palette.Background else Palette.Text,
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Palette.Text else Palette.SurfaceHigh)
-                                    .clickable { trendType = k }.padding(horizontal = 16.dp, vertical = 8.dp),
+                                label, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                color = if (on) Palette.Text else Palette.TextDim, style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                    .background(if (on) Palette.SurfaceHighest else Color.Transparent)
+                                    .clickable { mode = k }.padding(vertical = 9.dp),
                             )
                         }
                     }
                 }
-                if (trend == null) item {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                item {
+                    // Shows / Movies, then genres, in one swipeable row.
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) ->
+                            Chip(label, trendType == k) { trendType = k }
+                        }
+                        Box(Modifier.width(1.dp).height(20.dp).background(Palette.Outline))
+                        app.tvremote.core.search.Tmdb.genres.forEach { g ->
+                            Chip(g.label, genreLabel == g.label) { genreLabel = if (genreLabel == g.label) null else g.label }
+                        }
+                    }
+                }
+                val list = browse
+                if (list == null) item {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                     }
+                } else if (list.isEmpty()) item {
+                    Text("Nothing here on your apps right now.", color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp))
                 } else {
-                    val rows = trend.take(30).chunked(3)
-                    items(rows.size, key = { "trend-$trendType-$it" }) { i ->
+                    val rows = list.chunked(3)
+                    items(rows.size, key = { "browse-$mode-$trendType-$genreLabel-$it" }) { i ->
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            rows[i].forEach { hit -> TrendingCard(hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
+                            rows[i].forEach { hit -> PosterTile(hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
                             repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
-            }
-            if (showAllApps) {
-                items(allApps.entries.sortedBy { it.value.lowercase() }, key = { it.key }) { (bundle, name) ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface)
-                            .clickable { hub.launchBundle(bundle) }.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(name, Modifier.weight(1f))
-                        Icon(Icons.Rounded.PlayArrow, null, tint = Palette.TextDim)
-                    }
-                }
+            } else {
+                item { Text("Search above to find shows and movies.", color = Palette.TextDim) }
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
 }
 
-/** A poster with the app it's on, for the trending grid. */
+/** Just the poster, with a small badge for the app it's on. The poster carries the title. */
 @Composable
-private fun TrendingCard(hit: SearchHit, modifier: Modifier, onClick: () -> Unit) {
+private fun PosterTile(hit: SearchHit, modifier: Modifier, onClick: () -> Unit) {
     val app = hit.included.firstOrNull()
-    Column(modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh)) {
-            AsyncImage(model = hit.show.poster, contentDescription = hit.show.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            if (app != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { ServiceBadge(app, 22) }
-        }
-        Spacer(Modifier.height(5.dp))
-        Text(hit.show.title, color = Palette.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(if (hit.show.isSeries) "Series" else "Movie", color = Palette.TextDim, fontSize = 11.sp, maxLines = 1)
+    Box(
+        modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).clickable(onClick = onClick),
+    ) {
+        AsyncImage(model = hit.show.poster, contentDescription = hit.show.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (app != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { ServiceBadge(app, 22) }
     }
+}
+
+@Composable
+private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        color = if (on) Palette.Background else Palette.Text,
+        style = MaterialTheme.typography.labelLarge,
+        maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Palette.Text else Palette.SurfaceHigh)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+    )
 }
 
 @Composable

@@ -232,11 +232,16 @@ class Library(context: Context, private val hub: DeviceHub) {
                 ?: WatchOption("", "your app", null, "", "subscription", null, included = true)
             val future = maze.values.filter { (it.season to it.number!!) !in known }.mapNotNull { m ->
                 val d = date(m.airdate)
-                val recent = d != null && !d.isBefore(LocalDate.now().minusDays(30))
-                if (d != null && d.isBefore(LocalDate.now().minusDays(1)) && !(streams && recent)) return@mapNotNull null
                 val out = d != null && !d.isAfter(LocalDate.now())
-                EpisodeItem(m.season, m.number!!, m.name?.takeIf { it.isNotBlank() } ?: "Episode ${m.number}", d,
-                    if (out && streams && mazeId == null) listOf(template) else emptyList(), pendingLink = out && streams && mazeId == null)
+                val recent = d != null && !d.isBefore(LocalDate.now().minusDays(30))
+                // No saved links yet: every episode that's out can be played (its link is fetched then).
+                // With saved links, an older episode they don't list probably isn't streaming.
+                val pending = out && mazeId == null && (apiShow == null || (streams && recent))
+                if (out && !pending && apiShow != null) return@mapNotNull null
+                EpisodeItem(
+                    m.season, m.number!!, m.name?.takeIf { it.isNotBlank() } ?: "Episode ${m.number}", d,
+                    if (pending) listOf(template) else emptyList(), pendingLink = pending,
+                )
             }
             val all = (fromApi + future).distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
             val poster = if (series?.show?.imdbId != null && series.show.imdbId == (imdbId ?: show.imdbId)) series.show.poster ?: show.poster

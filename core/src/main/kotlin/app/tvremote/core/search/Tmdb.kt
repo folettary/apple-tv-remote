@@ -25,6 +25,7 @@ data class TmdbItem(
     val popularity: Double = 0.0,
     @SerialName("vote_average") val voteAverage: Double = 0.0,
     @SerialName("vote_count") val voteCount: Int = 0,
+    @SerialName("genre_ids") val genreIds: List<Int> = emptyList(),
 ) {
     fun isSeries(fallbackType: String? = null) = (mediaType ?: fallbackType) == "tv"
 
@@ -77,6 +78,17 @@ internal data class TmdbRegionProviders(
 internal data class TmdbProviders(val results: Map<String, TmdbRegionProviders> = emptyMap())
 
 @Serializable
+internal data class TmdbProviderList(val results: List<TmdbProvider> = emptyList())
+
+/** A genre as one chip, with its TMDB ids for series and for movies (they differ). */
+data class Genre(val label: String, val tv: List<Int>, val movie: List<Int>) {
+    fun matches(item: TmdbItem, type: String): Boolean {
+        val ids = if (type == "tv") tv else movie
+        return item.genreIds.any { it in ids }
+    }
+}
+
+@Serializable
 internal data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
 
 /**
@@ -120,6 +132,38 @@ class Tmdb(
             .filter { it.mediaType == "tv" || it.mediaType == "movie" }
     }
 
+    /**
+     * Popular or new titles of [type] ("tv" or "movie") streaming on [providerIds], optionally in
+     * [genreIds]. [sort] is "popular" or "new".
+     */
+    suspend fun discover(type: String, providerIds: List<Int>, genreIds: List<Int>, sort: String, page: Int = 1): List<TmdbItem> =
+        withContext(Dispatchers.IO) {
+            val today = java.time.LocalDate.now().toString()
+            val dateField = if (type == "tv") "first_air_date" else "primary_release_date"
+            val params = buildMap {
+                put("watch_region", country)
+                put("with_watch_providers", providerIds.joinToString("|"))
+                put("with_watch_monetization_types", "flatrate|free|ads")
+                put("language", "en-US")
+                put("page", "$page")
+                put("include_adult", "false")
+                if (genreIds.isNotEmpty()) put("with_genres", genreIds.joinToString("|"))
+                if (sort == "new") {
+                    put("sort_by", "$dateField.desc")
+                    put("$dateField.lte", today)
+                    put("vote_count.gte", "5")
+                } else {
+                    put("sort_by", "popularity.desc")
+                }
+            }
+            json.decodeFromString<TmdbPage>(get("discover/$type", params)).results.map { it.copy(mediaType = type) }
+        }
+
+    /** Every streaming provider TMDB lists for the country, to find the ids of yours. */
+    suspend fun allProviders(type: String): List<TmdbProvider> = withContext(Dispatchers.IO) {
+        json.decodeFromString<TmdbProviderList>(get("watch/providers/$type", mapOf("watch_region" to country))).results
+    }
+
     /** Where a title streams in the country: (provider, kind) with kind subscription, free, rent or buy. */
     suspend fun providers(showId: String): List<Pair<TmdbProvider, String>> = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbProviders>(get("$showId/watch/providers")).results[country] ?: return@withContext emptyList()
@@ -133,6 +177,21 @@ class Tmdb(
     }
 
     companion object {
+        val genres = listOf(
+            Genre("Drama", listOf(18), listOf(18)),
+            Genre("Comedy", listOf(35), listOf(35)),
+            Genre("Action", listOf(10759), listOf(28, 12)),
+            Genre("Sci-Fi", listOf(10765), listOf(878, 14)),
+            Genre("Crime", listOf(80), listOf(80)),
+            Genre("Thriller", listOf(9648), listOf(53, 9648)),
+            Genre("Horror", emptyList(), listOf(27)),
+            Genre("Romance", emptyList(), listOf(10749)),
+            Genre("Animation", listOf(16), listOf(16)),
+            Genre("Documentary", listOf(99), listOf(99)),
+            Genre("Reality", listOf(10764), emptyList()),
+            Genre("Family", listOf(10751, 10762), listOf(10751)),
+        )
+
         /** Our service id for a TMDB provider name, or null for services the app doesn't open. */
         fun serviceId(providerName: String): String? {
             val n = providerName.lowercase().trim()
