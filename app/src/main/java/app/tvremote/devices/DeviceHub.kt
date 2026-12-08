@@ -314,14 +314,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         navJob?.cancel()
         setStage(SearchAssist.Stage.NAVIGATING)
         navJob = scope.launch {
-            suspend fun keys(vararg b: AtvButton) = b.forEach { appleTv.withClient { c -> c.press(it) }; delay(220) }
+            suspend fun keys(vararg b: AtvButton) = b.forEach { appleTv.withClient { c -> c.press(it) }; delay(280) }
             suspend fun landed(): Boolean {
                 repeat(4) { if (tryType(a.text)) return true; delay(600) }
                 return false
             }
+            // Netflix's top bar (2025 TV design) runs: profile picture, Search, Home, Shows, ...
+            // Up to the bar, all the way left onto the profile picture, one step right onto Search.
+            // No Back/Menu presses here: on Netflix those leave the app.
             val routes: List<suspend () -> Unit> = listOf(
-                { keys(*Array(6) { AtvButton.UP }); keys(*Array(6) { AtvButton.LEFT }); keys(AtvButton.SELECT) },
-                { keys(AtvButton.MENU); delay(500); keys(*Array(8) { AtvButton.UP }); keys(AtvButton.SELECT) },
+                { keys(*Array(6) { AtvButton.UP }); keys(*Array(7) { AtvButton.LEFT }); keys(AtvButton.RIGHT, AtvButton.SELECT) },
             )
             for (route in routes) {
                 if (tryType(a.text)) break
