@@ -368,7 +368,7 @@ private fun AirPlaySetup(hub: DeviceHub) {
         style = MaterialTheme.typography.bodySmall,
         color = if (status == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING) Palette.Amber else Palette.TextDim,
     )
-    if (status == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING || hub.prefs.airplayCredentials != null) {
+    if (status != app.tvremote.devices.AirPlayStatus.NOT_SET_UP) {
         OutlinedButton(enabled = !busy, onClick = {
             busy = true; error = null
             scope.launch {

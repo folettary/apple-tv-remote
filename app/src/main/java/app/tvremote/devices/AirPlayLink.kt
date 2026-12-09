@@ -38,7 +38,9 @@ class AirPlayLink(
     @Volatile private var retryNow = false
 
     fun ensure() {
-        if (job?.isActive == true) { retryNow = true; return }
+        // Never cut a backoff short: each attempt opens three connections on the Apple TV, and
+        // hammering it with sessions is exactly what makes it stop answering.
+        if (job?.isActive == true) return
         if (prefs.atvCredentials == null || prefs.atvHost == null) { _status.value = AirPlayStatus.NOT_SET_UP; return }
         if (_status.value == AirPlayStatus.NEEDS_PAIRING && prefs.airplayCredentials == null) return
         job = scope.launch { run() }
@@ -74,8 +76,10 @@ class AirPlayLink(
                 break
             } catch (e: Exception) {
                 m.close()
+                lastFailure = "${java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US).format(java.util.Date())}: ${e.message ?: e::class.simpleName}"
                 _status.value = AirPlayStatus.OFFLINE
             } finally {
+                lastSession = m.debug
                 if (mrp === m) mrp = null
                 _nowPlaying.value = null
             }
@@ -83,13 +87,21 @@ class AirPlayLink(
             retryNow = false
             val until = System.currentTimeMillis() + backoff
             while (System.currentTimeMillis() < until && !retryNow) delay(250)
-            backoff = (backoff * 2).coerceAtMost(60_000L)
+            backoff = (backoff * 2).coerceIn(10_000L, 120_000L)
         }
         if (_status.value == AirPlayStatus.CONNECTED || _status.value == AirPlayStatus.CONNECTING) _status.value = AirPlayStatus.OFFLINE
     }
 
     /** What the Apple TV last reported, raw, for the details view in Settings. */
-    val debug: String get() = mrp?.debug ?: "Not connected (${_status.value.name.lowercase()})"
+    @Volatile private var lastFailure: String? = null
+    @Volatile private var lastSession: String? = null
+    val debug: String get() = buildString {
+        append("Using ${if (prefs.airplayCredentials != null) "Now Playing pairing" else "remote pairing"}\n")
+        mrp?.let { append(it.debug); return@buildString }
+        append("Not connected (${_status.value.name.lowercase()})\n")
+        lastFailure?.let { append("Last failure $it\n") }
+        lastSession?.let { append("Last session: $it") }
+    }
 
     /** Jumps to [seconds] in what's playing on the Apple TV. */
     suspend fun seek(seconds: Double) {
