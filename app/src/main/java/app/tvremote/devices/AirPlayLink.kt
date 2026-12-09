@@ -90,6 +90,9 @@ class AirPlayLink(
         m.seek(seconds)
     }
 
+    /** Asks the Apple TV for what's playing again; quietly does nothing when not connected. */
+    suspend fun refresh() { runCatching { mrp?.refresh() } }
+
     /** One-time AirPlay pairing: the Apple TV shows a code. */
     suspend fun startPairing(): AirPlayMrp.Pairing {
         val host = prefs.atvHost ?: throw NotSetUpException("Apple TV")

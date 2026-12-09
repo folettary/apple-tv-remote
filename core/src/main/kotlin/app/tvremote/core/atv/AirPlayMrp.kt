@@ -476,6 +476,15 @@ class AirPlayMrp(
         send(message(1, 6, PbWriter().int(1, 45).msg(2, PbWriter().double(9, seconds)))) // SeekToPlaybackPosition
     }
 
+    /**
+     * Asks the Apple TV for the current item again (state, position, metadata). Used when
+     * Companion's play/pause flags change, so the position and state are re-anchored even if
+     * the Apple TV didn't push an update for this player.
+     */
+    suspend fun refresh() = withContext(Dispatchers.IO) {
+        send(message(32, 37, PbWriter().int(1, 0).int(2, 1).bool(3, true).double(4, -1.0).double(5, 400.0).bool(13, true)))
+    }
+
     private fun handlePayload(payload: ByteArray) {
         val root = BPlist.read(payload) as? Map<*, *> ?: return
         var bytes = ((root["params"] as? Map<*, *>)?.get("data") as? ByteArray) ?: return
@@ -536,7 +545,12 @@ class AirPlayMrp(
         p.receivedAt = System.currentTimeMillis()
     }
 
+    private val seen = java.util.TreeMap<Int, Int>()
+    @Volatile private var lastMessageAt = 0L
+
     private fun handle(m: PbMessage) {
+        synchronized(seen) { seen.merge(m.int(1)?.toInt() ?: -1, 1, Int::plus) }
+        lastMessageAt = System.currentTimeMillis()
         when (m.int(1)) {
             15 -> deviceInfo.complete(Unit)
             4 -> m.msg(9)?.let { s -> // SET_STATE
@@ -544,9 +558,11 @@ class AirPlayMrp(
                 s.int(6)?.let { p.state = it }
                 val item = s.msg(3)?.msgs(2)?.firstOrNull()
                 if (s.has(10)) {
-                    // Answer to our artwork request: take the art and fill gaps, never reset the item.
+                    // Answer to our queue request: fresh for the same item, but never wipes art we have.
                     item?.bytes(3)?.takeIf { it.isNotEmpty() }?.let { p.artwork = it }
-                    item?.msg(2)?.fields?.forEach { (k, v) -> if (!p.meta.containsKey(k)) v.lastOrNull()?.let { p.meta[k] = it } }
+                    val same = item?.str(1) == null || p.itemId == null || item.str(1) == p.itemId
+                    item?.msg(2)?.fields?.forEach { (k, v) -> if (same || !p.meta.containsKey(k)) v.lastOrNull()?.let { p.meta[k] = it } }
+                    if (same && item != null) p.receivedAt = System.currentTimeMillis()
                 } else item?.let { mergeItem(p, it) }
                 s.msg(1)?.let { p.legacy = it; p.receivedAt = System.currentTimeMillis() }
                 if (s.msg(9)?.msg(2)?.str(2) != null && activeBundle == null) activeBundle = p.bundle
@@ -582,6 +598,8 @@ class AirPlayMrp(
         val artUrl = str(70)?.replace("{w}", "600")?.replace("{h}", "600")?.replace("{f}", "jpg")?.replace("{c}", "bb")
         debug = buildString {
             append("app=${p.app} bundle=${p.bundle} state=${p.state} item=${p.itemId}\n")
+            append("active=$activeBundle players=${players.values.joinToString { "${it.bundle}:${it.state}" }}\n")
+            append("messages=${synchronized(seen) { seen.toString() }} last=${(System.currentTimeMillis() - lastMessageAt) / 1000}s ago\n")
             p.meta.toSortedMap().forEach { (k, v) ->
                 val shown = when (v) {
                     is ByteArray -> String(v).filter { it.code in 32..126 }.take(60).ifBlank { "${v.size} bytes" }

@@ -165,13 +165,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 episodeTitle,
             ).joinToString(" · ").ifBlank { null }
             val elapsedAt = a.elapsedAtMs
+            // Companion's flags are pushed on every change; trust them for playing vs paused.
+            val flags = appleTv.mediaFlags.value
+            val playing = when {
+                flags != null && flags and 0x2L != 0L -> true
+                flags != null && flags and 0x1L != 0L -> false
+                else -> a.playing
+            }
             return NowPlaying(
                 device = "Apple TV",
-                paused = !a.playing,
+                paused = !playing,
                 app = a.app,
                 positionMs = a.elapsedS?.let { (it * 1000).toLong() },
                 durationMs = a.durationS?.let { (it * 1000).toLong() },
-                positionAtMs = elapsedAt,
+                // Playing per Companion but AirPlay still says paused: run on from when it resumed.
+                positionAtMs = if (playing && !a.playing) maxOf(elapsedAt, flagsChangedAt) else elapsedAt,
                 title = title,
                 subtitle = sub,
                 artwork = a.artwork,
@@ -296,9 +304,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Re-reads whether the active TV is on. */
     suspend fun refreshActivePower(): Boolean? = if (isRoku) roku.refreshPower() else tv.refreshPower()
 
+    @Volatile private var flagsChangedAt = 0L
+
     init {
         syncActiveTv()
         watchNetwork()
+        // Companion's play/pause flags are live; when they change, re-ask AirPlay so the
+        // position and state are fresh even if the Apple TV didn't push an update.
+        scope.launch {
+            appleTv.mediaFlags.collect { flagsChangedAt = System.currentTimeMillis(); if (it != null) { airplay.refresh(); delay(1500); airplay.refresh() } }
+        }
     }
 
     fun report(e: Throwable) {
