@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Input
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -264,51 +265,67 @@ internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
 @Composable
 private fun SourceBar(hub: DeviceHub) {
     val changes by hub.prefs.changes.collectAsState()
-    val activeId by hub.activeTvId.collectAsState()
-    var selected by rememberSaveable(activeId) { mutableStateOf<String?>(null) }
     val roku = hub.activeRoku
-    if (roku != null) {
+    val inputs = if (roku != null) {
         // Roku TV: its own home screen, then the HDMI inputs.
+        (listOf(app.tvremote.devices.ROKU_HOME) + app.tvremote.devices.RokuLink.INPUTS)
+            .map { it to if (it == app.tvremote.devices.ROKU_HOME) "Roku" else roku.inputLabel(it) }
+    } else {
+        if (changes < 0) emptyList() else INPUTS.map { it to if (it == hub.prefs.appleTvInput) "Apple TV" else hub.prefs.inputLabel(it) }
+    }
+    InputBar(hub, inputs)
+}
+
+/** The last input picked in each room, shared by both remotes so their bars agree. */
+private val lastInput = androidx.compose.runtime.mutableStateMapOf<String, String>()
+
+/**
+ * The input bar, identical on every remote: a pill of inputs that scrolls sideways, the last one
+ * picked lit up. [pinned] sits at the right edge outside the scroll, so it's never cut off.
+ */
+@Composable
+internal fun InputBar(hub: DeviceHub, inputs: List<Pair<String, String>>, pinned: (@Composable () -> Unit)? = null) {
+    val activeId by hub.activeTvId.collectAsState()
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface)
-                .horizontalScroll(rememberScrollState()).padding(4.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            (listOf(app.tvremote.devices.ROKU_HOME) + app.tvremote.devices.RokuLink.INPUTS).forEach { input ->
-                val active = selected == input
+            inputs.forEach { (input, label) ->
+                val active = lastInput[activeId] == input
                 val bg by animateColorAsState(if (active) Palette.SurfaceHighest else Color.Transparent, label = "src")
                 Text(
-                    if (input == app.tvremote.devices.ROKU_HOME) "Roku" else roku.inputLabel(input),
+                    label,
                     color = if (active) Palette.Text else Palette.TextDim,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(bg)
-                        .clickable { selected = input; hub.tvOnTo(input) }
+                        .clickable { Haptics.tick(); lastInput[activeId] = input; hub.tvOnTo(input) }
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                 )
             }
         }
-        return
-    }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface)
-            .horizontalScroll(rememberScrollState()).padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (changes >= 0) INPUTS.forEach { input ->
-            val isAtv = input == hub.prefs.appleTvInput
-            val active = selected == input
-            val bg by animateColorAsState(if (active) Palette.SurfaceHighest else Color.Transparent, label = "src")
-            Text(
-                if (isAtv) "Apple TV" else hub.prefs.inputLabel(input),
-                color = if (active) Palette.Text else Palette.TextDim,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(bg)
-                    .clickable { selected = input; hub.tvOnTo(input) }
-                    .padding(horizontal = 14.dp, vertical = 9.dp),
-            )
+        if (pinned != null) {
+            Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(22.dp).background(Palette.Outline))
+            pinned()
         }
+    }
+}
+
+/** The TV's own input menu, as a solid button so it reads as a button, not another input. */
+@Composable
+internal fun InputMenuButton(onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHighest).clickable { Haptics.click(); onClick() }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.AutoMirrored.Rounded.Input, null, tint = Palette.Text, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Input", color = Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
 

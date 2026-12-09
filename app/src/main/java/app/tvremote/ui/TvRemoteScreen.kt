@@ -114,33 +114,11 @@ fun TvRemoteScreen(hub: DeviceHub) {
             PowerButton(on = isOn == true) { hub.tvPower(isOn != true) }
         }
 
-        // Inputs, with the TV's own source menu at the end.
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface)
-                .horizontalScroll(rememberScrollState()).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (changes >= 0) INPUTS.forEach { input ->
-                Text(
-                    if (input == hub.prefs.appleTvInput) "Apple TV" else hub.prefs.inputLabel(input),
-                    color = Palette.Text,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { hub.tvOnTo(input) }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                )
-            }
-            Row(
-                Modifier.clip(RoundedCornerShape(10.dp)).clickable { hub.tvKey("KEY_SOURCE") }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Input, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Source", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
-            }
-        }
+        // The same input bar as the Apple TV remote, with the TV's own Input menu pinned at the end.
+        InputBar(
+            hub,
+            if (changes < 0) emptyList() else INPUTS.map { it to if (it == hub.prefs.appleTvInput) "Apple TV" else hub.prefs.inputLabel(it) },
+        ) { InputMenuButton { hub.tvKey("KEY_SOURCE") } }
 
         // D-pad, sized to the space that's left.
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
