@@ -52,6 +52,7 @@ private enum class Route { DIRECT, APPLE_TV_APP, SEARCH }
 private val ROUTES = mapOf(
     "netflix" to Route.SEARCH,          // ignores title links and isn't in the Apple TV app
     "paramount" to Route.APPLE_TV_APP,  // ignores title links; its Apple TV app page plays the right episode
+    "peacock" to Route.APPLE_TV_APP,    // its links only open the app (Ryan, Dec 8); the Apple TV app page plays the title
 )
 /**
  * Everything else honors its own links. A Hulu title with only a Hulu link (no Disney+ one)
