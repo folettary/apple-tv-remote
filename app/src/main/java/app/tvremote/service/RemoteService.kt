@@ -88,7 +88,7 @@ class RemoteService : Service() {
                 }
                 Status(tvOn == true, tvPart ?: hub.activeName, atvAwake == true && atv == LinkStatus.CONNECTED, atvPart, volPart)
             }
-            }}.combine(hub.nowPlaying) { st, np -> st to np }
+            }.combine(hub.nowPlaying) { st, np -> st to np }
                 .distinctUntilChanged().debounce(250).collect { (st, np) ->
                     getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(st, np))
                 }
