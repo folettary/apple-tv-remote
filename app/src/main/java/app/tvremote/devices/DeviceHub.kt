@@ -607,18 +607,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (opts.isNotEmpty()) return@run Availability.Streaming(opts)
             // Nothing the remote can open. Coming only if it's watchable nowhere at all and has a date.
             val rel = tmdbCall { listOfNotNull(t.upcoming(TmdbItem(id = num, mediaType = type))) } ?: return null
-            val r = rel.firstOrNull() ?: run {
+            val r = rel.firstOrNull()
+            if (r == null) {
                 // Release day: TMDB's where-to-watch can lag a day or two behind a movie's release.
                 // If it just came out on one of your apps, it's playable now (the link is found on
                 // play, falling back to the Apple TV app or the app's search like any other title).
-                if (type != "movie") return@run Availability.Unavailable
-                val recent = tmdbCall { listOfNotNull(t.justReleased(num)) }?.firstOrNull() ?: return@run Availability.Unavailable
-                val opt = serviceFromNote(recent.note, tmdbId)
-                return@run if (opt != null && opt.included) Availability.Streaming(listOf(opt)) else Availability.Unavailable
+                val recent = if (type == "movie") tmdbCall { listOfNotNull(t.justReleased(num)) }?.firstOrNull() else null
+                val opt = recent?.let { serviceFromNote(it.note, tmdbId) }
+                if (opt != null && opt.included) Availability.Streaming(listOf(opt)) else Availability.Unavailable
+            } else {
+                // A series' date: the episode data's (what My Shows and its page show), when loaded.
+                val episodeDate = if (type == "tv") library.cached(showId)?.episodes?.firstOrNull { !it.aired }?.airDate else null
+                Availability.Coming(episodeDate ?: r.date, serviceFromNote(r.note, tmdbId))
             }
-            // A series' date: the episode data's (what My Shows and its page show), when loaded.
-            val episodeDate = if (type == "tv") library.cached(showId)?.episodes?.firstOrNull { !it.aired }?.airDate else null
-            Availability.Coming(episodeDate ?: r.date, serviceFromNote(r.note, tmdbId))
         }
         availabilityCache[showId] = System.currentTimeMillis() to a
         return a
