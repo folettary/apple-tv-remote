@@ -24,6 +24,7 @@ import app.tvremote.data.Prefs
 import app.tvremote.data.LIVING_ROOM
 import app.tvremote.data.TvEntry
 import app.tvremote.core.roku.RokuLinks
+import app.tvremote.core.roku.RokuClient
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -100,11 +101,44 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Every TV, Living Room first. */
     fun allTvs(): List<Pair<String, String>> = listOf(LIVING_ROOM to prefs.livingRoomName) + prefs.extraTvs.map { it.id to it.name }
 
-    fun switchTo(id: String) {
+    /** When you last picked a room yourself; the automatic pick leaves that choice alone for a while. */
+    @Volatile private var pickedByHandAt = 0L
+
+    fun switchTo(id: String, byHand: Boolean = true) {
+        if (byHand) pickedByHandAt = System.currentTimeMillis()
         assistDismiss()
         prefs.activeTvId = id
         syncActiveTv()
         wake()
+    }
+
+    /**
+     * Opening the app: go to the room whose TV is on, so the remote is already the right one.
+     * The Living Room wins whenever its TV is on. With nothing on, or nothing confirmed on, the
+     * room stays as it was. A room you picked yourself in the last 10 minutes is kept.
+     */
+    fun pickRoomOnOpen() {
+        if (prefs.extraTvs.isEmpty()) return
+        if (System.currentTimeMillis() - pickedByHandAt < 10 * 60_000L) return
+        scope.launch {
+            val livingOn = prefs.tvIp != null &&
+                runCatching { kotlinx.coroutines.withTimeout(3000) { tv.refreshPower() } }.getOrNull() == true
+            val target = if (livingOn) LIVING_ROOM else {
+                val on = coroutineScope {
+                    prefs.extraTvs.filter { it.kind == "roku" }.map { e ->
+                        async { e.takeIf { runCatching { kotlinx.coroutines.withTimeout(2500) { RokuClient(e.ip).deviceInfo().isOn } }.getOrNull() == true } }
+                    }.awaitAll().filterNotNull()
+                }
+                when {
+                    on.isEmpty() -> return@launch
+                    on.any { it.id == _activeTvId.value } -> return@launch
+                    else -> on.first().id
+                }
+            }
+            if (target != _activeTvId.value && System.currentTimeMillis() - pickedByHandAt >= 10 * 60_000L) {
+                kotlinx.coroutines.withContext(Dispatchers.Main) { switchTo(target, byHand = false) }
+            }
+        }
     }
 
     private fun syncActiveTv() {

@@ -42,6 +42,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,37 +66,28 @@ import kotlinx.coroutines.launch
 @Composable
 fun RemotePager(hub: DeviceHub) {
     val activeId by hub.activeTvId.collectAsState()
-    // A Roku TV is one device, so its remote is the whole page; the TV page is the Samsung's.
-    val hasTv = hub.prefs.tvIp != null && activeId == app.tvremote.data.LIVING_ROOM
-    if (!hasTv) { RemoteScreen(hub); return }
-    val pager = rememberPagerState { 2 } // saveable, so the tab comes back on the same page
-    val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize()) {
-        PageSwitch(pager.currentPage, listOf("Apple TV", "TV")) { scope.launch { pager.animateScrollToPage(it) } }
-        HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 1) { page ->
-            if (page == 0) RemoteScreen(hub) else TvRemoteScreen(hub)
+    val changes by hub.prefs.changes.collectAsState()
+    // The remotes in this room. A Roku TV is one device, so it has one remote.
+    val living = activeId == app.tvremote.data.LIVING_ROOM
+    val hasTv = hub.prefs.tvIp != null && living
+    val labels = remember(activeId, changes) {
+        when {
+            !living -> listOf("Roku")
+            hasTv -> listOf("Apple TV", "TV")
+            else -> listOf("Apple TV")
         }
     }
-}
-
-@Composable
-private fun PageSwitch(selected: Int, labels: List<String>, onSelect: (Int) -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-        Row(
-            Modifier.clip(RoundedCornerShape(50)).background(Palette.Surface).padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            labels.forEachIndexed { i, label ->
-                val on = i == selected
-                val bg by animateColorAsState(if (on) Palette.SurfaceHighest else Color.Transparent, label = "page")
-                Text(
-                    label,
-                    color = if (on) Palette.Text else Palette.TextDim,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(bg)
-                        .clickable { onSelect(i) }
-                        .padding(horizontal = 18.dp, vertical = 7.dp),
-                )
+    // A fresh pager per room, so switching rooms starts on that room's first remote.
+    key(activeId) {
+        val pager = rememberPagerState { labels.size } // saveable, so the tab comes back on the same page
+        Column(Modifier.fillMaxSize()) {
+            // Same big sliding titles as Discover and My List; the room is a small picker on the right.
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PageTabs(labels, pager, Modifier.weight(1f))
+                RoomPicker(hub)
+            }
+            HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 1) { page ->
+                if (page == 0) RemoteScreen(hub) else TvRemoteScreen(hub)
             }
         }
     }
@@ -109,11 +102,9 @@ fun TvRemoteScreen(hub: DeviceHub) {
         Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Header: name, state, power.
+        // Status row: this TV's state and its own power (the TV only), sliding in with the page.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(hub.prefs.tvName ?: "TV", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1)
-                Spacer(Modifier.height(6.dp))
+            Row(Modifier.weight(1f)) {
                 when (isOn) {
                     true -> DeviceChip("TV", Palette.Green, "On")
                     false -> DeviceChip("TV", Palette.TextDim, "Off")

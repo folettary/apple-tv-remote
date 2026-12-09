@@ -175,6 +175,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hub.wake()
+        hub.pickRoomOnOpen()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =

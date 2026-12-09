@@ -134,7 +134,23 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
         else -> Palette.Amber to "Checking"
     }
 
-    // Name with Apps and power on one line; device states get the full width below.
+    // Full screen: one status row (device states, Apps, power). The room and which remote this is
+    // live in the big titles above the pages. The compact quick remote keeps its own name row.
+    if (!compact) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (tvChip == null && atvChip == null && rokuChip == null) DeviceChip("Not set up", Palette.TextDim, "")
+                tvChip?.let { (c, t) -> DeviceChip("TV", c, t) }
+                atvChip?.let { (c, t) -> DeviceChip("Apple TV", c, t) }
+                rokuChip?.let { (c, t) -> DeviceChip("Roku TV", c, t) }
+                if (roku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
+            }
+            Spacer(Modifier.width(8.dp))
+            AppsButton(hub); Spacer(Modifier.width(8.dp))
+            PowerButton(on = isOn == true) { if (isOn == true) hub.allOff() else hub.allOn() }
+        }
+        return
+    }
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TvSwitcher(hub, compact, Modifier.weight(1f))
@@ -152,12 +168,16 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
     }
 }
 
+/** The room, small, at the top right of the Remote tab: tap to pick another TV or add one. */
+@Composable
+internal fun RoomPicker(hub: DeviceHub) = TvSwitcher(hub, compact = false, modifier = Modifier, small = true)
+
 /**
  * The TV's name, which doubles as the switcher: tap it to pick another TV or add one.
  * Everything (remote, Apps, Play, notification) follows the TV picked here.
  */
 @Composable
-private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier) {
+private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false) {
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     var open by remember { mutableStateOf(false) }
@@ -170,13 +190,14 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier) {
         ) {
             Text(
                 name,
-                style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
+                style = when { small -> MaterialTheme.typography.labelLarge; compact -> MaterialTheme.typography.titleLarge; else -> MaterialTheme.typography.headlineSmall },
+                fontWeight = if (small) FontWeight.Medium else FontWeight.Bold,
+                color = if (small) Palette.TextDim else Palette.Text,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            Icon(androidx.compose.material.icons.Icons.Rounded.ExpandMore, "Switch TV", tint = Palette.TextDim)
+            Icon(androidx.compose.material.icons.Icons.Rounded.ExpandMore, "Switch TV", tint = Palette.TextDim, modifier = if (small) Modifier.size(18.dp) else Modifier)
         }
         androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.SurfaceHigh) {
             tvs.forEach { (id, label) ->
