@@ -491,8 +491,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /** Saves what the setup test found: whether the TV follows the Fire TV's volume and power over HDMI-CEC. */
-    fun setFireTvCec(roomId: String, volume: Boolean? = null, powerOff: Boolean? = null) {
-        prefs.updateTv(roomId) { it.copy(cecVolume = volume ?: it.cecVolume, cecPowerOff = powerOff ?: it.cecPowerOff) }
+    fun setFireTvCec(roomId: String, volume: Boolean? = null, powerOff: Boolean? = null, offKey: Int? = null) {
+        prefs.updateTv(roomId) { it.copy(cecVolume = volume ?: it.cecVolume, cecPowerOff = powerOff ?: it.cecPowerOff, offKey = offKey ?: it.offKey) }
         syncActiveTv()
     }
 
@@ -503,7 +503,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             "appletv" -> { d.atvCredentials = null; d.airplayCredentials = null; d.atvHost = null; d.atvName = null; d.atvServiceName = null; d.cachedApps = emptyMap() }
             "samsung" -> { d.tvIp = null; d.tvName = null; d.tvMac = null; d.tvWsToken = null; d.tvIpControlToken = null; d.inputMethod = null }
             "sonos" -> { d.sonosIp = null; d.sonosName = null }
-            "roku", "googletv", "firetv" -> prefs.updateTv(roomId) { it.copy(kind = "room", ip = "", serial = null, mac = null, model = null, cecVolume = null, cecPowerOff = null) }
+            "roku", "googletv", "firetv" -> prefs.updateTv(roomId) { it.copy(kind = "room", ip = "", serial = null, mac = null, model = null, cecVolume = null, cecPowerOff = null, offKey = null) }
         }
         links(roomId).let { l -> l.appleTv.reset(); l.tv.reset(); l.sonos.reset(); l.airplay.stop() }
         syncActiveTv()

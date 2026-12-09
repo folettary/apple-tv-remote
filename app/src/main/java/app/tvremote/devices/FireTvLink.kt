@@ -302,7 +302,8 @@ class FireTvLink(
     }
 
     override suspend fun powerOff() {
-        key(FtvKey.SLEEP)
+        // Some Fire TVs only tell the TV to turn off when the power key is used; the setup test finds out.
+        key(entry?.offKey ?: FtvKey.SLEEP)
         _isOn.value = false
     }
 
