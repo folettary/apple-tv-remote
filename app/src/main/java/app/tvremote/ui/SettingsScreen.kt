@@ -42,6 +42,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Refresh
 import app.tvremote.core.atv.AppleTvClient
 import app.tvremote.core.atv.WrongPinException
 import app.tvremote.core.samsung.SamsungTvInfoApi
@@ -56,125 +66,187 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(hub: DeviceHub) {
-    val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
     val prefs = hub.prefs
     val changes by prefs.changes.collectAsState()
+    val activeId by hub.activeTvId.collectAsState()
     val context = LocalContext.current
+    // A room's own page opens over the list; back returns to the list.
+    var openRoom by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    openRoom?.let { id ->
+        androidx.activity.compose.BackHandler { openRoom = null }
+        if (changes >= 0) RoomPage(hub, id) { openRoom = null }
+        return
+    }
 
     // Reading `changes` re-runs this screen whenever a setting is saved.
     if (changes >= 0) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            TvsSetup(hub)
-            Button(onClick = { prefs.setupDone = false }, modifier = Modifier.fillMaxWidth()) { Text("Run Living Room setup") }
-            AppleTvSetup(hub)
-            TvSetup(hub)
-            SonosSetup(hub)
+            Text("Settings", style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
 
-            Section("Search") {
-                var key by remember { mutableStateOf(prefs.searchApiKey.orEmpty()) }
+            Label("ROOMS")
+            Group {
+                hub.allTvs().forEach { (id, name) ->
+                    val living = id == app.tvremote.data.LIVING_ROOM
+                    val devices = if (living) listOfNotNull(
+                        prefs.atvCredentials?.let { "Apple TV" }, prefs.tvIp?.let { "Samsung TV" }, prefs.sonosIp?.let { "Sonos" },
+                    ).ifEmpty { listOf("Not set up") } else listOf("Roku TV")
+                    NavRow(
+                        title = name,
+                        subtitle = devices.joinToString(" · ") + if (id == activeId) " · Remote is here" else "",
+                    ) { openRoom = id }
+                }
+                ActionRow("Add a TV", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub) }
+            }
+
+            Label("MY APPS")
+            Group(padded = true) {
                 Text(
-                    "Search uses the free Streaming Availability API. Get a key from movieofthenight.com (or RapidAPI) and paste it here.",
-                    style = MaterialTheme.typography.bodySmall,
+                    "The apps you have. They decide what's watchable in Discover and My List, and where Play goes.",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                 )
-                TextButton(onClick = { open(context, "https://www.movieofthenight.com/about/api") }) { Text("Get a free key") }
-                OutlinedTextField(
-                    key, { key = it; prefs.searchApiKey = it.trim() },
-                    label = { Text("API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focusMgr.clearFocus() }),
-                )
-                Text("My services", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Services.all.forEach { svc ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Services.all.filter { it.apiId != "hulu" }.forEach { svc ->
                         val on = svc.apiId in prefs.myServices
-                        FilterChip(
-                            selected = on,
-                            onClick = { prefs.myServices = if (on) prefs.myServices - svc.apiId else prefs.myServices + svc.apiId },
-                            label = { Text(svc.displayName) },
-                        )
+                        Pill(svc.displayName, on) { prefs.myServices = if (on) prefs.myServices - svc.apiId else prefs.myServices + svc.apiId }
                     }
                 }
             }
 
-            Section("App") {
-                Toggle("Remote in notification shade", prefs.keepRunning) {
+            Label("REMOTE")
+            Group {
+                Toggle("Remote in the notification shade", prefs.keepRunning) {
                     prefs.keepRunning = it
                     if (it) RemoteService.start(context) else RemoteService.stop(context)
                 }
-                Toggle("Phone volume buttons control the TV volume while the app is open", prefs.volumeKeys) { prefs.volumeKeys = it }
+                Toggle("Phone volume buttons control the TV", prefs.volumeKeys, "While the app is open") { prefs.volumeKeys = it }
                 Toggle("Vibrate on button press", prefs.haptics) { prefs.haptics = it }
-                Toggle("Notify me about new episodes of My List", prefs.episodeAlerts) { prefs.episodeAlerts = it }
-                val ctx = androidx.compose.ui.platform.LocalContext.current
-                OutlinedButton(onClick = { askToRunInBackground(ctx) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Let the remote run in the background (no battery limits)")
-                }
-                Text("Volume step", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(1, 2, 3, 5).forEach { s ->
-                        FilterChip(selected = prefs.volumeStep == s, onClick = { prefs.volumeStep = s }, label = { Text("$s") })
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Volume step", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1, 2, 3, 5).forEach { s -> Pill("$s", prefs.volumeStep == s) { prefs.volumeStep = s } }
                     }
                 }
+                NavRow("Keep the remote running", "Lets it stay connected in the background, with no battery limits") { askToRunInBackground(context) }
             }
-            Spacer(Modifier.height(24.dp))
+
+            Label("ALERTS")
+            Group {
+                Toggle("New episodes and movie arrivals", prefs.episodeAlerts, "For everything in My List") { prefs.episodeAlerts = it }
+            }
+            Spacer(Modifier.height(28.dp))
         }
     }
 }
 
-// -------------------------------------------------------------------------- TVs
+// ------------------------------------------------------------------------ rooms
 
-/** Every TV, which one the remote is on, and adding, renaming or removing one. */
+/**
+ * One room's page: its inputs, its devices and how to set them up, and renaming or removing it.
+ * Input names belong to the room, so both of its remotes show the same names.
+ */
 @Composable
-private fun TvsSetup(hub: DeviceHub) {
-    val activeId by hub.activeTvId.collectAsState()
-    var renaming by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var removing by remember { mutableStateOf<Pair<String, String>?>(null) }
-    Section("TVs") {
-        Text(
-            "The remote, Apps and Play go to the TV that's picked. My List and Watch are the same on every TV.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        hub.allTvs().forEach { (id, name) ->
-            val active = id == activeId
-            val kind = if (id == app.tvremote.data.LIVING_ROOM) "Apple TV + Samsung TV" else "Roku TV · " + (hub.prefs.extraTvs.firstOrNull { it.id == id }?.ip ?: "")
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(if (active) Palette.SurfaceHighest else Palette.SurfaceHigh)
-                    .clickable { if (!active) hub.switchTo(id) }
-                    .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(name + if (active) "  ✓" else "", style = MaterialTheme.typography.titleSmall)
-                    Text(kind, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-                }
-                TextButton(onClick = { renaming = id to name }) { Text("Rename") }
-                if (id != app.tvremote.data.LIVING_ROOM) TextButton(onClick = { removing = id to name }) { Text("Remove", color = Palette.Red) }
+private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
+    val prefs = hub.prefs
+    val living = id == app.tvremote.data.LIVING_ROOM
+    val entry = prefs.extraTvs.firstOrNull { it.id == id }
+    if (!living && entry == null) { onBack(); return }
+    val name = if (living) prefs.livingRoomName else entry!!.name
+    var renamingRoom by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    var renamingInput by remember { mutableStateOf<String?>(null) }
+    val inputs: List<Pair<String, String>> = if (living) INPUTS.map { it to prefs.inputLabel(it) }
+        else app.tvremote.devices.RokuLink.INPUTS.map { it to entry!!.inputLabel(it) }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.padding(end = 4.dp)) {
+                androidx.compose.material3.Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+            }
+            Text(name, style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            androidx.compose.material3.IconButton(onClick = { renamingRoom = true }) {
+                androidx.compose.material3.Icon(Icons.Rounded.Edit, "Rename room", tint = Palette.TextDim)
             }
         }
-        OutlinedButton(onClick = { AddTv.open(hub) }, modifier = Modifier.fillMaxWidth()) { Text("Add a TV") }
+        if (hub.activeTvId.value != id) Text(
+            "Use this room's remote",
+            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { hub.switchTo(id) }.padding(vertical = 4.dp),
+        )
+
+        Label("INPUTS")
+        Group {
+            inputs.forEach { (input, label) ->
+                val atv = living && input == prefs.appleTvInput
+                NavRow(label, input.removePrefix("Input").replace("HDMI", "HDMI ") + if (atv) " · Apple TV" else "", trailing = "Rename") { renamingInput = input }
+            }
+        }
+        if (living && prefs.tvIp != null) {
+            Text("Apple TV is plugged into", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                INPUTS.forEach { input -> Pill(input.replace("HDMI", "HDMI "), prefs.appleTvInput == input) { prefs.appleTvInput = input } }
+            }
+        }
+
+        if (living) {
+            AppleTvSetup(hub)
+            TvSetup(hub)
+            SonosSetup(hub)
+            Group { ActionRow("Run the guided setup again", Palette.Accent, Icons.Rounded.Refresh) { prefs.setupDone = false } }
+        } else {
+            Label("ROKU TV")
+            Group(padded = true) {
+                Text("${entry!!.name} at ${entry.ip}", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "Buttons need the TV to allow them: Settings > System > Advanced system settings > Control by mobile apps > Network access > Enabled.",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                )
+            }
+            Group {
+                ActionRow("Set up again", Palette.Accent, Icons.Rounded.Refresh) { AddTv.open(hub) }
+                ActionRow("Remove this room", Palette.Red, Icons.Rounded.Delete) { removing = true }
+            }
+        }
+        Spacer(Modifier.height(28.dp))
     }
-    renaming?.let { (id, old) ->
-        var name by remember(id) { mutableStateOf(old) }
+
+    if (renamingRoom) {
+        var text by remember { mutableStateOf(name) }
         AlertDialog(
-            onDismissRequest = { renaming = null },
-            title = { Text("Rename TV") },
-            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { hub.renameTv(id, name); renaming = null }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
+            onDismissRequest = { renamingRoom = false },
+            title = { Text("Rename room") },
+            text = { OutlinedTextField(text, { text = it }, singleLine = true) },
+            confirmButton = { TextButton(onClick = { hub.renameTv(id, text); renamingRoom = false }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renamingRoom = false }) { Text("Cancel") } },
         )
     }
-    removing?.let { (id, name) ->
+    renamingInput?.let { input ->
+        var text by remember(input) { mutableStateOf(inputs.first { it.first == input }.second) }
         AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text("Remove $name?") },
-            text = { Text("The app stops controlling it. My List and everything else stay. You can add it again any time.") },
-            confirmButton = { TextButton(onClick = { hub.removeTv(id); removing = null }) { Text("Remove", color = Palette.Red) } },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+            onDismissRequest = { renamingInput = null },
+            title = { Text("Name for ${input.removePrefix("Input").replace("HDMI", "HDMI ")}") },
+            text = { OutlinedTextField(text, { text = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (living) prefs.setInputLabel(input, text.trim()) else hub.setRokuInputLabel(id, input, text)
+                    renamingInput = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { renamingInput = null }) { Text("Cancel") } },
         )
     }
+    if (removing) AlertDialog(
+        onDismissRequest = { removing = false },
+        title = { Text("Remove $name?") },
+        text = { Text("The app stops controlling it. My List and everything else stay. You can add it again any time.") },
+        confirmButton = { TextButton(onClick = { removing = false; hub.removeTv(id); onBack() }) { Text("Remove", color = Palette.Red) } },
+        dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
+    )
 }
 
 // --------------------------------------------------------------------- Apple TV
@@ -341,12 +413,6 @@ private fun TvSetup(hub: DeviceHub) {
                 }
             }) { Text(if (prefs.tvIpControlToken != null) "Pair IP Control again" else "Pair IP Control") }
 
-            Text("Apple TV is plugged into", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                INPUTS.forEach { input ->
-                    FilterChip(selected = prefs.appleTvInput == input, onClick = { prefs.appleTvInput = input }, label = { Text(input) })
-                }
-            }
             Text(
                 "Power-on address (MAC): ${prefs.tvMac ?: "not known yet"}",
                 style = MaterialTheme.typography.bodySmall,
@@ -394,13 +460,65 @@ private fun SonosSetup(hub: DeviceHub) {
 
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
+    Label(title.uppercase())
+    Group(padded = true) { content() }
+}
+
+/** Small grey section label, the same as My List's. */
+@Composable
+private fun Label(text: String) {
+    Text(text, style = SectionLabel, modifier = Modifier.padding(start = 4.dp, top = 14.dp))
+}
+
+/** A rounded card holding rows (or, padded, free content). */
+@Composable
+private fun Group(padded: Boolean = false, content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface)
+            .then(if (padded) Modifier.padding(16.dp) else Modifier.padding(vertical = 4.dp)),
+        verticalArrangement = Arrangement.spacedBy(if (padded) 10.dp else 0.dp),
+    ) { content() }
+}
+
+/** A row that opens something: title, grey subtitle, and a chevron (or a word like "Rename"). */
+@Composable
+private fun NavRow(title: String, subtitle: String? = null, trailing: String? = null, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
-        content()
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2)
+        }
+        if (trailing != null) Text(trailing, style = MaterialTheme.typography.labelLarge, color = Palette.Accent)
+        else androidx.compose.material3.Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextDim)
     }
+}
+
+@Composable
+private fun ActionRow(title: String, color: androidx.compose.ui.graphics.Color, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(title, color = color, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** The app's pill switch: solid when on. */
+@Composable
+private fun Pill(label: String, on: Boolean, onClick: () -> Unit) {
+    Text(
+        label,
+        color = if (on) Palette.Background else Palette.Text,
+        style = MaterialTheme.typography.labelLarge,
+        maxLines = 1,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Palette.Text else Palette.SurfaceHigh)
+            .clickable { Haptics.tick(); onClick() }.padding(horizontal = 14.dp, vertical = 8.dp),
+    )
 }
 
 @Composable
@@ -415,9 +533,15 @@ private fun SettingsChoice(title: String, subtitle: String, onClick: () -> Unit)
 }
 
 @Composable
-private fun Toggle(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
+private fun Toggle(label: String, value: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onChange(!value) }.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+        }
         Switch(checked = value, onCheckedChange = onChange)
     }
 }

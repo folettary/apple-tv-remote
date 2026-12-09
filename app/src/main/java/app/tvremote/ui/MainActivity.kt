@@ -124,7 +124,6 @@ class MainActivity : ComponentActivity() {
                                 Triple("Remote", Icons.Filled.SettingsRemote, 0),
                                 Triple("Discover", Icons.Filled.Movie, 1),
                                 Triple("My List", Icons.Filled.VideoLibrary, 4),
-                                Triple("TV", Icons.Filled.Tv, 2),
                                 Triple("Settings", Icons.Filled.Settings, 3),
                             ).forEach { (label, icon, index) ->
                                 NavigationBarItem(
@@ -150,7 +149,6 @@ class MainActivity : ComponentActivity() {
                                 0 -> RemotePager(hub)
                                 1 -> WatchScreen(hub) { detail = it }
                                 4 -> LibraryScreen(hub) { detail = it }
-                                2 -> TvScreen(hub)
                                 else -> SettingsScreen(hub)
                             }
                         }

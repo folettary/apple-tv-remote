@@ -98,6 +98,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         kotlinx.coroutines.flow.combine(_activeTvId, tv.isOn, roku.isOn) { id, samsung, r -> if (id == LIVING_ROOM) samsung else r }
             .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
 
+    private val _roomInput = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap())
+    /**
+     * The input each room's TV is on, by room id. It belongs to the room, not to a remote: every
+     * switch (either remote, the notification, Play) updates it, and both remotes show the same.
+     */
+    val roomInput: kotlinx.coroutines.flow.StateFlow<Map<String, String>> = _roomInput
+    private fun noteInput(room: String, input: String) { _roomInput.value = _roomInput.value + (room to input) }
+
     /** Every TV, Living Room first. */
     fun allTvs(): List<Pair<String, String>> = listOf(LIVING_ROOM to prefs.livingRoomName) + prefs.extraTvs.map { it.id to it.name }
 
@@ -169,7 +177,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun setRokuInputLabel(input: String, label: String) {
         val e = roku.entry ?: return
-        prefs.updateTv(e.id) { it.copy(inputLabels = it.inputLabels + (input to label.trim())) }
+        setRokuInputLabel(e.id, input, label)
+    }
+
+    /** Names an input of a Roku room, whichever room the remote is on. */
+    fun setRokuInputLabel(roomId: String, input: String, label: String) {
+        prefs.updateTv(roomId) { it.copy(inputLabels = it.inputLabels + (input to label.trim())) }
         syncActiveTv()
     }
 
@@ -206,7 +219,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Re-reads whether the TV is on and the Apple TV is awake. */
     fun refreshPowerStates() {
         if (isRoku) { scope.launch { runCatching { roku.refresh() } }; return }
-        scope.launch { runCatching { tv.refreshPower() } }
+        scope.launch {
+            // While it's on, ask the TV which input it's really on, so the remotes match the room.
+            if (runCatching { tv.refreshPower() }.getOrNull() == true) {
+                val now = runCatching { tv.currentInput() }.getOrNull()?.uppercase()?.filter { it.isLetterOrDigit() }
+                if (now != null && now.matches(Regex("HDMI[1-4]"))) noteInput(LIVING_ROOM, now)
+            }
+        }
         scope.launch { appleTv.refreshAwake() }
     }
 
@@ -289,6 +308,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (tv.waitUntilAwake()) {
                 delay(1500) // the TV ignores input changes for a moment after waking
                 tv.setInput(prefs.appleTvInput)
+                noteInput(LIVING_ROOM, prefs.appleTvInput)
             }
             if (atv.await().isSuccess) appleTv.setAwake(true)
             atv.await().getOrThrow()
@@ -307,6 +327,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Turns the TV on (if needed) and goes to [input]. Wakes the Apple TV too if that's its input. */
     fun tvOnTo(input: String) = act {
+        noteInput(_activeTvId.value, input)
         if (isRoku) {
             ensureRokuOn()
             roku.key(if (input == ROKU_HOME) "Home" else input)
@@ -322,7 +343,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         tv.setInput(input)
     }
 
-    fun tvInput(input: String) = act { if (isRoku) roku.key(input) else tv.setInput(input) }
+    fun tvInput(input: String) = act { noteInput(_activeTvId.value, input); if (isRoku) roku.key(input) else tv.setInput(input) }
     fun tvKey(key: String) = act {
         if (isRoku) RokuLink.keyForSamsung(key)?.let { roku.key(it) } else tv.key(key)
     }
@@ -575,7 +596,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val tvJob = if (tvWasOff) scope.launch {
             runCatching {
                 tv.powerOn()
-                if (tv.waitUntilAwake()) { delay(1500); tv.setInput(prefs.appleTvInput) }
+                if (tv.waitUntilAwake()) { delay(1500); tv.setInput(prefs.appleTvInput); noteInput(LIVING_ROOM, prefs.appleTvInput) }
             }
         } else null
         if (tvWasOff) _messages.tryEmit("Turning on the TV and Apple TV…")

@@ -262,6 +262,9 @@ internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
 // ------------------------------------------------------------------------------ inputs
 
 /** One segmented strip of inputs. Tapping one turns the TV on to it if it's off. */
+/** The Samsung TV's inputs. Their names belong to the room (Settings > Rooms). */
+val INPUTS = listOf("HDMI1", "HDMI2", "HDMI3", "HDMI4")
+
 @Composable
 private fun SourceBar(hub: DeviceHub) {
     val changes by hub.prefs.changes.collectAsState()
@@ -276,9 +279,6 @@ private fun SourceBar(hub: DeviceHub) {
     InputBar(hub, inputs)
 }
 
-/** The last input picked in each room, shared by both remotes so their bars agree. */
-private val lastInput = androidx.compose.runtime.mutableStateMapOf<String, String>()
-
 /**
  * The input bar, identical on every remote: a pill of inputs that scrolls sideways, the last one
  * picked lit up. [pinned] sits at the right edge outside the scroll, so it's never cut off.
@@ -286,6 +286,7 @@ private val lastInput = androidx.compose.runtime.mutableStateMapOf<String, Strin
 @Composable
 internal fun InputBar(hub: DeviceHub, inputs: List<Pair<String, String>>, pinned: (@Composable () -> Unit)? = null) {
     val activeId by hub.activeTvId.collectAsState()
+    val roomInput by hub.roomInput.collectAsState()
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -295,7 +296,7 @@ internal fun InputBar(hub: DeviceHub, inputs: List<Pair<String, String>>, pinned
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             inputs.forEach { (input, label) ->
-                val active = lastInput[activeId] == input
+                val active = roomInput[activeId] == input
                 val bg by animateColorAsState(if (active) Palette.SurfaceHighest else Color.Transparent, label = "src")
                 Text(
                     label,
@@ -303,7 +304,7 @@ internal fun InputBar(hub: DeviceHub, inputs: List<Pair<String, String>>, pinned
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(bg)
-                        .clickable { Haptics.tick(); lastInput[activeId] = input; hub.tvOnTo(input) }
+                        .clickable { Haptics.tick(); hub.tvOnTo(input) }
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                 )
             }
