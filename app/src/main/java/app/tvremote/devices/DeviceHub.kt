@@ -26,6 +26,7 @@ import app.tvremote.data.LIVING_ROOM
 import app.tvremote.data.TvEntry
 import app.tvremote.core.roku.RokuLinks
 import app.tvremote.core.googletv.GoogleTvLinks
+import app.tvremote.core.googletv.GoogleTvRemote
 import app.tvremote.core.roku.RokuClient
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -381,7 +382,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             when {
                 e?.kind == "roku" -> RokuClient(e.ip).deviceInfo().isOn
                 e?.kind == "googletv" -> if (googleTv.entry?.id == id) googleTv.refreshPower() else kotlinx.coroutines.withContext(Dispatchers.IO) {
-                    app.tvremote.core.googletv.GoogleTvRemote(e.ip, prefs.googleTvIdentity).use { it.connect(2500); it.isOn }
+                    GoogleTvRemote(e.ip, prefs.googleTvIdentity).use { it.connect(2500); it.isOn }
                 }
                 prefs.devices(id).tvIp != null -> links(id).tv.refreshPower()
                 else -> null
