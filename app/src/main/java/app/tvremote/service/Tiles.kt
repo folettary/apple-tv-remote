@@ -57,7 +57,7 @@ class PowerTileService : TileService() {
             false -> Tile.STATE_INACTIVE
             null -> Tile.STATE_INACTIVE
         }
-        if (Build.VERSION.SDK_INT >= 29) tile.subtitle = when (on) { true -> "On"; false -> "Off"; null -> "" }
+        if (Build.VERSION.SDK_INT >= 29) tile.subtitle = when (on) { true -> "On"; false -> "Off"; null -> if (hub.tvIsRoku && hub.roku.isPlayer) "Ready" else "" }
         tile.updateTile()
     }
 
