@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.graphics.graphicsLayer
@@ -106,8 +107,9 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val live = hub.hasFreeSearch
     // Sort order (Trending, Popular, Newest) and the "Coming soon" filter; together they pick the list.
     var sort by rememberSaveable { mutableStateOf("trending") }
-    var soonOnly by rememberSaveable { mutableStateOf(false) }
-    val mode = if (soonOnly) "soon" else sort
+    // Two pages you swipe between: Discover (what's out) and Coming soon.
+    val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 2 })
+    val soonOnly = pager.currentPage == 1
     var showFilters by remember { mutableStateOf(false) }
     var trendType by rememberSaveable { mutableStateOf("all") }
     var genreLabel by rememberSaveable { mutableStateOf<String?>(null) }
@@ -116,42 +118,11 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         val g = genre ?: return@LaunchedEffect
         if (trendType != "all" && (if (trendType == "tv") g.tv else g.movie).isEmpty()) genreLabel = null
     }
-    var browse by remember { mutableStateOf<List<SearchHit>?>(null) }
-    var loadingMore by remember { mutableStateOf(false) }
-    // Switching filters keeps the current posters on screen (softly dimmed) until the new ones
-    // are ready, then fades them in: no blank flash, no jump.
-    var switching by remember { mutableStateOf(false) }
-    val filterKey = "$mode|$trendType|$genreLabel"
-    LaunchedEffect(filterKey) {
-        switching = browse != null
-        loadingMore = false
-        val next = if (hub.hasFreeSearch) runCatching { hub.browse(mode, trendType, genre) }.getOrDefault(emptyList()) else emptyList()
-        browse = next
-        switching = false
-    }
-    val gridAlpha by androidx.compose.animation.core.animateFloatAsState(if (switching) 0.35f else 1f, label = "grid")
-    // Endless list: the next batch loads as you near the bottom.
-    fun loadMore() {
-        if (loadingMore || browse == null || !hub.hasFreeSearch || !hub.browseHasMore(mode, trendType, genre)) return
-        val forKey = filterKey
-        loadingMore = true
-        scope.launch {
-            val more = runCatching { hub.browse(mode, trendType, genre, more = true) }.getOrNull()
-            if (forKey == filterKey && more != null) browse = more
-            loadingMore = false
-        }
-    }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     // Scrolling the results puts the keyboard away.
     LaunchedEffect(listState) {
         androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { if (it) { focus.clearFocus(); keyboard?.hide() } }
-    }
-    LaunchedEffect(listState) {
-        androidx.compose.runtime.snapshotFlow {
-            val info = listState.layoutInfo
-            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 4
-        }.collect { nearEnd -> if (nearEnd) loadMore() }
     }
 
     fun runSearch() {
@@ -195,111 +166,144 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 
     if (showFilters) FiltersSheet(
         trendType = trendType, soonOnly = soonOnly, genreLabel = genreLabel,
-        onSoon = { soonOnly = it }, onGenre = { genreLabel = it },
-        onClear = { soonOnly = false; genreLabel = null }, onClose = { showFilters = false },
+        onSoon = { on -> scope.launch { pager.animateScrollToPage(if (on) 1 else 0) } }, onGenre = { genreLabel = it },
+        onClear = { genreLabel = null; scope.launch { pager.animateScrollToPage(0) } }, onClose = { showFilters = false },
     )
-    // Swipe sideways anywhere on the page to switch between Watch and Coming soon (not while searching).
-    var dragX by remember { mutableFloatStateOf(0f) }
-    val swipeShift by androidx.compose.animation.core.animateFloatAsState(dragX * 0.25f, label = "swipe")
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    LazyColumn(
-        Modifier.fillMaxSize()
-            .pointerInput(results == null) {
-                if (results != null) return@pointerInput
-                val threshold = with(density) { 72.dp.toPx() }
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        if (dragX < -threshold && !soonOnly) { Haptics.tick(); soonOnly = true }
-                        else if (dragX > threshold && soonOnly) { Haptics.tick(); soonOnly = false }
-                        dragX = 0f
-                    },
-                    onDragCancel = { dragX = 0f },
-                ) { change, amount -> change.consume(); dragX += amount }
-            }
-            .graphicsLayer { translationX = swipeShift }
-            .padding(horizontal = 20.dp),
-        state = listState,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item {
-            // The page title doubles as the switch: what's out now, or what's coming. Takes no extra room.
-            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                listOf(false to "Watch", true to "Coming soon").forEach { (soon, label) ->
-                    val on = soonOnly == soon
-                    Text(
-                        label,
-                        style = if (on) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
-                        color = if (on) Palette.Text else Palette.TextDim,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { if (!on) { Haptics.tick(); soonOnly = soon } },
-                    )
-                }
+    // The search bar and filter row tuck away while you scroll down through posters and come
+    // back as soon as you scroll up, so the posters get the screen.
+    var barShown by remember { mutableStateOf(true) }
+    val tuck = remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (available.y < -6f) barShown = false else if (available.y > 6f) barShown = true
+                return androidx.compose.ui.geometry.Offset.Zero
             }
         }
-        item {
-            SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null }, onVoice = {
-                try {
-                    voice.launch(
-                        android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a show or movie"),
-                    )
-                } catch (e: android.content.ActivityNotFoundException) {
-                    error = "Voice search isn't available on this phone."
-                }
-            })
-        }
-        if (loading && results == null) item {
-            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Palette.Text, strokeWidth = 2.dp)
-            }
-        }
-        error?.let { msg -> item { Text(msg, color = Palette.Red) } }
-
-        val hits = results
-        if (hits != null) {
-            if (hits.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
-            items(hits.distinctBy { it.show.id }, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
-        } else {
-            if (hub.hasFreeSearch) {
-                // One compact row so the posters get the screen: type, sort, and Filters for the rest.
-                item {
-                    Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    }
+    val hideKeyboard = { focus.clearFocus(); keyboard?.hide(); Unit }
+    Column(Modifier.fillMaxSize().nestedScroll(tuck)) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            // The page titles double as the switch, and follow your finger as you swipe.
+            PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.padding(top = 8.dp, bottom = 4.dp))
+            AnimatedVisibility(barShown || query.isNotEmpty() || results != null) {
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null }, onVoice = {
+                        try {
+                            voice.launch(
+                                android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a show or movie"),
+                            )
+                        } catch (e: android.content.ActivityNotFoundException) {
+                            error = "Voice search isn't available on this phone."
+                        }
+                    })
+                    // One compact row so the posters get the screen: type, sort, and Filters for the rest.
+                    if (results == null && hub.hasFreeSearch) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) -> Chip(label, trendType == k, compact = true) { trendType = k } }
                         Spacer(Modifier.weight(1f))
                         SortMenu(sort, soonOnly) { sort = it }
                         FilterButton(if (genreLabel != null) 1 else 0) { showFilters = true }
                     }
                 }
-                val list = browse
-                if (list == null) {
-                    // First load: quiet placeholder posters in the same grid, not a spinner.
-                    items(4, key = { "skeleton-$it" }) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            repeat(3) { Box(Modifier.weight(1f).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.Surface)) }
-                        }
-                    }
-                } else if (list.isEmpty()) item {
-                    Text(
-                        if (mode == "soon") "Nothing coming up for this filter yet. Try another genre in Filters, or All."
-                        else "Nothing here on your apps right now.",
-                        color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp),
-                    )
-                } else {
-                    val rows = list.chunked(3)
-                    items(rows.size, key = { "browse-$mode-$trendType-$genreLabel-$it" }) { i ->
-                        Row(Modifier.graphicsLayer { alpha = gridAlpha }.animateItem(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            rows[i].forEach { hit -> PosterTile(hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
-                            repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                    if (loadingMore) item {
-                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                        }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        val hits = results
+        if (hits != null || loading || error != null) {
+            // Searching: results take over the page, across both Discover and Coming soon.
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (loading && hits == null) item {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Palette.Text, strokeWidth = 2.dp)
                     }
                 }
-            } else {
-                item { Text("Search above to find shows and movies.", color = Palette.TextDim) }
+                error?.let { msg -> item { Text(msg, color = Palette.Red) } }
+                if (hits != null) {
+                    if (hits.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
+                    items(hits.distinctBy { it.show.id }, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
+            }
+        } else if (!hub.hasFreeSearch) {
+            Text("Search above to find shows and movies.", color = Palette.TextDim, modifier = Modifier.padding(horizontal = 20.dp))
+        } else {
+            // Swiping literally slides the next page in; each page keeps its own place and posters.
+            androidx.compose.foundation.pager.HorizontalPager(
+                pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it },
+            ) { page ->
+                BrowsePage(hub, if (page == 1) "soon" else sort, trendType, genreLabel, onOpen, onScroll = hideKeyboard)
+            }
+        }
+    }
+}
+
+/** One page of posters (Discover or Coming soon), with its own scroll position and endless loading. */
+@Composable
+private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLabel: String?, onOpen: (TitleRef) -> Unit, onScroll: () -> Unit) {
+    val genre = app.tvremote.core.search.Tmdb.genres.firstOrNull { it.label == genreLabel }
+    val scope = rememberCoroutineScope()
+    var browse by remember { mutableStateOf<List<SearchHit>?>(null) }
+    var loadingMore by remember { mutableStateOf(false) }
+    // Switching filters keeps the current posters on screen (softly dimmed) until the new ones
+    // are ready, then fades them in: no blank flash, no jump.
+    var switching by remember { mutableStateOf(false) }
+    val filterKey = "$mode|$trendType|$genreLabel"
+    LaunchedEffect(filterKey) {
+        switching = browse != null
+        loadingMore = false
+        browse = runCatching { hub.browse(mode, trendType, genre) }.getOrDefault(emptyList())
+        switching = false
+    }
+    val gridAlpha by androidx.compose.animation.core.animateFloatAsState(if (switching) 0.35f else 1f, label = "grid")
+    fun loadMore() {
+        if (loadingMore || browse == null || !hub.browseHasMore(mode, trendType, genre)) return
+        val forKey = filterKey
+        loadingMore = true
+        scope.launch {
+            val more = runCatching { hub.browse(mode, trendType, genre, more = true) }.getOrNull()
+            if (forKey == filterKey && more != null) browse = more
+            loadingMore = false
+        }
+    }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { if (it) onScroll() }
+    }
+    // Endless list: the next batch loads as you near the bottom.
+    LaunchedEffect(listState, filterKey) {
+        androidx.compose.runtime.snapshotFlow {
+            val info = listState.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 4
+        }.collect { nearEnd -> if (nearEnd) loadMore() }
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val list = browse
+        if (list == null) {
+            // First load: quiet placeholder posters in the same grid, not a spinner.
+            items(4, key = { "skeleton-$it" }) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(3) { Box(Modifier.weight(1f).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.Surface)) }
+                }
+            }
+        } else if (list.isEmpty()) item {
+            Text(
+                if (mode == "soon") "Nothing coming up for this filter yet. Try another genre in Filters, or All."
+                else "Nothing here on your apps right now.",
+                color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp),
+            )
+        } else {
+            val rows = list.chunked(3)
+            items(rows.size, key = { "browse-$mode-$trendType-$genreLabel-$it" }) { i ->
+                Row(Modifier.graphicsLayer { alpha = gridAlpha }.animateItem(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rows[i].forEach { hit -> PosterTile(hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
+                    repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            if (loadingMore) item {
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                }
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
@@ -333,7 +337,7 @@ private fun PosterTile(hit: SearchHit, modifier: Modifier, onClick: () -> Unit) 
     Box(
         modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).clickable(onClick = onClick),
     ) {
-        AsyncImage(model = hit.show.poster, contentDescription = hit.show.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
         if (app != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { ServiceBadge(app, 22) }
         // Coming soon: when it arrives, in the same strip style as My List.
         hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }?.let { d ->
@@ -424,12 +428,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val poster by produceState(show.poster, show.id) { value = runCatching { hub.posterFor(show) }.getOrNull() ?: show.poster }
-            AsyncImage(
-                model = poster,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh),
-            )
+            PosterArt(poster, show.title, Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(show.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -280,7 +280,7 @@ private fun AddDone(name: String, onFinished: () -> Unit) {
     Numbered(
         "The remote now controls $name.",
         "To switch TVs, tap the TV's name at the top of the Remote tab.",
-        "Watch and My List are the same everywhere. Play sends the show to whichever TV you picked.",
+        "Discover and My List are the same everywhere. Play sends the show to whichever TV you picked.",
     )
     Primary("Start using it", onClick = onFinished)
 }

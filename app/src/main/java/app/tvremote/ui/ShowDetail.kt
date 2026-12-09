@@ -174,9 +174,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         }
         item {
             Row(Modifier.padding(horizontal = 20.dp)) {
-                AsyncImage(
-                    model = info?.poster ?: loaded?.poster ?: ref.poster, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(110.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh),
+                PosterArt(
+                    info?.poster ?: loaded?.poster ?: ref.poster, ref.title,
+                    Modifier.width(110.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh),
                 )
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {

@@ -82,7 +82,6 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         }
     }
     val failed = remember { mutableStateMapOf<String, Boolean>() }
-    var filter by rememberSaveable { mutableStateOf("all") }
     var refreshTick by remember { mutableIntStateOf(0) }
     // The first load shows placeholders until every show is in, instead of drawing a half-sorted
     // page that reshuffles. A slow show doesn't hold it up for more than a few seconds.
@@ -154,33 +153,43 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val moviesReady = allMovies.filter { playable(it) != null && !watchedMovie(it) && it !in moviesComing }.sortedByDescending { it.addedAt }
     val moviesWatched = allMovies.filter { watchedMovie(it) && it !in moviesComing }.sortedBy { it.title.lowercase() }
     val movies = allMovies.filter { it !in moviesComing && it !in moviesReady && it !in moviesWatched }.sortedBy { it.title.lowercase() }
-    val showShows = filter != "movie"
-    val showMovies = filter != "tv"
-    // On All, shows and movies share sections; a small tag on the poster says which is which.
-    fun tagFor(t: SavedTitle) = if (filter != "all") null else if (t.isSeries) "SHOW" else "MOVIE"
-    // Continue = shows you've started. Start = shows you saved but haven't begun, and movies ready to play.
-    fun started(t: SavedTitle) = t.watched.any { it != MOVIE_KEY }
-    val readyNow = if (showShows) ready.filter { started(it) } else emptyList()
-    val startNow = (if (showShows) ready.filterNot { started(it) } else emptyList()) + (if (showMovies) moviesReady else emptyList())
-    // Everything with a date that you have nothing waiting on, shows and movies alike. Within a week
-    // it's "This week" (soonest first); later dates wait in Coming up and slide over as they near.
-    fun dateOf(t: SavedTitle) = if (t.isSeries) st(t)?.nextDate else coming(t)?.date
-    val dated = ((if (showShows) (upToDate + upcoming + strayDated).distinct() else emptyList()) + (if (showMovies) moviesComing else emptyList()))
-        .filter { dateOf(it) != null }.sortedBy { dateOf(it) }
-    fun daysTo(t: SavedTitle) = dateOf(t)?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) } ?: Long.MAX_VALUE
-    val thisWeekRow = dated.filter { daysTo(it) <= 7 }
-    val comingAll = dated.filter { daysTo(it) > 7 }
-    val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
+    // All, Shows and Movies are pages you swipe between, under the same big titles as Discover.
+    val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 3 })
+    val filters = listOf("all", "tv", "movie")
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PageTabs(listOf("All", "Shows", "Movies"), pager, Modifier.weight(1f))
+            if (series.isNotEmpty()) IconButton(onClick = { refreshTick++ }) {
+                Icon(Icons.Rounded.Refresh, "Check for new episodes", tint = Palette.TextDim)
+            }
+        }
+        androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { it }) { page ->
+            val filter = filters[page]
+            val showShows = filter != "movie"
+            val showMovies = filter != "tv"
+            // On All, shows and movies share sections; a small tag on the poster says which is which.
+            fun tagFor(t: SavedTitle) = if (filter != "all") null else if (t.isSeries) "SHOW" else "MOVIE"
+            // Continue = shows you've started. Start = shows you saved but haven't begun, and movies ready to play.
+            fun started(t: SavedTitle) = t.watched.any { it != MOVIE_KEY }
+            val readyNow = if (showShows) ready.filter { started(it) } else emptyList()
+            val startNow = (if (showShows) ready.filterNot { started(it) } else emptyList()) + (if (showMovies) moviesReady else emptyList())
+            // Everything with a date that you have nothing waiting on, shows and movies alike. Within a week
+            // it's "This week" (soonest first); later dates wait in Coming up and slide over as they near.
+            fun dateOf(t: SavedTitle) = if (t.isSeries) st(t)?.nextDate else coming(t)?.date
+            val dated = ((if (showShows) (upToDate + upcoming + strayDated).distinct() else emptyList()) + (if (showMovies) moviesComing else emptyList()))
+                .filter { dateOf(it) != null }.sortedBy { dateOf(it) }
+            fun daysTo(t: SavedTitle) = dateOf(t)?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) } ?: Long.MAX_VALUE
+            val thisWeekRow = dated.filter { daysTo(it) <= 7 }
+            val comingAll = dated.filter { daysTo(it) > 7 }
+            val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
 
-    val newCount = if (!showShows) 0 else ready.sumOf { st(it)?.unwatched?.size ?: 0 }
-    val thisWeek = thisWeekRow.size
+            val newCount = if (!showShows) 0 else ready.sumOf { st(it)?.unwatched?.size ?: 0 }
+            val thisWeek = thisWeekRow.size
 
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("My List", style = MaterialTheme.typography.headlineMedium)
-                    if (items.isNotEmpty()) Text(
+
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (items.isNotEmpty()) item {
+                    Text(
                         listOfNotNull(
                             if (!showShows) "${allMovies.size} movie${if (allMovies.size == 1) "" else "s"}"
                             else if (newCount > 0) "$newCount new episode${if (newCount == 1) "" else "s"}" else "You're all caught up",
@@ -189,188 +198,182 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                if (series.isNotEmpty()) IconButton(onClick = { refreshTick++ }) {
-                    Icon(Icons.Rounded.Refresh, "Check for new episodes", tint = Palette.TextDim)
+                if (items.isNotEmpty() && ((filter == "tv" && series.isEmpty()) || (filter == "movie" && allMovies.isEmpty()))) item {
+                    Text(
+                        if (filter == "tv") "No shows saved yet. Tap the bookmark on a show in Discover." else "No movies saved yet. Tap the bookmark on a movie in Discover.",
+                        color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp),
+                    )
                 }
-            }
-        }
-        if (items.isNotEmpty()) item {
-            Segmented(listOf("all" to "All", "tv" to "Shows", "movie" to "Movies"), filter) { filter = it }
-        }
-        if (items.isNotEmpty() && ((filter == "tv" && series.isEmpty()) || (filter == "movie" && allMovies.isEmpty()))) item {
-            Text(
-                if (filter == "tv") "No shows saved yet. Tap the bookmark on a show in Watch." else "No movies saved yet. Tap the bookmark on a movie in Watch.",
-                color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp),
-            )
-        }
-        if (items.isEmpty()) item {
-            Column(
-                Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Search in Watch and tap the bookmark on a show or movie. New episodes and air dates will show up here.",
-                    color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
+                if (items.isEmpty()) item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Search in Discover and tap the bookmark on a show or movie. New episodes and air dates will show up here.",
+                            color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
 
-        // Every section is a row of posters, like the Apple TV app: what it is at a glance,
-        // one badge on the poster for the thing that matters, two short lines underneath.
-        // Ready to watch: shows with a batch waiting and movies on your apps, side by side.
-        if (readyNow.isNotEmpty()) {
-            item { Header(if (filter == "movie") "READY TO WATCH" else "CONTINUE WATCHING", readyNow.size) }
-            item {
-                PosterRow(readyNow) { t, m ->
-                    if (!t.isSeries) {
-                        val opt = playable(t) ?: return@PosterRow
-                        PosterCard(
-                            t.poster, t.title, modifier = m, tag = tagFor(t),
-                            line1 = "On ${opt.serviceName}", line2 = listOfNotNull("Movie", t.year?.toString()).joinToString(" · "),
-                            onClick = { onOpen(t.toRef()) },
-                        )
-                        return@PosterRow
+                // Every section is a row of posters, like the Apple TV app: what it is at a glance,
+                // one badge on the poster for the thing that matters, two short lines underneath.
+                // Ready to watch: shows with a batch waiting and movies on your apps, side by side.
+                if (readyNow.isNotEmpty()) {
+                    item { Header(if (filter == "movie") "READY TO WATCH" else "CONTINUE WATCHING", readyNow.size) }
+                    item {
+                        PosterRow(readyNow) { t, m ->
+                            if (!t.isSeries) {
+                                val opt = playable(t) ?: return@PosterRow
+                                PosterCard(
+                                    t.poster, t.title, modifier = m, tag = tagFor(t),
+                                    line1 = "On ${opt.serviceName}", line2 = listOfNotNull("Movie", t.year?.toString()).joinToString(" · "),
+                                    onClick = { onOpen(t.toRef()) },
+                                )
+                                return@PosterRow
+                            }
+                            val s = st(t) ?: return@PosterRow
+                            val ep = s.nextUp ?: return@PosterRow
+                            val date = s.nextDate?.takeIf { stillAiring(s) }
+                            val n = s.unwatched.size
+                            PosterCard(
+                                t.poster, t.title, modifier = m, tag = tagFor(t),
+                                line1 = if (n > 1) "$n to watch" else "1 to watch", line1Color = Palette.Accent,
+                                // How it's released is a detail, not a section.
+                                line2 = "Next: ${ep.code} · " + releaseLabel(s),
+                                // The strip keeps the next episode's date while the season is still airing.
+                                badge = date?.let { dateBadge(it) } ?: "$n NEW",
+                                badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
+                                onClick = { onOpen(t.toRef()) },
+                            )
+                        }
                     }
-                    val s = st(t) ?: return@PosterRow
-                    val ep = s.nextUp ?: return@PosterRow
-                    val date = s.nextDate?.takeIf { stillAiring(s) }
-                    val n = s.unwatched.size
-                    PosterCard(
-                        t.poster, t.title, modifier = m, tag = tagFor(t),
-                        line1 = if (n > 1) "$n to watch" else "1 to watch", line1Color = Palette.Accent,
-                        // How it's released is a detail, not a section.
-                        line2 = "Next: ${ep.code} · " + releaseLabel(s),
-                        // The strip keeps the next episode's date while the season is still airing.
-                        badge = date?.let { dateBadge(it) } ?: "$n NEW",
-                        badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
-                        onClick = { onOpen(t.toRef()) },
-                    )
                 }
-            }
-        }
-        // This week: everything arriving in the next 7 days, soonest first.
-        if (thisWeekRow.isNotEmpty()) {
-            item { Header("THIS WEEK", thisWeekRow.size) }
-            item {
-                PosterRow(thisWeekRow) { t, m ->
-                    val date = dateOf(t) ?: return@PosterRow
-                    if (!t.isSeries) {
-                        val c = coming(t)
-                        PosterCard(
-                            t.poster, t.title, modifier = m, tag = tagFor(t),
-                            line1 = c?.option?.let { "On ${it.serviceName}" } ?: "Movie", line2 = if (c?.option != null) "Movie" else null,
-                            badge = dateBadge(date), badgeColor = Palette.Accent,
-                            onClick = { onOpen(t.toRef()) },
-                        )
-                        return@PosterRow
+                // This week: everything arriving in the next 7 days, soonest first.
+                if (thisWeekRow.isNotEmpty()) {
+                    item { Header("THIS WEEK", thisWeekRow.size) }
+                    item {
+                        PosterRow(thisWeekRow) { t, m ->
+                            val date = dateOf(t) ?: return@PosterRow
+                            if (!t.isSeries) {
+                                val c = coming(t)
+                                PosterCard(
+                                    t.poster, t.title, modifier = m, tag = tagFor(t),
+                                    line1 = c?.option?.let { "On ${it.serviceName}" } ?: "Movie", line2 = if (c?.option != null) "Movie" else null,
+                                    badge = dateBadge(date), badgeColor = Palette.Accent,
+                                    onClick = { onOpen(t.toRef()) },
+                                )
+                                return@PosterRow
+                            }
+                            val s = st(t) ?: return@PosterRow
+                            val next = s.upcoming
+                            PosterCard(
+                                t.poster, t.title, modifier = m, tag = tagFor(t),
+                                line1 = when {
+                                    !s.released -> "Series premiere"
+                                    next != null && next.number == 1 -> "Season ${next.season} premiere"
+                                    next != null -> "Next: ${next.code}"
+                                    else -> "New episodes"
+                                },
+                                line2 = if (stillAiring(s)) "✓ Up to date" else null, line2Color = Palette.Green,
+                                badge = dateBadge(date), badgeColor = Palette.Accent,
+                                corner = if (!s.released) "NEW SHOW" else null,
+                                onClick = { onOpen(t.toRef()) },
+                            )
+                        }
                     }
-                    val s = st(t) ?: return@PosterRow
-                    val next = s.upcoming
-                    PosterCard(
-                        t.poster, t.title, modifier = m, tag = tagFor(t),
-                        line1 = when {
-                            !s.released -> "Series premiere"
-                            next != null && next.number == 1 -> "Season ${next.season} premiere"
-                            next != null -> "Next: ${next.code}"
-                            else -> "New episodes"
-                        },
-                        line2 = if (stillAiring(s)) "✓ Up to date" else null, line2Color = Palette.Green,
-                        badge = dateBadge(date), badgeColor = Palette.Accent,
-                        corner = if (!s.released) "NEW SHOW" else null,
-                        onClick = { onOpen(t.toRef()) },
-                    )
                 }
-            }
-        }
-        if (startNow.isNotEmpty()) {
-            item { Header(if (filter == "movie") "READY TO WATCH" else "START WATCHING", startNow.size) }
-            item {
-                PosterRow(startNow) { t, m ->
-                    if (!t.isSeries) {
-                        val opt = playable(t) ?: return@PosterRow
-                        PosterCard(
-                            t.poster, t.title, modifier = m, tag = tagFor(t),
-                            line1 = "On ${opt.serviceName}", line2 = listOfNotNull("Movie", t.year?.toString()).joinToString(" · "),
-                            onClick = { onOpen(t.toRef()) },
-                        )
-                        return@PosterRow
+                if (startNow.isNotEmpty()) {
+                    item { Header(if (filter == "movie") "READY TO WATCH" else "START WATCHING", startNow.size) }
+                    item {
+                        PosterRow(startNow) { t, m ->
+                            if (!t.isSeries) {
+                                val opt = playable(t) ?: return@PosterRow
+                                PosterCard(
+                                    t.poster, t.title, modifier = m, tag = tagFor(t),
+                                    line1 = "On ${opt.serviceName}", line2 = listOfNotNull("Movie", t.year?.toString()).joinToString(" · "),
+                                    onClick = { onOpen(t.toRef()) },
+                                )
+                                return@PosterRow
+                            }
+                            val s = st(t) ?: return@PosterRow
+                            val ep = s.nextUp ?: return@PosterRow
+                            val date = s.nextDate?.takeIf { stillAiring(s) }
+                            val n = s.unwatched.size
+                            PosterCard(
+                                t.poster, t.title, modifier = m, tag = tagFor(t),
+                                line1 = if (n > 1) "$n episodes" else "1 episode", line1Color = Palette.Accent,
+                                // How it's released is a detail, not a section.
+                                line2 = "Starts at ${ep.code} · " + releaseLabel(s),
+                                // The strip keeps the next episode's date while the season is still airing.
+                                badge = date?.let { dateBadge(it) } ?: "$n NEW",
+                                badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
+                                onClick = { onOpen(t.toRef()) },
+                            )
+                        }
                     }
-                    val s = st(t) ?: return@PosterRow
-                    val ep = s.nextUp ?: return@PosterRow
-                    val date = s.nextDate?.takeIf { stillAiring(s) }
-                    val n = s.unwatched.size
-                    PosterCard(
-                        t.poster, t.title, modifier = m, tag = tagFor(t),
-                        line1 = if (n > 1) "$n episodes" else "1 episode", line1Color = Palette.Accent,
-                        // How it's released is a detail, not a section.
-                        line2 = "Starts at ${ep.code} · " + releaseLabel(s),
-                        // The strip keeps the next episode's date while the season is still airing.
-                        badge = date?.let { dateBadge(it) } ?: "$n NEW",
-                        badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
-                        onClick = { onOpen(t.toRef()) },
-                    )
                 }
-            }
-        }
-        // Coming up: show premieres and movies on their way, in one row by date.
-        if (comingAll.isNotEmpty()) {
-            item { Header(if (filter == "movie") "COMING SOON" else "COMING UP", comingAll.size) }
-            item {
-                PosterRow(comingAll) { t, m ->
-                    if (!t.isSeries) {
-                        val c = coming(t) ?: return@PosterRow
-                        PosterCard(
-                            t.poster, t.title, modifier = m, tag = tagFor(t),
-                            line1 = c.option?.let { "On ${it.serviceName}" } ?: "Movie",
-                            line2 = if (c.option != null) "Movie" else "Streaming date",
-                            badge = dateBadge(c.date),
-                            badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
-                            onClick = { onOpen(t.toRef()) },
-                        )
-                        return@PosterRow
+                // Coming up: show premieres and movies on their way, in one row by date.
+                if (comingAll.isNotEmpty()) {
+                    item { Header(if (filter == "movie") "COMING SOON" else "COMING UP", comingAll.size) }
+                    item {
+                        PosterRow(comingAll) { t, m ->
+                            if (!t.isSeries) {
+                                val c = coming(t) ?: return@PosterRow
+                                PosterCard(
+                                    t.poster, t.title, modifier = m, tag = tagFor(t),
+                                    line1 = c.option?.let { "On ${it.serviceName}" } ?: "Movie",
+                                    line2 = if (c.option != null) "Movie" else "Streaming date",
+                                    badge = dateBadge(c.date),
+                                    badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
+                                    onClick = { onOpen(t.toRef()) },
+                                )
+                                return@PosterRow
+                            }
+                            val s = st(t) ?: return@PosterRow
+                            val date = s.nextDate
+                            val next = s.upcoming
+                            val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
+                            PosterCard(
+                                t.poster, t.title, modifier = m, tag = tagFor(t),
+                                line1 = when {
+                                    !s.released -> "Series premiere"
+                                    next != null && next.number == 1 -> "S${next.season} premiere"
+                                    next != null -> "Next: ${next.code}"
+                                    else -> "New episodes"
+                                },
+                                line2 = s.schedule?.label ?: "Schedule TBA",
+                                badge = date?.let { dateBadge(it) }, badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
+                                corner = if (!s.released) "NEW SHOW" else null,
+                                onClick = { onOpen(t.toRef()) },
+                            )
+                        }
                     }
-                    val s = st(t) ?: return@PosterRow
-                    val date = s.nextDate
-                    val next = s.upcoming
-                    val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
-                    PosterCard(
-                        t.poster, t.title, modifier = m, tag = tagFor(t),
-                        line1 = when {
-                            !s.released -> "Series premiere"
-                            next != null && next.number == 1 -> "S${next.season} premiere"
-                            next != null -> "Next: ${next.code}"
-                            else -> "New episodes"
-                        },
-                        line2 = s.schedule?.label ?: "Schedule TBA",
-                        badge = date?.let { dateBadge(it) }, badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
-                        corner = if (!s.released) "NEW SHOW" else null,
-                        onClick = { onOpen(t.toRef()) },
-                    )
                 }
+                if (showShows && notOut.isNotEmpty()) {
+                    item { Header("NO DATE YET", notOut.size) }
+                    item {
+                        PosterRow(notOut) { t, m ->
+                            PosterCard(t.poster, t.title, modifier = m, tag = tagFor(t), line1 = "New show", line2 = "Date TBA", corner = "NEW SHOW", onClick = { onOpen(t.toRef()) })
+                        }
+                    }
+                }
+                if (doneAll.isNotEmpty()) {
+                    item { Header(when (filter) { "movie" -> "WATCHED"; "tv" -> "CAUGHT UP"; else -> "CAUGHT UP & WATCHED" }, doneAll.size) }
+                    item { SmallPosterStrip(doneAll) { onOpen(it.toRef()) } }
+                }
+                if (showShows && unchecked.isNotEmpty()) {
+                    item { Header("COULDN'T CHECK", unchecked.size) }
+                    item { SmallPosterStrip(unchecked) { onOpen(it.toRef()) } }
+                }
+                if (showMovies && movies.isNotEmpty()) {
+                    item { Header("NOT ON YOUR APPS", movies.size) }
+                    item { SmallPosterStrip(movies) { onOpen(it.toRef()) } }
+                }
+                item { Spacer(Modifier.height(24.dp)) }
             }
         }
-        if (showShows && notOut.isNotEmpty()) {
-            item { Header("NO DATE YET", notOut.size) }
-            item {
-                PosterRow(notOut) { t, m ->
-                    PosterCard(t.poster, t.title, modifier = m, tag = tagFor(t), line1 = "New show", line2 = "Date TBA", corner = "NEW SHOW", onClick = { onOpen(t.toRef()) })
-                }
-            }
-        }
-        if (doneAll.isNotEmpty()) {
-            item { Header(when (filter) { "movie" -> "WATCHED"; "tv" -> "CAUGHT UP"; else -> "CAUGHT UP & WATCHED" }, doneAll.size) }
-            item { SmallPosterStrip(doneAll) { onOpen(it.toRef()) } }
-        }
-        if (showShows && unchecked.isNotEmpty()) {
-            item { Header("COULDN'T CHECK", unchecked.size) }
-            item { SmallPosterStrip(unchecked) { onOpen(it.toRef()) } }
-        }
-        if (showMovies && movies.isNotEmpty()) {
-            item { Header("NOT ON YOUR APPS", movies.size) }
-            item { SmallPosterStrip(movies) { onOpen(it.toRef()) } }
-        }
-        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 
@@ -412,7 +415,7 @@ private fun ReadyCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: (
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row {
-            Poster(t.poster, 64)
+            Poster(t.poster, t.title, 64)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -476,7 +479,7 @@ private fun DatedRow(t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
     }
     val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
     Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Poster(t.poster, 44)
+        Poster(t.poster, t.title, 44)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -548,7 +551,7 @@ private fun Group(titles: List<SavedTitle>, row: @Composable (SavedTitle) -> Uni
 @Composable
 private fun CompactRow(t: SavedTitle, subtitle: String, release: Release? = null, onOpen: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Poster(t.poster, 44)
+        Poster(t.poster, t.title, 44)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -559,11 +562,8 @@ private fun CompactRow(t: SavedTitle, subtitle: String, release: Release? = null
 }
 
 @Composable
-private fun Poster(url: String?, widthDp: Int) {
-    AsyncImage(
-        model = url, contentDescription = null, contentScale = ContentScale.Crop,
-        modifier = Modifier.width(widthDp.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh),
-    )
+private fun Poster(url: String?, title: String, widthDp: Int) {
+    PosterArt(url, title, Modifier.width(widthDp.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh))
 }
 
 /** Tiny "Airing weekly" / "All episodes out" tag with a colored dot. */
@@ -606,10 +606,7 @@ private fun BingeCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: (
     val dropped = st.unwatched.lastOrNull()?.airDate
     Column(Modifier.width(150.dp).clip(RoundedCornerShape(18.dp)).background(Palette.Surface).clickable(onClick = onOpen)) {
         Box {
-            AsyncImage(
-                model = t.poster, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh),
-            )
+            PosterArt(t.poster, t.title, Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh))
             Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { Badge("${st.unwatched.size} LEFT") }
         }
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -694,11 +691,7 @@ private fun PosterCard(
         // Badges sit in a solid strip attached under the art, so they never cover the poster's title.
         Column(Modifier.fillMaxWidth().clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
-                AsyncImage(
-                    model = poster, contentDescription = title, contentScale = ContentScale.Crop,
-                    alpha = if (dim) 0.75f else 1f,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                PosterArt(poster, title, Modifier.fillMaxSize(), alpha = if (dim) 0.75f else 1f)
                 if (tag != null) Text(
                     tag, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.9f), letterSpacing = 0.6.sp,
                     maxLines = 1, softWrap = false,
@@ -756,7 +749,11 @@ private fun LibrarySkeleton() {
     )
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.padding(top = 8.dp)) {
-            Text("My List", style = MaterialTheme.typography.headlineMedium)
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Text("All", style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp)
+                Text("Shows", style = MaterialTheme.typography.headlineMedium, fontSize = 21.sp, color = Palette.TextDim)
+                Text("Movies", style = MaterialTheme.typography.headlineMedium, fontSize = 21.sp, color = Palette.TextDim)
+            }
             Text("Checking for new episodes…", color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
         }
         repeat(2) { section ->
