@@ -167,13 +167,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 episodeTitle,
             ).joinToString(" · ").ifBlank { null }
             val elapsedAt = a.elapsedAtMs
-            // Companion's flags are pushed on every change; trust them for playing vs paused.
+            // Two live sources for playing vs paused: AirPlay's state and Companion's flags.
+            // When they disagree, the one that changed most recently wins.
             val flags = appleTv.mediaFlags.value
-            val playing = when {
+            val flagsPlaying = when {
                 flags != null && flags and 0x2L != 0L -> true
                 flags != null && flags and 0x1L != 0L -> false
-                else -> a.playing
+                else -> null
             }
+            val playing = if (flagsPlaying == null || flagsPlaying == a.playing) a.playing
+                else if (flagsChangedAt > a.stateAtMs) flagsPlaying else a.playing
             return NowPlaying(
                 device = "Apple TV",
                 paused = !playing,

@@ -43,6 +43,7 @@ data class AtvNowPlaying(
     val durationS: Double?,
     val elapsedS: Double?,
     val elapsedAtMs: Long,
+    val stateAtMs: Long = 0,
     val rate: Double,
     val artwork: ByteArray?,
     val artworkUrl: String?,
@@ -56,7 +57,7 @@ data class AtvNowPlaying(
     override fun equals(other: Any?): Boolean = other is AtvNowPlaying && app == other.app && bundleId == other.bundleId &&
         title == other.title && series == other.series && subtitle == other.subtitle && season == other.season && episode == other.episode &&
         playing == other.playing && durationS == other.durationS && elapsedS == other.elapsedS &&
-        elapsedAtMs == other.elapsedAtMs && rate == other.rate && artworkUrl == other.artworkUrl &&
+        elapsedAtMs == other.elapsedAtMs && stateAtMs == other.stateAtMs && rate == other.rate && artworkUrl == other.artworkUrl &&
         (artwork?.size ?: -1) == (other.artwork?.size ?: -1)
 
     override fun hashCode(): Int = listOf(app, title, series, playing, elapsedS, artwork?.size).hashCode()
@@ -548,6 +549,8 @@ class AirPlayMrp(
     private class Player(val bundle: String) {
         var app: String? = null
         var state: Int? = null
+        /** When play/pause last changed here (state or rate), to compare with Companion's flags. */
+        var stateAt = 0L
         var itemId: String? = null
         val meta = HashMap<Int, Any>()
         var legacy: PbMessage? = null
@@ -580,7 +583,9 @@ class AirPlayMrp(
         val id = item.str(1)
         if (id != null && p.itemId != null && id != p.itemId) { p.meta.clear(); p.artwork = null; p.legacy = null }
         if (id != null) p.itemId = id
+        val oldRate = p.meta[39]
         item.msg(2)?.fields?.forEach { (k, v) -> v.lastOrNull()?.let { p.meta[k] = it } }
+        if (p.meta[39] != oldRate) p.stateAt = System.currentTimeMillis()
         item.bytes(3)?.takeIf { it.isNotEmpty() }?.let { p.artwork = it }
         p.receivedAt = System.currentTimeMillis()
     }
@@ -595,7 +600,7 @@ class AirPlayMrp(
             15 -> deviceInfo.complete(Unit)
             4 -> m.msg(9)?.let { s -> // SET_STATE
                 val p = player(s.msg(9))
-                s.int(6)?.let { p.state = it }
+                s.int(6)?.let { if (it != p.state) { p.state = it; p.stateAt = System.currentTimeMillis() } }
                 val item = s.msg(3)?.msgs(2)?.firstOrNull()
                 if (s.has(10)) {
                     // Answer to our queue request: fresh for the same item, but never wipes art we have.
@@ -631,7 +636,8 @@ class AirPlayMrp(
         val legacy = p.legacy
         val title = str(1) ?: legacy?.str(9)
         val rateRaw = flt(39) ?: legacy?.float(5)?.toDouble()
-        val playing = p.state == 1 || (p.state == null && (rateRaw ?: 0.0) > 0)
+        // Playing needs the state AND a moving rate: some apps keep state=playing and only drop the rate.
+        val playing = (p.state == 1 && (rateRaw == null || rateRaw > 0)) || (p.state == null && (rateRaw ?: 0.0) > 0)
         if (title == null && p.state != 1 && p.state != 2) { _nowPlaying.value = null; return }
         val stamp = dbl(74) ?: legacy?.double(8)
         val elapsedAt = stamp?.let { ((it + 978307200.0) * 1000).toLong() } ?: p.receivedAt
@@ -665,6 +671,7 @@ class AirPlayMrp(
             durationS = (dbl(14) ?: legacy?.double(3))?.takeIf { it > 0 && it.isFinite() },
             elapsedS = dbl(35) ?: legacy?.double(4),
             elapsedAtMs = elapsedAt,
+            stateAtMs = p.stateAt,
             rate = (rateRaw?.takeIf { it > 0 } ?: 1.0),
             artwork = p.artwork,
             artworkUrl = artUrl,
