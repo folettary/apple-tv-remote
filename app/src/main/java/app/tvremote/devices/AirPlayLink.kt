@@ -81,6 +81,9 @@ class AirPlayLink(
         if (_status.value == AirPlayStatus.CONNECTED || _status.value == AirPlayStatus.CONNECTING) _status.value = AirPlayStatus.OFFLINE
     }
 
+    /** What the Apple TV last reported, raw, for the details view in Settings. */
+    val debug: String get() = mrp?.debug ?: "Not connected (${_status.value.name.lowercase()})"
+
     /** Jumps to [seconds] in what's playing on the Apple TV. */
     suspend fun seek(seconds: Double) {
         val m = mrp ?: throw IOException("Now Playing isn't connected to the Apple TV yet")

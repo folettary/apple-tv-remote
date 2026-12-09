@@ -30,6 +30,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -379,6 +380,20 @@ private fun AirPlaySetup(hub: DeviceHub) {
         }) { Text(if (hub.prefs.airplayCredentials == null) "Pair for Now Playing" else "Pair Now Playing again") }
     }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    // Hidden details: exactly what the Apple TV reports for what's playing.
+    var showDetails by remember { mutableStateOf(false) }
+    Text(
+        if (showDetails) "Hide Now Playing details" else "Now Playing details",
+        style = MaterialTheme.typography.labelMedium, color = Palette.TextDim,
+        modifier = Modifier.clickable { showDetails = !showDetails }.padding(vertical = 6.dp),
+    )
+    if (showDetails) {
+        var details by remember { mutableStateOf(hub.airplay.debug) }
+        LaunchedEffect(Unit) { while (true) { details = hub.airplay.debug; kotlinx.coroutines.delay(1000) } }
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Text(details, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), color = Palette.TextDim)
+        }
+    }
 
     session?.let { s ->
         var pin by remember { mutableStateOf("") }

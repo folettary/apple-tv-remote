@@ -156,12 +156,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (appleTv.awake.value == false) return null
         // The AirPlay session knows the title, app, artwork and position, and can seek.
         airplay.nowPlaying.value?.let { a ->
+            // A series reads "Show" over "S5 E3 · Episode title"; anything else shows its own title.
             val series = a.series
             val title = series ?: a.title
-            val sub = if (series != null) listOfNotNull(
+            val episodeTitle = if (series != null) a.title?.takeIf { it != series } else a.subtitle?.takeIf { it != title }
+            val sub = listOfNotNull(
                 listOfNotNull(a.season?.let { "S$it" }, a.episode?.let { "E$it" }).joinToString(" ").ifBlank { null },
-                a.title?.takeIf { it != series },
-            ).joinToString(" · ").ifBlank { null } else null
+                episodeTitle,
+            ).joinToString(" · ").ifBlank { null }
             val elapsedAt = a.elapsedAtMs
             return NowPlaying(
                 device = "Apple TV",
@@ -173,7 +175,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 title = title,
                 subtitle = sub,
                 artwork = a.artwork,
-                artworkUrl = a.artworkUrl,
+                artworkUrl = a.artworkUrl ?: if (a.artwork == null) title?.let { posterForPlaying(it) } else null,
                 canSeek = a.durationS != null,
             )
         }
@@ -195,6 +197,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             delay(if (isRoku) 4000 else 1000)
         }
     }.distinctUntilChanged().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), null)
+
+    private val playingPosters = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** A poster for what's playing when the Apple TV sends no artwork: looked up once by title (TMDB, free). */
+    private fun posterForPlaying(title: String): String? {
+        playingPosters[title]?.let { return it.ifBlank { null } }
+        if (!hasFreeSearch) return null
+        playingPosters[title] = ""
+        scope.launch {
+            val hits = runCatching { search(title) }.getOrNull().orEmpty()
+            val hit = hits.firstOrNull { it.show.title.equals(title, ignoreCase = true) } ?: hits.firstOrNull()
+            hit?.show?.poster?.let { playingPosters[title] = it }
+        }
+        return null
+    }
 
     /** Every TV, Living Room first. */
     fun allTvs(): List<Pair<String, String>> = listOf(LIVING_ROOM to prefs.livingRoomName) + prefs.extraTvs.map { it.id to it.name }

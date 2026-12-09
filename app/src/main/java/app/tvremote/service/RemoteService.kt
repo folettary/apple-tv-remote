@@ -156,30 +156,18 @@ class RemoteService : Service() {
         bind(big, R.id.n_home, ActionReceiver.HOME)
         big.setOnClickPendingIntent(R.id.n_open, quickRemoteIntent(this))
 
-        // Now playing: what's on and where it is, with skip buttons beside play/pause.
-        val npVisible = if (np != null) android.view.View.VISIBLE else android.view.View.GONE
-        big.setViewVisibility(R.id.n_np, npVisible)
+        // Now playing: one quiet line. The system media player (NowPlayingMedia) is the
+        // full now-playing surface with artwork and the seek bar, so nothing is shown twice.
+        big.setViewVisibility(R.id.n_np, if (np != null) android.view.View.VISIBLE else android.view.View.GONE)
+        big.setViewVisibility(R.id.n_np_bar, android.view.View.GONE)
+        big.setViewVisibility(R.id.n_back10, android.view.View.GONE)
+        big.setViewVisibility(R.id.n_fwd10, android.view.View.GONE)
         if (np != null) {
-            val pos = np.positionNow()
-            val dur = np.durationMs
-            val line = listOfNotNull(
+            big.setTextViewText(R.id.n_np_text, listOfNotNull(
                 if (np.paused) "❚❚ Paused" else "▶ Playing",
-                np.app ?: np.device,
-                if (pos != null && dur != null && dur > 0) "${clock(pos)} / ${clock(dur)}" else null,
-            ).joinToString("  ·  ")
-            big.setTextViewText(R.id.n_np_text, line)
-            val hasBar = pos != null && dur != null && dur > 0
-            big.setViewVisibility(R.id.n_np_bar, if (hasBar) android.view.View.VISIBLE else android.view.View.GONE)
-            if (hasBar) big.setProgressBar(R.id.n_np_bar, 1000, ((pos!! * 1000) / dur!!).toInt().coerceIn(0, 1000), false)
-            val skip = if (pos != null) android.view.View.VISIBLE else android.view.View.GONE
-            big.setViewVisibility(R.id.n_back10, skip)
-            big.setViewVisibility(R.id.n_fwd10, skip)
-        } else {
-            big.setViewVisibility(R.id.n_back10, android.view.View.GONE)
-            big.setViewVisibility(R.id.n_fwd10, android.view.View.GONE)
+                np.title ?: np.app ?: np.device,
+            ).joinToString("  ·  "))
         }
-        bind(big, R.id.n_back10, ActionReceiver.SKIP_BACK)
-        bind(big, R.id.n_fwd10, ActionReceiver.SKIP_FWD)
         val npText = np?.let { (if (it.paused) "Paused" else "Playing") + " · " + (it.app ?: it.device) }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)

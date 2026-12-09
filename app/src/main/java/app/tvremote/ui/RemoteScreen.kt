@@ -142,7 +142,7 @@ private fun NowPlayingStrip(hub: DeviceHub) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         n.title ?: if (n.paused) "Paused" else "Playing",
-                        style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 1,
+                        style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 2,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                     Text(

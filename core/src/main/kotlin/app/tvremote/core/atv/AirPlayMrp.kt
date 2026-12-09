@@ -35,6 +35,8 @@ data class AtvNowPlaying(
     val bundleId: String?,
     val title: String?,
     val series: String?,
+    /** Often the episode title (or the show, when [title] is the episode). */
+    val subtitle: String? = null,
     val season: Int?,
     val episode: Int?,
     val playing: Boolean,
@@ -52,7 +54,7 @@ data class AtvNowPlaying(
     }
 
     override fun equals(other: Any?): Boolean = other is AtvNowPlaying && app == other.app && bundleId == other.bundleId &&
-        title == other.title && series == other.series && season == other.season && episode == other.episode &&
+        title == other.title && series == other.series && subtitle == other.subtitle && season == other.season && episode == other.episode &&
         playing == other.playing && durationS == other.durationS && elapsedS == other.elapsedS &&
         elapsedAtMs == other.elapsedAtMs && rate == other.rate && artworkUrl == other.artworkUrl &&
         (artwork?.size ?: -1) == (other.artwork?.size ?: -1)
@@ -510,6 +512,10 @@ class AirPlayMrp(
     }
 
     private val players = HashMap<String, Player>()
+
+    /** What the Apple TV last sent about the current item, for the details view in Settings. */
+    @Volatile var debug: String = "Nothing received yet"
+        private set
     private var activeBundle: String? = null
 
     private fun player(path: PbMessage?): Player {
@@ -536,7 +542,12 @@ class AirPlayMrp(
             4 -> m.msg(9)?.let { s -> // SET_STATE
                 val p = player(s.msg(9))
                 s.int(6)?.let { p.state = it }
-                s.msg(3)?.msgs(2)?.firstOrNull()?.let { mergeItem(p, it) }
+                val item = s.msg(3)?.msgs(2)?.firstOrNull()
+                if (s.has(10)) {
+                    // Answer to our artwork request: take the art and fill gaps, never reset the item.
+                    item?.bytes(3)?.takeIf { it.isNotEmpty() }?.let { p.artwork = it }
+                    item?.msg(2)?.fields?.forEach { (k, v) -> if (!p.meta.containsKey(k)) v.lastOrNull()?.let { p.meta[k] = it } }
+                } else item?.let { mergeItem(p, it) }
                 s.msg(1)?.let { p.legacy = it; p.receivedAt = System.currentTimeMillis() }
                 if (s.msg(9)?.msg(2)?.str(2) != null && activeBundle == null) activeBundle = p.bundle
             }
@@ -569,11 +580,26 @@ class AirPlayMrp(
         val stamp = dbl(74) ?: legacy?.double(8)
         val elapsedAt = stamp?.let { ((it + 978307200.0) * 1000).toLong() } ?: p.receivedAt
         val artUrl = str(70)?.replace("{w}", "600")?.replace("{h}", "600")?.replace("{f}", "jpg")?.replace("{c}", "bb")
+        debug = buildString {
+            append("app=${p.app} bundle=${p.bundle} state=${p.state} item=${p.itemId}\n")
+            p.meta.toSortedMap().forEach { (k, v) ->
+                val shown = when (v) {
+                    is ByteArray -> String(v).filter { it.code in 32..126 }.take(60).ifBlank { "${v.size} bytes" }
+                    is Long -> "$v / ${"%.1f".format(java.lang.Double.longBitsToDouble(v))}"
+                    is Int -> "%.2f".format(java.lang.Float.intBitsToFloat(v))
+                    else -> v.toString()
+                }
+                append("$k: $shown\n")
+            }
+            legacy?.fields?.keys?.let { append("legacy fields: $it\n") }
+            append("artwork: ${p.artwork?.size ?: 0} bytes, asked=${p.artworkAskedFor != null}")
+        }
         _nowPlaying.value = AtvNowPlaying(
             app = p.app,
             bundleId = p.bundle.ifBlank { null },
             title = title,
             series = str(63),
+            subtitle = str(2),
             season = int(10)?.takeIf { it > 0 },
             episode = int(11)?.takeIf { it > 0 },
             playing = playing,
@@ -586,7 +612,7 @@ class AirPlayMrp(
         )
         // Ask once per item for the artwork when it isn't in the update.
         val id = p.itemId
-        if (p.artwork == null && artUrl == null && id != null && p.artworkAskedFor != id && (p.meta[19] as? Long ?: 0L) != 0L) {
+        if (p.artwork == null && artUrl == null && id != null && p.artworkAskedFor != id) {
             p.artworkAskedFor = id
             runCatching { send(message(32, 37, PbWriter().int(1, 0).int(2, 1).double(4, -1.0).double(5, 400.0).bool(13, true))) }
         }
