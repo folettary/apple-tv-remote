@@ -211,13 +211,39 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         if (rokuTv?.kind == "googletv") GoogleTvSetup(hub, id, rokuTv)
         if (entry?.kind == "firetv") FireTvSetup(hub, id, entry)
         if (rokuTv?.kind == "roku") {
-            Label("ROKU TV")
+            val player = rokuTv.isTv == false
+            Label(if (player) "ROKU" else "ROKU TV")
             Group(padded = true) {
-                Text("Roku TV at ${rokuTv.ip}", style = MaterialTheme.typography.bodyMedium)
+                Text("${if (player) "Roku player" else "Roku TV"} at ${rokuTv.ip}", style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "Buttons need the TV to allow them: Settings > System > Advanced system settings > Control by mobile apps > Network access > Enabled.",
+                    "Buttons need the Roku to allow them: Settings > System > Advanced system settings > Control by mobile apps > Network access > Enabled.",
                     style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                 )
+                Text(
+                    when (rokuTv.cecVolume) {
+                        true -> "Volume: works from the app."
+                        false -> "Volume: use the TV's own remote (the TV didn't take volume from the Roku)."
+                        null -> "Volume: not tested yet."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                )
+                if (player && (rokuTv.cecPowerOn == false || rokuTv.cecPowerOff == false)) Text(
+                    "Power: the TV doesn't follow the Roku " + (if (rokuTv.cecPowerOn == false) "on" else "off") +
+                        " yet. Check SimpLink and Auto Power Sync on the TV, and the Roku's CEC settings, then test again.",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Text(
+                        "Test power & volume",
+                        color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openRoku(hub, id, "tests") }.padding(vertical = 4.dp),
+                    )
+                    Text(
+                        "Setup guide",
+                        color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openRoku(hub, id, "setup") }.padding(vertical = 4.dp),
+                    )
+                }
             }
         }
         if ("sonos" in devices || living) SonosSetup(hub, id)

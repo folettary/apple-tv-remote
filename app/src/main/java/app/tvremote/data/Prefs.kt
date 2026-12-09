@@ -186,12 +186,16 @@ data class TvEntry(
     val inputLabels: Map<String, String> = emptyMap(),
     /** Fire TV: its model code ("AFTMM"). */
     val model: String? = null,
-    /** Fire TV: whether its volume keys reach the TV over HDMI-CEC (null: not tested yet). */
+    /** Fire TV or Roku: whether its volume keys change the TV's volume (null: not tested yet). */
     val cecVolume: Boolean? = null,
-    /** Fire TV: whether the TV turns off with it over HDMI-CEC (null: not tested yet). */
+    /** Fire TV or Roku player: whether the TV turns off with it over HDMI-CEC (null: not tested yet). */
     val cecPowerOff: Boolean? = null,
     /** Fire TV: the key that turns it (and the TV) off: SLEEP (223) unless the power test found POWER (26) works better. */
     val offKey: Int? = null,
+    /** Roku player: whether the TV turns on with it over HDMI-CEC (null: not tested yet). */
+    val cecPowerOn: Boolean? = null,
+    /** Roku: true for a Roku TV, false for a Roku player plugged into another TV (null: not known yet). */
+    val isTv: Boolean? = null,
 ) {
     fun inputLabel(input: String): String = inputLabels[input] ?: input.removePrefix("Input").replace("HDMI", "HDMI ")
 }

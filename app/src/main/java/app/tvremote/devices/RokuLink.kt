@@ -26,7 +26,7 @@ data class FoundRoku(val ip: String, val info: RokuInfo)
  * its serial number.
  */
 class RokuLink(private val prefs: Prefs, private val discovery: Discovery, private val scope: CoroutineScope) : SmartTv {
-    override val kindName = "Roku TV"
+    override val kindName: String get() = if (isPlayer) "Roku" else "Roku TV"
     override val homeLabel = "Roku"
 
     private val _isOn = MutableStateFlow<Boolean?>(null)
@@ -46,6 +46,17 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
             field = v
             _status.value = if (v == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
         }
+
+    /**
+     * A Roku streaming player plugged into another TV (not a Roku TV). It reaches that TV's power
+     * and volume only through HDMI-CEC, and can't switch the TV's inputs.
+     */
+    val isPlayer: Boolean get() = entry?.isTv == false
+
+    private fun volumeOff() = IOException(
+        "Volume on ${entry?.name ?: "this TV"}: use the TV's own remote. The TV didn't take volume from the Roku in the setup test " +
+            "(Settings > the room > Test power & volume to try again).",
+    )
 
     private fun client(): RokuClient = RokuClient((entry ?: throw NotSetUpException("The Roku TV")).ip)
 
@@ -89,8 +100,14 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
 
     override suspend fun press(button: AtvButton) = key(keyFor(button))
     override suspend fun tvKey(samsungKey: String) { keyForSamsung(samsungKey)?.let { key(it) } }
-    override suspend fun volumeStep(up: Boolean) = key(if (up) "VolumeUp" else "VolumeDown")
-    override suspend fun mute() = key("VolumeMute")
+    override suspend fun volumeStep(up: Boolean) {
+        if (entry?.cecVolume == false) throw volumeOff()
+        key(if (up) "VolumeUp" else "VolumeDown")
+    }
+    override suspend fun mute() {
+        if (entry?.cecVolume == false) throw volumeOff()
+        key("VolumeMute")
+    }
     override suspend fun goTo(input: String) = key(if (input == ROKU_HOME) "Home" else input)
     override suspend fun playPause() = key("Play")
     override suspend fun skip(forward: Boolean) = key(if (forward) "Fwd" else "InstantReplay")
@@ -116,9 +133,9 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         _status.value = LinkStatus.CONNECTED
         _isOn.value = info.isOn
         val e = entry
-        if (e != null && info.mac != null && e.mac != info.mac) {
-            prefs.updateTv(e.id) { it.copy(mac = info.mac) }
-            entry = e.copy(mac = info.mac)
+        if (e != null && ((info.mac != null && e.mac != info.mac) || e.isTv != info.isTv)) {
+            prefs.updateTv(e.id) { it.copy(mac = info.mac ?: it.mac, isTv = info.isTv) }
+            entry = e.copy(mac = info.mac ?: e.mac, isTv = info.isTv)
         }
         return info
     }
@@ -131,6 +148,13 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
      */
     override suspend fun powerOn() {
         val e = entry ?: throw NotSetUpException("The Roku TV")
+        if (isPlayer) {
+            // A Roku player ignores PowerOn. Like a press on its own remote, Home wakes it, and
+            // 1-Touch Play then turns the TV on and switches it to the Roku over HDMI-CEC.
+            call { it.key("Home") }
+            _isOn.value = true
+            return
+        }
         val sent = runCatching { client().key("PowerOn") }
         sent.exceptionOrNull()?.let { if (it is RokuControlOffException) { _controlAllowed.value = false; throw it } }
         if (sent.isFailure) {

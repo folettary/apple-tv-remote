@@ -164,6 +164,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val atvIn = dp.appleTvInput.takeIf { hasAppleTv }
         // A Fire TV can't switch the TV's inputs (the TV goes to it by itself when it wakes).
         if (st === fireTv) return emptyList()
+        // Nor can a Roku player plugged into another TV.
+        if (st === roku && roku.isPlayer) return emptyList()
         return if (st != null && r != null) {
             (listOf(ROKU_HOME) + SmartTv.INPUTS).map { it to when (it) { ROKU_HOME -> st.homeLabel; atvIn -> "Apple TV"; else -> r.inputLabel(it) } }
         } else if (dp.tvIp != null) {
@@ -473,7 +475,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Makes [entry] (a Roku found by "Add a device") the TV of [roomId]. */
     fun setRoomRoku(roomId: String, entry: TvEntry) {
-        prefs.updateTv(roomId) { it.copy(kind = "roku", ip = entry.ip, serial = entry.serial, mac = entry.mac) }
+        // Set up again: the power and volume tests start over (the guide runs them next).
+        prefs.updateTv(roomId) {
+            it.copy(kind = "roku", ip = entry.ip, serial = entry.serial, mac = entry.mac, isTv = entry.isTv, cecVolume = null, cecPowerOff = null, cecPowerOn = null)
+        }
         syncActiveTv()
     }
 
@@ -491,9 +496,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         fireTv.ensure()
     }
 
-    /** Saves what the setup test found: whether the TV follows the Fire TV's volume and power over HDMI-CEC. */
-    fun setFireTvCec(roomId: String, volume: Boolean? = null, powerOff: Boolean? = null, offKey: Int? = null) {
-        prefs.updateTv(roomId) { it.copy(cecVolume = volume ?: it.cecVolume, cecPowerOff = powerOff ?: it.cecPowerOff, offKey = offKey ?: it.offKey) }
+    /** Saves what the setup test found: whether the TV follows the Fire TV's (or Roku's) volume and power. */
+    fun setFireTvCec(roomId: String, volume: Boolean? = null, powerOff: Boolean? = null, offKey: Int? = null, powerOn: Boolean? = null) {
+        prefs.updateTv(roomId) {
+            it.copy(cecVolume = volume ?: it.cecVolume, cecPowerOff = powerOff ?: it.cecPowerOff, offKey = offKey ?: it.offKey, cecPowerOn = powerOn ?: it.cecPowerOn)
+        }
         syncActiveTv()
     }
 
@@ -504,7 +511,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             "appletv" -> { d.atvCredentials = null; d.airplayCredentials = null; d.atvHost = null; d.atvName = null; d.atvServiceName = null; d.cachedApps = emptyMap() }
             "samsung" -> { d.tvIp = null; d.tvName = null; d.tvMac = null; d.tvWsToken = null; d.tvIpControlToken = null; d.inputMethod = null }
             "sonos" -> { d.sonosIp = null; d.sonosName = null }
-            "roku", "googletv", "firetv" -> prefs.updateTv(roomId) { it.copy(kind = "room", ip = "", serial = null, mac = null, model = null, cecVolume = null, cecPowerOff = null, offKey = null) }
+            "roku", "googletv", "firetv" -> prefs.updateTv(roomId) { it.copy(kind = "room", ip = "", serial = null, mac = null, model = null, cecVolume = null, cecPowerOff = null, offKey = null, cecPowerOn = null, isTv = null) }
         }
         links(roomId).let { l -> l.appleTv.reset(); l.tv.reset(); l.sonos.reset(); l.airplay.stop() }
         syncActiveTv()
@@ -712,6 +719,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val n = kotlin.math.abs(steps)
         when {
             isSmart -> repeat(n) { smart?.volumeStep(steps > 0) }
+            // A Roku with an Apple TV in the room: the Roku changes the TV's volume directly,
+            // unless its volume test said it can't (then the Apple TV tries over HDMI).
+            tvIsRoku && roku.entry?.cecVolume != false -> repeat(n) { roku.volumeStep(steps > 0) }
             hasAppleTv -> appleTv.withClient { atv -> repeat(n) { atv.press(if (steps > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) } }
             dp.tvIp != null -> repeat(n) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
             else -> throw IOException("Nothing in ${activeName} controls volume yet.")
@@ -1003,7 +1013,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         _messages.tryEmit("Turning on ${activeName}…")
         st.powerOn()
         if (!st.waitUntilOn(25_000)) throw IOException(
-            if (st === roku) "${activeName} didn't turn on. Check that Fast TV start is on (TV Settings > System > Power)."
+            if (st === roku && roku.isPlayer) "The Roku in ${activeName} didn't wake up. Check that it's plugged into the wall (not the TV's USB port) and on Wi-Fi."
+            else if (st === roku) "${activeName} didn't turn on. Check that Fast TV start is on (TV Settings > System > Power)."
             else if (st === fireTv) "The Fire TV in ${activeName} didn't wake up. Check that it's plugged in and on Wi-Fi."
             else "${activeName} didn't turn on. Check that network standby is on in the TV's power settings.",
         )
