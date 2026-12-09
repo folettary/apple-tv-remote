@@ -35,8 +35,10 @@ class AirPlayLink(
     private var job: Job? = null
 
     /** Starts (or keeps) the session; safe to call often. */
+    @Volatile private var retryNow = false
+
     fun ensure() {
-        if (job?.isActive == true) return
+        if (job?.isActive == true) { retryNow = true; return }
         if (prefs.atvCredentials == null || prefs.atvHost == null) { _status.value = AirPlayStatus.NOT_SET_UP; return }
         if (_status.value == AirPlayStatus.NEEDS_PAIRING && prefs.airplayCredentials == null) return
         job = scope.launch { run() }
@@ -55,6 +57,8 @@ class AirPlayLink(
                 mrp = m
                 _status.value = AirPlayStatus.CONNECTED
                 backoff = 2000L
+                // Ask for the current item right away instead of waiting for the Apple TV to push one.
+                scope.launch { delay(500); runCatching { m.refresh() } }
                 val relay = scope.launch { m.nowPlaying.collect { _nowPlaying.value = it } }
                 m.closed.await()
                 relay.cancel()
@@ -75,7 +79,10 @@ class AirPlayLink(
                 if (mrp === m) mrp = null
                 _nowPlaying.value = null
             }
-            delay(backoff)
+            // Wait out the backoff, but go again at once if something needs the session now.
+            retryNow = false
+            val until = System.currentTimeMillis() + backoff
+            while (System.currentTimeMillis() < until && !retryNow) delay(250)
             backoff = (backoff * 2).coerceAtMost(60_000L)
         }
         if (_status.value == AirPlayStatus.CONNECTED || _status.value == AirPlayStatus.CONNECTING) _status.value = AirPlayStatus.OFFLINE

@@ -188,6 +188,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 canSeek = a.durationS != null,
             )
         }
+        // Something's on but AirPlay has no details: make sure its session is up (no-op if it is).
+        airplay.ensure()
         val flags = appleTv.mediaFlags.value ?: return null
         return when {
             flags and 0x2L != 0L -> NowPlaying("Apple TV", paused = false, positionAtMs = 0)
