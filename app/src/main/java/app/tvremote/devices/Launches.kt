@@ -83,6 +83,8 @@ class Launches(private val hub: DeviceHub) {
     @Volatile private var autoPressedAt = 0L
     @Volatile private var coldStart = false
     @Volatile private var coldResent = false
+    /** When the link first went (a resend doesn't reset it): launch times are measured from here. */
+    @Volatile private var firstSentAt = 0L
 
     private fun update(id: Long, change: (Launch) -> Launch) {
         val cur = _launch.value ?: return
@@ -129,7 +131,7 @@ class Launches(private val hub: DeviceHub) {
     ) {
         if (current != id) return
         this.coldStart = coldStart && again != null && landing == Landing.TITLE
-        this.target = target; this.again = again; this.search = search; sentAt = sentAtMs
+        this.target = target; this.again = again; this.search = search; sentAt = sentAtMs; firstSentAt = sentAtMs
         serviceId = serviceKey
         val blind = !hub.launchCanSeePlaying()
         update(id) {
@@ -215,8 +217,30 @@ class Launches(private val hub: DeviceHub) {
     /** Netflix (and any app on its profile screen) must never get a blind Select. */
     private val mayAutoPress get() = serviceId != "netflix"
 
+    /**
+     * How long to wait before deciding nothing will start by itself: what this app has taken to
+     * start on this device before, with room to spare. Null until it has been seen once.
+     */
+    private fun patienceMs(): Long? = hub.prefs.launchMs(learnKey)?.let { (it * 1.4).toLong() + 3_000 }?.coerceAtMost(60_000)
+
+    /** Playback started with nothing pressed: remember how long it took, or that a resend did it. */
+    private fun learnSelfStart(now: Long) {
+        if (lastSelectAt >= firstSentAt || autoPressedAt > 0 || resent) return
+        if (coldResent) { hub.prefs.setResendNeeded(learnKey, true); return }
+        val took = (now - firstSentAt).toInt()
+        val old = hub.prefs.launchMs(learnKey)
+        // Leans on the slower runs, so one quick start doesn't make the card impatient again.
+        hub.prefs.setLaunchMs(learnKey, if (old == null) took else maxOf((old * 2 + took) / 3, (old + took) / 2))
+        if (coldStart) hub.prefs.setResendNeeded(learnKey, false)
+    }
+
     private suspend fun watch(id: Long, landing: Landing, blind: Boolean) {
         val deadline = sentAt + if (landing == Landing.SEARCH) 180_000 else 120_000
+        val patience = if (blind) null else patienceMs()
+        val resendFast = hub.prefs.resendNeeded(learnKey)
+        if (patience != null && landing == Landing.TITLE) update(id) {
+            it.copy(status = "Starting ${it.service}. It usually takes about ${(patience - 3_000) / 1400 } s here.")
+        }
         var openedAt = 0L
         var settledAt = 0L
         delay(1500)
@@ -225,6 +249,7 @@ class Launches(private val hub: DeviceHub) {
             val p = runCatching { hub.launchProbe(target, sentAt) }.getOrDefault(Probe(null, null))
             val l = _launch.value ?: return
             if (p.playing == true) {
+                if (landing == Landing.TITLE) learnSelfStart(now)
                 // A press from the title page started it: next time Play is pressed for you.
                 if (selectStage == Stage.TITLE_PAGE && now - lastSelectAt < 15_000 && mayAutoPress && landing == Landing.TITLE) {
                     hub.prefs.setPressPlayLearned(learnKey, true)
@@ -246,8 +271,16 @@ class Launches(private val hub: DeviceHub) {
             }
 
             // The app had to start up and may have dropped the link on the way (Disney+ on Fire TV
-            // lands on its home screen): once it's been up a few seconds, send the link again.
-            if (coldStart && !coldResent && p.opened == true && p.playing == false && now - openedAt > 6_000 && lastSelectAt < sentAt) {
+            // lands on its home screen): send it again once the app is up. Never while a slow app
+            // may still be loading the title (Netflix on a slow stick takes 20 s or more): wait
+            // as long as it usually takes, or 12 s the first time, unless this app is known to
+            // need the resend.
+            val coldWait = when {
+                resendFast -> now - openedAt > 6_000
+                patience != null -> now - openedAt > 6_000 && now - firstSentAt > patience
+                else -> now - openedAt > 12_000
+            }
+            if (coldStart && !coldResent && p.opened == true && p.playing == false && coldWait && lastSelectAt < sentAt) {
                 coldResent = true
                 openAgain()
                 resent = false // a profile pick afterwards still gets its one resend
@@ -270,13 +303,17 @@ class Launches(private val hub: DeviceHub) {
                     // Search helper closed (Done or X): nothing left for the card to say.
                     if (landing == Landing.SEARCH && hub.assist.value == null) { _launch.value = null; return }
                     if (landing == Landing.TITLE) {
-                        val settled = when {
+                        // A slow app gets as long as it usually takes before Play is offered.
+                        val patient = patience == null || now - firstSentAt > patience
+                        val settled = patient && when {
                             blind -> p.opened == true || sinceSent > 8_000
                             p.opened == true -> now - openedAt > 6_000
                             p.opened == false -> false
                             else -> sinceSent > 9_000
                         }
-                        if (settled) {
+                        // A cold start that may still need its resend waits for it first.
+                        val resendDue = coldStart && !coldResent && p.opened == true && lastSelectAt < sentAt
+                        if (settled && !resendDue) {
                             settledAt = now
                             toTitlePage(id, p)
                         } else if (p.opened == false && sinceSent > 25_000) {

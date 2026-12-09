@@ -164,6 +164,12 @@ class Prefs(context: Context) {
     /** Apps seen landing on their title page on a device (key "device|service"): Play is pressed for you there. */
     fun pressPlayLearned(key: String): Boolean = sp.getBoolean("autoplay_$key", false)
     fun setPressPlayLearned(key: String, learned: Boolean) = sp.edit().putBoolean("autoplay_$key", learned).apply()
+    /** How long the app usually takes to start playing by itself on a device (ms), or null. */
+    fun launchMs(key: String): Int? = sp.getInt("launchms_$key", -1).takeIf { it > 0 }
+    fun setLaunchMs(key: String, ms: Int) = sp.edit().putInt("launchms_$key", ms).apply()
+    /** The app drops a link on a cold start on this device, so it's sent again without waiting long. */
+    fun resendNeeded(key: String): Boolean = sp.getBoolean("resend_$key", false)
+    fun setResendNeeded(key: String, needed: Boolean) = sp.edit().putBoolean("resend_$key", needed).apply()
     fun iconUrl(serviceId: String): String? = str("icon_$serviceId")
     fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("icon_$serviceId", url).apply()
 
