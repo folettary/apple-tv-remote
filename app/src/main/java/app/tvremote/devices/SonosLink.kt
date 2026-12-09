@@ -65,7 +65,13 @@ class SonosLink(
             val newLevel = call { it.changeVolume(delta) }
             _volume.value = newLevel
         }
-        if (_muted.value && delta > 0) setMuted(false)
+        // Like a real remote, turning it up unmutes. Ask the Sonos itself: the cached flag can be
+        // stale when something else (the TV, the Sonos app) muted it.
+        if (delta > 0) {
+            val muted = runCatching { call { it.isMuted() } }.getOrDefault(_muted.value)
+            _muted.value = muted
+            if (muted) setMuted(false)
+        }
     }
 
     /** For the slider: shows the new value immediately and sends only the latest one. */
