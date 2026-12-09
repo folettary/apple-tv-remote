@@ -53,6 +53,8 @@ data class AddRequest(
     val googleTv: Boolean = false,
     /** Straight to Fire TV setup: "setup" (all of it), "allow" (approve the phone again) or "cec" (power and volume tests). */
     val fireTv: String? = null,
+    /** Straight to Roku setup for a room: "setup" (all of it) or "tests" (HDMI-CEC, power and volume tests). */
+    val roku: String? = null,
 )
 
 /** Opens "Add a room" / "Add a device" over the app, from anywhere (including the floating quick remote). */
@@ -80,6 +82,12 @@ object AddTv {
         request.value = AddRequest(roomId, fireTv = part)
     }
 
+    /** Straight to Roku setup for a room: [part] is "setup" or "tests" (see [AddRequest.roku]). */
+    fun openRoku(hub: DeviceHub, roomId: String, part: String = "setup") {
+        open(hub, roomId)
+        request.value = AddRequest(roomId, roku = part)
+    }
+
     fun close() { request.value = null }
 }
 
@@ -98,6 +106,7 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
                 req.roomId == null -> AddDeviceStep.NAME_ROOM
                 req.googleTv -> AddDeviceStep.GOOGLE_TV
                 req.fireTv != null -> AddDeviceStep.FIRE_TV
+                req.roku != null -> AddDeviceStep.ROKU
                 else -> AddDeviceStep.KIND
             },
         )
@@ -107,7 +116,9 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
     LaunchedEffect(roomId) { roomId?.let { if (hub.activeTvId.value != it) hub.switchTo(it) } }
 
     if (step == AddDeviceStep.ROKU) {
-        AddTvWizard(hub, roomId) { step = AddDeviceStep.DONE; added = "Roku TV" }
+        AddTvWizard(hub, roomId, testsOnly = req.roku == "tests") {
+            if (req.roku != null) onFinished() else { step = AddDeviceStep.DONE; added = if (hub.roku.isPlayer) "Roku" else "Roku TV" }
+        }
         return
     }
     if (step == AddDeviceStep.GOOGLE_TV) {
@@ -192,7 +203,7 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
     }
 }
 
-private enum class AddStep { KIND, FIND, CONTROL, NAME, POWER, DONE }
+private enum class AddStep { KIND, FIND, CONTROL, NAME, CEC, POWER, VOLUME, DONE }
 
 /**
  * Guided setup for another TV, in the same style as the first-run setup: each step finds
@@ -200,12 +211,27 @@ private enum class AddStep { KIND, FIND, CONTROL, NAME, POWER, DONE }
  * Today that's a Roku TV; Google TV slots in as another kind later.
  */
 @Composable
-fun AddTvWizard(hub: DeviceHub, roomId: String? = null, onFinished: () -> Unit) {
-    var step by rememberSaveable { mutableStateOf(if (roomId != null) AddStep.FIND else AddStep.KIND) }
+fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = false, onFinished: () -> Unit) {
+    var step by rememberSaveable {
+        mutableStateOf(
+            when {
+                testsOnly -> if (hub.roku.isPlayer) AddStep.CEC else AddStep.POWER
+                roomId != null -> AddStep.FIND
+                else -> AddStep.KIND
+            },
+        )
+    }
     var ip by rememberSaveable { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<RokuInfo?>(null) }
     var savedName by rememberSaveable { mutableStateOf("") }
     val steps = AddStep.entries
+    // A Roku added before the app told players from TVs: find out which it is before testing.
+    LaunchedEffect(Unit) {
+        if (testsOnly && hub.roku.entry?.isTv == null) {
+            runCatching { hub.roku.refresh() }
+            if (hub.roku.isPlayer && step == AddStep.POWER) step = AddStep.CEC
+        }
+    }
 
     fun back() {
         when (step) {
@@ -213,7 +239,7 @@ fun AddTvWizard(hub: DeviceHub, roomId: String? = null, onFinished: () -> Unit) 
             AddStep.FIND -> if (roomId != null) onFinished() else step = AddStep.KIND
             AddStep.CONTROL -> step = AddStep.FIND
             AddStep.NAME -> step = AddStep.CONTROL
-            AddStep.POWER, AddStep.DONE -> onFinished() // the TV is saved by now
+            AddStep.CEC, AddStep.POWER, AddStep.VOLUME, AddStep.DONE -> onFinished() // the TV is saved by now
         }
     }
     BackHandler { back() }
@@ -240,15 +266,23 @@ fun AddTvWizard(hub: DeviceHub, roomId: String? = null, onFinished: () -> Unit) 
                     AddStep.NAME -> ip?.let {
                         if (roomId != null) LaunchedEffect(it) {
                             // Adding to a room: the room already has a name.
-                            hub.setRoomRoku(roomId, TvEntry(id = roomId, kind = "roku", name = hub.roomName(roomId), ip = it, serial = info?.serial, mac = info?.mac))
+                            hub.setRoomRoku(roomId, TvEntry(id = roomId, kind = "roku", name = hub.roomName(roomId), ip = it, serial = info?.serial, mac = info?.mac, isTv = info?.isTv))
                             savedName = hub.roomName(roomId)
-                            step = if (info?.isTv != false) AddStep.POWER else AddStep.DONE
+                            step = if (info?.isTv != false) AddStep.POWER else AddStep.CEC
                         } else NameStep(hub, it, info) { name, isTv ->
                             savedName = name
-                            step = if (isTv) AddStep.POWER else AddStep.DONE
+                            step = if (isTv) AddStep.POWER else AddStep.CEC
                         }
                     }
-                    AddStep.POWER -> PowerStep(hub) { step = AddStep.DONE }
+                    AddStep.CEC -> CecStep { step = AddStep.POWER }
+                    AddStep.POWER -> {
+                        val id = hub.roku.entry?.id
+                        if (hub.roku.isPlayer && id != null) PlayerPowerStep(hub, id) { step = AddStep.VOLUME }
+                        else PowerStep(hub) { step = AddStep.VOLUME }
+                    }
+                    AddStep.VOLUME -> hub.roku.entry?.id?.let { id ->
+                        RokuVolumeStep(hub, id) { if (testsOnly) onFinished() else step = AddStep.DONE }
+                    }
                     AddStep.DONE -> AddDone(savedName.ifBlank { hub.activeName }, onFinished)
                 }
             }
@@ -364,6 +398,7 @@ private fun NameStep(hub: DeviceHub, ip: String, info: RokuInfo?, onSaved: (Stri
             ip = ip,
             serial = serial,
             mac = info?.mac,
+            isTv = info?.isTv,
         )
         hub.addTv(entry)
         onSaved(entry.name, info?.isTv != false)
@@ -405,6 +440,152 @@ private fun PowerStep(hub: DeviceHub, onDone: () -> Unit) {
             Secondary("Skip the test", onClick = onDone)
         }
     }
+}
+
+/**
+ * A Roku player (not a Roku TV) reaches the TV's power and volume only through the HDMI cable
+ * (HDMI-CEC). It has to be on at both ends: on the Roku and on the TV (LG calls it SimpLink).
+ */
+@Composable
+private fun CecStep(onDone: () -> Unit) {
+    Title(
+        "Let the Roku control the TV",
+        "This Roku is a streaming player, so it turns the TV on and off and changes its volume through the HDMI cable (HDMI-CEC). That has to be on at both ends.",
+    )
+    Text("On the Roku", style = MaterialTheme.typography.titleMedium)
+    Numbered(
+        "On the Roku remote, press Home.",
+        "Go to Settings > System > Control other devices (CEC).",
+        "Turn on 1-Touch Play, Power on other devices (TV power) and TV volume. Turn on Power off other devices too, if it's listed.",
+        "In Settings > System > Power, turn off Auto power savings if it's there, so the Roku keeps listening while it's idle.",
+    )
+    Text("On an LG TV (SimpLink)", style = MaterialTheme.typography.titleMedium)
+    Numbered(
+        "On the LG remote, press the Settings (gear) button, then choose All Settings.",
+        "Go to General > Devices > HDMI Settings. On older LGs it's General > SimpLink, or the SimpLink button on the remote.",
+        "Turn on SimpLink (HDMI-CEC).",
+        "Turn on Auto Power Sync (on some LGs: Sync Power On), so the TV turns on and off with the Roku.",
+    )
+    Text(
+        "Other brands call it Anynet+ (Samsung), Bravia Sync (Sony), or CEC (Vizio, TCL, Hisense). Also plug the Roku's power into the wall, not the TV's USB port: a USB-powered Roku shuts off with the TV and can't turn it back on.",
+        color = Palette.TextDim,
+    )
+    Primary("Done, test it", onClick = onDone)
+}
+
+/** Roku player: turns it off, then wakes it, asking at each step whether the TV followed. Saves the answers. */
+@Composable
+private fun PlayerPowerStep(hub: DeviceHub, roomId: String, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var stage by remember { mutableStateOf("start") } // start, waiting, off, on, finished
+    var offWorks by remember { mutableStateOf<Boolean?>(null) }
+    var onWorks by remember { mutableStateOf<Boolean?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun wake() {
+        scope.launch {
+            stage = "waiting"
+            delay(3000)
+            val r = runCatching { hub.roku.powerOn() }
+            if (r.isFailure) { error = r.exceptionOrNull()?.message; onWorks = false; stage = "finished"; return@launch }
+            delay(7000)
+            stage = "on"
+        }
+    }
+
+    Title("Test power", "The app turns the TV off through the Roku, then back on. Watch the TV.")
+    when (stage) {
+        "start" -> {
+            Primary("Turn it off") {
+                error = null
+                scope.launch {
+                    stage = "waiting"
+                    val r = runCatching { hub.roku.powerOff() }
+                    if (r.isFailure) { error = r.exceptionOrNull()?.message; stage = "start" } else { delay(4000); stage = "off" }
+                }
+            }
+            Secondary("Skip the test", onClick = onDone)
+        }
+        "waiting" -> Working("Sending…")
+        "off" -> {
+            Text("Did the TV turn off?", style = MaterialTheme.typography.titleMedium)
+            Primary("Yes, it's off") { offWorks = true; hub.setFireTvCec(roomId, powerOff = true); wake() }
+            Secondary("No, it's still on") { offWorks = false; hub.setFireTvCec(roomId, powerOff = false); wake() }
+        }
+        "on" -> {
+            Text("Did the TV come on and show the Roku?", style = MaterialTheme.typography.titleMedium)
+            Primary("Yes") { onWorks = true; hub.setFireTvCec(roomId, powerOn = true); stage = "finished" }
+            Secondary("No") { onWorks = false; hub.setFireTvCec(roomId, powerOn = false); stage = "finished" }
+        }
+        else -> {
+            if (offWorks != false && onWorks == true) Success("Power works both ways")
+            if (offWorks == false) Problem(
+                "The TV didn't turn off with the Roku. Check Power off other devices on the Roku, and SimpLink with Auto Power Sync on the LG (previous step), then test again.",
+            )
+            if (onWorks == false) Problem(
+                "The TV didn't come on with the Roku. Check 1-Touch Play on the Roku, and SimpLink with Auto Power Sync on the LG. If the Roku is powered from the TV's USB port, plug it into the wall instead. Until then, turn the TV on with its own remote; the app's other buttons still work.",
+            )
+            Primary("Continue", onClick = onDone)
+            Secondary("Test again") { stage = "start"; offWorks = null; onWorks = null; error = null }
+        }
+    }
+    error?.let { Problem(it) }
+}
+
+/** Sends volume up then down and asks whether the TV's volume moved; saves the answer for the room. */
+@Composable
+private fun RokuVolumeStep(hub: DeviceHub, roomId: String, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val player = hub.roku.isPlayer
+    var stage by remember { mutableStateOf("start") } // start, sending, ask, yes, no
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Title("Test volume", "The app turns the volume up 3 steps, then back down 3. Watch the TV for its volume bar.")
+    when (stage) {
+        "start" -> {
+            Primary("Test volume") {
+                error = null
+                scope.launch {
+                    stage = "sending"
+                    // Straight to the Roku, so an earlier "no" doesn't block the test.
+                    val r = runCatching {
+                        repeat(3) { hub.roku.key("VolumeUp"); delay(400) }
+                        delay(1200)
+                        repeat(3) { hub.roku.key("VolumeDown"); delay(400) }
+                    }
+                    if (r.isFailure) { error = r.exceptionOrNull()?.message; stage = "start" } else stage = "ask"
+                }
+            }
+            Secondary("Skip the test", onClick = onDone)
+        }
+        "sending" -> Working("Volume up… then down…")
+        "ask" -> {
+            Text("Did the TV's volume go up and back down?", style = MaterialTheme.typography.titleMedium)
+            Primary("Yes") { hub.setFireTvCec(roomId, volume = true); stage = "yes" }
+            Secondary("No, nothing changed") { stage = "no" }
+        }
+        "yes" -> {
+            Success("Volume works from the app")
+            Text("The volume buttons and the phone's own volume keys (while the app is open) change the TV's volume.", color = Palette.TextDim)
+            Primary("Continue", onClick = onDone)
+        }
+        else -> {
+            Problem(if (player) "The TV didn't take volume from the Roku." else "The volume didn't change.")
+            Text("Things to try, then test again:", style = MaterialTheme.typography.titleMedium)
+            if (player) Numbered(
+                "On the Roku: Settings > System > Control other devices (CEC), and turn on TV volume.",
+                "On the LG: Settings > All Settings > General > Devices > HDMI Settings, and turn on SimpLink (HDMI-CEC).",
+                "If sound goes to a soundbar or receiver, turn on its HDMI-CEC too (or test with the TV's own speakers).",
+                "Unplug the TV and the Roku from the wall for a minute, then plug them back in. CEC sometimes needs this after it's turned on.",
+            ) else Numbered(
+                "If sound goes to a soundbar or receiver, turn on HDMI-CEC (ARC) on it and on the Roku TV: Settings > System > Control other devices (CEC).",
+                "Check that Control by mobile apps > Network access is Enabled (Settings > System > Advanced system settings).",
+            )
+            Primary("Test again") { stage = "start" }
+            Secondary("Use the TV's remote for volume") { hub.setFireTvCec(roomId, volume = false); onDone() }
+        }
+    }
+    error?.let { Problem(it) }
 }
 
 @Composable
