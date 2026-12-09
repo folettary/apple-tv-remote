@@ -159,11 +159,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // The AirPlay session knows the title, app, artwork and position, and can seek.
         airplay.nowPlaying.value?.let { a ->
             // A series reads "Show" over "S5 E3 · Episode title"; anything else shows its own title.
-            val series = a.series
+            // Some apps (Peacock) send only the episode's title: find it among My List's shows.
+            val match = if (a.series == null && a.season == null && a.subtitle == null) a.title?.let { episodeInMyList(it) } else null
+            val series = a.series ?: match?.first?.title
             val title = series ?: a.title
             val episodeTitle = if (series != null) a.title?.takeIf { it != series } else a.subtitle?.takeIf { it != title }
+            val season = a.season ?: match?.second?.season
+            val episode = a.episode ?: match?.second?.number
             val sub = listOfNotNull(
-                listOfNotNull(a.season?.let { "S$it" }, a.episode?.let { "E$it" }).joinToString(" ").ifBlank { null },
+                listOfNotNull(season?.let { "S$it" }, episode?.let { "E$it" }).joinToString(" ").ifBlank { null },
                 episodeTitle,
             ).joinToString(" · ").ifBlank { null }
             val elapsedAt = a.elapsedAtMs
@@ -188,7 +192,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 title = title,
                 subtitle = sub,
                 artwork = a.artwork,
-                artworkUrl = a.artworkUrl ?: if (a.artwork == null) title?.let { posterForPlaying(it) } else null,
+                artworkUrl = a.artworkUrl ?: if (a.artwork == null) (match?.first?.poster ?: title?.let { posterForPlaying(it) }) else null,
                 canSeek = a.durationS != null,
             )
         }
@@ -213,6 +217,28 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             kotlinx.coroutines.withTimeoutOrNull(if (isRoku) 4000L else 1000L) { pokes.first { it != seen } }
         }
     }.distinctUntilChanged().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), null)
+
+    private val playingEpisodes = java.util.concurrent.ConcurrentHashMap<String, Pair<SavedTitle, EpisodeItem>?>()
+    private val episodeLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * The saved show and episode whose title is [episodeTitle]. Uses episode lists already loaded;
+     * otherwise loads My List's shows once in the background (TVmaze, free; never the paid catalog).
+     */
+    private fun episodeInMyList(episodeTitle: String): Pair<SavedTitle, EpisodeItem>? {
+        val key = episodeTitle.trim().lowercase()
+        playingEpisodes[key]?.let { return it }
+        fun find(t: SavedTitle) = library.cached(t.id)?.episodes?.firstOrNull { it.title.trim().lowercase() == key }?.let { t to it }
+        val shows = library.items.value.filter { it.isSeries }
+        shows.firstNotNullOfOrNull { find(it) }?.let { playingEpisodes[key] = it; return it }
+        if (episodeLookups.add(key)) scope.launch {
+            for (t in shows) {
+                runCatching { library.episodes(t.id, t.imdbId, t.title, allowPaid = false) }
+                find(t)?.let { playingEpisodes[key] = it; pokes.value++; return@launch }
+            }
+        }
+        return null
+    }
 
     private val playingPosters = java.util.concurrent.ConcurrentHashMap<String, String>()
 
