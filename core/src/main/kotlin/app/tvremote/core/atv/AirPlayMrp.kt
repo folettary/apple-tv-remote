@@ -161,6 +161,24 @@ internal class HapSocket(host: String, port: Int, readTimeoutMs: Int) {
  *  3. Media Remote protobuf messages flow over the data stream.
  * Reference: pyatv (protocols/airplay ap2_session.py, channels.py; protocols/mrp).
  */
+/** "S6:E2 The Girl with the Curls", "S6, E2 · Title", "S6 E2" */
+internal val EPISODE_LINE = Regex("""^\s*S(\d+)\s*[:,]?\s*E(\d+)\s*[:\-–·]?\s*(.*)$""", RegexOption.IGNORE_CASE)
+
+/** Names for apps that don't send their own display name. */
+internal val APP_NAMES = mapOf(
+    "com.disney.disneyplus" to "Disney+",
+    "com.netflix.Netflix" to "Netflix",
+    "com.wbd.stream" to "HBO Max",
+    "com.hbo.hbonow" to "HBO Max",
+    "com.cbsvideo.app" to "Paramount+",
+    "com.peacocktv.peacock" to "Peacock",
+    "com.google.ios.youtubeunplugged" to "YouTube TV",
+    "com.google.ios.youtube" to "YouTube",
+    "com.amazon.aiv.AIVApp" to "Prime Video",
+    "com.apple.TVWatchList" to "Apple TV",
+    "com.hulu.plus" to "Disney+",
+)
+
 class AirPlayMrp(
     private val host: String,
     private val port: Int,
@@ -445,7 +463,7 @@ class AirPlayMrp(
     private fun send(msg: ByteArray) {
         val d = data ?: throw IOException("AirPlay not connected")
         val payload = BPlist.write(mapOf("params" to mapOf("data" to PbWriter.varintBytes(msg.size.toLong()) + msg)))
-        d.write(frame("sync", "comm", sendSeq.getAndIncrement(), payload)) // each frame its own seqno, like pyatv
+        d.write(frame("sync", "comm", sendSeq.get(), payload)) // one seqno for the session, like pyatv
         framesOut++
     }
 
@@ -532,7 +550,6 @@ class AirPlayMrp(
     /** What's been received, then what the Apple TV last said about the current item. */
     val debug: String get() = "frames in=$framesIn out=$framesOut messages=${synchronized(seen) { seen.toString() }} " +
         "last=${if (lastMessageAt == 0L) "never" else "${(System.currentTimeMillis() - lastMessageAt) / 1000}s ago"}\n$detail"
-        private set
     private var activeBundle: String? = null
 
     private fun player(path: PbMessage?): Player {
@@ -619,14 +636,16 @@ class AirPlayMrp(
             legacy?.fields?.keys?.let { append("legacy fields: $it\n") }
             append("artwork: ${p.artwork?.size ?: 0} bytes, asked=${p.artworkAskedFor != null}")
         }
+        // Some apps (Disney+) put the episode in one line, field 7: "S6:E2 The Girl with the Curls".
+        val episodeLine = str(7)?.let { EPISODE_LINE.find(it) }
         _nowPlaying.value = AtvNowPlaying(
-            app = p.app,
+            app = p.app ?: APP_NAMES[p.bundle],
             bundleId = p.bundle.ifBlank { null },
             title = title,
             series = str(63),
-            subtitle = str(2),
-            season = int(10)?.takeIf { it > 0 },
-            episode = int(11)?.takeIf { it > 0 },
+            subtitle = str(2) ?: episodeLine?.groupValues?.get(3)?.trim()?.ifBlank { null },
+            season = int(10)?.takeIf { it > 0 } ?: episodeLine?.groupValues?.get(1)?.toIntOrNull(),
+            episode = int(11)?.takeIf { it > 0 } ?: episodeLine?.groupValues?.get(2)?.toIntOrNull(),
             playing = playing,
             durationS = (dbl(14) ?: legacy?.double(3))?.takeIf { it > 0 && it.isFinite() },
             elapsedS = dbl(35) ?: legacy?.double(4),
