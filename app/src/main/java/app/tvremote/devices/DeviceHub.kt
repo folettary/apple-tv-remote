@@ -909,15 +909,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      *  3. opening the app and typing the title into its search (Netflix, which isn't in the
      *     Apple TV app). Apps that take links just open, with a note on what went wrong.
      */
-    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false) {
+    /** [ep]: the episode's season and number, when playing one episode of a show. */
+    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null) {
         val name = if (picked.viaHulu) "Disney+" else picked.serviceName
         val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
         act {
             runCatching {
                 when {
                     isRoku -> watchOnRoku(picked, title, series, episode, id)
-                    isGoogleTv -> watchOnGoogleTv(picked, title, id)
-                    isFireTv -> watchOnFireTv(picked, title, id)
+                    isGoogleTv -> watchOnGoogleTv(picked, title, id, ep)
+                    isFireTv -> watchOnFireTv(picked, title, id, ep)
                     else -> watchOnAppleTv(picked, title, id)
                 }
             }.onFailure { launches.failed(id); if (it is kotlinx.coroutines.CancellationException) throw it; report(it) }
@@ -1079,7 +1080,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * titles use the Prime app's gti link. Without one, the app opens and the search helper
      * types the title. Hulu titles go to Disney+, as everywhere.
      */
-    private suspend fun watchOnGoogleTv(picked: WatchOption, title: String?, id: Long) {
+    private suspend fun watchOnGoogleTv(picked: WatchOption, title: String?, id: Long, ep: Pair<Int, Int>? = null) {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
         val option = looked?.getOrNull() ?: picked
         ensureSmartOn()
@@ -1087,8 +1088,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val serviceName = if (option.viaHulu) "Disney+" else option.serviceName
         // Only a link the service's TV app is known to take; anything else would open the TV's web browser.
         val direct = if (option.viaHulu || option.url.isBlank()) null else GoogleTvLinks.tvLink(serviceId, option.url)
-        val fromPage = if (direct == null && serviceId == "prime" && option.url.isNotBlank()) primeAppLink(option.url) else null
-        val url = direct ?: fromPage
+        val episodeLink = if (serviceId == "prime" && ep != null && option.url.isNotBlank()) runCatching { primeEpisodeLink(option.url, ep) }.getOrNull() else null
+        val fromPage = if (direct == null && episodeLink == null && serviceId == "prime" && option.url.isNotBlank()) primeAppLink(option.url) else null
+        val url = episodeLink ?: direct ?: fromPage
         val target = Launches.Target(appId = serviceName)
         if (url != null) {
             val t0 = System.currentTimeMillis()
@@ -1139,12 +1141,44 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return PrimeLinks.appLink(gti)
     }
 
+    /** A Prime title's web page (by its Prime id or ASIN), or null. */
+    private suspend fun primePage(id: String): String? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        PrimeLinks.pagesFor(id).firstNotNullOfOrNull { page ->
+            runCatching {
+                val req = okhttp3.Request.Builder().url(page)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .build()
+                primeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+            }.getOrNull()
+        }
+    }
+
+    /**
+     * The Prime app link for one episode. Amazon's episode links (and the show's id) open the
+     * show's page, where Play resumes wherever you left off; the episode's own id opens that
+     * episode. It's read from the show's web page (or its season's), once, then remembered.
+     */
+    private suspend fun primeEpisodeLink(url: String, ep: Pair<Int, Int>): String? {
+        val (season, number) = ep
+        val base = PrimeLinks.gti(url) ?: PrimeLinks.asin(url) ?: return null
+        val key = "ep:$base:$season:$number"
+        primeIds.getString(key, null)?.let { return PrimeLinks.appLink(it) }
+        val html = primePage(base) ?: return null
+        val gti = PrimeLinks.episodeGti(html, season, number)
+            ?: PrimeLinks.seasonGti(html, season)?.let { sid -> primePage(sid)?.let { PrimeLinks.episodeGti(it, season, number) } }
+            ?: return null
+        if (gti == PrimeLinks.gti(url)) return null
+        primeIds.edit().putString(key, gti).apply()
+        return PrimeLinks.appLink(gti)
+    }
+
     /**
      * Plays a title on the Fire TV: the title's link handed to its app (Netflix, Disney+ and the
      * Apple TV app go straight to the title). Otherwise the app opens and the search helper types
      * the title. Hulu titles go to Disney+, as everywhere.
      */
-    private suspend fun watchOnFireTv(picked: WatchOption, title: String?, id: Long) {
+    private suspend fun watchOnFireTv(picked: WatchOption, title: String?, id: Long, ep: Pair<Int, Int>? = null) {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
         val option = looked?.getOrNull() ?: picked
         ensureSmartOn()
@@ -1154,9 +1188,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // Prime Video takes only its own gti link (an Amazon web link does nothing); other apps take their web links.
         val url = when {
             option.viaHulu || option.url.isBlank() -> null
-            serviceId == "prime" -> PrimeLinks.gti(option.url)?.let(PrimeLinks::appLink) ?: primeAppLink(option.url)
+            // One episode: its own Prime id, so Prime opens that episode, not the show's resume point.
+            serviceId == "prime" -> (if (ep != null) runCatching { primeEpisodeLink(option.url, ep) }.getOrNull() else null)
+                ?: PrimeLinks.gti(option.url)?.let(PrimeLinks::appLink) ?: primeAppLink(option.url)
             else -> GoogleTvLinks.forTv(serviceId, option.url)
         }
+        fireTv.noteLink("play ${title ?: ""}${ep?.let { " S${it.first} E${it.second}" } ?: ""}: link ${option.url.ifBlank { "(none)" }} -> ${url ?: "(app + search)"}")
         val target = Launches.Target(appId = pkg)
         if (url != null) {
             // Was the app already on screen? Started cold, some apps (Disney+) drop the link.

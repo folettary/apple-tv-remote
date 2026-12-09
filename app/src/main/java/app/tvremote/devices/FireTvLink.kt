@@ -56,6 +56,9 @@ class FireTvLink(
      * screen after: shown (and copyable) in Settings, so a launch that fails can be seen exactly.
      */
     private val diag = java.util.ArrayDeque<String>()
+    /** Notes what Play is about to send (for Settings > Diagnostics). */
+    fun noteLink(line: String) = note(line)
+
     private fun note(line: String) = synchronized(diag) {
         diag.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + line)
         while (diag.size > 60) diag.removeFirst()
