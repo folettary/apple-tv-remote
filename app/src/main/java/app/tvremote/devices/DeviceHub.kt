@@ -1146,10 +1146,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
         val target = Launches.Target(appId = pkg)
         if (url != null) {
+            // Was the app already on screen? Started cold, some apps (Disney+) drop the link.
+            runCatching { fireTv.refresh() }
+            val cold = fireTv.frontApp != pkg
             val t0 = System.currentTimeMillis()
             if (runCatching { fireTv.openLink(url, pkg) }.getOrDefault(false)) {
                 if (serviceId in FireTv.titleLinksWork || title == null) {
-                    launches.sent(id, Launches.Landing.TITLE, target, again = { fireTv.openLink(url, pkg) }, sentAtMs = t0)
+                    launches.sent(id, Launches.Landing.TITLE, target, again = { fireTv.openLink(url, pkg) }, sentAtMs = t0, coldStart = cold)
                 } else {
                     launches.sent(id, Launches.Landing.TITLE, target, search = { startRokuSearch(title, serviceName, serviceId) }, sentAtMs = t0)
                 }

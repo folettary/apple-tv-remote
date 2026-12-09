@@ -81,6 +81,8 @@ class Launches(private val hub: DeviceHub) {
     @Volatile private var touchedAt = 0L
     @Volatile private var resent = false
     @Volatile private var autoPressedAt = 0L
+    @Volatile private var coldStart = false
+    @Volatile private var coldResent = false
 
     private fun update(id: Long, change: (Launch) -> Launch) {
         val cur = _launch.value ?: return
@@ -97,6 +99,7 @@ class Launches(private val hub: DeviceHub) {
         deviceKey = hub.launchDeviceKey()
         target = Target(); sentAt = 0; again = null; search = null
         lastSelectAt = 0; selectStage = null; touchedAt = 0; resent = false; autoPressedAt = 0
+        coldStart = false; coldResent = false
         _launch.value = Launch(id, title, service, Stage.STARTING, "Opening $service…", poster = poster)
         _started.tryEmit(Unit)
         return id
@@ -115,13 +118,17 @@ class Launches(private val hub: DeviceHub) {
 
     /**
      * The link (or the app) went to the TV. [again] sends the same link once more; [search] starts
-     * the search helper for links that may not land on the title.
+     * the search helper for links that may not land on the title. [coldStart]: the app wasn't on
+     * screen when the link went, and this device's apps can drop a link while starting up, so once
+     * the app is up and nothing plays, the link is sent once more by itself.
      */
     fun sent(
         id: Long, landing: Landing, target: Target = Target(), serviceKey: String = serviceId,
         again: (suspend () -> Unit)? = null, search: (() -> Unit)? = null, sentAtMs: Long = System.currentTimeMillis(),
+        coldStart: Boolean = false,
     ) {
         if (current != id) return
+        this.coldStart = coldStart && again != null && landing == Landing.TITLE
         this.target = target; this.again = again; this.search = search; sentAt = sentAtMs
         serviceId = serviceKey
         val blind = !hub.launchCanSeePlaying()
@@ -236,6 +243,16 @@ class Launches(private val hub: DeviceHub) {
             if (autoPressedAt > 0 && now - autoPressedAt > 12_000 && p.playing == false) {
                 hub.prefs.setPressPlayLearned(learnKey, false)
                 autoPressedAt = 0
+            }
+
+            // The app had to start up and may have dropped the link on the way (Disney+ on Fire TV
+            // lands on its home screen): once it's been up a few seconds, send the link again.
+            if (coldStart && !coldResent && p.opened == true && p.playing == false && now - openedAt > 6_000 && lastSelectAt < sentAt) {
+                coldResent = true
+                openAgain()
+                resent = false // a profile pick afterwards still gets its one resend
+                openedAt = 0
+                delay(1500); continue
             }
 
             // You picked a profile (or pressed Select) and still nothing plays: the app dropped
