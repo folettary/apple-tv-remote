@@ -48,6 +48,10 @@ class RemoteService : Service() {
         hub.appleTv.keepAlive = true
         hub.wake()
 
+        // The TV's now playing as the phone's media player (artwork, seek bar), while something is on.
+        val media = NowPlayingMedia(this, hub, scope).also { nowPlayingMedia = it }
+        scope.launch { hub.nowPlaying.collect { media.update(it) } }
+
         @OptIn(kotlinx.coroutines.FlowPreview::class)
         scope.launch {
             combine(
@@ -97,7 +101,10 @@ class RemoteService : Service() {
         return START_STICKY // if the system kills us, come back
     }
 
+    private var nowPlayingMedia: NowPlayingMedia? = null
+
     override fun onDestroy() {
+        nowPlayingMedia?.release()
         scope.cancel()
         hub.appleTv.keepAlive = false
         super.onDestroy()
@@ -153,7 +160,7 @@ class RemoteService : Service() {
         val npVisible = if (np != null) android.view.View.VISIBLE else android.view.View.GONE
         big.setViewVisibility(R.id.n_np, npVisible)
         if (np != null) {
-            val pos = np.positionMs
+            val pos = np.positionNow()
             val dur = np.durationMs
             val line = listOfNotNull(
                 if (np.paused) "❚❚ Paused" else "▶ Playing",

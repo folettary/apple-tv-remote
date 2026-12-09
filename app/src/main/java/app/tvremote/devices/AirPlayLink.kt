@@ -1,0 +1,111 @@
+package app.tvremote.devices
+
+import app.tvremote.core.atv.AirPlayAuthException
+import app.tvremote.core.atv.AirPlayMrp
+import app.tvremote.core.atv.AtvNowPlaying
+import app.tvremote.core.atv.HapCredentials
+import app.tvremote.data.Prefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.io.IOException
+
+enum class AirPlayStatus { NOT_SET_UP, CONNECTING, CONNECTED, NEEDS_PAIRING, OFFLINE }
+
+/**
+ * The Apple TV's AirPlay remote-control session, kept open while the app is in use or the
+ * notification remote is running. It carries what's playing (title, app, artwork, position)
+ * and seeking. It tries the existing Apple TV pairing first; if the Apple TV wants a separate
+ * AirPlay pairing, [status] says NEEDS_PAIRING until that's done once in Settings.
+ */
+class AirPlayLink(
+    private val prefs: Prefs,
+    private val scope: CoroutineScope,
+    private val wanted: () -> Boolean,
+) {
+    private val _status = MutableStateFlow(AirPlayStatus.NOT_SET_UP)
+    val status: StateFlow<AirPlayStatus> = _status
+    private val _nowPlaying = MutableStateFlow<AtvNowPlaying?>(null)
+    val nowPlaying: StateFlow<AtvNowPlaying?> = _nowPlaying
+
+    @Volatile private var mrp: AirPlayMrp? = null
+    private var job: Job? = null
+
+    /** Starts (or keeps) the session; safe to call often. */
+    fun ensure() {
+        if (job?.isActive == true) return
+        if (prefs.atvCredentials == null || prefs.atvHost == null) { _status.value = AirPlayStatus.NOT_SET_UP; return }
+        if (_status.value == AirPlayStatus.NEEDS_PAIRING && prefs.airplayCredentials == null) return
+        job = scope.launch { run() }
+    }
+
+    private suspend fun run() {
+        var backoff = 2000L
+        while (wanted()) {
+            val host = prefs.atvHost ?: break
+            val own = prefs.airplayCredentials
+            val credsText = own ?: prefs.atvCredentials ?: break
+            _status.value = AirPlayStatus.CONNECTING
+            val m = AirPlayMrp(host, AIRPLAY_PORT, prefs.identity, scope)
+            try {
+                m.connect(HapCredentials.parse(credsText))
+                mrp = m
+                _status.value = AirPlayStatus.CONNECTED
+                backoff = 2000L
+                val relay = scope.launch { m.nowPlaying.collect { _nowPlaying.value = it } }
+                m.closed.await()
+                relay.cancel()
+            } catch (e: AirPlayAuthException) {
+                m.close()
+                if (own == null) {
+                    // The Apple TV wants its own AirPlay pairing: wait for it (Settings > Living Room).
+                    _status.value = AirPlayStatus.NEEDS_PAIRING
+                    break
+                }
+                _status.value = AirPlayStatus.NEEDS_PAIRING
+                prefs.airplayCredentials = null
+                break
+            } catch (e: Exception) {
+                m.close()
+                _status.value = AirPlayStatus.OFFLINE
+            } finally {
+                if (mrp === m) mrp = null
+                _nowPlaying.value = null
+            }
+            delay(backoff)
+            backoff = (backoff * 2).coerceAtMost(60_000L)
+        }
+        if (_status.value == AirPlayStatus.CONNECTED || _status.value == AirPlayStatus.CONNECTING) _status.value = AirPlayStatus.OFFLINE
+    }
+
+    /** Jumps to [seconds] in what's playing on the Apple TV. */
+    suspend fun seek(seconds: Double) {
+        val m = mrp ?: throw IOException("Now Playing isn't connected to the Apple TV yet")
+        m.seek(seconds)
+    }
+
+    /** One-time AirPlay pairing: the Apple TV shows a code. */
+    suspend fun startPairing(): AirPlayMrp.Pairing {
+        val host = prefs.atvHost ?: throw NotSetUpException("Apple TV")
+        return AirPlayMrp(host, AIRPLAY_PORT, prefs.identity, scope).startPairing()
+    }
+
+    fun paired(creds: HapCredentials) {
+        prefs.airplayCredentials = creds.serialize()
+        restart()
+    }
+
+    fun restart() {
+        job?.cancel()
+        mrp?.close()
+        mrp = null
+        _status.value = AirPlayStatus.CONNECTING
+        job = null
+        ensure()
+    }
+
+    companion object { const val AIRPLAY_PORT = 7000 }
+}

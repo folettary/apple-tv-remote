@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Replay10
@@ -112,9 +113,7 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
 private fun NowPlayingStrip(hub: DeviceHub) {
     // The same live answer the notification shows.
     val now by hub.nowPlaying.collectAsState()
-    var readAt by remember { mutableStateOf(0L) }
-    LaunchedEffect(now) { readAt = System.currentTimeMillis() }
-    // Between reads, a playing position keeps moving so the bar glides instead of jumping.
+    // While playing, the position keeps moving between updates so the bar glides.
     var tick by remember { mutableStateOf(0L) }
     LaunchedEffect(now) { while (now?.paused == false && now?.positionMs != null) { kotlinx.coroutines.delay(500); tick = System.currentTimeMillis() } }
     androidx.compose.animation.AnimatedVisibility(
@@ -123,22 +122,37 @@ private fun NowPlayingStrip(hub: DeviceHub) {
         exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(),
     ) {
         val n = now ?: return@AnimatedVisibility
-        val pos = n.positionMs?.let { p -> if (n.paused) p else p + (maxOf(tick, readAt) - readAt) }
+        val pos = n.positionNow(maxOf(tick, System.currentTimeMillis()))
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (n.paused) Palette.Amber else Palette.Green))
-                Spacer(Modifier.width(10.dp))
+                val art: Any? = n.artwork ?: n.artworkUrl
+                if (art != null) {
+                    coil.compose.AsyncImage(
+                        model = art, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Palette.SurfaceHigh),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                } else {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (n.paused) Palette.Amber else Palette.Green))
+                    Spacer(Modifier.width(10.dp))
+                }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (n.paused) "Paused" else "Playing",
-                        style = MaterialTheme.typography.titleSmall, color = Palette.Text,
+                        n.title ?: if (n.paused) "Paused" else "Playing",
+                        style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                     Text(
-                        listOfNotNull(n.app, "on ${n.device}").joinToString(" "),
+                        listOfNotNull(
+                            n.subtitle,
+                            if (n.title != null && n.paused) "Paused" else null,
+                            listOfNotNull(n.app?.takeIf { it != n.title }, "on ${n.device}").joinToString(" "),
+                        ).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                 }
                 if (pos != null) RepeatButton(Icons.Rounded.Replay10, "Back", Modifier.size(40.dp)) { hub.skip(-10) }
@@ -148,15 +162,59 @@ private fun NowPlayingStrip(hub: DeviceHub) {
                 if (pos != null) RepeatButton(Icons.Rounded.Forward10, "Forward", Modifier.size(40.dp)) { hub.skip(10) }
             }
             val dur = n.durationMs
-            if (pos != null && dur != null && dur > 0) {
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Palette.SurfaceHighest)) {
-                    Box(Modifier.fillMaxWidth((pos.toFloat() / dur).coerceIn(0f, 1f)).height(4.dp).background(Palette.Text))
-                }
-                Row {
-                    Text(clockText(pos), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, modifier = Modifier.weight(1f))
-                    Text("-" + clockText((dur - pos).coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
-                }
+            if (pos != null && dur != null && dur > 0) SeekBar(pos, dur, n.canSeek) { hub.seekTo(it) }
+            val ap by hub.airplay.status.collectAsState()
+            if (n.device == "Apple TV" && n.title == null && ap == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING) Text(
+                "For the title and drag-to-seek, pair Now Playing once in Settings > Living Room.",
+                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+            )
+        }
+    }
+}
+
+/**
+ * Progress, and on the Apple TV a bar you drag to jump: a time bubble follows your finger and
+ * the jump happens only when you let go. A tap does nothing, so a brush can't move the show.
+ */
+@Composable
+private fun SeekBar(pos: Long, dur: Long, canSeek: Boolean, onSeek: (Long) -> Unit) {
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val frac = drag ?: (pos.toFloat() / dur).coerceIn(0f, 1f)
+    val shown = drag?.let { (it * dur).toLong() } ?: pos
+    val thick by androidx.compose.animation.core.animateDpAsState(if (drag != null) 8.dp else 4.dp, label = "bar")
+    Column {
+        Box(
+            Modifier.fillMaxWidth().height(22.dp).then(
+                if (!canSeek) Modifier else Modifier.pointerInput(dur) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { o -> drag = (o.x / size.width).coerceIn(0f, 1f); Haptics.tick() },
+                        onDragEnd = { drag?.let { onSeek((it * dur).toLong()) }; Haptics.click(); drag = null },
+                        onDragCancel = { drag = null },
+                    ) { change, _ ->
+                        change.consume()
+                        drag = (change.position.x / size.width).coerceIn(0f, 1f)
+                    }
+                },
+            ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(Modifier.fillMaxWidth().height(thick).clip(RoundedCornerShape(4.dp)).background(Palette.SurfaceHighest)) {
+                Box(Modifier.fillMaxWidth(frac).height(thick).background(if (drag != null) Palette.Accent else Palette.Text))
             }
+            if (canSeek) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val x = maxWidth * frac - 7.dp
+                Box(Modifier.padding(start = x.coerceAtLeast(0.dp)).size(14.dp).clip(CircleShape).background(if (drag != null) Palette.Accent else Palette.Text))
+            }
+        }
+        Row {
+            Text(
+                clockText(shown),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (drag != null) Palette.Accent else Palette.TextDim,
+                fontWeight = if (drag != null) FontWeight.Bold else FontWeight.Normal,
+                modifier = Modifier.weight(1f),
+            )
+            Text("-" + clockText((dur - shown).coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
         }
     }
 }

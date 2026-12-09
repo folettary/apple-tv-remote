@@ -43,6 +43,10 @@ class Prefs(context: Context) {
     var atvCredentials: String?
         get() = str("atv_creds")
         set(v) = edit { putString("atv_creds", v) }
+    /** The Apple TV's own AirPlay pairing (for Now Playing), when it wanted one. */
+    var airplayCredentials: String?
+        get() = str("atv_airplay_creds")
+        set(v) = edit { putString("atv_airplay_creds", v) }
 
     val identity: ClientIdentity
         get() {

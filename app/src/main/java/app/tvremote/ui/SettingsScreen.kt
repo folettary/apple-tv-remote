@@ -294,6 +294,7 @@ private fun AppleTvSetup(hub: DeviceHub) {
             }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (prefs.atvCredentials != null) AirPlaySetup(hub)
     }
 
     pairing?.let { (atv, session) ->
@@ -327,6 +328,7 @@ private fun AppleTvSetup(hub: DeviceHub) {
                             prefs.atvServiceName = atv.serviceName
                             prefs.cachedApps = emptyMap()
                             hub.appleTv.reset()
+                            hub.airplay.restart()
                             pairing = null
                         } catch (e: WrongPinException) {
                             pinError = "That code didn't work. Start again to get a new code."
@@ -339,6 +341,80 @@ private fun AppleTvSetup(hub: DeviceHub) {
                 }) { Text("Pair") }
             },
             dismissButton = { TextButton(onClick = { session.cancel(); pairing = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/**
+ * Now Playing (title, artwork, position, drag to seek) comes over the Apple TV's AirPlay.
+ * Most Apple TVs accept the existing pairing; some want their own, done once here with a code.
+ */
+@Composable
+private fun AirPlaySetup(hub: DeviceHub) {
+    val status by hub.airplay.status.collectAsState()
+    val scope = rememberCoroutineScope()
+    var session by remember { mutableStateOf<app.tvremote.core.atv.AirPlayMrp.Pairing?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Text(
+        "Now Playing: " + when (status) {
+            app.tvremote.devices.AirPlayStatus.CONNECTED -> "connected"
+            app.tvremote.devices.AirPlayStatus.CONNECTING -> "connecting…"
+            app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING -> "needs a one-time AirPlay code"
+            app.tvremote.devices.AirPlayStatus.OFFLINE -> "can't reach the Apple TV right now"
+            app.tvremote.devices.AirPlayStatus.NOT_SET_UP -> "not set up"
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = if (status == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING) Palette.Amber else Palette.TextDim,
+    )
+    if (status == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING || hub.prefs.airplayCredentials != null) {
+        OutlinedButton(enabled = !busy, onClick = {
+            busy = true; error = null
+            scope.launch {
+                runCatching { hub.airplay.startPairing() }
+                    .onSuccess { session = it }
+                    .onFailure { error = "Couldn't start AirPlay pairing: ${it.message}" }
+                busy = false
+            }
+        }) { Text(if (hub.prefs.airplayCredentials == null) "Pair for Now Playing" else "Pair Now Playing again") }
+    }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+
+    session?.let { s ->
+        var pin by remember { mutableStateOf("") }
+        var pinError by remember { mutableStateOf<String?>(null) }
+        var working by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { s.cancel(); session = null },
+            title = { Text("Enter the code on your TV") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        pin, { pin = it.filter(Char::isDigit).take(4) },
+                        label = { Text("4-digit code") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    )
+                    pinError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = pin.length == 4 && !working, onClick = {
+                    working = true
+                    scope.launch {
+                        try {
+                            hub.airplay.paired(s.finish(pin))
+                            session = null
+                        } catch (e: WrongPinException) {
+                            pinError = "That code didn't work. Start again to get a new code."
+                        } catch (e: Exception) {
+                            pinError = e.message ?: "Pairing failed"
+                        } finally {
+                            working = false
+                        }
+                    }
+                }) { Text("Pair") }
+            },
+            dismissButton = { TextButton(onClick = { s.cancel(); session = null }) { Text("Cancel") } },
         )
     }
 }

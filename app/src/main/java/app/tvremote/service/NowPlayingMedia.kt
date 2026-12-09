@@ -1,0 +1,143 @@
+package app.tvremote.service
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.SystemClock
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import androidx.core.app.NotificationCompat
+import app.tvremote.R
+import app.tvremote.devices.DeviceHub
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * What's playing on the TV as the phone's own media player in the notification shade:
+ * artwork, title, play/pause, ±10 s, and (on the Apple TV) a seek bar you can drag.
+ * Shown only while something is playing or paused; the remote notification stays as it is.
+ */
+class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, private val scope: CoroutineScope) {
+    private val session = MediaSessionCompat(service, "tvremote-now-playing").apply {
+        setCallback(object : MediaSessionCompat.Callback() {
+            override fun onPlay() = hub.playPause()
+            override fun onPause() = hub.playPause()
+            override fun onSeekTo(pos: Long) = hub.seekTo(pos)
+            override fun onFastForward() = hub.skip(10)
+            override fun onRewind() = hub.skip(-10)
+            override fun onSkipToNext() = hub.skip(10)
+            override fun onSkipToPrevious() = hub.skip(-10)
+            override fun onCustomAction(action: String?, extras: android.os.Bundle?) {
+                when (action) { BACK -> hub.skip(-10); FWD -> hub.skip(10) }
+            }
+        })
+    }
+    private var artKey: Any? = null
+    private var art: Bitmap? = null
+    private var last: DeviceHub.NowPlaying? = null
+
+    init {
+        val nm = service.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Now playing", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "What's playing on the TV, with a seek bar"
+                    setShowBadge(false)
+                },
+            )
+        }
+    }
+
+    fun update(np: DeviceHub.NowPlaying?) {
+        last = np
+        val nm = service.getSystemService(NotificationManager::class.java)
+        if (np == null) {
+            session.isActive = false
+            nm.cancel(NOTIFICATION_ID)
+            return
+        }
+        // Artwork: from the update itself, or fetched once from its address.
+        val key: Any? = np.artworkUrl ?: np.artwork?.size
+        if (key != artKey) {
+            artKey = key
+            art = np.artwork?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+            val url = np.artworkUrl
+            if (art == null && url != null) scope.launch {
+                val bmp = withContext(Dispatchers.IO) {
+                    runCatching { java.net.URL(url).openStream().use { BitmapFactory.decodeStream(it) } }.getOrNull()
+                }
+                if (artKey == url && bmp != null) { art = bmp; last?.let { post(it) } }
+            }
+        }
+        post(np)
+    }
+
+    private fun post(np: DeviceHub.NowPlaying) {
+        val title = np.title ?: np.app ?: if (np.paused) "Paused" else "Playing"
+        val sub = listOfNotNull(np.subtitle, listOfNotNull(np.app?.takeIf { it != title }, "on ${np.device}").joinToString(" ")).joinToString(" · ")
+        session.setMetadata(
+            MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, sub)
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, if (np.canSeek) np.durationMs ?: -1 else -1)
+                .apply { art?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) } }
+                .build(),
+        )
+        var actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE or
+            PlaybackStateCompat.ACTION_FAST_FORWARD or PlaybackStateCompat.ACTION_REWIND
+        if (np.canSeek) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
+        val pos = np.positionMs ?: PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
+        val updated = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - np.positionAtMs).coerceAtLeast(0)
+        session.setPlaybackState(
+            PlaybackStateCompat.Builder()
+                .setActions(actions)
+                .setState(if (np.paused) PlaybackStateCompat.STATE_PAUSED else PlaybackStateCompat.STATE_PLAYING, pos, if (np.paused) 0f else 1f, updated)
+                .addCustomAction(PlaybackStateCompat.CustomAction.Builder(BACK, "Back 10 seconds", R.drawable.ic_left).build())
+                .addCustomAction(PlaybackStateCompat.CustomAction.Builder(FWD, "Forward 10 seconds", R.drawable.ic_right).build())
+                .build(),
+        )
+        session.isActive = true
+
+        val n = NotificationCompat.Builder(service, CHANNEL)
+            .setSmallIcon(R.drawable.ic_tv_on)
+            .setContentTitle(title)
+            .setContentText(sub)
+            .setLargeIcon(art)
+            .addAction(R.drawable.ic_left, "Back 10 seconds", action(ActionReceiver.SKIP_BACK))
+            .addAction(R.drawable.ic_play_pause, if (np.paused) "Play" else "Pause", action(ActionReceiver.PLAY_PAUSE))
+            .addAction(R.drawable.ic_right, "Forward 10 seconds", action(ActionReceiver.SKIP_FWD))
+            .setStyle(androidx.media.app.NotificationCompat.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
+            .setContentIntent(RemoteService.quickRemoteIntent(service))
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        runCatching { service.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, n) }
+    }
+
+    private fun action(name: String): PendingIntent = PendingIntent.getBroadcast(
+        service, name.hashCode() + 7, Intent(service, ActionReceiver::class.java).setAction(name),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    fun release() {
+        service.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
+        session.isActive = false
+        session.release()
+    }
+
+    companion object {
+        const val CHANNEL = "now_playing"
+        const val NOTIFICATION_ID = 2
+        private const val BACK = "back10"
+        private const val FWD = "fwd10"
+    }
+}

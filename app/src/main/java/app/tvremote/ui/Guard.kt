@@ -32,8 +32,8 @@ object Guard {
 fun GuardDialog() {
     val p = Guard.pending.value ?: return
     val n = p.now
-    val what = n.app ?: "Something"
-    val at = n.positionMs?.let { pos ->
+    val what = n.title?.let { t -> if (n.app != null && n.app != t) "$t (${n.app})" else t } ?: n.app ?: "Something"
+    val at = n.positionNow()?.let { pos ->
         " at ${clock(pos)}" + (n.durationMs?.takeIf { it > 0 }?.let { " of ${clock(it)}" } ?: "")
     }.orEmpty()
     AlertDialog(

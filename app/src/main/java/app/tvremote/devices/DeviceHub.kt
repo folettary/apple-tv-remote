@@ -82,6 +82,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val sonos = SonosLink(prefs, discovery, scope)
     val library = Library(app, this)
     val roku = RokuLink(prefs, discovery, scope)
+    val airplay = AirPlayLink(prefs, scope) { appleTv.keepAlive || appleTv.inForeground }
 
     // ---------------------------------------------------------------- TVs
 
@@ -108,7 +109,33 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private fun noteInput(room: String, input: String) { _roomInput.value = _roomInput.value + (room to input) }
 
     /** Something playing or paused in the active room: on which device, and what we know about it. */
-    data class NowPlaying(val device: String, val paused: Boolean, val app: String? = null, val positionMs: Long? = null, val durationMs: Long? = null)
+    data class NowPlaying(
+        val device: String,
+        val paused: Boolean,
+        val app: String? = null,
+        /** Position at [positionAtMs]; use [positionNow] for where it is now. */
+        val positionMs: Long? = null,
+        val durationMs: Long? = null,
+        val positionAtMs: Long = System.currentTimeMillis(),
+        val title: String? = null,
+        val subtitle: String? = null,
+        val artwork: ByteArray? = null,
+        val artworkUrl: String? = null,
+        /** True when the position can be set directly (drag to seek). */
+        val canSeek: Boolean = false,
+    ) {
+        fun positionNow(now: Long = System.currentTimeMillis()): Long? = positionMs?.let { p ->
+            val moved = if (paused) 0L else now - positionAtMs
+            (p + moved).let { v -> durationMs?.let { minOf(v, it) } ?: v }
+        }
+
+        override fun equals(other: Any?) = other is NowPlaying && device == other.device && paused == other.paused &&
+            app == other.app && positionMs == other.positionMs && durationMs == other.durationMs &&
+            positionAtMs == other.positionAtMs && title == other.title && subtitle == other.subtitle &&
+            (artwork?.size ?: -1) == (other.artwork?.size ?: -1) && artworkUrl == other.artworkUrl && canSeek == other.canSeek
+
+        override fun hashCode() = listOf(device, paused, app, positionMs, title).hashCode()
+    }
 
     /**
      * What's playing in the active room right now, or null when nothing is (or we can't tell).
@@ -120,17 +147,40 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (roku.isOn.value == false) return null
             val p = kotlinx.coroutines.withTimeoutOrNull(1500) { roku.player() } ?: return null
             if (!p.playing && !p.paused) return null
-            return NowPlaying(activeName, p.paused, p.app, p.positionMs, p.durationMs)
+            return NowPlaying(activeName, p.paused, p.app, p.positionMs, p.durationMs, title = p.app)
         }
         if (prefs.atvCredentials == null) return null
         if (prefs.tvIp != null && tv.isOn.value == false) return null
         val input = _roomInput.value[LIVING_ROOM]
         if (prefs.tvIp != null && input != null && input != prefs.appleTvInput) return null
         if (appleTv.awake.value == false) return null
+        // The AirPlay session knows the title, app, artwork and position, and can seek.
+        airplay.nowPlaying.value?.let { a ->
+            val series = a.series
+            val title = series ?: a.title
+            val sub = if (series != null) listOfNotNull(
+                listOfNotNull(a.season?.let { "S$it" }, a.episode?.let { "E$it" }).joinToString(" ").ifBlank { null },
+                a.title?.takeIf { it != series },
+            ).joinToString(" · ").ifBlank { null } else null
+            val elapsedAt = a.elapsedAtMs
+            return NowPlaying(
+                device = "Apple TV",
+                paused = !a.playing,
+                app = a.app,
+                positionMs = a.elapsedS?.let { (it * 1000).toLong() },
+                durationMs = a.durationS?.let { (it * 1000).toLong() },
+                positionAtMs = elapsedAt,
+                title = title,
+                subtitle = sub,
+                artwork = a.artwork,
+                artworkUrl = a.artworkUrl,
+                canSeek = a.durationS != null,
+            )
+        }
         val flags = appleTv.mediaFlags.value ?: return null
         return when {
-            flags and 0x2L != 0L -> NowPlaying("Apple TV", paused = false)
-            flags and 0x1L != 0L -> NowPlaying("Apple TV", paused = true)
+            flags and 0x2L != 0L -> NowPlaying("Apple TV", paused = false, positionAtMs = 0)
+            flags and 0x1L != 0L -> NowPlaying("Apple TV", paused = true, positionAtMs = 0)
             else -> null
         }
     }
@@ -249,6 +299,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Called when the app or notification becomes visible. */
     fun wake() {
+        airplay.ensure()
         if (isRoku) { scope.launch { runCatching { roku.refresh() } }; return }
         appleTv.nudge()
         tv.warmUp()
@@ -302,6 +353,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun press(button: AtvButton) = act { if (isRoku) roku.press(button) else appleTv.withClient { it.press(button) } }
     fun longPress(button: AtvButton) = act { if (isRoku) roku.longPress(button) else appleTv.withClient { it.longPress(button) } }
+    /** Jumps to [ms] in what's playing (Apple TV, through AirPlay). */
+    fun seekTo(ms: Long) = act { airplay.seek(ms / 1000.0) }
+
     fun playPause() = act { if (isRoku) roku.key("Play") else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
     fun skip(seconds: Int) = act {
         if (isRoku) { roku.key(if (seconds > 0) "Fwd" else "InstantReplay"); return@act }
