@@ -1,5 +1,6 @@
 package app.tvremote.ui
 
+import app.tvremote.BuildConfig
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -135,6 +136,11 @@ fun SettingsScreen(hub: DeviceHub) {
             Group {
                 Toggle("New episodes and movie arrivals", prefs.episodeAlerts, "For everything in My List") { prefs.episodeAlerts = it }
             }
+            Text(
+                "Build ${BuildConfig.VERSION_CODE}",
+                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                modifier = Modifier.fillMaxWidth().padding(top = 18.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
             Spacer(Modifier.height(28.dp))
         }
     }

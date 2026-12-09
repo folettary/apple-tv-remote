@@ -42,7 +42,7 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     /** The TV this link drives; set by the hub when the active TV changes. */
     @Volatile override var entry: TvEntry? = null
         set(v) {
-            if (field?.id != v?.id) { _isOn.value = null; _controlAllowed.value = true; apps = emptyMap() }
+            if (field?.id != v?.id) { _isOn.value = null; _controlAllowed.value = true; apps = emptyMap(); playingSeenAt = 0L }
             field = v
             _status.value = if (v == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
         }
@@ -131,7 +131,10 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
             return null
         }
         _status.value = LinkStatus.CONNECTED
-        _isOn.value = info.isOn
+        // A Roku player always says it's on, even with the TV off (it can't see the TV). Its
+        // state comes only from what we saw: our own on/off, or something playing.
+        if (info.isTv) _isOn.value = info.isOn
+        else if (System.currentTimeMillis() - playingSeenAt < PLAYER_ON_MS) _isOn.value = true
         val e = entry
         if (e != null && ((info.mac != null && e.mac != info.mac) || e.isTv != info.isTv)) {
             prefs.updateTv(e.id) { it.copy(mac = info.mac ?: it.mac, isTv = info.isTv) }
@@ -198,6 +201,12 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         call { it.launch(appId, contentId, mediaType) }
 
     suspend fun player(): app.tvremote.core.roku.RokuPlayer? = runCatching { client().mediaPlayer() }.getOrNull()
+        ?.also { if (it.playing) { playingSeenAt = System.currentTimeMillis(); if (isPlayer) _isOn.value = true } }
+
+    /** When this Roku was last seen playing something. A player's pause long after that is likely the TV turned off. */
+    @Volatile var playingSeenAt = 0L
+        private set
+
 
     suspend fun activeApp(): RokuApp? = runCatching { call { it.activeApp() } }.getOrNull()
 
@@ -208,6 +217,9 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
 
     companion object {
         val INPUTS = SmartTv.INPUTS
+
+        /** How long after playback a Roku player still counts as on, and its pause as real. */
+        const val PLAYER_ON_MS = 30 * 60_000L
 
         /** The Roku key that does what [button] does on the Siri remote. */
         fun keyFor(button: AtvButton): String = when (button) {
