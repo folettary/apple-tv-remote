@@ -238,9 +238,11 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
     val atv by hub.appleTv.status.collectAsState()
     val isOn by hub.activeOn.collectAsState()
     val awake by hub.appleTv.awake.collectAsState()
-    val rokuStatus by hub.roku.status.collectAsState()
+    val smartTv = hub.smart
+    val rokuStatus by (smartTv?.status ?: hub.roku.status).collectAsState()
     val rokuControl by hub.roku.controlAllowed.collectAsState()
-    val roku = activeId.isNotEmpty() && hub.isRoku
+    val roku = activeId.isNotEmpty() && hub.isSmart
+    val smartName = smartTv?.kindName ?: "TV"
 
     // Each device's on/off state, spelled out. Connection problems replace the state so
     // "off" never hides "can't reach it".
@@ -276,8 +278,8 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
                 if (tvChip == null && atvChip == null && rokuChip == null) DeviceChip("Not set up", Palette.TextDim, "")
                 tvChip?.let { (c, t) -> DeviceChip("TV", c, t) }
                 atvChip?.let { (c, t) -> DeviceChip("Apple TV", c, t) }
-                rokuChip?.let { (c, t) -> DeviceChip("Roku TV", c, t) }
-                if (roku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
+                rokuChip?.let { (c, t) -> DeviceChip(smartName, c, t) }
+                if (roku && hub.isRoku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
             }
             Spacer(Modifier.width(8.dp))
             AppsButton(hub); Spacer(Modifier.width(8.dp))
@@ -296,8 +298,8 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
             if (tvChip == null && atvChip == null && rokuChip == null) DeviceChip("Not set up", Palette.TextDim, "")
             tvChip?.let { (c, t) -> DeviceChip("TV", c, t) }
             atvChip?.let { (c, t) -> DeviceChip("Apple TV", c, t) }
-            rokuChip?.let { (c, t) -> DeviceChip("Roku TV", c, t) }
-            if (roku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
+            rokuChip?.let { (c, t) -> DeviceChip(smartName, c, t) }
+            if (roku && hub.isRoku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
         }
     }
 }
@@ -713,7 +715,7 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
             }
             item {
                 Text(
-                    if (showAll) "Hide other apps" else if (hub.isRoku) "All Roku apps" else "All Apple TV apps", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                    if (showAll) "Hide other apps" else if (hub.isRoku) "All Roku apps" else if (hub.isGoogleTv) "All Google TV apps" else "All Apple TV apps", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showAll = !showAll }.padding(vertical = 6.dp),
                 )
             }

@@ -48,7 +48,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** What "Add" was asked for: a new room (no [roomId]) or a device for a room. */
-data class AddRequest(val roomId: String?)
+data class AddRequest(val roomId: String?, val googleTv: Boolean = false)
 
 /** Opens "Add a room" / "Add a device" over the app, from anywhere (including the floating quick remote). */
 object AddTv {
@@ -63,10 +63,16 @@ object AddTv {
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    /** Straight to Google TV setup for a room (pairing again from Settings). */
+    fun openGoogleTv(hub: DeviceHub, roomId: String) {
+        open(hub, roomId)
+        request.value = AddRequest(roomId, googleTv = true)
+    }
+
     fun close() { request.value = null }
 }
 
-private enum class AddDeviceStep { NAME_ROOM, KIND, APPLE_TV, TV, TV_EXTRAS, INPUT, SONOS, ROKU, DONE }
+private enum class AddDeviceStep { NAME_ROOM, KIND, APPLE_TV, TV, TV_EXTRAS, INPUT, SONOS, ROKU, GOOGLE_TV, DONE }
 
 /**
  * Adding to a room: name a new room, pick a kind of device, then the same guided steps as the
@@ -75,13 +81,24 @@ private enum class AddDeviceStep { NAME_ROOM, KIND, APPLE_TV, TV, TV_EXTRAS, INP
 @Composable
 fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
     var roomId by rememberSaveable { mutableStateOf(req.roomId) }
-    var step by rememberSaveable { mutableStateOf(if (req.roomId == null) AddDeviceStep.NAME_ROOM else AddDeviceStep.KIND) }
+    var step by rememberSaveable {
+        mutableStateOf(if (req.roomId == null) AddDeviceStep.NAME_ROOM else if (req.googleTv) AddDeviceStep.GOOGLE_TV else AddDeviceStep.KIND)
+    }
     var added by rememberSaveable { mutableStateOf("") }
     // The device steps act on the active room.
     LaunchedEffect(roomId) { roomId?.let { if (hub.activeTvId.value != it) hub.switchTo(it) } }
 
     if (step == AddDeviceStep.ROKU) {
         AddTvWizard(hub, roomId) { step = AddDeviceStep.DONE; added = "Roku TV" }
+        return
+    }
+    if (step == AddDeviceStep.GOOGLE_TV) {
+        roomId?.let { id ->
+            GoogleTvWizard(hub, id) { ok ->
+                if (ok) { added = "Google TV"; step = AddDeviceStep.DONE }
+                else if (req.googleTv) onFinished() else step = AddDeviceStep.KIND
+            }
+        }
         return
     }
     BackHandler {
@@ -117,16 +134,16 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
                         Title("Add a device to ${roomId?.let { hub.roomName(it) } ?: "this room"}", "Be on the same Wi-Fi as the device. Setup finds it for you.")
                         Choice("Apple TV", if ("appletv" in have) "Replaces this room's Apple TV" else "A code shows on the TV; you type it here") { step = AddDeviceStep.APPLE_TV }
                         Choice("Samsung TV", if ("samsung" in have) "Replaces this room's TV" else "Power, inputs and volume, and turning it on with everything else") { step = AddDeviceStep.TV }
-                        Choice("Roku TV", if ("roku" in have) "Replaces this room's Roku" else "TCL, Hisense, onn. and other TVs with Roku built in") { step = AddDeviceStep.ROKU }
+                        Choice("Roku TV", if ("roku" in have) "Replaces this room's Roku" else if ("googletv" in have) "Replaces this room's Google TV" else "TCL, Hisense, onn. and other TVs with Roku built in") { step = AddDeviceStep.ROKU }
+                        Choice("Google TV", if ("googletv" in have) "Replaces this room's Google TV" else "Sony, TCL, Hisense and other TVs with Google TV, and Chromecast with Google TV") { step = AddDeviceStep.GOOGLE_TV }
                         Choice("Sonos", "Exact volume for this room") { step = AddDeviceStep.SONOS }
-                        Text("Google TV is coming soon.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                     }
                     AddDeviceStep.APPLE_TV -> AppleTvStep(hub) { added = "Apple TV"; step = AddDeviceStep.INPUT }
                     AddDeviceStep.TV -> TvStep(hub) { added = "Samsung TV"; step = AddDeviceStep.TV_EXTRAS }
                     AddDeviceStep.TV_EXTRAS -> TvExtrasStep(hub) { step = AddDeviceStep.INPUT }
                     AddDeviceStep.INPUT -> InputStep(hub) { step = AddDeviceStep.DONE }
                     AddDeviceStep.SONOS -> SonosStep(hub) { added = "Sonos"; step = AddDeviceStep.DONE }
-                    AddDeviceStep.ROKU -> Unit
+                    AddDeviceStep.ROKU, AddDeviceStep.GOOGLE_TV -> Unit
                     AddDeviceStep.DONE -> {
                         Spacer(Modifier.height(24.dp))
                         Title(
@@ -211,10 +228,6 @@ private fun KindStep(onRoku: () -> Unit) {
     Spacer(Modifier.height(24.dp))
     Title("Add a TV", "Pick the kind of TV. The remote, Watch and My List all work on it the same way.")
     Choice("Roku TV", "TCL, Hisense, onn., Sharp and other TVs with Roku built in. Roku streaming sticks work too.", onRoku)
-    Text(
-        "Google TV is coming soon.",
-        style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
-    )
 }
 
 @Composable

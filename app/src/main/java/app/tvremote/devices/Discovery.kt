@@ -23,6 +23,8 @@ import okhttp3.Request
 data class FoundAppleTv(val serviceName: String, val name: String, val host: String, val port: Int)
 data class FoundTv(val ip: String, val name: String, val model: String, val mac: String?)
 data class FoundSonos(val ip: String, val room: String, val model: String)
+/** A Google TV (or Android TV) found by its remote service; [serviceName] is the TV's own name. */
+data class FoundGoogleTv(val serviceName: String, val host: String, val port: Int)
 
 /** Finds devices on the home network. */
 class Discovery(private val context: Context) {
@@ -46,6 +48,25 @@ class Discovery(private val context: Context) {
         services.mapNotNull { resolve(it) }
             .filter { isAppleTv(it) }
             .map { FoundAppleTv(it.serviceName, it.serviceName, it.host.hostAddress ?: "", it.port) }
+            .filter { it.host.isNotEmpty() }
+    }
+
+    /** Google TVs advertise the Android TV Remote service (v2) over mDNS. */
+    suspend fun googleTvs(timeoutMs: Long = 4000): List<FoundGoogleTv> = withMulticast {
+        val found = mutableListOf<NsdServiceInfo>()
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onServiceFound(info: NsdServiceInfo) { synchronized(found) { found.add(info) } }
+            override fun onServiceLost(info: NsdServiceInfo) = Unit
+            override fun onDiscoveryStarted(type: String) = Unit
+            override fun onDiscoveryStopped(type: String) = Unit
+            override fun onStartDiscoveryFailed(type: String, code: Int) = Unit
+            override fun onStopDiscoveryFailed(type: String, code: Int) = Unit
+        }
+        nsd.discoverServices("_androidtvremote2._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+        try { delay(timeoutMs) } finally { runCatching { nsd.stopServiceDiscovery(listener) } }
+        val services = synchronized(found) { found.distinctBy { it.serviceName } }
+        services.mapNotNull { resolve(it) }
+            .map { FoundGoogleTv(it.serviceName, it.host?.hostAddress ?: "", it.port) }
             .filter { it.host.isNotEmpty() }
     }
 

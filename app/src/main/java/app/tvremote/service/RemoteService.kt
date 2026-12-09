@@ -57,12 +57,12 @@ class RemoteService : Service() {
         scope.launch {
             hub.activeLinks.flatMapLatest { links ->
             combine(
-                combine(hub.activeTvId, hub.roku.status, hub.prefs.changes) { id, rs, _ -> id to rs },
+                combine(hub.activeTvId, combine(hub.roku.status, hub.googleTv.status) { r, g -> hub.smart?.status?.value ?: r }, hub.prefs.changes) { id, rs, _ -> id to rs },
                 links.appleTv.status, hub.activeOn, links.appleTv.awake,
                 combine(links.sonos.volume, links.sonos.muted) { v, m -> v to m },
             ) { (_, rokuStatus), atv, tvOn, atvAwake, (vol, muted) ->
-                if (hub.isRoku) {
-                    // A Roku room: one device, named.
+                if (hub.isSmart) {
+                    // A Roku or Google TV room: one device, named.
                     val name = hub.activeName
                     val part = when {
                         tvOn == true -> "$name on"

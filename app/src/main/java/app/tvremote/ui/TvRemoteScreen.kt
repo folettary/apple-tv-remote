@@ -69,7 +69,7 @@ fun RemotePager(hub: DeviceHub) {
     val changes by hub.prefs.changes.collectAsState()
     // The remotes in this room: one page per device.
     val pages = remember(activeId, changes) { hub.remotePages() }
-    val labels = pages.map { when (it) { "appletv" -> "Apple TV"; "roku" -> "Roku"; else -> "TV" } }
+    val labels = pages.map { when (it) { "appletv" -> "Apple TV"; "smart" -> hub.smart?.homeLabel ?: "TV"; else -> "TV" } }
     // A fresh pager per room, so switching rooms starts on that room's first remote.
     key(activeId, pages) {
         val pager = rememberPagerState { pages.size.coerceAtLeast(1) } // saveable, so the tab comes back on the same page

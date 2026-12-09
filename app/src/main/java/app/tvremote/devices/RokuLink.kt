@@ -25,19 +25,22 @@ data class FoundRoku(val ip: String, val info: RokuInfo)
  * to keep alive: each press is one request. If the TV's address changes, it's found again by
  * its serial number.
  */
-class RokuLink(private val prefs: Prefs, private val discovery: Discovery, private val scope: CoroutineScope) {
+class RokuLink(private val prefs: Prefs, private val discovery: Discovery, private val scope: CoroutineScope) : SmartTv {
+    override val kindName = "Roku TV"
+    override val homeLabel = "Roku"
+
     private val _isOn = MutableStateFlow<Boolean?>(null)
-    val isOn: StateFlow<Boolean?> = _isOn
+    override val isOn: StateFlow<Boolean?> = _isOn
 
     private val _status = MutableStateFlow(LinkStatus.NOT_SET_UP)
-    val status: StateFlow<LinkStatus> = _status
+    override val status: StateFlow<LinkStatus> = _status
 
     /** False when the TV answers but won't take key presses ("Control by mobile apps" is limited). */
     private val _controlAllowed = MutableStateFlow(true)
     val controlAllowed: StateFlow<Boolean> = _controlAllowed
 
     /** The TV this link drives; set by the hub when the active TV changes. */
-    @Volatile var entry: TvEntry? = null
+    @Volatile override var entry: TvEntry? = null
         set(v) {
             if (field?.id != v?.id) { _isOn.value = null; _controlAllowed.value = true; apps = emptyMap() }
             field = v
@@ -80,12 +83,20 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
 
     // ------------------------------------------------------------------ keys
 
-    suspend fun key(name: String) = call { it.key(name) }
+    suspend fun key(name: String) { call { it.key(name) } }
     suspend fun longPress(name: String) = call { it.longPress(name) }
-    suspend fun typeText(text: String) = call { it.typeText(text) }
+    override suspend fun typeText(text: String) = call { it.typeText(text) }
 
-    suspend fun press(button: AtvButton) = key(keyFor(button))
-    suspend fun longPress(button: AtvButton) = when (button) {
+    override suspend fun press(button: AtvButton) = key(keyFor(button))
+    override suspend fun tvKey(samsungKey: String) { keyForSamsung(samsungKey)?.let { key(it) } }
+    override suspend fun volumeStep(up: Boolean) = key(if (up) "VolumeUp" else "VolumeDown")
+    override suspend fun mute() = key("VolumeMute")
+    override suspend fun goTo(input: String) = key(if (input == ROKU_HOME) "Home" else input)
+    override suspend fun playPause() = key("Play")
+    override suspend fun skip(forward: Boolean) = key(if (forward) "Fwd" else "InstantReplay")
+    override suspend fun refreshState() { refresh() }
+
+    override suspend fun longPress(button: AtvButton): Unit = when (button) {
         // Long-press Home on the Siri remote opens Control Center; the nearest Roku thing is Options.
         AtvButton.HOME -> key("Info")
         else -> longPress(keyFor(button))
@@ -112,13 +123,13 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         return info
     }
 
-    suspend fun refreshPower(): Boolean? = refresh()?.isOn ?: _isOn.value
+    override suspend fun refreshPower(): Boolean? = refresh()?.isOn ?: _isOn.value
 
     /**
      * Turns the TV on: PowerOn over the network (works while the TV is in standby with Fast TV
      * start on), with Wake-on-LAN for a TV whose Wi-Fi is asleep.
      */
-    suspend fun powerOn() {
+    override suspend fun powerOn() {
         val e = entry ?: throw NotSetUpException("The Roku TV")
         val sent = runCatching { client().key("PowerOn") }
         sent.exceptionOrNull()?.let { if (it is RokuControlOffException) { _controlAllowed.value = false; throw it } }
@@ -135,12 +146,12 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         _isOn.value = true
     }
 
-    suspend fun powerOff() {
+    override suspend fun powerOff() {
         call { it.key("PowerOff") }
         _isOn.value = false
     }
 
-    suspend fun waitUntilOn(timeoutMs: Long = 20_000): Boolean {
+    override suspend fun waitUntilOn(timeoutMs: Long): Boolean {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             if (refresh()?.isOn == true) return true
@@ -172,7 +183,7 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     suspend fun checkControl(): Boolean = client().canControl().also { _controlAllowed.value = it; _status.value = LinkStatus.CONNECTED }
 
     companion object {
-        val INPUTS = listOf("InputHDMI1", "InputHDMI2", "InputHDMI3", "InputHDMI4")
+        val INPUTS = SmartTv.INPUTS
 
         /** The Roku key that does what [button] does on the Siri remote. */
         fun keyFor(button: AtvButton): String = when (button) {

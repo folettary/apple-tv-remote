@@ -146,7 +146,7 @@ fun SettingsScreen(hub: DeviceHub) {
  * Input names belong to the room, so both of its remotes show the same names.
  */
 internal fun deviceName(kind: String) = when (kind) {
-    "appletv" -> "Apple TV"; "samsung" -> "Samsung TV"; "roku" -> "Roku TV"; "sonos" -> "Sonos"; else -> kind
+    "appletv" -> "Apple TV"; "samsung" -> "Samsung TV"; "roku" -> "Roku TV"; "googletv" -> "Google TV"; "sonos" -> "Sonos"; else -> kind
 }
 
 @Composable
@@ -158,14 +158,14 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
     if (!living && entry == null) { onBack(); return }
     val name = if (living) prefs.livingRoomName else entry!!.name
     val devices = hub.devicesIn(id)
-    val rokuTv = entry?.takeIf { it.kind == "roku" }
+    val rokuTv = entry?.takeIf { it.kind == "roku" || it.kind == "googletv" }
     var renamingRoom by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     var removingDevice by remember { mutableStateOf<String?>(null) }
     var renamingInput by remember { mutableStateOf<String?>(null) }
     // The room's TV inputs: a Roku TV's or a Samsung's (none without a TV).
     val inputs: List<Pair<String, String>> = when {
-        rokuTv != null -> app.tvremote.devices.RokuLink.INPUTS.map { it to rokuTv.inputLabel(it) }
+        rokuTv != null -> app.tvremote.devices.SmartTv.INPUTS.map { it to rokuTv.inputLabel(it) }
         dp.tvIp != null -> INPUTS.map { it to dp.inputLabel(it) }
         else -> emptyList()
     }
@@ -208,7 +208,8 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         // Each device in the room, with its own setup and a way to take it out of the room.
         if ("appletv" in devices || living) AppleTvSetup(hub, id)
         if ("samsung" in devices || living) TvSetup(hub, id)
-        if (rokuTv != null) {
+        if (rokuTv?.kind == "googletv") GoogleTvSetup(hub, id, rokuTv)
+        if (rokuTv?.kind == "roku") {
             Label("ROKU TV")
             Group(padded = true) {
                 Text("Roku TV at ${rokuTv.ip}", style = MaterialTheme.typography.bodyMedium)
@@ -272,6 +273,36 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         confirmButton = { TextButton(onClick = { removing = false; hub.removeTv(id); onBack() }) { Text("Remove", color = Palette.Red) } },
         dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
     )
+}
+
+// -------------------------------------------------------------------- Google TV
+
+/** A room's Google TV: where it is, whether it's connected, and pairing it again. */
+@Composable
+private fun GoogleTvSetup(hub: DeviceHub, roomId: String, entry: app.tvremote.data.TvEntry) {
+    val active = hub.activeTvId.collectAsState().value == roomId
+    val status by hub.googleTv.status.collectAsState()
+    Label("GOOGLE TV")
+    Group(padded = true) {
+        Text("${entry.serial ?: "Google TV"} at ${entry.ip}", style = MaterialTheme.typography.bodyMedium)
+        if (active) Text(
+            when (status) {
+                app.tvremote.devices.LinkStatus.CONNECTED -> "Connected"
+                app.tvremote.devices.LinkStatus.CONNECTING -> "Connecting…"
+                else -> hub.googleTv.lastError?.let { "Can't reach it: $it" } ?: "Not connected"
+            },
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        )
+        Text(
+            "To turn it on from the app, the TV needs network standby on (in its power settings; some brands call it Wake on Wi-Fi or Quick start).",
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        )
+        Text(
+            "Pair again",
+            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openGoogleTv(hub, roomId) }.padding(vertical = 4.dp),
+        )
+    }
 }
 
 // --------------------------------------------------------------------- Apple TV

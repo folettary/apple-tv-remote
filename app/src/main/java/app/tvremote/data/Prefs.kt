@@ -46,6 +46,18 @@ class Prefs(context: Context) {
             return ClientIdentity(name = name, deviceId = dev, rpId = rp)
         }
 
+    /**
+     * The certificate Google TVs know this phone by. Made once and kept (it's in the backup):
+     * a new one would mean pairing every Google TV again.
+     */
+    val googleTvIdentity: app.tvremote.core.googletv.GoogleTvIdentity
+        @Synchronized get() {
+            str("gtv_identity")?.let { app.tvremote.core.googletv.GoogleTvIdentity.decode(it) }?.let { return it }
+            val made = app.tvremote.core.googletv.GoogleTvIdentity.generate()
+            sp.edit().putString("gtv_identity", made.encode()).commit()
+            return made
+        }
+
     // Living Room shortcuts (same keys as always).
     var atvName by living::atvName
     var atvHost by living::atvHost
@@ -144,7 +156,11 @@ const val LIVING_ROOM = "living"
 
 private val tvJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-/** A TV added with "Add a TV". [kind] is "roku" (and later "googletv"). */
+/**
+ * A room besides the Living Room, and its smart TV if it has one. [kind] is "roku" or
+ * "googletv" when the room's TV is one, else "room". For a Google TV, [serial] holds its
+ * network service name, used to find it again if its address changes.
+ */
 @Serializable
 data class TvEntry(
     val id: String,
