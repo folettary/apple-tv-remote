@@ -252,6 +252,16 @@ class FakeFireTvTest {
         assertEquals(true, FireTv.parseState("  mWakefulness=Dreaming\n").awake)
         assertEquals(null, FireTv.parseState("").awake)
         assertEquals("Fire TV Stick 4K", FireTv.modelName("AFTMM"))
+        assertEquals(
+            "com.netflix.ninja/.MainActivity".let { "com.netflix.ninja/com.netflix.ninja.MainActivity" },
+            FireTv.parseState("  mResumedActivity: ActivityRecord{2b1 u0 com.netflix.ninja/.MainActivity t41}").activity?.let { FireTv.parseComponents(it).first() },
+        )
+        assertEquals(
+            listOf("com.amazon.avod/com.amazon.avod.MainActivity", "com.amazon.avod/com.amazon.avod.TvActivity"),
+            FireTv.parseComponents("No activity found\ncom.amazon.avod/.MainActivity\npriority=0 preferredOrder=0\ncom.amazon.avod/com.amazon.avod.TvActivity\n"),
+        )
+        assertTrue(FireTv.looksLikePrime("com.amazon.avod.thirdpartyclient"))
+        assertFalse(FireTv.looksLikePrime("com.netflix.ninja"))
     }
 
     @Suppress("unused") private fun sha1(b: ByteArray) = MessageDigest.getInstance("SHA-1").digest(b)

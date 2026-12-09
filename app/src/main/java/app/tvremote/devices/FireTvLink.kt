@@ -48,6 +48,26 @@ class FireTvLink(
     private val _app = MutableStateFlow<String?>(null)
     val app: StateFlow<String?> = _app
     @Volatile private var frontPackage: String? = null
+    @Volatile private var frontActivity: String? = null
+
+    /**
+     * The last commands sent to open apps and links, what the Fire TV answered, and what was on
+     * screen after: shown (and copyable) in Settings, so a launch that fails can be seen exactly.
+     */
+    private val diag = java.util.ArrayDeque<String>()
+    private fun note(line: String) = synchronized(diag) {
+        diag.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + line)
+        while (diag.size > 60) diag.removeFirst()
+    }
+    fun diagnostics(): String = synchronized(diag) { diag.joinToString("\n") }
+
+    /** Runs a command for opening something, noting it and the Fire TV's answer. */
+    private suspend fun tracked(cmd: String): String? {
+        val r = runCatching { shell(cmd) }
+        val out = r.getOrNull()
+        note("$ $cmd\n    -> " + (out ?: "ERROR ${r.exceptionOrNull()?.message}").trim().replace("\n", " | ").take(400))
+        return out
+    }
     /** The package on screen, as of the last [refresh]. */
     val frontApp: String? get() = frontPackage
 
@@ -208,6 +228,7 @@ class FireTvLink(
         }
         st.awake?.let { _isOn.value = it }
         frontPackage = st.app
+        frontActivity = st.activity
         _app.value = st.app?.let { FireTv.appName(it) }
         return _isOn.value
     }
@@ -238,48 +259,98 @@ class FireTvLink(
         return (third + known).associateWith { FireTv.appName(it) }
     }
 
-    /** The installed package for a service ("netflix"), if any. Hulu is Disney+. */
-    suspend fun packageFor(serviceId: String): String? {
-        val candidates = FireTv.packages[if (serviceId == "hulu") "disney" else serviceId] ?: return null
-        val have = runCatching { packages() }.getOrNull() ?: return candidates.first()
-        return candidates.firstOrNull { it in have } ?: run {
-            val fresh = runCatching { packages(refresh = true) }.getOrNull() ?: return null
-            candidates.firstOrNull { it in fresh }
+    /**
+     * The installed packages for a service ("netflix"), most likely first. Hulu is Disney+.
+     * Prime Video is found by asking the Fire TV what it has, since its package differs
+     * between Fire OS versions.
+     */
+    suspend fun packagesFor(serviceId: String): List<String> {
+        val id = if (serviceId == "hulu") "disney" else serviceId
+        val candidates = FireTv.packages[id] ?: return emptyList()
+        suspend fun pick(have: Set<String>): List<String> {
+            val known = candidates.filter { it in have }
+            val found = if (id == "prime") have.filter { FireTv.looksLikePrime(it) && it !in known }.sorted() else emptyList()
+            return known + found
         }
+        val have = runCatching { packages() }.getOrNull() ?: return candidates
+        return pick(have).ifEmpty { runCatching { packages(refresh = true) }.getOrNull()?.let { pick(it) }.orEmpty() }
+    }
+
+    /** The installed package for a service, if any (the first of [packagesFor]). */
+    suspend fun packageFor(serviceId: String): String? = packagesFor(serviceId).firstOrNull()
+
+    /** Opens a service's app, trying each of its packages ([packagesFor]) until one comes on screen. Returns that package. */
+    suspend fun launchService(serviceId: String): String {
+        val pkgs = packagesFor(serviceId)
+        note("open service $serviceId: packages ${pkgs.ifEmpty { listOf("none installed") }}")
+        if (pkgs.isEmpty()) throw IOException("It isn't installed on the Fire TV")
+        for (p in pkgs) if (tryLaunch(p)) return p
+        throw IOException("${FireTv.appName(pkgs.first())} didn't open on the Fire TV. Settings > Rooms > Fire TV > Diagnostics shows what it answered.")
     }
 
     /**
-     * Opens [pkg], trying each way to start it until the Fire TV shows it in front (a command
-     * that "succeeds" without the app appearing doesn't count).
+     * Opens [pkg], trying each way to start it until something new comes on screen: its own
+     * known entry points, then the launcher screens the Fire TV itself names for it, then monkey.
      */
     suspend fun launch(pkg: String) {
-        for (cmd in FireTv.launchCommands(pkg)) {
-            val out = runCatching { shell(cmd) }.getOrNull() ?: continue
+        if (!tryLaunch(pkg)) throw IOException("${FireTv.appName(pkg)} didn't open on the Fire TV. Settings > Rooms > Fire TV > Diagnostics shows what it answered.")
+    }
+
+    private suspend fun tryLaunch(pkg: String): Boolean {
+        runCatching { refresh() }
+        val before = frontActivity
+        val resolved = tracked(FireTv.resolveLauncherCommand(pkg))?.let { FireTv.parseComponents(it) }.orEmpty()
+        val cmds = (if (pkg == FireTv.PRIME) FireTv.PRIME_ACTIVITIES.map { "am start -n $it" } else emptyList()) +
+            resolved.map { "am start -n $it" } + FireTv.launchCommands(pkg).filterNot { it.startsWith("am start -n ") }
+        for (cmd in cmds.distinct()) {
+            val out = tracked(cmd) ?: continue
             if (FireTv.failed(out)) continue
-            if (cameToFront(pkg)) return
+            if (cameToFront(pkg, before)) return true
         }
-        throw IOException("${FireTv.appName(pkg)} didn't open on the Fire TV")
+        return false
     }
 
     /** Opens [url] in [pkg]; false if the app wouldn't take it (then the caller opens the app instead). */
     suspend fun openLink(url: String, pkg: String?): Boolean {
+        runCatching { refresh() }
+        val before = frontActivity
         for (cmd in FireTv.viewCommands(url, pkg)) {
-            val out = runCatching { shell(cmd) }.getOrNull() ?: continue
+            val out = tracked(cmd) ?: continue
             if (FireTv.failed(out)) continue
-            if (pkg == null || cameToFront(pkg)) return true
+            if (pkg == null || cameToFront(pkg, before)) return true
         }
         return false
     }
 
-    /** Waits up to [timeoutMs] for [pkg] to be the app on screen. */
-    private suspend fun cameToFront(pkg: String, timeoutMs: Long = 5000): Boolean {
+    /**
+     * Waits up to [timeoutMs] for [pkg] to be on screen, or for any other new screen than
+     * [before] (some apps, like Prime Video on older Fire OS, show under another package).
+     */
+    private suspend fun cameToFront(pkg: String, before: String? = null, timeoutMs: Long = 6000): Boolean {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             delay(600)
             refresh()
-            if (frontPackage == pkg) return true
+            if (frontPackage == pkg) { note("on screen: $frontActivity"); return true }
+            val now = frontActivity
+            if (before != null && now != null && now != before && !now.startsWith("com.amazon.tv.launcher/")) { note("on screen: $now"); return true }
         }
+        note("nothing new on screen (still $frontActivity)")
         return false
+    }
+
+    /** Asks the Fire TV everything relevant to opening Prime Video (for Settings > Diagnostics). */
+    suspend fun primeCheck(): String {
+        note("--- Prime Video check ---")
+        tracked("getprop ro.build.version.release; getprop ro.product.model; getprop ro.build.version.name")
+        val all = runCatching { packages(refresh = true) }.getOrDefault(emptySet())
+        note("prime-like packages: " + all.filter { FireTv.looksLikePrime(it) }.sorted())
+        for (p in all.filter { FireTv.looksLikePrime(it) }.sorted()) {
+            tracked(FireTv.resolveLauncherCommand(p))
+            tracked("dumpsys package ${AdbConnection.quote(p)} | grep -E -A2 'android.intent.action.MAIN|primevideo|DeepLink' | head -40")
+        }
+        tracked(FireTv.STATE_COMMAND)
+        return diagnostics()
     }
 
     // ------------------------------------------------------------------ SmartTv
