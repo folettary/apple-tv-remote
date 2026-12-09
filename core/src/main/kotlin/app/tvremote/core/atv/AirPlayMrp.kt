@@ -457,8 +457,16 @@ class AirPlayMrp(
 
     // ---------------------------------------------------------------- Media Remote messages
 
-    private fun message(type: Int, ext: Int? = null, inner: PbWriter? = null): ByteArray {
-        val w = PbWriter().int(1, type.toLong()).int(4, 0)
+    /**
+     * A ProtocolMessage. Requests carry an identifier (field 2): the Apple TV only answers a
+     * request that has one, echoing it back (pyatv's send_and_receive). Without it, DEVICE_INFO,
+     * CLIENT_UPDATES_CONFIG and queue requests go unanswered and nothing is pushed until
+     * something changes on the TV.
+     */
+    private fun message(type: Int, ext: Int? = null, inner: PbWriter? = null, request: Boolean = true): ByteArray {
+        val w = PbWriter().int(1, type.toLong())
+        if (request) w.str(2, UUID.randomUUID().toString().uppercase())
+        w.int(4, 0)
         if (ext != null && inner != null) w.msg(ext, inner)
         return w.str(85, UUID.randomUUID().toString().uppercase()).toBytes()
     }
@@ -492,10 +500,9 @@ class AirPlayMrp(
             .int(21, 1)
             .int(22, 1)
         send(message(15, 20, info)) // DEVICE_INFO_MESSAGE; nothing else is answered before it
-        // No answer means the Apple TV is ignoring this session (often while an older one from
-        // before an app update is still open on its side): give up so the link reconnects.
-        withTimeoutOrNull(6000) { deviceInfo.await() } ?: throw IOException("The Apple TV didn't answer Now Playing")
-        send(message(38, 42, PbWriter().int(1, 2))) // SET_CONNECTION_STATE: Connected
+        // Carry on even without an answer: pushes still arrive when something changes.
+        if (withTimeoutOrNull(6000) { deviceInfo.await() } == null) lastError = "no answer to DEVICE_INFO"
+        send(message(38, 42, PbWriter().int(1, 2), request = false)) // SET_CONNECTION_STATE: Connected
         send(message(16, 21, PbWriter().bool(1, true).bool(2, false).bool(3, true).bool(4, true).bool(5, true))) // CLIENT_UPDATES_CONFIG
         send(message(24)) // GET_KEYBOARD_SESSION
     }
@@ -517,7 +524,7 @@ class AirPlayMrp(
     private fun handlePayload(payload: ByteArray) {
         val root = BPlist.read(payload) as? Map<*, *> ?: run { lastError = "payload not a dictionary"; return }
         var bytes = ((root["params"] as? Map<*, *>)?.get("data") as? ByteArray)
-            ?: run { lastError = "no params.data in ${root.keys}"; return }
+            ?: run { if (root.isNotEmpty()) lastError = "no params.data in ${root.keys}"; return }
         while (bytes.isNotEmpty()) {
             val one: ByteArray
             if (bytes[0].toInt() == 0x08) {
