@@ -176,7 +176,9 @@ class AirPlayMrp(
     private val sessionId = Random.nextLong(0, 1L shl 32)
     private val dacpId = "%X".format(Random.nextLong() and Long.MAX_VALUE)
     private val activeRemote = Random.nextLong(0, 1L shl 32)
-    private val sendSeq = Random.nextLong(0x100000000L, 0x1FFFFFFFFL)
+    private val sendSeq = java.util.concurrent.atomic.AtomicLong(Random.nextLong(0x100000000L, 0x1FFFFFFFFL))
+    @Volatile private var framesIn = 0
+    @Volatile private var framesOut = 0
     private val deviceInfo = CompletableDeferred<Unit>()
 
     private val _nowPlaying = MutableStateFlow<AtvNowPlaying?>(null)
@@ -412,6 +414,7 @@ class AirPlayMrp(
                     val type = String(header, 4, 4)
                     val seq = ByteBuffer.wrap(header, 20, 8).long
                     val payload = d.readExactly((size - 32).coerceAtLeast(0))
+                    framesIn++
                     if (payload.isNotEmpty()) runCatching { handlePayload(payload) }
                     if (type == "sync") d.write(frame("rply", null, seq, ByteArray(0)))
                 }
@@ -442,7 +445,8 @@ class AirPlayMrp(
     private fun send(msg: ByteArray) {
         val d = data ?: throw IOException("AirPlay not connected")
         val payload = BPlist.write(mapOf("params" to mapOf("data" to PbWriter.varintBytes(msg.size.toLong()) + msg)))
-        d.write(frame("sync", "comm", sendSeq, payload))
+        d.write(frame("sync", "comm", sendSeq.getAndIncrement(), payload)) // each frame its own seqno, like pyatv
+        framesOut++
     }
 
     private suspend fun startMediaRemote(creds: HapCredentials) {
@@ -523,7 +527,11 @@ class AirPlayMrp(
     private val players = HashMap<String, Player>()
 
     /** What the Apple TV last sent about the current item, for the details view in Settings. */
-    @Volatile var debug: String = "Nothing received yet"
+    @Volatile private var detail: String = "No now-playing info yet"
+
+    /** What's been received, then what the Apple TV last said about the current item. */
+    val debug: String get() = "frames in=$framesIn out=$framesOut messages=${synchronized(seen) { seen.toString() }} " +
+        "last=${if (lastMessageAt == 0L) "never" else "${(System.currentTimeMillis() - lastMessageAt) / 1000}s ago"}\n$detail"
         private set
     private var activeBundle: String? = null
 
@@ -596,10 +604,9 @@ class AirPlayMrp(
         val stamp = dbl(74) ?: legacy?.double(8)
         val elapsedAt = stamp?.let { ((it + 978307200.0) * 1000).toLong() } ?: p.receivedAt
         val artUrl = str(70)?.replace("{w}", "600")?.replace("{h}", "600")?.replace("{f}", "jpg")?.replace("{c}", "bb")
-        debug = buildString {
+        detail = buildString {
             append("app=${p.app} bundle=${p.bundle} state=${p.state} item=${p.itemId}\n")
             append("active=$activeBundle players=${players.values.joinToString { "${it.bundle}:${it.state}" }}\n")
-            append("messages=${synchronized(seen) { seen.toString() }} last=${(System.currentTimeMillis() - lastMessageAt) / 1000}s ago\n")
             p.meta.toSortedMap().forEach { (k, v) ->
                 val shown = when (v) {
                     is ByteArray -> String(v).filter { it.code in 32..126 }.take(60).ifBlank { "${v.size} bytes" }
