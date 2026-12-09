@@ -246,17 +246,39 @@ class FireTvLink(
         }
     }
 
+    /**
+     * Opens [pkg], trying each way to start it until the Fire TV shows it in front (a command
+     * that "succeeds" without the app appearing doesn't count).
+     */
     suspend fun launch(pkg: String) {
-        val out = shell(FireTv.launchCommand(pkg))
-        if (FireTv.failed(out)) {
-            // Some Fire TV apps only list themselves for the TV launcher.
-            val alt = shell("monkey -p ${AdbConnection.quote(pkg)} -c android.intent.category.LEANBACK_LAUNCHER 1")
-            if (FireTv.failed(alt)) throw IOException("${FireTv.appName(pkg)} didn't open on the Fire TV")
+        for (cmd in FireTv.launchCommands(pkg)) {
+            val out = runCatching { shell(cmd) }.getOrNull() ?: continue
+            if (FireTv.failed(out)) continue
+            if (cameToFront(pkg)) return
         }
+        throw IOException("${FireTv.appName(pkg)} didn't open on the Fire TV")
     }
 
-    /** Opens [url] in [pkg]; false if the app wouldn't take it. */
-    suspend fun openLink(url: String, pkg: String?): Boolean = !FireTv.failed(shell(FireTv.viewCommand(url, pkg)))
+    /** Opens [url] in [pkg]; false if the app wouldn't take it (then the caller opens the app instead). */
+    suspend fun openLink(url: String, pkg: String?): Boolean {
+        for (cmd in FireTv.viewCommands(url, pkg)) {
+            val out = runCatching { shell(cmd) }.getOrNull() ?: continue
+            if (FireTv.failed(out)) continue
+            if (pkg == null || cameToFront(pkg)) return true
+        }
+        return false
+    }
+
+    /** Waits up to [timeoutMs] for [pkg] to be the app on screen. */
+    private suspend fun cameToFront(pkg: String, timeoutMs: Long = 5000): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            delay(600)
+            refresh()
+            if (frontPackage == pkg) return true
+        }
+        return false
+    }
 
     // ------------------------------------------------------------------ SmartTv
 

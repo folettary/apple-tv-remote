@@ -203,6 +203,12 @@ class FakeFireTvTest {
         assertTrue(FireTv.failed("Error: Activity not started, unable to resolve Intent"))
         assertTrue(FireTv.failed("** No activities found to run, monkey aborted."))
         assertFalse(FireTv.failed("Starting: Intent { act=android.intent.action.VIEW }"))
+        assertEquals(
+            "am start -a android.intent.action.VIEW -d 'https://app.primevideo.com/detail?gti=x' -n com.amazon.firebat/com.amazon.firebatcore.deeplink.DeepLinkRoutingActivity",
+            FireTv.viewCommands("https://app.primevideo.com/detail?gti=x", FireTv.PRIME).first(),
+        )
+        assertTrue(FireTv.launchCommands(FireTv.PRIME).first().startsWith("am start -n com.amazon.firebat/"))
+        assertEquals("com.amazon.firebat", FireTv.packages.getValue("prime").first())
     }
 
     @Test
@@ -236,6 +242,8 @@ class FakeFireTvTest {
         assertFalse(paused.playing)
         assertEquals(600_000, paused.positionMs)
         assertEquals(null, FireTv.parsePlaying(out.replace("state=3", "state=1"), null))
+        // Left paused behind the home screen (e.g. after sleeping): nothing is playing.
+        assertEquals(null, FireTv.parsePlaying(out.replace("state=3", "state=2"), "com.amazon.tv.launcher"))
     }
 
     @Test

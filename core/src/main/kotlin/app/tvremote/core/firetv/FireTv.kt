@@ -70,6 +70,18 @@ object FireTv {
     fun launchCommand(pkg: String): String =
         "monkey -p ${AdbConnection.quote(pkg)} -c android.intent.category.LAUNCHER 1"
 
+    /** Ways to open an app, tried in order until it's on screen. */
+    fun launchCommands(pkg: String): List<String> =
+        (if (pkg == PRIME) PRIME_ACTIVITIES.map { "am start -n $it" } else emptyList()) + listOf(
+            launchCommand(pkg),
+            "monkey -p ${AdbConnection.quote(pkg)} -c android.intent.category.LEANBACK_LAUNCHER 1",
+        )
+
+    /** Ways to open [url] in [pkg], tried in order. Prime Video only takes links through its routing activity. */
+    fun viewCommands(url: String, pkg: String?): List<String> =
+        if (pkg == PRIME) PRIME_ACTIVITIES.map { "am start -a android.intent.action.VIEW -d ${AdbConnection.quote(url)} -n $it" }
+        else listOf(viewCommand(url, pkg))
+
     /** Opens [url] in the app [pkg] (or whichever app claims it, without one). */
     fun viewCommand(url: String, pkg: String?): String = when (pkg) {
         // Netflix's TV app wants its own activity and source tag to go straight to a title.
@@ -85,6 +97,15 @@ object FireTv {
 
     const val NETFLIX = "com.netflix.ninja"
 
+    /** Prime Video on Fire TV is part of the system (not a separate app). */
+    const val PRIME = "com.amazon.firebat"
+
+    /** Prime Video's link handler: the newer name first, then the one older Fire OS uses. */
+    val PRIME_ACTIVITIES = listOf(
+        "com.amazon.firebat/com.amazon.firebatcore.deeplink.DeepLinkRoutingActivity",
+        "com.amazon.firebat/com.amazon.firebat.deeplink.DeepLinkRoutingActivity",
+    )
+
     /** Fire TV app packages for each service (Streaming Availability id), most likely first. Hulu goes to Disney+. */
     val packages: Map<String, List<String>> = mapOf(
         "netflix" to listOf(NETFLIX),
@@ -94,7 +115,7 @@ object FireTv {
         "hulu" to listOf("com.disney.disneyplus"),
         "paramount" to listOf("com.cbs.ott"),
         "peacock" to listOf("com.peacocktv.peacockandroid"),
-        "prime" to listOf("com.amazon.avod", "com.amazon.firebat"),
+        "prime" to listOf(PRIME, "com.amazon.amazonvideo.livingroom", "com.amazon.avod"),
         "youtubetv" to listOf("com.amazon.firetv.youtube.tv", "com.google.android.youtube.tvunplugged"),
         "youtube" to listOf("com.amazon.firetv.youtube", "com.google.android.youtube.tv"),
     )
@@ -109,6 +130,7 @@ object FireTv {
         "com.cbs.ott" to "Paramount+",
         "com.peacocktv.peacockandroid" to "Peacock",
         "com.amazon.avod" to "Prime Video",
+        "com.amazon.amazonvideo.livingroom" to "Prime Video",
         "com.amazon.firebat" to "Prime Video",
         "com.amazon.firetv.youtube.tv" to "YouTube TV",
         "com.google.android.youtube.tvunplugged" to "YouTube TV",
@@ -189,8 +211,9 @@ object FireTv {
                 desc = Regex("description=([^\\n]*)").find(b)?.groupValues?.get(1)?.trim(),
             )
         }
-        // 3 = playing; 2 = paused; 6 = buffering (counts as playing).
-        val candidates = list.filter { it.state == 3 || it.state == 2 || it.state == 6 }
+        // 3 = playing; 2 = paused; 6 = buffering (counts as playing). Only the app on screen
+        // counts: an app left paused in the background (after sleep, or Home) isn't playing anything.
+        val candidates = list.filter { (it.state == 3 || it.state == 2 || it.state == 6) && (front == null || it.pkg == front) }
         val pick = candidates.sortedWith(
             compareByDescending<S> { it.pkg == front }.thenByDescending { it.state != 2 }.thenByDescending { it.active },
         ).firstOrNull() ?: return null

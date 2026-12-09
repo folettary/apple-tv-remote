@@ -375,10 +375,13 @@ internal fun DeviceChip(device: String, color: Color, state: String) {
 }
 
 @Composable
+/**
+ * The power button says what it will do ("Turn on" / "Turn off"); whether things are on is
+ * shown by the status chips beside it, never by this button.
+ */
 internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
-    val view = LocalView.current
-    val bg by animateColorAsState(if (on) Palette.Text else Palette.SurfaceHigh, label = "power")
-    val fg by animateColorAsState(if (on) Palette.Background else Palette.Text, label = "powerFg")
+    val bg = Palette.SurfaceHigh
+    val fg = Palette.Text
     Row(
         Modifier.height(40.dp).clip(RoundedCornerShape(50)).background(bg)
             .clickable {
@@ -390,7 +393,7 @@ internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
     ) {
         Icon(Icons.Rounded.PowerSettingsNew, null, tint = fg, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(if (on) "On" else "Off", color = fg, style = MaterialTheme.typography.labelLarge)
+        Text(if (on) "Turn off" else "Turn on", color = fg, style = MaterialTheme.typography.labelLarge)
     }
 }
 

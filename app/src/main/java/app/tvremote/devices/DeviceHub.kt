@@ -256,12 +256,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             return NowPlaying(activeName, p.paused, p.app, p.positionMs, p.durationMs, title = p.app)
         }
         if (dp.atvCredentials == null) return null
-        if (hasTv && activeOn.value == false) return null
+        if (hasTv && activeOn.value == false) { atvOffAt = System.currentTimeMillis(); return null }
         val input = _roomInput.value[_activeTvId.value]
         if (hasTv && input != null && input != dp.appleTvInput) return null
-        if (appleTv.awake.value == false) return null
+        if (appleTv.awake.value == false) { atvOffAt = System.currentTimeMillis(); return null }
+        // After the TV or Apple TV was off, what the Apple TV last reported (a paused show) is old
+        // news until it reports something new.
+        val freshFlags = flagsChangedAt > atvOffAt
         // The AirPlay session knows the title, app, artwork and position, and can seek.
-        airplay.nowPlaying.value?.let { a ->
+        airplay.nowPlaying.value?.takeIf { freshFlags || maxOf(it.stateAtMs, it.elapsedAtMs) > atvOffAt }?.let { a ->
             // A series reads "Show" over "S5 E3 · Episode title"; anything else shows its own title.
             // Some apps (Peacock) send only the episode's title: find it among My List's shows.
             val match = if (a.series == null && a.season == null && a.subtitle == null) a.title?.let { episodeInMyList(it) } else null
@@ -303,6 +306,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // Something's on but AirPlay has no details: make sure its session is up (no-op if it is).
         airplay.ensure()
         val flags = appleTv.mediaFlags.value ?: return null
+        if (!freshFlags) return null
         return when {
             flags and 0x2L != 0L -> NowPlaying("Apple TV", paused = false, positionAtMs = 0)
             flags and 0x1L != 0L -> NowPlaying("Apple TV", paused = true, positionAtMs = 0)
@@ -564,6 +568,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     @Volatile private var flagsChangedAt = 0L
+    /** Last time the Apple TV room was seen off (or turned off from here); older Now Playing is stale. */
+    @Volatile private var atvOffAt = 0L
 
     init {
         syncActiveTv()
@@ -778,6 +784,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun allOff() = act {
         val st = smart
         if (isSmart && st != null) { st.powerOff(); scope.launch { delay(3000); runCatching { st.refreshState() } }; return@act }
+        atvOffAt = System.currentTimeMillis()
         val atv = runCatching { appleTv.withClient { it.sleep() } }
         if (atv.isSuccess) appleTv.setAwake(false)
         when {
@@ -814,7 +821,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun tvPower(on: Boolean) = act {
         smart?.let { st -> if (on) st.powerOn() else st.powerOff(); delay(3000); runCatching { st.refreshState() }; return@act }
         if (on) tv.powerOn() else tv.powerOff(); delay(3000); runCatching { tv.refreshPower() } }
-    fun appleTvPower(on: Boolean) = act { appleTv.withClient { if (on) it.wake() else it.sleep() }; appleTv.setAwake(on) }
+    fun appleTvPower(on: Boolean) = act {
+        if (!on) atvOffAt = System.currentTimeMillis()
+        appleTv.withClient { if (on) it.wake() else it.sleep() }; appleTv.setAwake(on)
+    }
 
     // ---------------------------------------------------------- watching
 
@@ -1102,8 +1112,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val serviceId = if (option.viaHulu) "disney" else option.serviceId
         val serviceName = if (option.viaHulu) "Disney+" else option.serviceName
         val pkg = fireTv.packageFor(serviceId) ?: throw IOException("$serviceName isn't installed on ${activeName}'s Fire TV")
-        if (!option.viaHulu && option.url.isNotBlank()) {
-            val url = GoogleTvLinks.forTv(serviceId, option.url)
+        // Prime Video takes only its own gti link (an Amazon web link does nothing); other apps take their web links.
+        val url = when {
+            option.viaHulu || option.url.isBlank() -> null
+            serviceId == "prime" -> PrimeLinks.gti(option.url)?.let(PrimeLinks::appLink) ?: primeAppLink(option.url)
+            else -> GoogleTvLinks.forTv(serviceId, option.url)
+        }
+        if (url != null) {
             if (runCatching { fireTv.openLink(url, pkg) }.getOrDefault(false)) {
                 if (serviceId in FireTv.titleLinksWork || title == null) {
                     _offers.tryEmit(Offer("Opening in $serviceName. Stuck on profiles or the home screen?", "Open again") {
