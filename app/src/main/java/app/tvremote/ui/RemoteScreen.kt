@@ -27,6 +27,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.automirrored.rounded.Input
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -88,6 +91,7 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
     ) {
         Header(hub, compact)
         SourceBar(hub)
+        if (!compact) NowPlayingStrip(hub)
         Touchpad(
             hub,
             if (compact) Modifier.fillMaxWidth().aspectRatio(1.45f)
@@ -95,6 +99,82 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
         )
         Controls(hub, if (compact) 60.dp else 68.dp)
     }
+}
+
+// ------------------------------------------------------------------------ now playing
+
+/**
+ * What's on right now, between the inputs and the touchpad; gone when nothing is playing.
+ * Roku: the app, play or pause, a progress bar and skip buttons. Apple TV: playing or paused
+ * (title, artwork and a seek bar come with the AirPlay connection).
+ */
+@Composable
+private fun NowPlayingStrip(hub: DeviceHub) {
+    val activeId by hub.activeTvId.collectAsState()
+    val flags by hub.appleTv.mediaFlags.collectAsState()
+    val roomInput by hub.roomInput.collectAsState()
+    var now by remember { mutableStateOf<DeviceHub.NowPlaying?>(null) }
+    var readAt by remember { mutableStateOf(0L) }
+    // Apple TV changes arrive as they happen; the Roku is asked every few seconds while this is on screen.
+    LaunchedEffect(activeId, flags, roomInput) {
+        while (true) {
+            now = runCatching { hub.playingNow() }.getOrNull()
+            readAt = System.currentTimeMillis()
+            if (!hub.isRoku) break
+            kotlinx.coroutines.delay(3000)
+        }
+    }
+    // Between reads, a playing position keeps moving so the bar glides instead of jumping.
+    var tick by remember { mutableStateOf(0L) }
+    LaunchedEffect(now) { while (now?.paused == false && now?.positionMs != null) { kotlinx.coroutines.delay(500); tick = System.currentTimeMillis() } }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = now != null,
+        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(),
+        exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(),
+    ) {
+        val n = now ?: return@AnimatedVisibility
+        val pos = n.positionMs?.let { p -> if (n.paused) p else p + (maxOf(tick, readAt) - readAt) }
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (n.paused) Palette.Amber else Palette.Green))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (n.paused) "Paused" else "Playing",
+                        style = MaterialTheme.typography.titleSmall, color = Palette.Text,
+                    )
+                    Text(
+                        listOfNotNull(n.app, "on ${n.device}").joinToString(" "),
+                        style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1,
+                    )
+                }
+                if (pos != null) RepeatButton(Icons.Rounded.Replay10, "Back", Modifier.size(40.dp)) { hub.skip(-10) }
+                androidx.compose.material3.IconButton(onClick = { Haptics.click(); hub.playPause() }) {
+                    Icon(if (n.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (n.paused) "Play" else "Pause", tint = Palette.Text)
+                }
+                if (pos != null) RepeatButton(Icons.Rounded.Forward10, "Forward", Modifier.size(40.dp)) { hub.skip(10) }
+            }
+            val dur = n.durationMs
+            if (pos != null && dur != null && dur > 0) {
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Palette.SurfaceHighest)) {
+                    Box(Modifier.fillMaxWidth((pos.toFloat() / dur).coerceIn(0f, 1f)).height(4.dp).background(Palette.Text))
+                }
+                Row {
+                    Text(clockText(pos), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, modifier = Modifier.weight(1f))
+                    Text("-" + clockText((dur - pos).coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
+                }
+            }
+        }
+    }
+}
+
+private fun clockText(ms: Long): String {
+    val s = ms / 1000
+    val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }
 
 // ----------------------------------------------------------------------------- header
