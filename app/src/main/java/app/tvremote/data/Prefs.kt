@@ -58,6 +58,18 @@ class Prefs(context: Context) {
             return made
         }
 
+    /**
+     * The key Fire TVs know this phone by (ADB). Made once and kept (it's in the backup): a new
+     * one would mean approving the phone on every Fire TV again.
+     */
+    val adbKey: app.tvremote.core.adb.AdbKey
+        @Synchronized get() {
+            str("adb_key")?.let { app.tvremote.core.adb.AdbKey.decode(it) }?.let { return it }
+            val made = app.tvremote.core.adb.AdbKey.generate()
+            sp.edit().putString("adb_key", made.encode()).commit()
+            return made
+        }
+
     // Living Room shortcuts (same keys as always).
     var atvName by living::atvName
     var atvHost by living::atvHost
@@ -157,9 +169,10 @@ const val LIVING_ROOM = "living"
 private val tvJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
 /**
- * A room besides the Living Room, and its smart TV if it has one. [kind] is "roku" or
- * "googletv" when the room's TV is one, else "room". For a Google TV, [serial] holds its
- * network service name, used to find it again if its address changes.
+ * A room besides the Living Room, and its smart TV if it has one. [kind] is "roku",
+ * "googletv" or "firetv" when the room has one, else "room". For a Google TV, [serial] holds its
+ * network service name, used to find it again if its address changes; for a Fire TV, its serial
+ * number (ro.serialno), and [model] its model code.
  */
 @Serializable
 data class TvEntry(
@@ -171,6 +184,12 @@ data class TvEntry(
     val mac: String? = null,
     /** Friendly names for inputs, e.g. "InputHDMI2" to "Xbox". */
     val inputLabels: Map<String, String> = emptyMap(),
+    /** Fire TV: its model code ("AFTMM"). */
+    val model: String? = null,
+    /** Fire TV: whether its volume keys reach the TV over HDMI-CEC (null: not tested yet). */
+    val cecVolume: Boolean? = null,
+    /** Fire TV: whether the TV turns off with it over HDMI-CEC (null: not tested yet). */
+    val cecPowerOff: Boolean? = null,
 ) {
     fun inputLabel(input: String): String = inputLabels[input] ?: input.removePrefix("Input").replace("HDMI", "HDMI ")
 }
