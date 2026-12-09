@@ -121,6 +121,7 @@ fun SettingsScreen(hub: DeviceHub) {
                 }
                 Toggle("Phone volume buttons control the TV", prefs.volumeKeys, "While the app is open") { prefs.volumeKeys = it }
                 Toggle("Vibrate on button press", prefs.haptics) { prefs.haptics = it }
+                Toggle("Go to the remote after Play", prefs.remoteAfterPlay, "Shows what's happening on the TV, with Press Play when needed") { prefs.remoteAfterPlay = it }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Volume step", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
