@@ -472,7 +472,9 @@ class AirPlayMrp(
 
     private suspend fun startMediaRemote(creds: HapCredentials) {
         val info = PbWriter()
-            .str(1, String(creds.clientId))
+            // A fresh id for every session, like pyatv. Reusing one id makes the Apple TV ignore the
+            // new session while it still holds an older one with that id (e.g. from before an update).
+            .str(1, UUID.randomUUID().toString().uppercase())
             .str(2, identity.name)
             .str(3, "iPhone")
             .str(4, "21E219")
