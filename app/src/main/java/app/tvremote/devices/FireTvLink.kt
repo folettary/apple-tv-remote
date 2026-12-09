@@ -1,5 +1,6 @@
 package app.tvremote.devices
 
+import app.tvremote.BuildConfig
 import app.tvremote.core.adb.AdbConnection
 import app.tvremote.core.adb.AdbNotAllowedException
 import app.tvremote.core.atv.AtvButton
@@ -59,7 +60,7 @@ class FireTvLink(
         diag.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + line)
         while (diag.size > 60) diag.removeFirst()
     }
-    fun diagnostics(): String = "Build ${app.tvremote.BuildConfig.VERSION_CODE}\n" + synchronized(diag) { diag.joinToString("\n") }
+    fun diagnostics(): String = "Build ${BuildConfig.VERSION_CODE}\n" + synchronized(diag) { diag.joinToString("\n") }
 
     /** Runs a command for opening something, noting it and the Fire TV's answer. */
     private suspend fun tracked(cmd: String): String? {
