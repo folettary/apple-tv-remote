@@ -314,10 +314,28 @@ class FireTvLink(
     suspend fun openLink(url: String, pkg: String?): Boolean {
         runCatching { refresh() }
         val before = frontActivity
-        for (cmd in FireTv.viewCommands(url, pkg)) {
+        if (pkg == null) {
+            val out = tracked(FireTv.viewCommand(url, null)) ?: return false
+            return !FireTv.failed(out)
+        }
+        // Ask the Fire TV which screen of the app takes each form of the link, and send it there;
+        // then the app's own handling (-p), then known entry points.
+        for (u in FireTv.linkVariants(url)) {
+            val handlers = tracked(FireTv.resolveViewCommand(u, pkg))?.let { FireTv.parseComponents(it) }.orEmpty()
+                .filter { it.startsWith("$pkg/") }
+            val cmds = handlers.map { "am start -a android.intent.action.VIEW -d ${AdbConnection.quote(u)} -n $it" } +
+                (if (handlers.isEmpty()) emptyList() else FireTv.viewCommands(u, pkg))
+            for (cmd in cmds.distinct()) {
+                val out = tracked(cmd) ?: continue
+                if (FireTv.failed(out)) continue
+                if (cameToFront(pkg, before)) return true
+            }
+        }
+        // No screen claims any form: hand each form to the app and let it decide.
+        for (cmd in FireTv.linkVariants(url).flatMap { FireTv.viewCommands(it, pkg) }.distinct()) {
             val out = tracked(cmd) ?: continue
             if (FireTv.failed(out)) continue
-            if (pkg == null || cameToFront(pkg, before)) return true
+            if (cameToFront(pkg, before)) return true
         }
         return false
     }
@@ -347,7 +365,7 @@ class FireTvLink(
         note("prime-like packages: " + all.filter { FireTv.looksLikePrime(it) }.sorted())
         for (p in all.filter { FireTv.looksLikePrime(it) }.sorted()) {
             tracked(FireTv.resolveLauncherCommand(p))
-            tracked("dumpsys package ${AdbConnection.quote(p)} | grep -E -A2 'android.intent.action.MAIN|primevideo|DeepLink' | head -40")
+            tracked("dumpsys package ${AdbConnection.quote(p)} | grep -E -B3 -A12 'android.intent.action.VIEW' | grep -E 'Activity|Scheme|Authority|Path|VIEW' | head -60")
         }
         tracked(FireTv.STATE_COMMAND)
         return diagnostics()
