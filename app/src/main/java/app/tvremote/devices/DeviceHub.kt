@@ -26,6 +26,7 @@ import app.tvremote.data.LIVING_ROOM
 import app.tvremote.data.TvEntry
 import app.tvremote.core.roku.RokuLinks
 import app.tvremote.core.googletv.GoogleTvLinks
+import app.tvremote.core.googletv.PrimeLinks
 import app.tvremote.core.googletv.GoogleTvRemote
 import app.tvremote.core.adb.AdbConnection
 import app.tvremote.core.firetv.FireTv
@@ -491,8 +492,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /** Saves what the setup test found: whether the TV follows the Fire TV's volume and power over HDMI-CEC. */
-    fun setFireTvCec(roomId: String, volume: Boolean? = null, powerOff: Boolean? = null) {
-        prefs.updateTv(roomId) { it.copy(cecVolume = volume ?: it.cecVolume, cecPowerOff = powerOff ?: it.cecPowerOff) }
+    fun setFireTvCec(roomId: String, volume: Boolean? = null, powerOff: Boolean? = null, offKey: Int? = null) {
+        prefs.updateTv(roomId) { it.copy(cecVolume = volume ?: it.cecVolume, cecPowerOff = powerOff ?: it.cecPowerOff, offKey = offKey ?: it.offKey) }
         syncActiveTv()
     }
 
@@ -503,7 +504,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             "appletv" -> { d.atvCredentials = null; d.airplayCredentials = null; d.atvHost = null; d.atvName = null; d.atvServiceName = null; d.cachedApps = emptyMap() }
             "samsung" -> { d.tvIp = null; d.tvName = null; d.tvMac = null; d.tvWsToken = null; d.tvIpControlToken = null; d.inputMethod = null }
             "sonos" -> { d.sonosIp = null; d.sonosName = null }
-            "roku", "googletv", "firetv" -> prefs.updateTv(roomId) { it.copy(kind = "room", ip = "", serial = null, mac = null, model = null, cecVolume = null, cecPowerOff = null) }
+            "roku", "googletv", "firetv" -> prefs.updateTv(roomId) { it.copy(kind = "room", ip = "", serial = null, mac = null, model = null, cecVolume = null, cecPowerOff = null, offKey = null) }
         }
         links(roomId).let { l -> l.appleTv.reset(); l.tv.reset(); l.sonos.reset(); l.airplay.stop() }
         syncActiveTv()
@@ -1010,9 +1011,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /**
-     * Plays a title on the Google TV: the title's web link, which the TV hands to the app
-     * (Netflix, Disney+, Prime Video and the Apple TV app go straight to the title). Apps that
-     * only open from it get the search helper. Hulu titles go to Disney+, as everywhere.
+     * Plays a title on the Google TV: the title's link, which the TV hands to the app
+     * (Netflix, Disney+, Prime Video and the Apple TV app go straight to the title). Only links
+     * the app is known to claim are sent, since any other link opens the TV's web browser; Prime
+     * titles use the Prime app's gti link. Without one, the app opens and the search helper
+     * types the title. Hulu titles go to Disney+, as everywhere.
      */
     private fun watchOnGoogleTv(picked: WatchOption, title: String?) = act {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
@@ -1020,10 +1023,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         ensureSmartOn()
         val serviceId = if (option.viaHulu) "disney" else option.serviceId
         val serviceName = if (option.viaHulu) "Disney+" else option.serviceName
-        if (!option.viaHulu && option.url.isNotBlank()) {
-            val url = GoogleTvLinks.forTv(serviceId, option.url)
+        // Only a link the service's TV app is known to take; anything else would open the TV's web browser.
+        val direct = if (option.viaHulu || option.url.isBlank()) null else GoogleTvLinks.tvLink(serviceId, option.url)
+        val fromPage = if (direct == null && serviceId == "prime" && option.url.isNotBlank()) primeAppLink(option.url) else null
+        val url = direct ?: fromPage
+        if (url != null) {
             googleTv.openLink(url)
-            if (serviceId in GoogleTvLinks.titleLinksWork || title == null) {
+            if ((serviceId in GoogleTvLinks.titleLinksWork && fromPage == null) || title == null) {
                 _offers.tryEmit(Offer("Opening in $serviceName. Stuck on profiles or the home screen?", "Open again") {
                     act { googleTv.openLink(url) }
                 })
@@ -1038,6 +1044,39 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         googleTv.openLink(appLink)
         if (title != null) startRokuSearch(title, serviceName, serviceId)
         else _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title.")
+    }
+
+    private val primeIds by lazy { app.getSharedPreferences("prime_gti", android.content.Context.MODE_PRIVATE) }
+    private val primeHttp by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .callTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    /**
+     * The Prime Video app's own link for a Prime title whose link has only its Amazon id (ASIN):
+     * the title's web page names its Prime id. Saved per ASIN. Null if it can't be found, and
+     * then the app opens and the search helper types the title, never the TV's web browser.
+     */
+    private suspend fun primeAppLink(url: String): String? {
+        val asin = PrimeLinks.asin(url) ?: return null
+        primeIds.getString(asin, null)?.let { return PrimeLinks.appLink(it) }
+        val gti = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            PrimeLinks.pagesFor(asin).firstNotNullOfOrNull { page ->
+                runCatching {
+                    val req = okhttp3.Request.Builder().url(page)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
+                        .header("Accept-Language", "en-US,en;q=0.9")
+                        .build()
+                    primeHttp.newCall(req).execute().use { r ->
+                        if (r.isSuccessful) PrimeLinks.gtiFromPage(r.body?.string().orEmpty()) else null
+                    }
+                }.getOrNull()
+            }
+        } ?: return null
+        primeIds.edit().putString(asin, gti).apply()
+        return PrimeLinks.appLink(gti)
     }
 
     /**

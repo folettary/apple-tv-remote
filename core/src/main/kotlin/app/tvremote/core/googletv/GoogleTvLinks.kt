@@ -35,13 +35,31 @@ object GoogleTvLinks {
         "com.google.android.tvlauncher" to "Home",
     )
 
-    /** Services whose Google TV app goes straight to the title from its web link. */
+    /** Services whose Google TV app goes straight to the title from its link (see [tvLink]). */
     val titleLinksWork = setOf("netflix", "disney", "apple", "prime", "youtube", "youtubetv")
 
-    /** A title's web link, adjusted so the TV app takes it (Netflix wants its TV source tag). */
+    /**
+     * The link to hand the TV for a title, or null when no app on the TV would take it (the TV
+     * would open its web browser): only links on the host the service's app is known to claim.
+     * Prime Video titles are rewritten to the Prime app's own gti link; a Prime link without
+     * a Prime id gives null (see [PrimeLinks.asin]).
+     */
+    fun tvLink(serviceId: String, url: String): String? {
+        if (serviceId == "prime") return PrimeLinks.gti(url)?.let(PrimeLinks::appLink)
+        val appHost = appLinks[serviceId]?.let(::host) ?: return null
+        val h = host(url) ?: return null
+        if (h != appHost && h.removePrefix("www.") != appHost.removePrefix("www.")) return null
+        return forTv(serviceId, url)
+    }
+
+    /** A title's web link, adjusted so the TV app takes it (Netflix wants its TV source tag, Prime its gti link). */
     fun forTv(serviceId: String, url: String): String = when {
         serviceId == "netflix" && "netflix.com/title/" in url && "source=" !in url ->
             url + (if ('?' in url) "&" else "?") + "source=30"
+        serviceId == "prime" -> PrimeLinks.gti(url)?.let(PrimeLinks::appLink) ?: url
         else -> url
     }
+
+    private fun host(url: String): String? =
+        runCatching { java.net.URI(url.trim()).host?.lowercase() }.getOrNull()
 }

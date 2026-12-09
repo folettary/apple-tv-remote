@@ -300,7 +300,7 @@ private fun FireTvCecStep(onNext: () -> Unit) {
 @Composable
 private fun FireTvPowerStep(hub: DeviceHub, roomId: String, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var stage by remember { mutableStateOf("start") } // start, off, waiting, on, finished
+    var stage by remember { mutableStateOf("start") } // start, off, retry, waiting, on, finished
     var offWorks by remember { mutableStateOf<Boolean?>(null) }
     var onWorks by remember { mutableStateOf<Boolean?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -312,6 +312,7 @@ private fun FireTvPowerStep(hub: DeviceHub, roomId: String, onDone: () -> Unit) 
                 error = null
                 scope.launch {
                     stage = "waiting"
+                    hub.setFireTvCec(roomId, offKey = FtvKey.SLEEP)
                     val r = runCatching { hub.fireTv.key(FtvKey.SLEEP) }
                     if (r.isFailure) { error = r.exceptionOrNull()?.message; stage = "start" } else { delay(4000); stage = "off" }
                 }
@@ -322,7 +323,22 @@ private fun FireTvPowerStep(hub: DeviceHub, roomId: String, onDone: () -> Unit) 
         "off" -> {
             Text("Did the TV turn off?", style = MaterialTheme.typography.titleMedium)
             Primary("Yes, it's off") { offWorks = true; hub.setFireTvCec(roomId, powerOff = true); wake(scope, hub) { stage = it } }
-            Secondary("No, it's still on (it may say No Signal)") { offWorks = false; hub.setFireTvCec(roomId, powerOff = false); wake(scope, hub) { stage = it } }
+            Secondary("No, it's still on (it may say No Signal)") {
+                // Try the other way: wake the stick, then press its power key, which some Fire TVs pass on to the TV.
+                scope.launch {
+                    stage = "waiting"
+                    runCatching { hub.fireTv.key(FtvKey.WAKEUP) }
+                    delay(6000)
+                    runCatching { hub.fireTv.key(FtvKey.POWER) }
+                    delay(4000)
+                    stage = "retry"
+                }
+            }
+        }
+        "retry" -> {
+            Text("Trying another way: the Fire TV's power key. Did the TV turn off this time?", style = MaterialTheme.typography.titleMedium)
+            Primary("Yes, it's off now") { offWorks = true; hub.setFireTvCec(roomId, powerOff = true, offKey = FtvKey.POWER); wake(scope, hub) { stage = it } }
+            Secondary("No, still on") { offWorks = false; hub.setFireTvCec(roomId, powerOff = false, offKey = FtvKey.SLEEP); wake(scope, hub) { stage = it } }
         }
         "on" -> {
             Text("Did the TV come on and show the Fire TV?", style = MaterialTheme.typography.titleMedium)

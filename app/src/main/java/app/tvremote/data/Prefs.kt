@@ -190,6 +190,8 @@ data class TvEntry(
     val cecVolume: Boolean? = null,
     /** Fire TV: whether the TV turns off with it over HDMI-CEC (null: not tested yet). */
     val cecPowerOff: Boolean? = null,
+    /** Fire TV: the key that turns it (and the TV) off: SLEEP (223) unless the power test found POWER (26) works better. */
+    val offKey: Int? = null,
 ) {
     fun inputLabel(input: String): String = inputLabels[input] ?: input.removePrefix("Input").replace("HDMI", "HDMI ")
 }
