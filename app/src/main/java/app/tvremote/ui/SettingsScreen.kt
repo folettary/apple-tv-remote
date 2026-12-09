@@ -146,7 +146,7 @@ fun SettingsScreen(hub: DeviceHub) {
  * Input names belong to the room, so both of its remotes show the same names.
  */
 internal fun deviceName(kind: String) = when (kind) {
-    "appletv" -> "Apple TV"; "samsung" -> "Samsung TV"; "roku" -> "Roku TV"; "googletv" -> "Google TV"; "sonos" -> "Sonos"; else -> kind
+    "appletv" -> "Apple TV"; "samsung" -> "Samsung TV"; "roku" -> "Roku TV"; "googletv" -> "Google TV"; "firetv" -> "Fire TV"; "sonos" -> "Sonos"; else -> kind
 }
 
 @Composable
@@ -209,6 +209,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         if ("appletv" in devices || living) AppleTvSetup(hub, id)
         if ("samsung" in devices || living) TvSetup(hub, id)
         if (rokuTv?.kind == "googletv") GoogleTvSetup(hub, id, rokuTv)
+        if (entry?.kind == "firetv") FireTvSetup(hub, id, entry)
         if (rokuTv?.kind == "roku") {
             Label("ROKU TV")
             Group(padded = true) {
@@ -301,6 +302,57 @@ private fun GoogleTvSetup(hub: DeviceHub, roomId: String, entry: app.tvremote.da
             "Pair again",
             color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openGoogleTv(hub, roomId) }.padding(vertical = 4.dp),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------- Fire TV
+
+/** A room's Fire TV: where it is, whether it's connected, what reaches the TV, and setting parts up again. */
+@Composable
+private fun FireTvSetup(hub: DeviceHub, roomId: String, entry: app.tvremote.data.TvEntry) {
+    val active = hub.activeTvId.collectAsState().value == roomId
+    val status by hub.fireTv.status.collectAsState()
+    Label("FIRE TV")
+    Group(padded = true) {
+        Text("${fireTvModel(entry.model)} at ${entry.ip}", style = MaterialTheme.typography.bodyMedium)
+        if (active) Text(
+            when {
+                hub.fireTv.notAllowed -> "It no longer allows this phone. Tap Approve again."
+                status == app.tvremote.devices.LinkStatus.CONNECTED -> "Connected"
+                status == app.tvremote.devices.LinkStatus.CONNECTING -> "Connecting…"
+                else -> hub.fireTv.lastError?.let { "Can't reach it: $it" } ?: "Not connected"
+            },
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        )
+        Text(
+            when (entry.cecVolume) {
+                true -> "Volume: goes to the TV through the Fire TV."
+                false -> "Volume: use the TV's own remote (this TV doesn't take volume from the Fire TV)."
+                null -> "Volume: not tested yet."
+            },
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        )
+        if (entry.cecPowerOff == false) Text(
+            "Power: the TV doesn't turn off with the Fire TV. Turn on Anynet+ Auto Turn Off on the TV, then test again.",
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                "Test power & volume",
+                color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openFireTv(hub, roomId, "cec") }.padding(vertical = 4.dp),
+            )
+            Text(
+                "Approve again",
+                color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openFireTv(hub, roomId, "allow") }.padding(vertical = 4.dp),
+            )
+        }
+        Text(
+            "Setup guide",
+            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openFireTv(hub, roomId, "setup") }.padding(vertical = 4.dp),
         )
     }
 }

@@ -715,7 +715,7 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
             }
             item {
                 Text(
-                    if (showAll) "Hide other apps" else if (hub.isRoku) "All Roku apps" else if (hub.isGoogleTv) "All Google TV apps" else "All Apple TV apps", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+                    if (showAll) "Hide other apps" else if (hub.isRoku) "All Roku apps" else if (hub.isGoogleTv) "All Google TV apps" else if (hub.isFireTv) "All Fire TV apps" else "All Apple TV apps", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showAll = !showAll }.padding(vertical = 6.dp),
                 )
             }

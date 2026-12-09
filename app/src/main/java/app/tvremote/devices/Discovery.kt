@@ -26,6 +26,12 @@ data class FoundSonos(val ip: String, val room: String, val model: String)
 /** A Google TV (or Android TV) found by its remote service; [serviceName] is the TV's own name. */
 data class FoundGoogleTv(val serviceName: String, val host: String, val port: Int)
 
+/**
+ * A Fire TV (or anything answering ADB on port 5555). [name] is its own name when it announced
+ * one ("Dad's Fire TV Stick"), else null.
+ */
+data class FoundFireTv(val host: String, val name: String?)
+
 /** Finds devices on the home network. */
 class Discovery(private val context: Context) {
     private val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
@@ -68,6 +74,67 @@ class Discovery(private val context: Context) {
         services.mapNotNull { resolve(it) }
             .map { FoundGoogleTv(it.serviceName, it.host?.hostAddress ?: "", it.port) }
             .filter { it.host.isNotEmpty() }
+    }
+
+    /**
+     * Fire TVs: the ones that announce themselves (Amazon's "wplay" service, with the TV's
+     * name), plus anything on this Wi-Fi with ADB debugging's port open. Merged by address.
+     */
+    suspend fun fireTvs(timeoutMs: Long = 4000): List<FoundFireTv> = coroutineScope {
+        val announced = async { runCatching { amazonDevices(timeoutMs) }.getOrDefault(emptyMap()) }
+        val open = async { runCatching { scanPort(5555) }.getOrDefault(emptyList()) }
+        val names = announced.await()
+        val hosts = open.await()
+        // A Fire TV with ADB debugging off doesn't have the port open: it's not ready yet.
+        hosts.map { FoundFireTv(it, names[it]) }.sortedWith(compareBy({ it.name == null }, { it.host }))
+    }
+
+    /** Address to name, for Amazon devices announcing themselves over mDNS. */
+    private suspend fun amazonDevices(timeoutMs: Long): Map<String, String> = withMulticast {
+        val found = mutableListOf<NsdServiceInfo>()
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onServiceFound(info: NsdServiceInfo) { synchronized(found) { found.add(info) } }
+            override fun onServiceLost(info: NsdServiceInfo) = Unit
+            override fun onDiscoveryStarted(type: String) = Unit
+            override fun onDiscoveryStopped(type: String) = Unit
+            override fun onStartDiscoveryFailed(type: String, code: Int) = Unit
+            override fun onStopDiscoveryFailed(type: String, code: Int) = Unit
+        }
+        nsd.discoverServices("_amzn-wplay._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+        try { delay(timeoutMs) } finally { runCatching { nsd.stopServiceDiscovery(listener) } }
+        val services = synchronized(found) { found.distinctBy { it.serviceName } }
+        services.mapNotNull { resolve(it) }.mapNotNull { info ->
+            val host = info.host?.hostAddress ?: return@mapNotNull null
+            val name = info.attributes["n"]?.let { String(it) }?.takeIf { it.isNotBlank() } ?: info.serviceName
+            host to name
+        }.toMap()
+    }
+
+    /** Addresses on this Wi-Fi (its /24) with [port] open. Quick: every address at once, short timeouts. */
+    suspend fun scanPort(port: Int, timeoutMs: Int = 600): List<String> = withContext(Dispatchers.IO) {
+        val mine = myIpv4() ?: return@withContext emptyList()
+        val base = mine.substringBeforeLast('.')
+        val gate = kotlinx.coroutines.sync.Semaphore(64)
+        coroutineScope {
+            (1..254).map { "$base.$it" }.filter { it != mine }.map { ip ->
+                async {
+                    gate.acquire()
+                    try {
+                        ip.takeIf { runCatching { java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress(ip, port), timeoutMs) }; true }.getOrDefault(false) }
+                    } finally { gate.release() }
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
+    /** This phone's IPv4 address on Wi-Fi. */
+    private fun myIpv4(): String? {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val nets = cm.allNetworks.filter { n ->
+            cm.getNetworkCapabilities(n)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        }.ifEmpty { listOfNotNull(cm.activeNetwork) }
+        return nets.asSequence().mapNotNull { cm.getLinkProperties(it) }.flatMap { it.linkAddresses.asSequence() }
+            .map { it.address }.filterIsInstance<java.net.Inet4Address>().firstOrNull { !it.isLoopbackAddress }?.hostAddress
     }
 
     /** Companion is also advertised by Macs, iPads and HomePods; keep Apple TVs (and unknowns). */

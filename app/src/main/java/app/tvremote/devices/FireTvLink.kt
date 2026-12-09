@@ -1,0 +1,368 @@
+package app.tvremote.devices
+
+import app.tvremote.core.adb.AdbConnection
+import app.tvremote.core.adb.AdbNotAllowedException
+import app.tvremote.core.atv.AtvButton
+import app.tvremote.core.firetv.FireTv
+import app.tvremote.core.firetv.FireTvPlaying
+import app.tvremote.core.firetv.FtvKey
+import app.tvremote.data.Prefs
+import app.tvremote.data.TvEntry
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+/**
+ * The room's Fire TV, over ADB debugging on the network (port 5555). One connection stays open
+ * while the room is in use; if it drops it comes back on its own, and a command that hits a dead
+ * connection is sent again on a fresh one. The TV itself (power, volume) is reached through the
+ * Fire TV over HDMI-CEC.
+ */
+class FireTvLink(
+    private val prefs: Prefs,
+    private val discovery: Discovery,
+    private val scope: CoroutineScope,
+    /** Whether to keep the connection open (the app or the notification is in use). */
+    private val wanted: () -> Boolean,
+) : SmartTv {
+    override val kindName = "Fire TV"
+    override val homeLabel = "Fire TV"
+
+    private val _isOn = MutableStateFlow<Boolean?>(null)
+    override val isOn: StateFlow<Boolean?> = _isOn
+
+    private val _status = MutableStateFlow(LinkStatus.NOT_SET_UP)
+    override val status: StateFlow<LinkStatus> = _status
+
+    /** The app in front, by name ("Netflix"). */
+    private val _app = MutableStateFlow<String?>(null)
+    val app: StateFlow<String?> = _app
+    @Volatile private var frontPackage: String? = null
+
+    /** Last connection problem, for Settings. */
+    @Volatile var lastError: String? = null; private set
+    /** The Fire TV no longer accepts this phone (approve it again from Settings). */
+    @Volatile var notAllowed = false; private set
+
+    @Volatile private var conn: AdbConnection? = null
+    private val lock = Mutex()
+    private var retry: Job? = null
+    private var backoffMs = 3000L
+
+    @Volatile override var entry: TvEntry? = null
+        set(v) {
+            val changed = field?.id != v?.id || field?.ip != v?.ip
+            field = v
+            if (changed) {
+                conn?.close(); conn = null
+                _isOn.value = null; _app.value = null; frontPackage = null; installed = null
+                notAllowed = false
+            }
+            if (v == null) _status.value = LinkStatus.NOT_SET_UP
+            else if (changed) _status.value = LinkStatus.OFFLINE
+        }
+
+    /** Opens the connection if it isn't open (called when the app or notification shows). */
+    fun ensure() {
+        if (entry == null || conn?.alive == true || notAllowed) return
+        scope.launch { runCatching { connection() } }
+    }
+
+    fun disconnect() {
+        retry?.cancel()
+        conn?.close(); conn = null
+        if (entry != null) _status.value = LinkStatus.OFFLINE
+    }
+
+    private suspend fun connection(): AdbConnection = lock.withLock {
+        conn?.takeIf { it.alive }?.let { return it }
+        val e = entry ?: throw NotSetUpException("The Fire TV")
+        _status.value = LinkStatus.CONNECTING
+        val c = try {
+            open(e.ip)
+        } catch (na: AdbNotAllowedException) {
+            notAllowed = true
+            fail("It no longer allows this phone")
+            throw IOException("${e.name}'s Fire TV no longer allows this phone. In Settings > Rooms > ${e.name}, tap Approve again.", na)
+        } catch (io: IOException) {
+            // The router may have given it a new address: look for it by its serial number.
+            val moved = relocate()
+            if (moved == null) {
+                _isOn.value = false
+                fail(io.message)
+                throw IOException("Couldn't reach the Fire TV in ${e.name}. Is it plugged in and on Wi-Fi, with ADB debugging on?", io)
+            }
+            try { open(moved) } catch (io2: IOException) { _isOn.value = false; fail(io2.message); throw io2 }
+        }
+        conn = c
+        notAllowed = false
+        backoffMs = 3000L
+        lastError = null
+        _status.value = LinkStatus.CONNECTED
+        c
+    }
+
+    private suspend fun open(ip: String): AdbConnection = withContext(Dispatchers.IO) {
+        val c = AdbConnection(ip, prefs.adbKey)
+        c.onClosed = { onClosed(c) }
+        // Never prompt here: an "Allow" box popping up on a TV out of nowhere is only for setup.
+        c.connect(timeoutMs = 3500, allowPrompt = false)
+        c
+    }
+
+    private fun fail(why: String?) {
+        lastError = why
+        _status.value = LinkStatus.OFFLINE
+    }
+
+    private fun onClosed(c: AdbConnection) {
+        if (c !== conn) return
+        conn = null
+        fail(c.lastError ?: "Connection closed")
+        // Come back on our own while someone is using the app; never hammer the device.
+        if (wanted() && entry != null && !notAllowed && retry?.isActive != true) retry = scope.launch {
+            delay(backoffMs)
+            backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
+            runCatching { connection() }
+        }
+    }
+
+    /**
+     * Finds the Fire TV again after the router hands it a new address: anything on the Wi-Fi with
+     * ADB open that already knows this phone's key (no prompt is ever shown) and has the same serial.
+     */
+    private suspend fun relocate(): String? {
+        val e = entry ?: return null
+        val serial = e.serial ?: return null
+        val hosts = runCatching { discovery.scanPort(5555) }.getOrDefault(emptyList()).filter { it != e.ip }
+        for (h in hosts) {
+            val s = withContext(Dispatchers.IO) {
+                runCatching { AdbConnection(h, prefs.adbKey).use { c -> c.connect(2500, allowPrompt = false); c.shell("getprop ro.serialno", 3000).trim() } }.getOrNull()
+            }
+            if (s == serial) {
+                prefs.updateTv(e.id) { it.copy(ip = h) }
+                entry = e.copy(ip = h)
+                return h
+            }
+        }
+        return null
+    }
+
+    /** Runs [command] on the connection; if that connection turns out dead, once more on a fresh one. */
+    suspend fun shell(command: String, timeoutMs: Long = 10_000): String {
+        val c = connection()
+        return try {
+            withContext(Dispatchers.IO) { c.shell(command, timeoutMs) }
+        } catch (e: IOException) {
+            if (c.alive) throw e // the device answered badly; the connection itself is fine
+            val fresh = connection()
+            withContext(Dispatchers.IO) { fresh.shell(command, timeoutMs) }
+        }
+    }
+
+    // ------------------------------------------------------------------ keys
+
+    /**
+     * Key presses wait in line and go out together: each `input` call takes the Fire TV a
+     * moment, so presses made meanwhile are sent as one batch, in order.
+     */
+    private class KeyPress(val code: Int, val done: CompletableDeferred<Unit> = CompletableDeferred())
+    private val keys = Channel<KeyPress>(Channel.UNLIMITED)
+
+    init {
+        scope.launch {
+            for (first in keys) {
+                val batch = mutableListOf(first)
+                while (batch.size < 12) batch += keys.tryReceive().getOrNull() ?: break
+                val r = runCatching { shell(FireTv.keyCommand(batch.map { it.code })) }
+                batch.forEach { p -> r.exceptionOrNull()?.let { p.done.completeExceptionally(it) } ?: p.done.complete(Unit) }
+            }
+        }
+    }
+
+    suspend fun key(code: Int) {
+        val p = KeyPress(code)
+        keys.send(p)
+        p.done.await()
+    }
+
+    // ---------------------------------------------------------------- state
+
+    /** Reads whether it's awake and the app in front. */
+    suspend fun refresh(): Boolean? {
+        if (entry == null) return null
+        val st = runCatching { FireTv.parseState(shell(FireTv.STATE_COMMAND, 5000)) }.getOrElse {
+            return _isOn.value
+        }
+        st.awake?.let { _isOn.value = it }
+        frontPackage = st.app
+        _app.value = st.app?.let { FireTv.appName(it) }
+        return _isOn.value
+    }
+
+    /** What's playing or paused, from the Fire TV's media sessions. */
+    suspend fun playing(): FireTvPlaying? {
+        if (entry == null || _isOn.value == false || conn?.alive != true) return null
+        val out = runCatching { shell(FireTv.PLAYING_COMMAND, 4000) }.getOrNull() ?: return null
+        return FireTv.parsePlaying(out, frontPackage)
+    }
+
+    @Volatile private var installed: Set<String>? = null
+    @Volatile private var installedAt = 0L
+
+    /** Installed packages (cached for 10 minutes). */
+    suspend fun packages(refresh: Boolean = false): Set<String> {
+        installed?.takeIf { !refresh && System.currentTimeMillis() - installedAt < 600_000 }?.let { return it }
+        val out = shell("pm list packages")
+        return out.lineSequence().map { it.trim().removePrefix("package:") }.filter { it.isNotBlank() }.toSet()
+            .also { installed = it; installedAt = System.currentTimeMillis() }
+    }
+
+    /** Apps someone would open (not system parts), as package to name. */
+    suspend fun userApps(): Map<String, String> {
+        val out = runCatching { shell("pm list packages -3") }.getOrDefault("")
+        val third = out.lineSequence().map { it.trim().removePrefix("package:") }.filter { it.isNotBlank() }.toSet()
+        val known = packages().filter { it in FireTv.names && !it.startsWith("com.amazon.tv.") }
+        return (third + known).associateWith { FireTv.appName(it) }
+    }
+
+    /** The installed package for a service ("netflix"), if any. Hulu is Disney+. */
+    suspend fun packageFor(serviceId: String): String? {
+        val candidates = FireTv.packages[if (serviceId == "hulu") "disney" else serviceId] ?: return null
+        val have = runCatching { packages() }.getOrNull() ?: return candidates.first()
+        return candidates.firstOrNull { it in have } ?: run {
+            val fresh = runCatching { packages(refresh = true) }.getOrNull() ?: return null
+            candidates.firstOrNull { it in fresh }
+        }
+    }
+
+    suspend fun launch(pkg: String) {
+        val out = shell(FireTv.launchCommand(pkg))
+        if (FireTv.failed(out)) {
+            // Some Fire TV apps only list themselves for the TV launcher.
+            val alt = shell("monkey -p ${AdbConnection.quote(pkg)} -c android.intent.category.LEANBACK_LAUNCHER 1")
+            if (FireTv.failed(alt)) throw IOException("${FireTv.appName(pkg)} didn't open on the Fire TV")
+        }
+    }
+
+    /** Opens [url] in [pkg]; false if the app wouldn't take it. */
+    suspend fun openLink(url: String, pkg: String?): Boolean = !FireTv.failed(shell(FireTv.viewCommand(url, pkg)))
+
+    // ------------------------------------------------------------------ SmartTv
+
+    override suspend fun press(button: AtvButton) = key(keyFor(button))
+
+    override suspend fun longPress(button: AtvButton) {
+        if (button == AtvButton.HOME) { key(FtvKey.SETTINGS); return }
+        shell(FireTv.longPressCommand(keyFor(button)))
+    }
+
+    override suspend fun tvKey(samsungKey: String) {
+        when (samsungKey) {
+            "KEY_VOLUP" -> volumeStep(true)
+            "KEY_VOLDOWN" -> volumeStep(false)
+            "KEY_MUTE" -> mute()
+            "KEY_POWER" -> if (refresh() == false) powerOn() else powerOff()
+            else -> keyForSamsung(samsungKey)?.let { key(it) }
+        }
+    }
+
+    override suspend fun volumeStep(up: Boolean) {
+        if (entry?.cecVolume == false) throw IOException(VOLUME_OFF)
+        key(if (up) FtvKey.VOLUME_UP else FtvKey.VOLUME_DOWN)
+    }
+
+    override suspend fun mute() {
+        if (entry?.cecVolume == false) throw IOException(VOLUME_OFF)
+        key(FtvKey.VOLUME_MUTE)
+    }
+
+    /** The Fire TV can't change the TV's input; its home screen is the only place to go. */
+    override suspend fun goTo(input: String) { if (input == ROKU_HOME) key(FtvKey.HOME) }
+
+    override suspend fun powerOn() {
+        val e = entry ?: throw NotSetUpException("The Fire TV")
+        try { connection() } catch (io: IOException) {
+            if (notAllowed) throw io
+            throw IOException("The Fire TV in ${e.name} isn't answering. Check that it's plugged in (not into the TV's USB port) and on Wi-Fi.", io)
+        }
+        // Waking the Fire TV turns the TV on and switches it to the Fire TV over HDMI-CEC.
+        key(FtvKey.WAKEUP)
+        _isOn.value = true
+    }
+
+    override suspend fun powerOff() {
+        key(FtvKey.SLEEP)
+        _isOn.value = false
+    }
+
+    override suspend fun refreshPower(): Boolean? = refresh()
+
+    override suspend fun waitUntilOn(timeoutMs: Long): Boolean {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            if (refresh() == true) return true
+            delay(700)
+        }
+        return false
+    }
+
+    override suspend fun typeText(text: String) {
+        val cmd = FireTv.textCommand(text) ?: return
+        shell(cmd)
+    }
+
+    override suspend fun playPause() = key(FtvKey.MEDIA_PLAY_PAUSE)
+    override suspend fun skip(forward: Boolean) = key(if (forward) FtvKey.MEDIA_FAST_FORWARD else FtvKey.MEDIA_REWIND)
+    override suspend fun refreshState() { refresh() }
+
+    companion object {
+        const val VOLUME_OFF = "This TV doesn't take volume from the Fire TV, so use the TV's own remote for volume. " +
+            "You can test it again in Settings > Rooms."
+
+        /** The Fire TV key that does what [button] does on the Siri remote. */
+        fun keyFor(button: AtvButton): Int = when (button) {
+            AtvButton.UP -> FtvKey.DPAD_UP
+            AtvButton.DOWN -> FtvKey.DPAD_DOWN
+            AtvButton.LEFT -> FtvKey.DPAD_LEFT
+            AtvButton.RIGHT -> FtvKey.DPAD_RIGHT
+            AtvButton.SELECT -> FtvKey.DPAD_CENTER
+            AtvButton.MENU -> FtvKey.BACK
+            AtvButton.HOME, AtvButton.SCREENSAVER -> FtvKey.HOME
+            AtvButton.PLAY_PAUSE -> FtvKey.MEDIA_PLAY_PAUSE
+            AtvButton.VOLUME_UP -> FtvKey.VOLUME_UP
+            AtvButton.VOLUME_DOWN -> FtvKey.VOLUME_DOWN
+            AtvButton.CHANNEL_UP -> FtvKey.MEDIA_NEXT
+            AtvButton.CHANNEL_DOWN -> FtvKey.MEDIA_PREVIOUS
+            AtvButton.SIRI -> FtvKey.SEARCH
+            AtvButton.SLEEP -> FtvKey.SLEEP
+            AtvButton.WAKE -> FtvKey.WAKEUP
+            AtvButton.GUIDE -> FtvKey.MENU
+            AtvButton.PAGE_UP -> FtvKey.MEDIA_REWIND
+            AtvButton.PAGE_DOWN -> FtvKey.MEDIA_FAST_FORWARD
+        }
+
+        /** Samsung remote key names (used by the TV remote page) to Fire TV keys. */
+        fun keyForSamsung(key: String): Int? = when (key) {
+            "KEY_UP" -> FtvKey.DPAD_UP; "KEY_DOWN" -> FtvKey.DPAD_DOWN
+            "KEY_LEFT" -> FtvKey.DPAD_LEFT; "KEY_RIGHT" -> FtvKey.DPAD_RIGHT
+            "KEY_ENTER" -> FtvKey.DPAD_CENTER; "KEY_RETURN" -> FtvKey.BACK
+            "KEY_EXIT", "KEY_HOME" -> FtvKey.HOME; "KEY_MENU" -> FtvKey.MENU
+            "KEY_PLAY", "KEY_PAUSE" -> FtvKey.MEDIA_PLAY_PAUSE
+            "KEY_REWIND" -> FtvKey.MEDIA_REWIND; "KEY_FF" -> FtvKey.MEDIA_FAST_FORWARD
+            "KEY_VOLUP" -> FtvKey.VOLUME_UP; "KEY_VOLDOWN" -> FtvKey.VOLUME_DOWN; "KEY_MUTE" -> FtvKey.VOLUME_MUTE
+            "KEY_POWER" -> FtvKey.SLEEP
+            else -> null
+        }
+    }
+}

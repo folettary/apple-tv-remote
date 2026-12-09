@@ -1,0 +1,214 @@
+package app.tvremote.core.firetv
+
+import app.tvremote.core.adb.AdbConnection
+
+/** Android key codes, as the Fire TV's `input keyevent` takes them. */
+object FtvKey {
+    const val HOME = 3
+    const val BACK = 4
+    const val DPAD_UP = 19
+    const val DPAD_DOWN = 20
+    const val DPAD_LEFT = 21
+    const val DPAD_RIGHT = 22
+    const val DPAD_CENTER = 23
+    const val VOLUME_UP = 24
+    const val VOLUME_DOWN = 25
+    const val POWER = 26
+    const val ENTER = 66
+    const val DEL = 67
+    const val MENU = 82
+    const val SEARCH = 84
+    const val MEDIA_PLAY_PAUSE = 85
+    const val MEDIA_NEXT = 87
+    const val MEDIA_PREVIOUS = 88
+    const val MEDIA_REWIND = 89
+    const val MEDIA_FAST_FORWARD = 90
+    const val VOLUME_MUTE = 164
+    const val SETTINGS = 176
+    const val SLEEP = 223
+    const val WAKEUP = 224
+}
+
+/** What one look at the Fire TV says: awake or asleep, and the app in front. */
+data class FireTvState(val awake: Boolean?, val app: String?)
+
+/** Something playing or paused on the Fire TV, from its media sessions. */
+data class FireTvPlaying(
+    val app: String,
+    val playing: Boolean,
+    val positionMs: Long?,
+    /** When [positionMs] was true, in the phone's clock. */
+    val positionAtMs: Long,
+    val title: String?,
+    val subtitle: String?,
+)
+
+/** Fire TV specifics: commands, the streaming apps' packages, links and what the device reports. */
+object FireTv {
+    /** One look at power and the app in front, as a single shell command. */
+    const val STATE_COMMAND =
+        "dumpsys power | grep -m1 mWakefulness=; dumpsys activity activities | grep -m1 -E 'mResumedActivity|ResumedActivity'"
+
+    /** Media sessions plus the device's clock, so positions can be carried forward. */
+    const val PLAYING_COMMAND = "dumpsys media_session; echo __UPTIME__; cat /proc/uptime"
+
+    fun keyCommand(codes: List<Int>): String = "input keyevent " + codes.joinToString(" ")
+    fun longPressCommand(code: Int): String = "input keyevent --longpress $code"
+
+    /**
+     * `input text` for [text]: only plain characters survive, and a space has to be sent as %s.
+     * Characters it can't type are dropped.
+     */
+    fun textCommand(text: String): String? {
+        val plain = text.filter { it.code in 32..126 }.replace("%", "")
+        if (plain.isBlank()) return null
+        val clean = plain.replace(" ", "%s")
+        return "input text " + AdbConnection.quote(clean)
+    }
+
+    /** Opens an app's launcher screen. */
+    fun launchCommand(pkg: String): String =
+        "monkey -p ${AdbConnection.quote(pkg)} -c android.intent.category.LAUNCHER 1"
+
+    /** Opens [url] in the app [pkg] (or whichever app claims it, without one). */
+    fun viewCommand(url: String, pkg: String?): String = when (pkg) {
+        // Netflix's TV app wants its own activity and source tag to go straight to a title.
+        NETFLIX -> "am start -n com.netflix.ninja/.MainActivity -a android.intent.action.VIEW -d ${AdbConnection.quote(url)} -f 0x10808000 -e source 30"
+        null -> "am start -a android.intent.action.VIEW -d ${AdbConnection.quote(url)}"
+        else -> "am start -a android.intent.action.VIEW -d ${AdbConnection.quote(url)} -p ${AdbConnection.quote(pkg)}"
+    }
+
+    /** True when `am start` or `monkey` printed that it didn't work. */
+    fun failed(output: String): Boolean =
+        output.contains("Error", ignoreCase = false) || output.contains("No activities found") ||
+            output.contains("unable to resolve", ignoreCase = true) || output.contains("Exception")
+
+    const val NETFLIX = "com.netflix.ninja"
+
+    /** Fire TV app packages for each service (Streaming Availability id), most likely first. Hulu goes to Disney+. */
+    val packages: Map<String, List<String>> = mapOf(
+        "netflix" to listOf(NETFLIX),
+        "hbo" to listOf("com.wbd.stream", "com.hbo.hbonow"),
+        "apple" to listOf("com.apple.atve.amazon.appletv"),
+        "disney" to listOf("com.disney.disneyplus"),
+        "hulu" to listOf("com.disney.disneyplus"),
+        "paramount" to listOf("com.cbs.ott"),
+        "peacock" to listOf("com.peacocktv.peacockandroid"),
+        "prime" to listOf("com.amazon.avod", "com.amazon.firebat"),
+        "youtubetv" to listOf("com.amazon.firetv.youtube.tv", "com.google.android.youtube.tvunplugged"),
+        "youtube" to listOf("com.amazon.firetv.youtube", "com.google.android.youtube.tv"),
+    )
+
+    /** App names by package, to name what's on screen. */
+    val names: Map<String, String> = mapOf(
+        NETFLIX to "Netflix",
+        "com.wbd.stream" to "HBO Max",
+        "com.hbo.hbonow" to "HBO Max",
+        "com.apple.atve.amazon.appletv" to "Apple TV",
+        "com.disney.disneyplus" to "Disney+",
+        "com.cbs.ott" to "Paramount+",
+        "com.peacocktv.peacockandroid" to "Peacock",
+        "com.amazon.avod" to "Prime Video",
+        "com.amazon.firebat" to "Prime Video",
+        "com.amazon.firetv.youtube.tv" to "YouTube TV",
+        "com.google.android.youtube.tvunplugged" to "YouTube TV",
+        "com.amazon.firetv.youtube" to "YouTube",
+        "com.google.android.youtube.tv" to "YouTube",
+        "com.hulu.plus" to "Hulu",
+        "com.amazon.tv.launcher" to "Home",
+        "com.amazon.tv.settings.v2" to "Settings",
+        "com.amazon.tv.settings" to "Settings",
+        "com.amazon.cloud9" to "Silk Browser",
+        "com.plexapp.android" to "Plex",
+        "com.spotify.tv.android" to "Spotify",
+        "tv.pluto.android" to "Pluto TV",
+        "com.tubitv" to "Tubi",
+        "com.sling" to "Sling TV",
+        "com.philo.philo" to "Philo",
+        "com.fubo.firetv.screen" to "Fubo",
+        "com.espn.score_center" to "ESPN",
+        "com.pbs.video" to "PBS",
+        "com.amazon.imdb.tv.android.app" to "Freevee",
+    )
+
+    /** Services whose Fire TV app goes straight to the title from its link. */
+    val titleLinksWork = setOf("netflix", "disney", "apple")
+
+    /** A readable name for any package: known ones by name, others from the package's last part. */
+    fun appName(pkg: String): String = names[pkg] ?: pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+
+    /** Marketing names for Fire TV model codes (ro.product.model). */
+    fun modelName(model: String?): String = when (model?.uppercase()) {
+        null, "" -> "Fire TV"
+        "AFTM" -> "Fire TV Stick (1st gen)"
+        "AFTT" -> "Fire TV Stick (2nd gen)"
+        "AFTSSS" -> "Fire TV Stick (3rd gen)"
+        "AFTSS" -> "Fire TV Stick Lite"
+        "AFTMM" -> "Fire TV Stick 4K"
+        "AFTKA" -> "Fire TV Stick 4K Max"
+        "AFTKM" -> "Fire TV Stick 4K (2nd gen)"
+        "AFTKRT" -> "Fire TV Stick 4K Max (2nd gen)"
+        "AFTR" -> "Fire TV Cube (2nd gen)"
+        "AFTGAZL" -> "Fire TV Cube (3rd gen)"
+        "AFTA" -> "Fire TV Cube"
+        "AFTB", "AFTS" -> "Fire TV"
+        else -> if (model.startsWith("AFT")) "Fire TV" else model
+    }
+
+    /** Reads [STATE_COMMAND]'s output. */
+    fun parseState(out: String): FireTvState {
+        val wake = Regex("mWakefulness=(\\w+)").find(out)?.groupValues?.get(1)
+        val awake = when (wake) {
+            null -> null
+            "Awake", "Dreaming" -> true // the screensaver counts as on
+            else -> false
+        }
+        val pkg = Regex("u0 ([A-Za-z0-9_.]+)/").find(out)?.groupValues?.get(1)
+        return FireTvState(awake, pkg)
+    }
+
+    /**
+     * Reads [PLAYING_COMMAND]'s output: the session that's playing (or else paused), preferring
+     * the app in front. [nowMs] is the phone's clock when the answer came back.
+     */
+    fun parsePlaying(out: String, front: String?, nowMs: Long = System.currentTimeMillis()): FireTvPlaying? {
+        val (sessions, clock) = out.split("__UPTIME__", limit = 2).let { it[0] to it.getOrNull(1) }
+        val uptimeMs = clock?.trim()?.split(' ')?.firstOrNull()?.toDoubleOrNull()?.let { (it * 1000).toLong() }
+        val blocks = sessions.split(Regex("\\n\\s*package=")).drop(1)
+        data class S(val pkg: String, val active: Boolean, val state: Int, val pos: Long?, val speed: Double, val updated: Long?, val desc: String?)
+        val list = blocks.mapNotNull { b ->
+            val pkg = b.lineSequence().first().trim()
+            val st = Regex("state=PlaybackState \\{state=(\\d+)").find(b)?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
+            S(
+                pkg = pkg,
+                active = Regex("active=true").containsMatchIn(b),
+                state = st,
+                pos = Regex("[{ ,]position=(-?\\d+)").find(b)?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it >= 0 },
+                speed = Regex("speed=(-?[\\d.]+)").find(b)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0,
+                updated = Regex("updated=(\\d+)").find(b)?.groupValues?.get(1)?.toLongOrNull(),
+                desc = Regex("description=([^\\n]*)").find(b)?.groupValues?.get(1)?.trim(),
+            )
+        }
+        // 3 = playing; 2 = paused; 6 = buffering (counts as playing).
+        val candidates = list.filter { it.state == 3 || it.state == 2 || it.state == 6 }
+        val pick = candidates.sortedWith(
+            compareByDescending<S> { it.pkg == front }.thenByDescending { it.state != 2 }.thenByDescending { it.active },
+        ).firstOrNull() ?: return null
+        val playing = pick.state != 2
+        // Carry the position forward from when the app last reported it.
+        val pos = pick.pos?.let { p ->
+            val since = if (playing && uptimeMs != null && pick.updated != null && pick.updated in 1..uptimeMs) uptimeMs - pick.updated else 0L
+            p + (since * (if (pick.speed > 0) pick.speed else 1.0)).toLong()
+        }
+        // "Title, Subtitle, Description", with "null" for the missing ones.
+        val parts = pick.desc?.split(", ")?.map { it.trim() }?.map { if (it == "null") null else it.ifBlank { null } }.orEmpty()
+        return FireTvPlaying(
+            app = appName(pick.pkg),
+            playing = playing,
+            positionMs = pos,
+            positionAtMs = nowMs,
+            title = parts.getOrNull(0),
+            subtitle = parts.getOrNull(1),
+        )
+    }
+}

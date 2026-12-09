@@ -69,7 +69,7 @@ fun RemotePager(hub: DeviceHub) {
     val changes by hub.prefs.changes.collectAsState()
     // The remotes in this room: one page per device.
     val pages = remember(activeId, changes) { hub.remotePages() }
-    val labels = pages.map { when (it) { "appletv" -> "Apple TV"; "smart" -> hub.smart?.homeLabel ?: "TV"; else -> "TV" } }
+    val labels = pages.map { when (it) { "appletv" -> "Apple TV"; "smart" -> hub.smart?.homeLabel ?: "TV"; else -> if (hub.tvIsFire) "Fire TV" else "TV" } }
     // A fresh pager per room, so switching rooms starts on that room's first remote.
     key(activeId, pages) {
         val pager = rememberPagerState { pages.size.coerceAtLeast(1) } // saveable, so the tab comes back on the same page
@@ -126,7 +126,8 @@ fun TvRemoteScreen(hub: DeviceHub) {
         }
 
         // The same input bar as the Apple TV remote, with the TV's own Input menu pinned at the end.
-        InputBar(
+        // (A Fire TV can't change the TV's input, so it has no bar.)
+        if (!hub.tvIsFire) InputBar(
             hub,
             remember(changes) { hub.roomInputs() },
         ) { if (!hub.tvIsRoku) InputMenuButton { hub.tvKey("KEY_SOURCE") } }

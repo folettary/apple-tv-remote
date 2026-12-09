@@ -57,7 +57,7 @@ class RemoteService : Service() {
         scope.launch {
             hub.activeLinks.flatMapLatest { links ->
             combine(
-                combine(hub.activeTvId, combine(hub.roku.status, hub.googleTv.status) { r, g -> hub.smart?.status?.value ?: r }, hub.prefs.changes) { id, rs, _ -> id to rs },
+                combine(hub.activeTvId, combine(hub.roku.status, hub.googleTv.status, hub.fireTv.status) { r, _, _ -> hub.smart?.status?.value ?: r }, hub.prefs.changes) { id, rs, _ -> id to rs },
                 links.appleTv.status, hub.activeOn, links.appleTv.awake,
                 combine(links.sonos.volume, links.sonos.muted) { v, m -> v to m },
             ) { (_, rokuStatus), atv, tvOn, atvAwake, (vol, muted) ->
