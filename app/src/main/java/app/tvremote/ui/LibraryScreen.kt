@@ -75,47 +75,60 @@ import java.time.temporal.ChronoUnit
 @Composable
 fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val items by hub.library.items.collectAsState()
-    // Start from whatever is already loaded, so coming back to the tab draws the finished page at once.
-    val data = remember {
-        mutableStateMapOf<String, SeriesData>().apply {
-            items.forEach { t -> hub.library.cached(t.id)?.let { put(t.id, it) } }
-        }
-    }
+    val snapshotReady by hub.library.snapshotReady.collectAsState()
+    // Start from what My List showed last time (kept on the phone), so the page draws at once,
+    // then check every title in the background and update the page in one go.
+    val data = remember { mutableStateMapOf<String, SeriesData>() }
     val failed = remember { mutableStateMapOf<String, Boolean>() }
     var refreshTick by remember { mutableIntStateOf(0) }
-    // The first load shows placeholders until every show is in, instead of drawing a half-sorted
-    // page that reshuffles. A slow show doesn't hold it up for more than a few seconds.
+    // Movies: the same availability answer as Soon and title pages (coming with a date, or out).
+    val movieState = remember { mutableStateMapOf<String, DeviceHub.Availability>() }
+    // Fill in from the snapshot before the first frame when it's already read (it usually is).
+    remember(snapshotReady, items.map { it.id }) {
+        items.forEach { t ->
+            if (t.id !in data) hub.library.cached(t.id)?.let { data[t.id] = it }
+            if (t.id !in movieState) hub.library.cachedMovie(t.id)?.let { movieState[t.id] = it }
+        }
+        0
+    }
+    // With nothing saved from before, show placeholders until every show is in, instead of drawing
+    // a half-sorted page that reshuffles. A slow show doesn't hold it up for more than a few seconds.
     var gaveUpWaiting by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(8000); gaveUpWaiting = true }
 
-    // Movies: the same availability answer as Soon and title pages (coming with a date, or out).
-    val movieState = remember { mutableStateMapOf<String, DeviceHub.Availability>() }
     LaunchedEffect(items.map { it.id }, refreshTick) {
         coroutineScope {
             items.filter { !it.isSeries }.map { t ->
-                async { runCatching { hub.availability(t.id, t.imdbId) }.getOrNull()?.let { movieState[t.id] = it } }
+                async { runCatching { hub.library.movieAvailability(t) }.getOrNull()?.let { movieState[t.id] = it } }
             }.awaitAll()
             // Posters and ids for every saved title, shows and movies alike, from the shared record.
             items.filter { it.poster == null || it.imdbId == null }.map { t -> async { runCatching { hub.library.refreshInfo(t) } } }.awaitAll()
         }
     }
-    LaunchedEffect(items.map { it.id }, refreshTick) {
+    LaunchedEffect(items.map { it.id }, refreshTick, snapshotReady) {
+        if (!snapshotReady) return@LaunchedEffect
         val refresh = refreshTick > 0
+        // Shows already on the page (from last time) are updated together at the end, so the page
+        // doesn't reshuffle under your finger while each one comes in. New ones appear as they load.
+        val shown = data.keys.toSet()
+        val updates = java.util.concurrent.ConcurrentHashMap<String, SeriesData>()
         coroutineScope {
-            items.filter { it.isSeries && (refresh || it.id !in data) }.map { t ->
+            items.filter { it.isSeries && (refresh || it.id !in data || !hub.library.isFresh(it.id)) }.map { t ->
                 async {
                     runCatching { hub.library.episodes(t.id, t.imdbId, t.title, refresh = refresh, allowPaid = false) }
-                        .onSuccess { data[t.id] = it; failed.remove(t.id) }
-                        .onFailure { failed[t.id] = true }
+                        .onSuccess { if (t.id in shown) updates[t.id] = it else data[t.id] = it; failed.remove(t.id) }
+                        // A show still showing last time's answer keeps it; only a show with nothing to show is marked.
+                        .onFailure { if (t.id !in data) failed[t.id] = true }
                 }
             }.awaitAll()
         }
+        updates.forEach { (id, d) -> if (data[id] != d) data[id] = d }
     }
 
     // Everything below is plain values computed once per composition.
     val series = items.filter { it.isSeries }
     val pending = series.filter { it.id !in data && it.id !in failed }
-    val firstLoad = pending.isNotEmpty() && !gaveUpWaiting && pending.size > series.size / 4
+    val firstLoad = pending.isNotEmpty() && !gaveUpWaiting && (!snapshotReady || pending.size > series.size / 4)
     if (firstLoad) { LibrarySkeleton(); return }
     val statuses: Map<String, SeriesStatus> = series.mapNotNull { t -> data[t.id]?.let { t.id to hub.library.status(t, it) } }.toMap()
     fun st(t: SavedTitle) = statuses[t.id]

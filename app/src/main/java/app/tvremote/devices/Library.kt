@@ -152,6 +152,74 @@ class Library(context: Context, private val hub: DeviceHub) {
     private data class Cached(val at: Long, val data: SeriesData)
     private val cache = ConcurrentHashMap<String, Cached>()
 
+    // ---------------------------------------------------------------- My List snapshot
+    // What My List last showed for each saved title, kept on the phone so the page draws at once
+    // on the next open and checks for changes in the background. Only a cache (in the app's cache
+    // folder, never the saved list or prefs): if it's lost, the page simply loads like before.
+    private val snapDir = java.io.File(context.cacheDir, "mylist")
+    private val seriesSnaps = ConcurrentHashMap<String, SeriesData>()
+    private val movieSnaps = ConcurrentHashMap<String, DeviceHub.Availability>()
+    /** TVmaze's own id for a show, so the next check is one call instead of a lookup and a fetch. */
+    private val mazeIds = ConcurrentHashMap<String, Int>()
+    private val _snapshotReady = MutableStateFlow(false)
+    /** True once the saved snapshot has been read (a moment after the app starts). */
+    val snapshotReady: StateFlow<Boolean> = _snapshotReady
+
+    init {
+        Thread {
+            runCatching { readSnapshots() }
+            _snapshotReady.value = true
+        }.apply { name = "mylist-snapshot"; isDaemon = true }.start()
+    }
+
+    private fun snapFile(id: String) = java.io.File(snapDir, id.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".json")
+
+    private fun readSnapshots() {
+        val files = snapDir.listFiles() ?: return
+        for (f in files) {
+            val snap = runCatching { json.decodeFromString<TitleSnap>(f.readText()) }.getOrNull() ?: continue
+            snap.mazeId?.let { mazeIds.putIfAbsent(snap.id, it) }
+            snap.series?.toData()?.let { seriesSnaps.putIfAbsent(snap.id, it) }
+            snap.movie?.toAvailability()?.let { movieSnaps.putIfAbsent(snap.id, it) }
+        }
+    }
+
+    private fun writeSnap(id: String) {
+        if (!isSaved(id)) return
+        val snap = TitleSnap(
+            id = id, mazeId = mazeIds[id],
+            series = seriesSnaps[id]?.let { SeriesSnap.of(it) },
+            movie = movieSnaps[id]?.let { MovieSnap.of(it) },
+        )
+        runCatching {
+            snapDir.mkdirs()
+            val tmp = java.io.File(snapDir, snapFile(id).name + ".tmp")
+            tmp.writeText(json.encodeToString(snap))
+            tmp.renameTo(snapFile(id))
+        }
+    }
+
+    private fun dropSnap(id: String) {
+        seriesSnaps.remove(id); movieSnaps.remove(id); mazeIds.remove(id)
+        runCatching { snapFile(id).delete() }
+    }
+
+    /** True when this show was checked in the last few hours, so My List needn't ask again. */
+    fun isFresh(showId: String) = cache[showId]?.let { System.currentTimeMillis() - it.at < 3 * 3600_000L } == true
+
+    /** A saved movie's last known availability (any age), so My List can draw it at once. */
+    fun cachedMovie(id: String): DeviceHub.Availability? = movieSnaps[id]
+
+    /** A movie's availability (the shared answer), remembered for My List's next open. */
+    suspend fun movieAvailability(t: SavedTitle): DeviceHub.Availability? {
+        val a = hub.availability(t.id, t.imdbId) ?: return null
+        if (movieSnaps[t.id] != a) {
+            movieSnaps[t.id] = a
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { writeSnap(t.id) }
+        }
+        return a
+    }
+
     private fun load(): List<SavedTitle> =
         runCatching { json.decodeFromString<List<SavedTitle>>(sp.getString("items", "[]")!!) }.getOrDefault(emptyList())
 
@@ -188,7 +256,11 @@ class Library(context: Context, private val hub: DeviceHub) {
             val moved = if (id == t.id) t else t.copy(id = id, aliases = t.aliases + t.id)
             merged[id] = merged[id]?.let { a -> a.copy(watched = a.watched + moved.watched, aliases = a.aliases + moved.aliases, addedAt = minOf(a.addedAt, moved.addedAt)) } ?: moved
         }
-        moves.forEach { (old, new) -> hub.moveSavedLinks(old, new); cache.remove(old)?.let { cache[new] = it } }
+        moves.forEach { (old, new) ->
+            hub.moveSavedLinks(old, new); cache.remove(old)?.let { cache[new] = it }
+            // The snapshot under the old id is just dropped; the new id is checked fresh.
+            dropSnap(old)
+        }
         hub.prefs.alertedEpisodes = hub.prefs.alertedEpisodes.map { k ->
             val id = k.substringBefore('|'); moves[id]?.let { "$it|${k.substringAfter('|')}" } ?: k
         }.toSet()
@@ -224,7 +296,7 @@ class Library(context: Context, private val hub: DeviceHub) {
         )
     }
 
-    fun remove(id: String) { val real = byId(id)?.id ?: id; save(_items.value.filterNot { it.id == real }) }
+    fun remove(id: String) { val real = byId(id)?.id ?: id; save(_items.value.filterNot { it.id == real }); dropSnap(real) }
 
     fun setWatched(alias: String, keys: Collection<String>, watched: Boolean) {
         val id = byId(alias)?.id ?: alias
@@ -254,7 +326,7 @@ class Library(context: Context, private val hub: DeviceHub) {
         ?.replace("&nbsp;", " ")?.trim()?.takeIf { it.isNotBlank() }
 
     /** What's already loaded for this show (any age), so a screen can draw it at once. */
-    fun cached(showId: String): SeriesData? = cache[showId]?.data
+    fun cached(showId: String): SeriesData? = cache[showId]?.data ?: seriesSnaps[showId]
 
     /**
      * Episodes and air dates come from TVmaze (free) on every refresh. Links come from the paid
@@ -273,7 +345,8 @@ class Library(context: Context, private val hub: DeviceHub) {
                 else hub.cachedDetails(showId)
             }
             val imdbKnown = imdbId ?: hub.cachedDetails(showId)?.imdbId ?: if (mazeId == null) hub.tmdbImdb(showId) else null
-            val mazeAsync = async { runCatching { tvMaze.series(imdbKnown, title, mazeId) }.getOrNull() }
+            // TVmaze's id from the last check (a TMDB show's never changes): one call instead of two.
+            val mazeAsync = async { runCatching { tvMaze.series(imdbKnown, title, mazeId ?: mazeIds[showId]) }.getOrNull() }
             // The show's app, from the same availability answer search and Watch use, so the Play
             // button names the same app as the badge.
             val availAsync = async { runCatching { hub.availability(showId, imdbKnown) }.getOrNull() }
@@ -355,6 +428,11 @@ class Library(context: Context, private val hub: DeviceHub) {
                 date(series?.show?.premiered) ?: (avail as? DeviceHub.Availability.Coming)?.date, poster, series?.show?.outlet?.let { if (it.equals("Hulu", true)) "Disney+" else it })
             updatePoster(showId, poster)
             cache[showId] = Cached(System.currentTimeMillis(), data)
+            if (isSaved(showId)) {
+                series?.show?.id?.let { mazeIds[showId] = it }
+                seriesSnaps[showId] = data
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { writeSnap(showId) }
+            }
             data
         }
     }
@@ -485,5 +563,83 @@ class Library(context: Context, private val hub: DeviceHub) {
             }
         }
         if (isSaved(showId)) setWatched(showId, listOf(episode.key), true)
+    }
+}
+
+// ------------------------------------------------------------------ My List snapshot (on disk)
+
+@Serializable
+private data class TitleSnap(
+    val id: String,
+    val mazeId: Int? = null,
+    val series: SeriesSnap? = null,
+    val movie: MovieSnap? = null,
+)
+
+@Serializable
+private data class SnapOption(
+    val serviceId: String, val serviceName: String, val url: String, val kind: String,
+    val price: String? = null, val included: Boolean, val viaHulu: Boolean = false,
+    val appleTvUrl: String? = null, val showId: String? = null,
+) {
+    fun toOption() = WatchOption(serviceId, serviceName, app.tvremote.core.search.Services.byApiId(serviceId), url, kind, price, included, viaHulu, appleTvUrl, showId)
+    companion object {
+        fun of(o: WatchOption) = SnapOption(o.serviceId, o.serviceName, o.url, o.kind, o.price, o.included, o.viaHulu, o.appleTvUrl, o.showId)
+    }
+}
+
+@Serializable
+private data class SnapEpisode(
+    val season: Int, val number: Int, val title: String, val airDate: String? = null,
+    val options: List<SnapOption> = emptyList(), val pendingLink: Boolean = false, val summary: String? = null,
+)
+
+@Serializable
+private data class SeriesSnap(
+    /** The show without its per-episode links (the episodes below carry them). */
+    val show: Show,
+    val episodes: List<SnapEpisode>,
+    val tvStatus: String? = null,
+    val premiere: String? = null,
+    val poster: String? = null,
+    val outlet: String? = null,
+) {
+    fun toData(): SeriesData {
+        fun date(s: String?) = s?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        return SeriesData(
+            show,
+            episodes.map { EpisodeItem(it.season, it.number, it.title, date(it.airDate), it.options.map(SnapOption::toOption), it.pendingLink, it.summary) },
+            tvStatus, date(premiere), poster, outlet,
+        )
+    }
+    companion object {
+        fun of(d: SeriesData) = SeriesSnap(
+            d.show.copy(seasons = null),
+            d.episodes.map { e -> SnapEpisode(e.season, e.number, e.title, e.airDate?.toString(), e.options.map(SnapOption::of), e.pendingLink, e.summary) },
+            d.tvStatus, d.premiere?.toString(), d.poster, d.outlet,
+        )
+    }
+}
+
+@Serializable
+private data class MovieSnap(
+    /** "streaming", "coming" or "unavailable". */
+    val kind: String,
+    val options: List<SnapOption> = emptyList(),
+    val date: String? = null,
+) {
+    fun toAvailability(): DeviceHub.Availability? = when (kind) {
+        "streaming" -> DeviceHub.Availability.Streaming(options.map(SnapOption::toOption))
+        "coming" -> date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            ?.let { DeviceHub.Availability.Coming(it, options.firstOrNull()?.toOption()) }
+        "unavailable" -> DeviceHub.Availability.Unavailable
+        else -> null
+    }
+    companion object {
+        fun of(a: DeviceHub.Availability) = when (a) {
+            is DeviceHub.Availability.Streaming -> MovieSnap("streaming", a.options.map(SnapOption::of))
+            is DeviceHub.Availability.Coming -> MovieSnap("coming", listOfNotNull(a.option?.let(SnapOption::of)), a.date.toString())
+            DeviceHub.Availability.Unavailable -> MovieSnap("unavailable")
+        }
     }
 }
