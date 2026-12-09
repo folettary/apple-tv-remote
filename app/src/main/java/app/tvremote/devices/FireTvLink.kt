@@ -59,7 +59,7 @@ class FireTvLink(
         diag.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + line)
         while (diag.size > 60) diag.removeFirst()
     }
-    fun diagnostics(): String = synchronized(diag) { diag.joinToString("\n") }
+    fun diagnostics(): String = "Build ${app.tvremote.BuildConfig.VERSION_CODE}\n" + synchronized(diag) { diag.joinToString("\n") }
 
     /** Runs a command for opening something, noting it and the Fire TV's answer. */
     private suspend fun tracked(cmd: String): String? {
@@ -368,6 +368,8 @@ class FireTvLink(
             tracked("dumpsys package ${AdbConnection.quote(p)} | grep -E -B3 -A12 'android.intent.action.VIEW' | grep -E 'Activity|Scheme|Authority|Path|VIEW' | head -60")
         }
         tracked(FireTv.STATE_COMMAND)
+        // What's on screen now, as text, to see whether a title page opened or just Prime's home.
+        tracked("uiautomator dump /sdcard/tvremote-ui.xml >/dev/null 2>&1; grep -o 'text=\"[^\"]\\+\"' /sdcard/tvremote-ui.xml | head -25; rm -f /sdcard/tvremote-ui.xml")
         return diagnostics()
     }
 

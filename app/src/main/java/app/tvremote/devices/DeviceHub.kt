@@ -259,6 +259,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (roku.isOn.value == false) return null
             val p = kotlinx.coroutines.withTimeoutOrNull(1500) { roku.player() } ?: return null
             if (!p.playing && !p.paused) return null
+            // A Roku player pauses by itself when the TV turns off, and keeps saying so: a pause
+            // with no playback seen lately (or after we turned it off) isn't news.
+            if (p.paused && roku.isPlayer && (roku.isOn.value == false || System.currentTimeMillis() - roku.playingSeenAt > RokuLink.PLAYER_ON_MS)) return null
             return NowPlaying(activeName, p.paused, p.app, p.positionMs, p.durationMs, title = p.app)
         }
         if (dp.atvCredentials == null) return null
@@ -327,8 +330,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val nowPlaying: kotlinx.coroutines.flow.StateFlow<NowPlaying?> = kotlinx.coroutines.flow.flow {
         while (true) {
             val seen = pokes.value
-            emit(runCatching { playingNow() }.getOrNull()?.withPending())
-            kotlinx.coroutines.withTimeoutOrNull(if (isRoku || isFireTv) 4000L else 1000L) { pokes.first { it != seen } }
+            val room = _activeTvId.value
+            val np = runCatching { playingNow() }.getOrNull()
+            // An answer that arrives after a room switch belongs to the old room: never show it.
+            emit(if (room == _activeTvId.value) np?.withPending() else null)
+            kotlinx.coroutines.withTimeoutOrNull(if (isRoku || isFireTv) 4000L else 1000L) {
+                kotlinx.coroutines.flow.combine(pokes, _activeTvId) { p, r -> p to r }.first { it != seen to room }
+            }
         }
     }.distinctUntilChanged().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), null)
 
@@ -414,6 +422,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         kotlinx.coroutines.withTimeout(3000) {
             val e = prefs.extraTvs.firstOrNull { it.id == id }
             when {
+                // A Roku player always says it's on; only playback says the TV is on.
+                e?.kind == "roku" && e.isTv == false -> RokuClient(e.ip).mediaPlayer().playing.takeIf { it }
                 e?.kind == "roku" -> RokuClient(e.ip).deviceInfo().isOn
                 e?.kind == "firetv" -> if (fireTv.entry?.id == id) fireTv.refreshPower() else kotlinx.coroutines.withContext(Dispatchers.IO) {
                     AdbConnection(e.ip, prefs.adbKey).use {
@@ -456,6 +466,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         roku.entry = prefs.extraTvs.firstOrNull { it.id == id && it.kind == "roku" }
         googleTv.entry = prefs.extraTvs.firstOrNull { it.id == id && it.kind == "googletv" }
         fireTv.entry = prefs.extraTvs.firstOrNull { it.id == id && it.kind == "firetv" }
+        // Switching rooms: what the old room was doing (and a button's pending state) goes with it.
+        if (id != _activeTvId.value) { pending = null; pokes.value++ }
         val old = _activeLinks.value
         val now = links(id)
         if (now !== old) {

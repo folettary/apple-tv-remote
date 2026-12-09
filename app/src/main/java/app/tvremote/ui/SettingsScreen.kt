@@ -135,6 +135,11 @@ fun SettingsScreen(hub: DeviceHub) {
             Group {
                 Toggle("New episodes and movie arrivals", prefs.episodeAlerts, "For everything in My List") { prefs.episodeAlerts = it }
             }
+            Text(
+                "Build ${app.tvremote.BuildConfig.VERSION_CODE}",
+                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                modifier = Modifier.fillMaxWidth().padding(top = 18.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
             Spacer(Modifier.height(28.dp))
         }
     }

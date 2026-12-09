@@ -253,6 +253,7 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
         !hub.hasTv -> null
         isOn == true -> Palette.Green to "On"
         isOn == false -> Palette.TextDim to "Off"
+        hub.tvIsRoku && hub.roku.isPlayer -> Palette.TextDim to "Ready"
         else -> Palette.Amber to "Checking"
     }
     val atvChip: Pair<Color, String>? = if (roku) null else when (atv) {
@@ -269,6 +270,8 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
         isOn == true -> Palette.Green to "On"
         isOn == false && rokuStatus == LinkStatus.OFFLINE -> Palette.TextDim to "Off or unreachable"
         isOn == false -> Palette.TextDim to "Off"
+        // A Roku player can't tell whether the TV is on: it only knows once we turn it on or see playback.
+        hub.tvIsRoku && hub.roku.isPlayer -> Palette.TextDim to "Ready"
         else -> Palette.Amber to "Checking"
     }
 
