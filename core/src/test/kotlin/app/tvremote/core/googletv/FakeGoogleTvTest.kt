@@ -9,6 +9,7 @@ import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Pairs and remotes against a fake Google TV that checks the protocol the way a real one does. */
@@ -122,5 +123,45 @@ class FakeGoogleTvTest {
     @Test fun netflixLinksGetTheTvTag() {
         assertEquals("https://www.netflix.com/title/1?source=30", GoogleTvLinks.forTv("netflix", "https://www.netflix.com/title/1"))
         assertEquals("https://www.disneyplus.com/x", GoogleTvLinks.forTv("disney", "https://www.disneyplus.com/x"))
+    }
+
+    @Test fun primeTitlesUseThePrimeAppLink() {
+        val gti = "amzn1.dv.gti.a51d4839-5a97-4ead-83d0-df64d0a6510d"
+        val app = "https://app.primevideo.com/detail?gti=$gti"
+        assertEquals(app, GoogleTvLinks.tvLink("prime", "https://watch.amazon.com/detail?gti=$gti"))
+        assertEquals(app, GoogleTvLinks.tvLink("prime", "https://www.amazon.com/gp/video/detail/$gti/ref=atv_dp"))
+        assertEquals(app, GoogleTvLinks.tvLink("prime", "https://www.primevideo.com/detail?gti=amzn1.dv.gti.a51d4839-5a97-4ead-83d0-df64d0a6510d&r=web"))
+        assertEquals(app, GoogleTvLinks.tvLink("prime", "https://x.example/r?u=https%3A%2F%2Fwatch.amazon.com%2Fdetail%3Fgti%3D$gti"))
+        assertEquals(app, GoogleTvLinks.forTv("prime", "https://watch.amazon.com/detail?gti=$gti"))
+        // Without a Prime id there is no link the app takes: never hand the TV a browser link.
+        assertNull(GoogleTvLinks.tvLink("prime", "https://watch.amazon.com/watch?asin=B0B8TZ4Q4L"))
+        assertNull(GoogleTvLinks.tvLink("prime", "https://www.amazon.com/gp/video/detail/B0B8TZ4Q4L/ref=atv_dp"))
+    }
+
+    @Test fun primeAsinsAreFound() {
+        assertEquals("B0B8TZ4Q4L", PrimeLinks.asin("https://watch.amazon.com/watch?asin=B0B8TZ4Q4L&ref=x"))
+        assertEquals("B0B8TZ4Q4L", PrimeLinks.asin("https://www.amazon.com/gp/video/detail/B0B8TZ4Q4L/ref=atv_dp"))
+        assertEquals("0QN9AMSTMTMHYUFHZ2Q4ZGKQ6Y", PrimeLinks.asin("https://www.primevideo.com/detail/0QN9AMSTMTMHYUFHZ2Q4ZGKQ6Y/"))
+        assertEquals("0QN9AMSTMTMHYUFHZ2Q4ZGKQ6Y", PrimeLinks.asin("https://www.primevideo.com/region/na/detail/The-Boys/0QN9AMSTMTMHYUFHZ2Q4ZGKQ6Y"))
+        assertNull(PrimeLinks.asin("https://app.primevideo.com"))
+    }
+
+    @Test fun primePageNamesItsOwnTitle() {
+        val own = "amzn1.dv.gti.11111111-1111-1111-1111-111111111111"
+        val other = "amzn1.dv.gti.22222222-2222-2222-2222-222222222222"
+        assertEquals(own, PrimeLinks.gtiFromPage("""x $other $other {"pageTitleId":"$own"} $other"""))
+        assertEquals(own, PrimeLinks.gtiFromPage("$own $own $own $own $other"))
+        assertNull(PrimeLinks.gtiFromPage("$own $own $other $other"))
+        assertNull(PrimeLinks.gtiFromPage("nothing here"))
+    }
+
+    @Test fun titleLinksOnlyOnTheAppsOwnHost() {
+        assertEquals("https://www.netflix.com/title/1?source=30", GoogleTvLinks.tvLink("netflix", "https://www.netflix.com/title/1"))
+        assertEquals("https://www.disneyplus.com/browse/entity-1", GoogleTvLinks.tvLink("disney", "https://www.disneyplus.com/browse/entity-1"))
+        assertEquals("https://tv.apple.com/us/movie/x/umc.cmc.1", GoogleTvLinks.tvLink("apple", "https://tv.apple.com/us/movie/x/umc.cmc.1"))
+        assertEquals("https://paramountplus.com/shows/x/", GoogleTvLinks.tvLink("paramount", "https://paramountplus.com/shows/x/"))
+        assertNull(GoogleTvLinks.tvLink("hbo", "https://www.max.com/shows/x"))
+        assertNull(GoogleTvLinks.tvLink("netflix", "https://example.com/title/1"))
+        assertNull(GoogleTvLinks.tvLink("unknown", "https://example.com/x"))
     }
 }
