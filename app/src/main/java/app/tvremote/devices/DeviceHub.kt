@@ -859,8 +859,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
         if (isFireTv) {
             ensureSmartOn()
-            val pkg = fireTv.packageFor(service.apiId) ?: throw IOException("${service.displayName} isn't installed on ${activeName}'s Fire TV")
-            fireTv.launch(pkg)
+            try { fireTv.launchService(service.apiId) } catch (e: IOException) {
+                throw IOException("${service.displayName}: ${e.message}", e)
+            }
             return@act
         }
         if (isGoogleTv) {
@@ -1159,7 +1160,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 return
             }
         }
-        fireTv.launch(pkg)
+        fireTv.launchService(serviceId)
         if (title != null) { startRokuSearch(title, serviceName, serviceId); launches.sent(id, Launches.Landing.SEARCH, target) }
         else { _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title."); launches.sent(id, Launches.Landing.APP, target) }
     }

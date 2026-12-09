@@ -381,7 +381,58 @@ private fun FireTvSetup(hub: DeviceHub, roomId: String, entry: app.tvremote.data
             color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openFireTv(hub, roomId, "setup") }.padding(vertical = 4.dp),
         )
+        FireTvDiagnostics(hub, active)
     }
+}
+
+/**
+ * What the app sent the Fire TV to open apps and links, and what it answered. "Check Prime Video"
+ * asks the Fire TV about Prime directly. Copy sends it all to the clipboard to share.
+ */
+@Composable
+private fun FireTvDiagnostics(hub: DeviceHub, active: Boolean) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    Text(
+        if (open) "Hide diagnostics" else "Diagnostics",
+        color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open; text = hub.fireTv.diagnostics() }.padding(vertical = 4.dp),
+    )
+    if (!open) return
+    if (!active) {
+        Text("Use this room's remote first, so the app is connected to its Fire TV.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+        return
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(
+            if (busy) "Checking…" else "Check Prime Video",
+            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy) {
+                busy = true
+                scope.launch {
+                    text = runCatching { hub.fireTv.primeCheck() }.getOrElse { "Check failed: ${it.message}\n" + hub.fireTv.diagnostics() }
+                    busy = false
+                }
+            }.padding(vertical = 4.dp),
+        )
+        Text(
+            "Copy",
+            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Fire TV diagnostics", text))
+                hub.say("Copied")
+            }.padding(vertical = 4.dp),
+        )
+    }
+    Text(
+        text.ifBlank { "Nothing yet. Open an app on the Fire TV from Apps, or tap Check Prime Video." },
+        style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+    )
 }
 
 // --------------------------------------------------------------------- Apple TV
