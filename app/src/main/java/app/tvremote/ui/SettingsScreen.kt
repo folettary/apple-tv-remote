@@ -360,7 +360,7 @@ private fun FireTvSetup(hub: DeviceHub, roomId: String, entry: app.tvremote.data
             style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
         if (entry.cecPowerOff == false) Text(
-            "Power: the TV doesn't turn off with the Fire TV. Turn on Anynet+ Auto Turn Off on the TV, then test again.",
+            "Power: this TV doesn't turn off with the Fire TV (it shows No Signal). The app puts the Fire TV to sleep; turn the TV off with its own remote.",
             style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

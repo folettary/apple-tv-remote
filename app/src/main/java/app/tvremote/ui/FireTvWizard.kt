@@ -350,7 +350,7 @@ private fun FireTvPowerStep(hub: DeviceHub, roomId: String, onDone: () -> Unit) 
                 offWorks == true && onWorks == true -> Success("Power works both ways")
                 else -> {
                     if (offWorks == false) Problem(
-                        "The TV didn't turn off with the Fire TV. Check Anynet+ Auto Turn Off on the TV (previous step). Until then, the app's power button puts the Fire TV to sleep and the TV's own remote turns the TV off.",
+                        "The TV didn't turn off with the Fire TV. Some older TVs ignore the \"off\" a streaming stick sends. The app's power button will put the Fire TV to sleep, and the TV's own remote turns the TV off.",
                     )
                     if (onWorks == false) Problem(
                         "The TV didn't come on with the Fire TV. Check HDMI CEC Device Control on the Fire TV and Anynet+ on the TV. The Fire TV itself is awake, so the app's buttons still work once the TV is on.",
