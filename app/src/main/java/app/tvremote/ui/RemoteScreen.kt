@@ -113,11 +113,13 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
 private fun NowPlayingStrip(hub: DeviceHub) {
     // The same live answer the notification shows.
     val now by hub.nowPlaying.collectAsState()
+    // While the Starting card follows a launch, it speaks for what's on.
+    val launching by hub.launches.launch.collectAsState()
     // While playing, the position keeps moving between updates so the bar glides.
     var tick by remember { mutableStateOf(0L) }
     LaunchedEffect(now) { while (now?.paused == false && now?.positionMs != null) { kotlinx.coroutines.delay(500); tick = System.currentTimeMillis() } }
     androidx.compose.animation.AnimatedVisibility(
-        visible = now != null,
+        visible = now != null && launching == null,
         enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(),
         exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(),
     ) {

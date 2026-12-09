@@ -77,6 +77,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** A short note at the bottom of the screen (what a button just did). */
     fun say(text: String) { _messages.tryEmit(text) }
 
+    /** A step on the way to playing: the Starting card's status line when it's showing, else a note. */
+    private fun say(text: String, progress: Boolean) { if (!(progress && launches.status(text))) _messages.tryEmit(text) }
+
     /** A message with a button, e.g. "Open again" after sending a title to the TV. */
     class Offer(val text: String, val actionLabel: String, val action: () -> Unit)
     private val _offers = MutableSharedFlow<Offer>(extraBufferCapacity = 4)
@@ -91,6 +94,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val roku = RokuLink(prefs, discovery, scope)
     /** The active room's TV when it's a Google TV (one connection that follows the room). */
     val googleTv = GoogleTvLink(prefs, discovery, scope) { keepAlive || inForeground }
+    /** What happens after Play: the Starting card on the Remote tab (see [Launches]). */
+    val launches = Launches(this)
+
     /** The active room's Fire TV, if it has one (one connection that follows the room). */
     val fireTv = FireTvLink(prefs, discovery, scope) { keepAlive || inForeground }
 
@@ -656,7 +662,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     // -------------------------------------------------------------- remote
 
-    fun press(button: AtvButton) = act { val st = smart; if (isSmart && st != null) st.press(button) else appleTv.withClient { it.press(button) } }
+    fun press(button: AtvButton, fromLaunch: Boolean = false) {
+        if (!fromLaunch) launches.onPress(button)
+        act { val st = smart; if (isSmart && st != null) st.press(button) else appleTv.withClient { it.press(button) } }
+    }
     fun longPress(button: AtvButton) = act { val st = smart; if (isSmart && st != null) st.longPress(button) else appleTv.withClient { it.longPress(button) } }
     /** Jumps to [ms] in what's playing (Apple TV, through AirPlay). */
     fun seekTo(ms: Long) { pending = Pending(paused = null, positionMs = ms); act { airplay.seek(ms / 1000.0) } }
@@ -682,6 +691,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     fun playPause() {
+        launches.onPress(AtvButton.PLAY_PAUSE)
         nowPlaying.value?.let { pending = Pending(paused = !it.paused, positionMs = it.positionNow()) }
         act { val st = smart; if (isSmart && st != null) st.playPause() else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
     }
@@ -886,9 +896,25 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      *  3. opening the app and typing the title into its search (Netflix, which isn't in the
      *     Apple TV app). Apps that take links just open, with a note on what went wrong.
      */
-    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false) =
-        if (isRoku) watchOnRoku(picked, title, series, episode) else if (isGoogleTv) watchOnGoogleTv(picked, title)
-        else if (isFireTv) watchOnFireTv(picked, title) else act {
+    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false) {
+        val name = if (picked.viaHulu) "Disney+" else picked.serviceName
+        val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
+        act {
+            runCatching {
+                when {
+                    isRoku -> watchOnRoku(picked, title, series, episode, id)
+                    isGoogleTv -> watchOnGoogleTv(picked, title, id)
+                    isFireTv -> watchOnFireTv(picked, title, id)
+                    else -> watchOnAppleTv(picked, title, id)
+                }
+            }.onFailure { launches.failed(id); if (it is kotlinx.coroutines.CancellationException) throw it; report(it) }
+        }
+    }
+
+    private fun launchPoster(title: String): String? =
+        library.items.value.firstOrNull { it.title.equals(title, ignoreCase = true) }?.poster ?: posterForPlaying(title)
+
+    private suspend fun watchOnAppleTv(picked: WatchOption, title: String?, id: Long) {
         // A TMDB option gets its link here; if the catalog has none, the later steps still work.
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
         val option = looked?.getOrNull() ?: picked
@@ -898,22 +924,22 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
         val route = routeFor(option)
         // 1. Direct link, for apps known to honor it.
+        val t0 = System.currentTimeMillis()
         if (route == Route.DIRECT && option.url.isNotBlank() && runCatching { appleTv.withClient { it.openUrl(option.url) } }.isSuccess) {
             // Apps can drop a link while starting up (profile picker); sending it again goes straight there.
-            _offers.tryEmit(Offer("Opening in ${option.serviceName}. Stuck on profiles or the home screen?", "Open again") {
-                act { appleTv.withClient { it.openUrl(option.url) } }
-            })
-            return@act
+            launches.sent(id, Launches.Landing.TITLE, again = { appleTv.withClient { it.openUrl(option.url) } }, sentAtMs = t0)
+            return
         }
 
         // 2. The Apple TV app's page for it, which hands off to the service at the right title.
+        val t1 = System.currentTimeMillis()
         if (route != Route.SEARCH && option.serviceId != "apple" && appleUrl != null &&
             runCatching { appleTv.withClient { it.openUrl(appleUrl) } }.isSuccess
         ) {
-            if (bundle != null) _offers.tryEmit(Offer("Opened in the Apple TV app. Press Play there to watch in ${option.serviceName}.", "Open ${option.serviceName}") {
-                act { appleTv.withClient { it.launchApp(bundle) } }
-            })
-            return@act
+            // The Apple TV app's page: its Play button hands off to the service. Learned apart from
+            // the service's own links, since it's a different screen.
+            launches.sent(id, Launches.Landing.TITLE, serviceKey = "tvapp", sentAtMs = t1)
+            return
         }
 
         // 3. Open the app. Searching in it is the plan only for apps that can't take links
@@ -924,9 +950,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // route was the plan but there was no page for it.
         if ((route == Route.SEARCH || route == Route.APPLE_TV_APP) && title != null) {
             typeWhenSearchOpens(title, option.serviceName, option.serviceId)
+            launches.sent(id, Launches.Landing.SEARCH)
         } else {
             val why = looked?.exceptionOrNull()?.message ?: "its link didn't open"
             _messages.tryEmit("Opened ${option.serviceName}, but couldn't go straight to ${title ?: "the title"}: $why")
+            launches.sent(id, Launches.Landing.APP)
         }
     }
 
@@ -1020,7 +1048,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private suspend fun ensureSmartOn() {
         val st = smart ?: return
         if (st.refreshPower() == true) return
-        _messages.tryEmit("Turning on ${activeName}…")
+        say("Turning on ${activeName}…", progress = true)
         st.powerOn()
         if (!st.waitUntilOn(25_000)) throw IOException(
             if (st === roku && roku.isPlayer) "The Roku in ${activeName} didn't wake up. Check that it's plugged into the wall (not the TV's USB port) and on Wi-Fi."
@@ -1038,7 +1066,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * titles use the Prime app's gti link. Without one, the app opens and the search helper
      * types the title. Hulu titles go to Disney+, as everywhere.
      */
-    private fun watchOnGoogleTv(picked: WatchOption, title: String?) = act {
+    private suspend fun watchOnGoogleTv(picked: WatchOption, title: String?, id: Long) {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
         val option = looked?.getOrNull() ?: picked
         ensureSmartOn()
@@ -1048,23 +1076,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val direct = if (option.viaHulu || option.url.isBlank()) null else GoogleTvLinks.tvLink(serviceId, option.url)
         val fromPage = if (direct == null && serviceId == "prime" && option.url.isNotBlank()) primeAppLink(option.url) else null
         val url = direct ?: fromPage
+        val target = Launches.Target(appId = serviceName)
         if (url != null) {
+            val t0 = System.currentTimeMillis()
             googleTv.openLink(url)
             if ((serviceId in GoogleTvLinks.titleLinksWork && fromPage == null) || title == null) {
-                _offers.tryEmit(Offer("Opening in $serviceName. Stuck on profiles or the home screen?", "Open again") {
-                    act { googleTv.openLink(url) }
-                })
+                launches.sent(id, Launches.Landing.TITLE, target, again = { googleTv.openLink(url) }, sentAtMs = t0)
             } else {
-                _offers.tryEmit(Offer("Opening in $serviceName. Not on the show?", "Search in $serviceName") {
-                    startRokuSearch(title, serviceName, serviceId)
-                })
+                launches.sent(id, Launches.Landing.TITLE, target, search = { startRokuSearch(title, serviceName, serviceId) }, sentAtMs = t0)
             }
-            return@act
+            return
         }
         val appLink = GoogleTvLinks.appLinks[serviceId] ?: throw IOException("$serviceName can't be opened on ${activeName} yet")
         googleTv.openLink(appLink)
-        if (title != null) startRokuSearch(title, serviceName, serviceId)
-        else _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title.")
+        if (title != null) { startRokuSearch(title, serviceName, serviceId); launches.sent(id, Launches.Landing.SEARCH, target) }
+        else { _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title."); launches.sent(id, Launches.Landing.APP, target) }
     }
 
     private val primeIds by lazy { app.getSharedPreferences("prime_gti", android.content.Context.MODE_PRIVATE) }
@@ -1105,7 +1131,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * Apple TV app go straight to the title). Otherwise the app opens and the search helper types
      * the title. Hulu titles go to Disney+, as everywhere.
      */
-    private fun watchOnFireTv(picked: WatchOption, title: String?) = act {
+    private suspend fun watchOnFireTv(picked: WatchOption, title: String?, id: Long) {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
         val option = looked?.getOrNull() ?: picked
         ensureSmartOn()
@@ -1118,23 +1144,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             serviceId == "prime" -> PrimeLinks.gti(option.url)?.let(PrimeLinks::appLink) ?: primeAppLink(option.url)
             else -> GoogleTvLinks.forTv(serviceId, option.url)
         }
+        val target = Launches.Target(appId = pkg)
         if (url != null) {
+            val t0 = System.currentTimeMillis()
             if (runCatching { fireTv.openLink(url, pkg) }.getOrDefault(false)) {
                 if (serviceId in FireTv.titleLinksWork || title == null) {
-                    _offers.tryEmit(Offer("Opening in $serviceName. Stuck on profiles or the home screen?", "Open again") {
-                        act { fireTv.openLink(url, pkg) }
-                    })
+                    launches.sent(id, Launches.Landing.TITLE, target, again = { fireTv.openLink(url, pkg) }, sentAtMs = t0)
                 } else {
-                    _offers.tryEmit(Offer("Opening in $serviceName. Not on the show?", "Search in $serviceName") {
-                        startRokuSearch(title, serviceName, serviceId)
-                    })
+                    launches.sent(id, Launches.Landing.TITLE, target, search = { startRokuSearch(title, serviceName, serviceId) }, sentAtMs = t0)
                 }
-                return@act
+                return
             }
         }
         fireTv.launch(pkg)
-        if (title != null) startRokuSearch(title, serviceName, serviceId)
-        else _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title.")
+        if (title != null) { startRokuSearch(title, serviceName, serviceId); launches.sent(id, Launches.Landing.SEARCH, target) }
+        else { _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title."); launches.sent(id, Launches.Landing.APP, target) }
     }
 
     /**
@@ -1142,7 +1166,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * otherwise the app opens and the title is typed into its search. Hulu titles go to
      * Disney+, same as on the Apple TV.
      */
-    private fun watchOnRoku(picked: WatchOption, title: String?, series: Boolean?, episode: Boolean) = act {
+    private suspend fun watchOnRoku(picked: WatchOption, title: String?, series: Boolean?, episode: Boolean, id: Long) {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
         val option = looked?.getOrNull() ?: picked
         ensureSmartOn()
@@ -1157,23 +1181,105 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val link = if (!option.viaHulu && option.url.isNotBlank()) RokuLinks.fromUrl(serviceId, option.url, isSeries, episode) else null
 
         if (link != null) {
-            roku.launch(link.appId.takeIf { it in installed || installed.isEmpty() } ?: appId, link.contentId, link.mediaType)
+            val launched = link.appId.takeIf { it in installed || installed.isEmpty() } ?: appId
+            val t0 = System.currentTimeMillis()
+            roku.launch(launched, link.contentId, link.mediaType)
+            val target = Launches.Target(appId = launched)
             if (link.confirmed || title == null) {
                 // Apps can drop a link while starting up (profile picker); sending it again goes straight there.
-                _offers.tryEmit(Offer("Opening in $serviceName. Stuck on profiles or the home screen?", "Open again") {
-                    act { roku.launch(appId, link.contentId, link.mediaType) }
-                })
+                launches.sent(id, Launches.Landing.TITLE, target, again = { roku.launch(launched, link.contentId, link.mediaType) }, sentAtMs = t0)
             } else {
-                _offers.tryEmit(Offer("Opening in $serviceName. Not on the show?", "Search in $serviceName") {
-                    startRokuSearch(title, serviceName, serviceId)
-                })
+                launches.sent(id, Launches.Landing.TITLE, target, search = { startRokuSearch(title, serviceName, serviceId) }, sentAtMs = t0)
             }
-            return@act
+            return
         }
 
         roku.launch(appId)
-        if (title != null) startRokuSearch(title, serviceName, serviceId)
-        else _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title.")
+        val target = Launches.Target(appId = appId)
+        if (title != null) { startRokuSearch(title, serviceName, serviceId); launches.sent(id, Launches.Landing.SEARCH, target) }
+        else { _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title."); launches.sent(id, Launches.Landing.APP, target) }
+    }
+
+    // ------------------------------------------------------------ after Play
+
+    /** Who learns "this app lands on its title page": the kind of player and its room. */
+    internal fun launchDeviceKey(): String = when {
+        isRoku -> "roku:${_activeTvId.value}"
+        isFireTv -> "firetv:${_activeTvId.value}"
+        isGoogleTv -> "gtv:${_activeTvId.value}"
+        else -> "atv:${_activeTvId.value}"
+    }
+
+    /** True where the player reports playback (Apple TV, Roku, Fire TV); the Google TV doesn't. */
+    internal fun launchCanSeePlaying(): Boolean = when {
+        isRoku || isFireTv -> true
+        isGoogleTv -> false
+        else -> dp.atvCredentials != null
+    }
+
+    private fun sameApp(a: String, b: String): Boolean {
+        val x = a.lowercase().filter { it.isLetterOrDigit() }
+        val y = b.lowercase().filter { it.isLetterOrDigit() }
+        return x.isNotEmpty() && y.isNotEmpty() && (x.contains(y) || y.contains(x))
+    }
+
+    /**
+     * After a launch: is the app on screen, and has something started playing since [since]?
+     * Null where the device can't tell. A different app in front counts as unknown (apps hand
+     * off to helper screens), except the home screen, which means the app didn't open.
+     */
+    internal suspend fun launchProbe(target: Launches.Target, since: Long): Launches.Probe {
+        if (isRoku) {
+            val active = roku.activeApp()
+            val opened = when {
+                active == null -> null
+                active.id.isBlank() || active.name.equals("Roku", ignoreCase = true) -> false
+                target.appId != null && active.id == target.appId -> true
+                else -> null
+            }
+            val p = roku.player()
+            val playing = when {
+                p == null -> null
+                opened == false -> false
+                else -> p.playing
+            }
+            return Launches.Probe(opened, playing)
+        }
+        if (isFireTv) {
+            if (fireTv.status.value != LinkStatus.CONNECTED) return Launches.Probe(null, null)
+            runCatching { fireTv.refresh() }
+            val front = fireTv.frontApp
+            val opened = when {
+                front == null -> null
+                front.startsWith("com.amazon.tv.launcher") -> false
+                target.appId != null && front == target.appId -> true
+                else -> null
+            }
+            val playing = if (opened == false) false else (kotlinx.coroutines.withTimeoutOrNull(4500) { fireTv.playing() }?.playing ?: false)
+            return Launches.Probe(opened, playing)
+        }
+        if (isGoogleTv) {
+            val app = googleTv.app.value
+            val opened = when {
+                app == null -> null
+                app == "Home" -> false
+                target.appId != null && sameApp(app, target.appId) -> true
+                else -> null
+            }
+            return Launches.Probe(opened, null)
+        }
+        // Apple TV: its media flags say playing; only a change since the link went counts, so a
+        // show that was already playing isn't mistaken for the new one.
+        val flags = appleTv.mediaFlags.value ?: return Launches.Probe(null, null)
+        val a = airplay.nowPlaying.value
+        val flagPlaying = flags and 0x2L != 0L
+        val fresh = flagsChangedAt > since || (a != null && a.playing && maxOf(a.stateAtMs, a.elapsedAtMs) > since)
+        val playing = when {
+            flagPlaying && fresh -> true
+            flagPlaying -> null
+            else -> false
+        }
+        return Launches.Probe(null, playing)
     }
 
     private fun startRokuSearch(title: String, serviceName: String, serviceId: String) {
@@ -1196,7 +1302,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // Turn the TV on first, without waiting on the Apple TV: when everything is off, the Apple TV
         // in deep sleep often doesn't answer on the network until the TV wakes it over HDMI.
         val tvJob = if (tvWasOff) scope.launch { runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = false) } } else null
-        if (tvWasOff) _messages.tryEmit("Turning on the TV and Apple TV…")
+        if (tvWasOff) say("Turning on the TV and Apple TV…", progress = true)
         wakeAppleTvPatiently()
         if (tvJob != null) delay(1500) // give the Apple TV a moment to finish waking before opening the app
     }

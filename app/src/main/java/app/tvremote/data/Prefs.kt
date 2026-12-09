@@ -157,6 +157,13 @@ class Prefs(context: Context) {
     var haptics: Boolean
         get() = sp.getBoolean("haptics", true)
         set(v) = edit { putBoolean("haptics", v) }
+    /** After Play, switch to the Remote tab, where the Starting card follows the launch. */
+    var remoteAfterPlay: Boolean
+        get() = sp.getBoolean("remote_after_play", true)
+        set(v) = edit { putBoolean("remote_after_play", v) }
+    /** Apps seen landing on their title page on a device (key "device|service"): Play is pressed for you there. */
+    fun pressPlayLearned(key: String): Boolean = sp.getBoolean("autoplay_$key", false)
+    fun setPressPlayLearned(key: String, learned: Boolean) = sp.edit().putBoolean("autoplay_$key", learned).apply()
     fun iconUrl(serviceId: String): String? = str("icon_$serviceId")
     fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("icon_$serviceId", url).apply()
 

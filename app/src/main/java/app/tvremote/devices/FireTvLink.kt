@@ -48,6 +48,8 @@ class FireTvLink(
     private val _app = MutableStateFlow<String?>(null)
     val app: StateFlow<String?> = _app
     @Volatile private var frontPackage: String? = null
+    /** The package on screen, as of the last [refresh]. */
+    val frontApp: String? get() = frontPackage
 
     /** Last connection problem, for Settings. */
     @Volatile var lastError: String? = null; private set
