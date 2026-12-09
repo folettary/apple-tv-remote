@@ -2,7 +2,7 @@ package app.tvremote.devices
 
 import app.tvremote.core.atv.AppleTvClient
 import app.tvremote.core.atv.HapCredentials
-import app.tvremote.data.Prefs
+import app.tvremote.data.DevicePrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -25,7 +25,7 @@ class NotSetUpException(what: String) : IOException("$what isn't set up yet. Ope
  * it is found again on the network by name.
  */
 class AppleTvLink(
-    private val prefs: Prefs,
+    private val prefs: DevicePrefs,
     private val discovery: Discovery,
     private val scope: CoroutineScope,
 ) {

@@ -170,7 +170,7 @@ private fun NowPlayingStrip(hub: DeviceHub) {
             if (pos != null && dur != null && dur > 0) SeekBar(pos, dur, n.canSeek) { hub.seekTo(it) }
             val ap by hub.airplay.status.collectAsState()
             if (n.device == "Apple TV" && n.title == null && ap == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING) Text(
-                "For the title and drag-to-seek, pair Now Playing once in Settings > Living Room.",
+                "For the title and drag-to-seek, pair Now Playing once in Settings > Rooms > ${hub.activeName}.",
                 style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
             )
         }
@@ -240,13 +240,13 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
     val awake by hub.appleTv.awake.collectAsState()
     val rokuStatus by hub.roku.status.collectAsState()
     val rokuControl by hub.roku.controlAllowed.collectAsState()
-    val roku = activeId != app.tvremote.data.LIVING_ROOM && hub.isRoku
+    val roku = activeId.isNotEmpty() && hub.isRoku
 
     // Each device's on/off state, spelled out. Connection problems replace the state so
     // "off" never hides "can't reach it".
     val tvChip: Pair<Color, String>? = when {
         roku -> null
-        hub.prefs.tvIp == null -> null
+        !hub.hasTv -> null
         isOn == true -> Palette.Green to "On"
         isOn == false -> Palette.TextDim to "Off"
         else -> Palette.Amber to "Checking"
@@ -347,7 +347,7 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
                 )
             }
             androidx.compose.material3.DropdownMenuItem(
-                text = { Text("Add a TV") },
+                text = { Text("Add a room") },
                 leadingIcon = { Icon(Icons.Rounded.Add, null, tint = Palette.Accent) },
                 onClick = { open = false; AddTv.open(hub) },
             )
@@ -401,15 +401,8 @@ val INPUTS = listOf("HDMI1", "HDMI2", "HDMI3", "HDMI4")
 @Composable
 private fun SourceBar(hub: DeviceHub) {
     val changes by hub.prefs.changes.collectAsState()
-    val roku = hub.activeRoku
-    val inputs = if (roku != null) {
-        // Roku TV: its own home screen, then the HDMI inputs.
-        (listOf(app.tvremote.devices.ROKU_HOME) + app.tvremote.devices.RokuLink.INPUTS)
-            .map { it to if (it == app.tvremote.devices.ROKU_HOME) "Roku" else roku.inputLabel(it) }
-    } else {
-        if (changes < 0) emptyList() else INPUTS.map { it to if (it == hub.prefs.appleTvInput) "Apple TV" else hub.prefs.inputLabel(it) }
-    }
-    InputBar(hub, inputs)
+    val inputs = remember(changes, hub.activeTvId.collectAsState().value) { hub.roomInputs() }
+    if (inputs.isNotEmpty()) InputBar(hub, inputs)
 }
 
 /**
@@ -623,7 +616,7 @@ private fun PlayPauseButton(size: Dp, onClick: () -> Unit) {
 private fun VolumeRocker(hub: DeviceHub, width: Dp, height: Dp) {
     val volume by hub.sonos.volume.collectAsState()
     val activeId by hub.activeTvId.collectAsState()
-    val hasSonos = hub.prefs.sonosIp != null && activeId == app.tvremote.data.LIVING_ROOM
+    val hasSonos = hub.dp.sonosIp != null && activeId.isNotEmpty()
     Column(
         Modifier.width(width).height(height).clip(RoundedCornerShape(50))
             .background(Brush.verticalGradient(listOf(Color(0xFF2A2A30), Color(0xFF202025))))

@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -45,22 +46,23 @@ class RemoteService : Service() {
             this, NOTIFICATION_ID, build(Status(false, "TV …", false, "Apple TV connecting", null), null),
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0,
         )
-        hub.appleTv.keepAlive = true
+        hub.keepAlive = true
         hub.wake()
 
         // The TV's now playing as the phone's media player (artwork, seek bar), while something is on.
         val media = NowPlayingMedia(this, hub, scope).also { nowPlayingMedia = it }
         scope.launch { hub.nowPlaying.collect { media.update(it) } }
 
-        @OptIn(kotlinx.coroutines.FlowPreview::class)
+        @OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         scope.launch {
+            hub.activeLinks.flatMapLatest { links ->
             combine(
                 combine(hub.activeTvId, hub.roku.status, hub.prefs.changes) { id, rs, _ -> id to rs },
-                hub.appleTv.status, hub.activeOn, hub.appleTv.awake,
-                combine(hub.sonos.volume, hub.sonos.muted) { v, m -> v to m },
-            ) { (activeId, rokuStatus), atv, tvOn, atvAwake, (vol, muted) ->
-                if (activeId != app.tvremote.data.LIVING_ROOM) {
-                    // An added TV (Roku): one device, named.
+                links.appleTv.status, hub.activeOn, links.appleTv.awake,
+                combine(links.sonos.volume, links.sonos.muted) { v, m -> v to m },
+            ) { (_, rokuStatus), atv, tvOn, atvAwake, (vol, muted) ->
+                if (hub.isRoku) {
+                    // A Roku room: one device, named.
                     val name = hub.activeName
                     val part = when {
                         tvOn == true -> "$name on"
@@ -70,9 +72,9 @@ class RemoteService : Service() {
                     }
                     return@combine Status(tvOn == true, part, false, null, null)
                 }
-                val tvPart = when (tvOn) { true -> "TV on"; false -> "TV off"; null -> "TV …" }
+                val tvPart = if (!hub.hasTv) null else when (tvOn) { true -> "TV on"; false -> "TV off"; null -> "TV …" }
                 val atvPart = when {
-                    atv == LinkStatus.NOT_SET_UP -> "Apple TV not set up"
+                    atv == LinkStatus.NOT_SET_UP -> if (hub.hasTv) null else "Nothing set up"
                     atv == LinkStatus.CONNECTING -> "Apple TV connecting"
                     atv == LinkStatus.OFFLINE -> "Apple TV offline"
                     atvAwake == true -> "Apple TV on"
@@ -84,8 +86,9 @@ class RemoteService : Service() {
                     vol != null -> "Vol $vol"
                     else -> null
                 }
-                Status(tvOn == true, tvPart, atvAwake == true && atv == LinkStatus.CONNECTED, atvPart, volPart)
-            }.combine(hub.nowPlaying) { st, np -> st to np }
+                Status(tvOn == true, tvPart ?: hub.activeName, atvAwake == true && atv == LinkStatus.CONNECTED, atvPart, volPart)
+            }
+            }}.combine(hub.nowPlaying) { st, np -> st to np }
                 .distinctUntilChanged().debounce(250).collect { (st, np) ->
                     getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(st, np))
                 }
@@ -94,7 +97,7 @@ class RemoteService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            hub.appleTv.keepAlive = false
+            hub.keepAlive = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -106,7 +109,7 @@ class RemoteService : Service() {
     override fun onDestroy() {
         nowPlayingMedia?.release()
         scope.cancel()
-        hub.appleTv.keepAlive = false
+        hub.keepAlive = false
         super.onDestroy()
     }
 

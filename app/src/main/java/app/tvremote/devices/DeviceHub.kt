@@ -21,6 +21,7 @@ import app.tvremote.core.search.Tmdb
 import app.tvremote.core.search.TmdbItem
 import app.tvremote.BuildConfig
 import app.tvremote.data.Prefs
+import app.tvremote.data.DevicePrefs
 import app.tvremote.data.LIVING_ROOM
 import app.tvremote.data.TvEntry
 import app.tvremote.core.roku.RokuLinks
@@ -28,6 +29,7 @@ import app.tvremote.core.roku.RokuClient
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,12 +81,37 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errors)
 
     val discovery = Discovery(app)
-    val appleTv = AppleTvLink(prefs, discovery, scope)
-    val tv = SamsungLink(prefs, scope)
-    val sonos = SonosLink(prefs, discovery, scope)
     val library = Library(app, this)
+    /** The active room's TV when it's a Roku (one link that follows the room). */
     val roku = RokuLink(prefs, discovery, scope)
-    val airplay = AirPlayLink(prefs, scope) { appleTv.keepAlive || appleTv.inForeground }
+
+    /** One room's Apple TV, Samsung TV and Sonos connections, from that room's settings. */
+    inner class RoomLinks(val id: String) {
+        val dp: DevicePrefs = prefs.devices(id)
+        val appleTv = AppleTvLink(dp, discovery, scope)
+        val tv = SamsungLink(dp, scope)
+        val sonos = SonosLink(dp, discovery, scope)
+        val airplay = AirPlayLink(dp, scope) { appleTv.keepAlive || appleTv.inForeground }
+    }
+    private val roomLinks = java.util.concurrent.ConcurrentHashMap<String, RoomLinks>()
+    /** A room's connections (made on first use). Only the active room's are kept open. */
+    fun links(roomId: String): RoomLinks = roomLinks.getOrPut(roomId) { RoomLinks(roomId) }
+
+    private val _activeLinks = kotlinx.coroutines.flow.MutableStateFlow(links(prefs.activeTvId))
+    /** The active room's connections; screens and the notification follow this. */
+    val activeLinks: kotlinx.coroutines.flow.StateFlow<RoomLinks> = _activeLinks
+    val dp: DevicePrefs get() = _activeLinks.value.dp
+    val appleTv: AppleTvLink get() = _activeLinks.value.appleTv
+    val tv: SamsungLink get() = _activeLinks.value.tv
+    val sonos: SonosLink get() = _activeLinks.value.sonos
+    val airplay: AirPlayLink get() = _activeLinks.value.airplay
+
+    /** The background service is running: keep the active room's Apple TV connected. */
+    @Volatile var keepAlive = false
+        set(v) { field = v; appleTv.keepAlive = v }
+    /** The app is on screen. */
+    @Volatile var inForeground = false
+        set(v) { field = v; appleTv.inForeground = v }
 
     // ---------------------------------------------------------------- TVs
 
@@ -92,15 +119,52 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** The TV the remote, Apps and Play go to: [LIVING_ROOM] (Apple TV + Samsung) or an added TV's id. */
     val activeTvId: kotlinx.coroutines.flow.StateFlow<String> = _activeTvId
 
-    /** The active TV when it's an added Roku, else null (Living Room). */
+    /** The active room's TV when it's a Roku, else null. */
     val activeRoku: TvEntry? get() = roku.entry
-    val isRoku: Boolean get() = roku.entry != null
-    val activeName: String get() = roku.entry?.name ?: prefs.livingRoomName
+    /** The active room's TV is a Roku (power, inputs and TV volume go to it). */
+    val tvIsRoku: Boolean get() = roku.entry != null
+    /** The active room has an Apple TV. */
+    val hasAppleTv: Boolean get() = dp.atvCredentials != null
+    /** The active room has a TV the app controls (Samsung or Roku). */
+    val hasTv: Boolean get() = tvIsRoku || dp.tvIp != null
+    /** The Roku is the room's player: remote keys, apps and Play go to it (a Roku room without an Apple TV). */
+    val isRoku: Boolean get() = tvIsRoku && !hasAppleTv
+    val activeName: String get() = roomName(_activeTvId.value)
 
-    /** Whether the active TV is on, for the power button, notification and tile. */
+    fun roomName(id: String): String =
+        if (id == LIVING_ROOM) prefs.livingRoomName else prefs.extraTvs.firstOrNull { it.id == id }?.name ?: "Room"
+
+    /** The active room's TV inputs as (input, name), the Apple TV's input named "Apple TV". */
+    fun roomInputs(): List<Pair<String, String>> {
+        val r = roku.entry
+        val atvIn = dp.appleTvInput.takeIf { hasAppleTv }
+        return if (r != null) {
+            (listOf(ROKU_HOME) + RokuLink.INPUTS).map { it to when (it) { ROKU_HOME -> "Roku"; atvIn -> "Apple TV"; else -> r.inputLabel(it) } }
+        } else if (dp.tvIp != null) {
+            listOf("HDMI1", "HDMI2", "HDMI3", "HDMI4").map { it to if (it == atvIn) "Apple TV" else dp.inputLabel(it) }
+        } else emptyList()
+    }
+
+    /** The remotes for the active room, in page order: "appletv", "tv" (Samsung or Roku TV), "roku" (a Roku on its own). */
+    fun remotePages(): List<String> = when {
+        hasAppleTv -> listOfNotNull("appletv", "tv".takeIf { hasTv })
+        tvIsRoku -> listOf("roku")
+        dp.tvIp != null -> listOf("tv")
+        else -> emptyList()
+    }
+
+    /** Whether the active room's TV is on, for the power button, notification and tile. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val activeOn: kotlinx.coroutines.flow.StateFlow<Boolean?> =
-        kotlinx.coroutines.flow.combine(_activeTvId, tv.isOn, roku.isOn) { id, samsung, r -> if (id == LIVING_ROOM) samsung else r }
-            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+        _activeLinks.flatMapLatest { l ->
+            kotlinx.coroutines.flow.combine(l.tv.isOn, roku.isOn, l.appleTv.awake) { samsung, r, atv ->
+                when {
+                    roku.entry != null -> r
+                    l.dp.tvIp != null -> samsung
+                    else -> atv // no TV of ours: the Apple TV stands in (it turns the TV on over HDMI)
+                }
+            }
+        }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
 
     private val _roomInput = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap())
     /**
@@ -151,10 +215,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (!p.playing && !p.paused) return null
             return NowPlaying(activeName, p.paused, p.app, p.positionMs, p.durationMs, title = p.app)
         }
-        if (prefs.atvCredentials == null) return null
-        if (prefs.tvIp != null && tv.isOn.value == false) return null
-        val input = _roomInput.value[LIVING_ROOM]
-        if (prefs.tvIp != null && input != null && input != prefs.appleTvInput) return null
+        if (dp.atvCredentials == null) return null
+        if (hasTv && activeOn.value == false) return null
+        val input = _roomInput.value[_activeTvId.value]
+        if (hasTv && input != null && input != dp.appleTvInput) return null
         if (appleTv.awake.value == false) return null
         // The AirPlay session knows the title, app, artwork and position, and can seek.
         airplay.nowPlaying.value?.let { a ->
@@ -270,26 +334,23 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /**
-     * Opening the app: go to the room whose TV is on, so the remote is already the right one.
-     * The Living Room wins whenever its TV is on. With nothing on, or nothing confirmed on, the
-     * room stays as it was. A room you picked yourself in the last 10 minutes is kept.
+     * Opening the app: go to the room you're in. A room whose TV is on wins, the Living Room
+     * first. With nothing confirmed on, a room none of whose devices answer on this Wi-Fi (you're
+     * somewhere else) gives way to one that does. A room you picked yourself in the last 10
+     * minutes is kept.
      */
     fun pickRoomOnOpen() {
         if (prefs.extraTvs.isEmpty()) return
         if (System.currentTimeMillis() - pickedByHandAt < 10 * 60_000L) return
         scope.launch {
-            val livingOn = prefs.tvIp != null &&
-                runCatching { kotlinx.coroutines.withTimeout(3000) { tv.refreshPower() } }.getOrNull() == true
-            val target = if (livingOn) LIVING_ROOM else {
-                val on = coroutineScope {
-                    prefs.extraTvs.filter { it.kind == "roku" }.map { e ->
-                        async { e.takeIf { runCatching { kotlinx.coroutines.withTimeout(2500) { RokuClient(e.ip).deviceInfo().isOn } }.getOrNull() == true } }
-                    }.awaitAll().filterNotNull()
-                }
-                when {
-                    on.isEmpty() -> return@launch
-                    on.any { it.id == _activeTvId.value } -> return@launch
-                    else -> on.first().id
+            val ids = listOf(LIVING_ROOM) + prefs.extraTvs.map { it.id }
+            val on = coroutineScope { ids.map { id -> async { id.takeIf { tvOnIn(id) == true } } }.awaitAll().filterNotNull() }
+            val target = when {
+                on.isNotEmpty() -> if (_activeTvId.value in on && LIVING_ROOM !in on) return@launch else on.first()
+                else -> {
+                    if (reachable(_activeTvId.value)) return@launch
+                    val here = coroutineScope { ids.map { id -> async { id.takeIf { reachable(it) } } }.awaitAll().filterNotNull() }
+                    here.firstOrNull() ?: return@launch
                 }
             }
             if (target != _activeTvId.value && System.currentTimeMillis() - pickedByHandAt >= 10 * 60_000L) {
@@ -298,9 +359,50 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
+    /** Whether a room's TV is on: true, false, or null when it has no TV or can't tell. */
+    private suspend fun tvOnIn(id: String): Boolean? = runCatching {
+        kotlinx.coroutines.withTimeout(3000) {
+            val e = prefs.extraTvs.firstOrNull { it.id == id }
+            when {
+                e?.kind == "roku" -> RokuClient(e.ip).deviceInfo().isOn
+                prefs.devices(id).tvIp != null -> links(id).tv.refreshPower()
+                else -> null
+            }
+        }
+    }.getOrNull()
+
+    /** Whether any of a room's devices answers on this network. */
+    private suspend fun reachable(id: String): Boolean {
+        val d = prefs.devices(id)
+        val e = prefs.extraTvs.firstOrNull { it.id == id }
+        val targets = listOfNotNull(
+            e?.takeIf { it.kind == "roku" && it.ip.isNotBlank() }?.let { it.ip to 8060 },
+            d.tvIp?.let { it to 8001 },
+            d.atvHost?.let { h -> h to d.atvPort.takeIf { it > 0 } },
+            d.sonosIp?.let { it to 1400 },
+        ).mapNotNull { (h, p) -> p?.let { h to it } }
+        if (targets.isEmpty()) return false
+        return coroutineScope {
+            targets.map { (h, p) ->
+                async(Dispatchers.IO) {
+                    runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(h, p), 1200) }; true }.getOrDefault(false)
+                }
+            }.awaitAll().any { it }
+        }
+    }
+
     private fun syncActiveTv() {
         val id = prefs.activeTvId
         roku.entry = prefs.extraTvs.firstOrNull { it.id == id && it.kind == "roku" }
+        val old = _activeLinks.value
+        val now = links(id)
+        if (now !== old) {
+            // Only the room you're in stays connected.
+            old.appleTv.keepAlive = false; old.appleTv.inForeground = false
+            old.appleTv.disconnect(); old.tv.disconnect(); old.airplay.stop()
+            now.appleTv.keepAlive = keepAlive; now.appleTv.inForeground = inForeground
+            _activeLinks.value = now
+        }
         _activeTvId.value = id
     }
 
@@ -312,9 +414,49 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         switchTo(same?.id ?: entry.id)
     }
 
+    /** A new, empty room; devices are added to it next. Returns its id. */
+    fun addRoom(name: String): String {
+        val id = "room-" + System.currentTimeMillis().toString(36)
+        prefs.extraTvs = prefs.extraTvs + TvEntry(id = id, kind = "room", name = name.trim().ifBlank { "Room" }, ip = "")
+        return id
+    }
+
+    /** Makes [entry] (a Roku found by "Add a device") the TV of [roomId]. */
+    fun setRoomRoku(roomId: String, entry: TvEntry) {
+        prefs.updateTv(roomId) { it.copy(kind = "roku", ip = entry.ip, serial = entry.serial, mac = entry.mac) }
+        syncActiveTv()
+    }
+
+    /** Removes one device from a room: "appletv", "samsung", "sonos" or "roku". */
+    fun removeDevice(roomId: String, kind: String) {
+        val d = prefs.devices(roomId)
+        when (kind) {
+            "appletv" -> { d.atvCredentials = null; d.airplayCredentials = null; d.atvHost = null; d.atvName = null; d.atvServiceName = null; d.cachedApps = emptyMap() }
+            "samsung" -> { d.tvIp = null; d.tvName = null; d.tvMac = null; d.tvWsToken = null; d.tvIpControlToken = null; d.inputMethod = null }
+            "sonos" -> { d.sonosIp = null; d.sonosName = null }
+            "roku" -> prefs.updateTv(roomId) { it.copy(kind = "room", ip = "", serial = null, mac = null) }
+        }
+        links(roomId).let { l -> l.appleTv.reset(); l.tv.reset(); l.sonos.reset(); l.airplay.stop() }
+        syncActiveTv()
+    }
+
+    /** The devices set up in a room, for Settings and the remote's pages. */
+    fun devicesIn(roomId: String): List<String> {
+        val d = prefs.devices(roomId)
+        val e = prefs.extraTvs.firstOrNull { it.id == roomId }
+        return listOfNotNull(
+            "appletv".takeIf { d.atvCredentials != null },
+            "samsung".takeIf { d.tvIp != null },
+            "roku".takeIf { e?.kind == "roku" },
+            "sonos".takeIf { d.sonosIp != null },
+        )
+    }
+
     fun removeTv(id: String) {
         if (id == LIVING_ROOM) return
         prefs.extraTvs = prefs.extraTvs.filterNot { it.id == id }
+        roomLinks.remove(id)?.let { l -> l.appleTv.disconnect(); l.tv.disconnect(); l.airplay.stop() }
+        prefs.devices(id).clear()
         if (prefs.activeTvId == id || _activeTvId.value == id) switchTo(LIVING_ROOM) else syncActiveTv()
     }
 
@@ -336,7 +478,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /** Re-reads whether the active TV is on. */
-    suspend fun refreshActivePower(): Boolean? = if (isRoku) roku.refreshPower() else tv.refreshPower()
+    suspend fun refreshActivePower(): Boolean? = when {
+        tvIsRoku -> roku.refreshPower()
+        dp.tvIp != null -> tv.refreshPower()
+        else -> { appleTv.refreshAwake(); appleTv.awake.value }
+    }
 
     @Volatile private var flagsChangedAt = 0L
 
@@ -346,7 +492,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // Companion's play/pause flags are live; when they change, re-ask AirPlay so the
         // position and state are fresh even if the Apple TV didn't push an update.
         scope.launch {
-            appleTv.mediaFlags.collect { flagsChangedAt = System.currentTimeMillis(); if (it != null) { airplay.refresh(); delay(1500); airplay.refresh() } }
+            _activeLinks.flatMapLatest { it.appleTv.mediaFlags }
+                .collect { flagsChangedAt = System.currentTimeMillis(); if (it != null) { airplay.refresh(); delay(1500); airplay.refresh() } }
         }
     }
 
@@ -365,8 +512,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Called when the app or notification becomes visible. */
     fun wake() {
+        if (tvIsRoku) scope.launch { runCatching { roku.refresh() } }
+        if (isRoku) return
         airplay.ensure()
-        if (isRoku) { scope.launch { runCatching { roku.refresh() } }; return }
         appleTv.nudge()
         tv.warmUp()
         scope.launch { sonos.refresh() }
@@ -375,12 +523,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Re-reads whether the TV is on and the Apple TV is awake. */
     fun refreshPowerStates() {
-        if (isRoku) { scope.launch { runCatching { roku.refresh() } }; return }
-        scope.launch {
+        if (tvIsRoku) scope.launch { runCatching { roku.refresh() } }
+        if (isRoku) return
+        if (dp.tvIp != null) scope.launch {
             // While it's on, ask the TV which input it's really on, so the remotes match the room.
             if (runCatching { tv.refreshPower() }.getOrNull() == true) {
                 val now = runCatching { tv.currentInput() }.getOrNull()?.uppercase()?.filter { it.isLetterOrDigit() }
-                if (now != null && now.matches(Regex("HDMI[1-4]"))) noteInput(LIVING_ROOM, now)
+                if (now != null && now.matches(Regex("HDMI[1-4]"))) noteInput(_activeTvId.value, now)
             }
         }
         scope.launch { appleTv.refreshAwake() }
@@ -392,7 +541,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         scope.launch {
             while (true) {
                 delay(15_000)
-                if (appleTv.keepAlive || appleTv.inForeground || isRoku) refreshPowerStates()
+                if (keepAlive || inForeground || tvIsRoku) refreshPowerStates()
             }
         }
     }
@@ -411,6 +560,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             override fun onLost(network: Network) {
                 tv.disconnect()
                 appleTv.networkLost()
+                airplay.stop()
             }
         })
     }
@@ -480,31 +630,54 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun volume(steps: Int) = volumePulse.run { value = System.currentTimeMillis() to steps }.let { volumeNow(steps) }
 
     private fun volumeNow(steps: Int) = act {
-        if (isRoku) { repeat(kotlin.math.abs(steps)) { roku.key(if (steps > 0) "VolumeUp" else "VolumeDown") }; return@act }
-        if (prefs.sonosIp != null) sonos.change(steps)
-        else appleTv.withClient { atv -> repeat(kotlin.math.abs(steps)) { atv.press(if (steps > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) } }
+        if (dp.sonosIp != null) { sonos.change(steps); return@act }
+        val n = kotlin.math.abs(steps)
+        when {
+            isRoku -> repeat(n) { roku.key(if (steps > 0) "VolumeUp" else "VolumeDown") }
+            hasAppleTv -> appleTv.withClient { atv -> repeat(n) { atv.press(if (steps > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) } }
+            dp.tvIp != null -> repeat(n) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
+            else -> throw IOException("Nothing in ${activeName} controls volume yet.")
+        }
     }
 
     fun toggleMute() = act {
-        if (isRoku) { roku.key("VolumeMute"); return@act }
-        if (prefs.sonosIp != null) sonos.toggleMute() else tv.key("KEY_MUTE")
+        when {
+            dp.sonosIp != null -> sonos.toggleMute()
+            tvIsRoku -> roku.key("VolumeMute")
+            dp.tvIp != null -> tv.key("KEY_MUTE")
+            else -> throw IOException("Mute needs a Sonos or a TV set up in this room.")
+        }
     }
 
     // --------------------------------------------------------------- power
 
-    /** Apple TV on and the TV on, switched to the Apple TV's input. */
+    /** Turns the room's TV on (if it isn't) and goes to [input]; quietly nothing without a TV of ours. */
+    private suspend fun tvOnAndTo(input: String, throwIfOff: Boolean) {
+        when {
+            tvIsRoku -> { ensureRokuOn(); roku.key(input) }
+            dp.tvIp != null -> {
+                if (tv.refreshPower() != true) {
+                    tv.powerOn()
+                    if (!tv.waitUntilAwake()) {
+                        if (throwIfOff) throw IOException("The TV didn't turn on. Check that it's on the network.")
+                        return
+                    }
+                    delay(1500) // the TV ignores input changes for a moment after waking
+                }
+                tv.setInput(input)
+            }
+            else -> return
+        }
+        noteInput(_activeTvId.value, input)
+    }
+
+    /** Everything on: the Apple TV (if any) and the TV, switched to the Apple TV's input. */
     fun allOn() = act {
         if (isRoku) { roku.powerOn(); scope.launch { delay(4000); runCatching { roku.refresh() } }; return@act }
         coroutineScope {
             val atv = async { runCatching { wakeAppleTvPatiently() } }
-            val tvOn = async { runCatching { tv.powerOn() } }
-            atv.await()
-            tvOn.await().getOrThrow()
-            if (tv.waitUntilAwake()) {
-                delay(1500) // the TV ignores input changes for a moment after waking
-                tv.setInput(prefs.appleTvInput)
-                noteInput(LIVING_ROOM, prefs.appleTvInput)
-            }
+            val tvJob = async { runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = true) } }
+            tvJob.await().getOrThrow()
             if (atv.await().isSuccess) appleTv.setAwake(true)
             atv.await().getOrThrow()
         }
@@ -515,45 +688,41 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (isRoku) { roku.powerOff(); scope.launch { delay(3000); runCatching { roku.refresh() } }; return@act }
         val atv = runCatching { appleTv.withClient { it.sleep() } }
         if (atv.isSuccess) appleTv.setAwake(false)
-        tv.powerOff()
-        scope.launch { delay(4000); runCatching { tv.refreshPower() } }
+        when {
+            tvIsRoku -> { roku.powerOff(); scope.launch { delay(3000); runCatching { roku.refresh() } } }
+            dp.tvIp != null -> { tv.powerOff(); scope.launch { delay(4000); runCatching { tv.refreshPower() } } }
+        }
         atv.getOrThrow()
     }
 
     /** Turns the TV on (if needed) and goes to [input]. Wakes the Apple TV too if that's its input. */
     fun tvOnTo(input: String) = act {
         noteInput(_activeTvId.value, input)
-        if (isRoku) {
+        if (hasAppleTv && input == dp.appleTvInput) scope.launch { if (runCatching { appleTv.withClient { it.wake() } }.isSuccess) appleTv.setAwake(true) }
+        if (tvIsRoku) {
             ensureRokuOn()
             roku.key(if (input == ROKU_HOME) "Home" else input)
             return@act
         }
-        val wasOn = tv.refreshPower() == true
-        if (input == prefs.appleTvInput) scope.launch { if (runCatching { appleTv.withClient { it.wake() } }.isSuccess) appleTv.setAwake(true) }
-        if (!wasOn) {
-            tv.powerOn()
-            if (!tv.waitUntilAwake()) throw IOException("The TV didn't turn on. Check that it's on the network.")
-            delay(1500)
-        }
-        tv.setInput(input)
+        tvOnAndTo(input, throwIfOff = true)
     }
 
-    fun tvInput(input: String) = act { noteInput(_activeTvId.value, input); if (isRoku) roku.key(input) else tv.setInput(input) }
+    fun tvInput(input: String) = act { noteInput(_activeTvId.value, input); if (tvIsRoku) roku.key(input) else tv.setInput(input) }
     fun tvKey(key: String) = act {
-        if (isRoku) RokuLink.keyForSamsung(key)?.let { roku.key(it) } else tv.key(key)
+        if (tvIsRoku) RokuLink.keyForSamsung(key)?.let { roku.key(it) } else tv.key(key)
     }
 
     /** Volume from the TV remote page: the Sonos if there is one, otherwise the TV's own volume keys. */
     fun tvVolume(steps: Int) {
         volumePulse.value = System.currentTimeMillis() to steps
         act {
-            if (isRoku) repeat(kotlin.math.abs(steps)) { roku.key(if (steps > 0) "VolumeUp" else "VolumeDown") }
-            else if (prefs.sonosIp != null) sonos.change(steps)
+            if (dp.sonosIp != null) sonos.change(steps)
+            else if (tvIsRoku) repeat(kotlin.math.abs(steps)) { roku.key(if (steps > 0) "VolumeUp" else "VolumeDown") }
             else repeat(kotlin.math.abs(steps)) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
         }
     }
     fun tvPower(on: Boolean) = act {
-        if (isRoku) { if (on) roku.powerOn() else roku.powerOff(); delay(3000); runCatching { roku.refresh() }; return@act }
+        if (tvIsRoku) { if (on) roku.powerOn() else roku.powerOff(); delay(3000); runCatching { roku.refresh() }; return@act }
         if (on) tv.powerOn() else tv.powerOff(); delay(3000); runCatching { tv.refreshPower() } }
     fun appleTvPower(on: Boolean) = act { appleTv.withClient { if (on) it.wake() else it.sleep() }; appleTv.setAwake(on) }
 
@@ -561,8 +730,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     suspend fun installedApps(refresh: Boolean = false): Map<String, String> {
         if (isRoku) return roku.apps(refresh)
-        if (!refresh && prefs.cachedApps.isNotEmpty()) return prefs.cachedApps
-        return appleTv.withClient { it.appList() }.also { prefs.cachedApps = it }
+        if (!refresh && dp.cachedApps.isNotEmpty()) return dp.cachedApps
+        return appleTv.withClient { it.appList() }.also { dp.cachedApps = it }
     }
 
     /** Opens a streaming app on the Apple TV, making sure the TV is on the Apple TV first. */
@@ -785,15 +954,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * on and switches it to the Apple TV's input. Works the same whether things start on or off.
      */
     private suspend fun ensureWatching() {
-        val tvWasOff = prefs.tvIp != null && runCatching { tv.refreshPower() }.getOrNull() != true
+        val tvWasOff = when {
+            tvIsRoku -> runCatching { roku.refreshPower() }.getOrNull() != true
+            dp.tvIp != null -> runCatching { tv.refreshPower() }.getOrNull() != true
+            else -> false
+        }
         // Turn the TV on first, without waiting on the Apple TV: when everything is off, the Apple TV
         // in deep sleep often doesn't answer on the network until the TV wakes it over HDMI.
-        val tvJob = if (tvWasOff) scope.launch {
-            runCatching {
-                tv.powerOn()
-                if (tv.waitUntilAwake()) { delay(1500); tv.setInput(prefs.appleTvInput); noteInput(LIVING_ROOM, prefs.appleTvInput) }
-            }
-        } else null
+        val tvJob = if (tvWasOff) scope.launch { runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = false) } } else null
         if (tvWasOff) _messages.tryEmit("Turning on the TV and Apple TV…")
         wakeAppleTvPatiently()
         if (tvJob != null) delay(1500) // give the Apple TV a moment to finish waking before opening the app

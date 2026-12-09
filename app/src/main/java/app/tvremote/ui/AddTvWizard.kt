@@ -47,15 +47,98 @@ import app.tvremote.devices.FoundRoku
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Opens "Add a TV" over the app, from anywhere (including the floating quick remote). */
-object AddTv {
-    val showing = mutableStateOf(false)
+/** What "Add" was asked for: a new room (no [roomId]) or a device for a room. */
+data class AddRequest(val roomId: String?)
 
-    fun open(@Suppress("UNUSED_PARAMETER") hub: DeviceHub) {
-        showing.value = true
+/** Opens "Add a room" / "Add a device" over the app, from anywhere (including the floating quick remote). */
+object AddTv {
+    val request = mutableStateOf<AddRequest?>(null)
+    val showing: Boolean get() = request.value != null
+
+    /** [roomId] null: a new room, then its first device. Otherwise a device for that room. */
+    fun open(@Suppress("UNUSED_PARAMETER") hub: DeviceHub, roomId: String? = null) {
+        request.value = AddRequest(roomId)
         val app = TvRemoteApp.instance
-        // MainActivity is singleTask: this brings it forward (or starts it) with the wizard up.
+        // MainActivity is singleTask: this brings it forward (or starts it) with the flow up.
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun close() { request.value = null }
+}
+
+private enum class AddDeviceStep { NAME_ROOM, KIND, APPLE_TV, TV, TV_EXTRAS, INPUT, SONOS, ROKU, DONE }
+
+/**
+ * Adding to a room: name a new room, pick a kind of device, then the same guided steps as the
+ * first-run setup for that device (they work on the room the remote is in, which this switches to).
+ */
+@Composable
+fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
+    var roomId by rememberSaveable { mutableStateOf(req.roomId) }
+    var step by rememberSaveable { mutableStateOf(if (req.roomId == null) AddDeviceStep.NAME_ROOM else AddDeviceStep.KIND) }
+    var added by rememberSaveable { mutableStateOf("") }
+    // The device steps act on the active room.
+    LaunchedEffect(roomId) { roomId?.let { if (hub.activeTvId.value != it) hub.switchTo(it) } }
+
+    if (step == AddDeviceStep.ROKU) {
+        AddTvWizard(hub, roomId) { step = AddDeviceStep.DONE; added = "Roku TV" }
+        return
+    }
+    BackHandler {
+        when (step) {
+            AddDeviceStep.NAME_ROOM, AddDeviceStep.DONE -> onFinished()
+            AddDeviceStep.KIND -> if (req.roomId == null && roomId != null) onFinished() else onFinished()
+            else -> step = AddDeviceStep.KIND
+        }
+    }
+    Column(Modifier.fillMaxSize().background(Palette.Background).statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onFinished) { Text(if (step == AddDeviceStep.DONE) "Close" else "Cancel", color = Palette.TextDim) }
+        }
+        AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "adddevice", modifier = Modifier.weight(1f)) { s ->
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                when (s) {
+                    AddDeviceStep.NAME_ROOM -> {
+                        var name by rememberSaveable { mutableStateOf("") }
+                        Spacer(Modifier.height(24.dp))
+                        Title("Name the room", "For example Bedroom, or Dad's. You'll pick it at the top of the remote.")
+                        TextInput(name, { name = it }, "e.g. Dad's")
+                        Primary("Next", enabled = name.isNotBlank()) {
+                            roomId = hub.addRoom(name)
+                            step = AddDeviceStep.KIND
+                        }
+                    }
+                    AddDeviceStep.KIND -> {
+                        val have = roomId?.let { hub.devicesIn(it) }.orEmpty()
+                        Spacer(Modifier.height(24.dp))
+                        Title("Add a device to ${roomId?.let { hub.roomName(it) } ?: "this room"}", "Be on the same Wi-Fi as the device. Setup finds it for you.")
+                        Choice("Apple TV", if ("appletv" in have) "Replaces this room's Apple TV" else "A code shows on the TV; you type it here") { step = AddDeviceStep.APPLE_TV }
+                        Choice("Samsung TV", if ("samsung" in have) "Replaces this room's TV" else "Power, inputs and volume, and turning it on with everything else") { step = AddDeviceStep.TV }
+                        Choice("Roku TV", if ("roku" in have) "Replaces this room's Roku" else "TCL, Hisense, onn. and other TVs with Roku built in") { step = AddDeviceStep.ROKU }
+                        Choice("Sonos", "Exact volume for this room") { step = AddDeviceStep.SONOS }
+                        Text("Google TV is coming soon.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    }
+                    AddDeviceStep.APPLE_TV -> AppleTvStep(hub) { added = "Apple TV"; step = AddDeviceStep.INPUT }
+                    AddDeviceStep.TV -> TvStep(hub) { added = "Samsung TV"; step = AddDeviceStep.TV_EXTRAS }
+                    AddDeviceStep.TV_EXTRAS -> TvExtrasStep(hub) { step = AddDeviceStep.INPUT }
+                    AddDeviceStep.INPUT -> InputStep(hub) { step = AddDeviceStep.DONE }
+                    AddDeviceStep.SONOS -> SonosStep(hub) { added = "Sonos"; step = AddDeviceStep.DONE }
+                    AddDeviceStep.ROKU -> Unit
+                    AddDeviceStep.DONE -> {
+                        Spacer(Modifier.height(24.dp))
+                        Title(
+                            if (added.isBlank()) "Nothing added yet" else "$added added",
+                            "Add another device to ${roomId?.let { hub.roomName(it) } ?: "this room"}, or start using its remote.",
+                        )
+                        Primary("Add another device") { step = AddDeviceStep.KIND }
+                        Secondary("Done", onClick = onFinished)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -67,8 +150,8 @@ private enum class AddStep { KIND, FIND, CONTROL, NAME, POWER, DONE }
  * Today that's a Roku TV; Google TV slots in as another kind later.
  */
 @Composable
-fun AddTvWizard(hub: DeviceHub, onFinished: () -> Unit) {
-    var step by rememberSaveable { mutableStateOf(AddStep.KIND) }
+fun AddTvWizard(hub: DeviceHub, roomId: String? = null, onFinished: () -> Unit) {
+    var step by rememberSaveable { mutableStateOf(if (roomId != null) AddStep.FIND else AddStep.KIND) }
     var ip by rememberSaveable { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<RokuInfo?>(null) }
     var savedName by rememberSaveable { mutableStateOf("") }
@@ -77,7 +160,7 @@ fun AddTvWizard(hub: DeviceHub, onFinished: () -> Unit) {
     fun back() {
         when (step) {
             AddStep.KIND -> onFinished()
-            AddStep.FIND -> step = AddStep.KIND
+            AddStep.FIND -> if (roomId != null) onFinished() else step = AddStep.KIND
             AddStep.CONTROL -> step = AddStep.FIND
             AddStep.NAME -> step = AddStep.CONTROL
             AddStep.POWER, AddStep.DONE -> onFinished() // the TV is saved by now
@@ -105,7 +188,12 @@ fun AddTvWizard(hub: DeviceHub, onFinished: () -> Unit) {
                     AddStep.FIND -> FindRokuStep(hub) { found -> ip = found.ip; info = found.info; step = AddStep.CONTROL }
                     AddStep.CONTROL -> ip?.let { ControlStep(it) { step = AddStep.NAME } }
                     AddStep.NAME -> ip?.let {
-                        NameStep(hub, it, info) { name, isTv ->
+                        if (roomId != null) LaunchedEffect(it) {
+                            // Adding to a room: the room already has a name.
+                            hub.setRoomRoku(roomId, TvEntry(id = roomId, kind = "roku", name = hub.roomName(roomId), ip = it, serial = info?.serial, mac = info?.mac))
+                            savedName = hub.roomName(roomId)
+                            step = if (info?.isTv != false) AddStep.POWER else AddStep.DONE
+                        } else NameStep(hub, it, info) { name, isTv ->
                             savedName = name
                             step = if (isTv) AddStep.POWER else AddStep.DONE
                         }

@@ -67,36 +67,47 @@ import kotlinx.coroutines.launch
 fun RemotePager(hub: DeviceHub) {
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
-    // The remotes in this room. A Roku TV is one device, so it has one remote.
-    val living = activeId == app.tvremote.data.LIVING_ROOM
-    val hasTv = hub.prefs.tvIp != null && living
-    val labels = remember(activeId, changes) {
-        when {
-            !living -> listOf("Roku")
-            hasTv -> listOf("Apple TV", "TV")
-            else -> listOf("Apple TV")
-        }
-    }
+    // The remotes in this room: one page per device.
+    val pages = remember(activeId, changes) { hub.remotePages() }
+    val labels = pages.map { when (it) { "appletv" -> "Apple TV"; "roku" -> "Roku"; else -> "TV" } }
     // A fresh pager per room, so switching rooms starts on that room's first remote.
-    key(activeId) {
-        val pager = rememberPagerState { labels.size } // saveable, so the tab comes back on the same page
+    key(activeId, pages) {
+        val pager = rememberPagerState { pages.size.coerceAtLeast(1) } // saveable, so the tab comes back on the same page
         Column(Modifier.fillMaxSize()) {
             // Same big sliding titles as Discover and My List; the room is a small picker on the right.
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                PageTabs(labels, pager, Modifier.weight(1f))
+                PageTabs(labels.ifEmpty { listOf(hub.activeName) }, pager, Modifier.weight(1f))
                 RoomPicker(hub)
             }
+            if (pages.isEmpty()) {
+                EmptyRoom(hub)
+                return@Column
+            }
             HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 1) { page ->
-                if (page == 0) RemoteScreen(hub) else TvRemoteScreen(hub)
+                if (pages[page] == "tv") TvRemoteScreen(hub) else RemoteScreen(hub)
             }
         }
+    }
+}
+
+/** A room with nothing set up yet: one clear way forward. */
+@Composable
+private fun EmptyRoom(hub: DeviceHub) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("No devices in ${hub.activeName} yet", style = MaterialTheme.typography.titleMedium, color = Palette.Text)
+        Text("Add an Apple TV, a TV or a Sonos to control them here.", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
+        androidx.compose.material3.Button(onClick = { AddTv.open(hub, hub.activeTvId.value) }) { Text("Add a device") }
     }
 }
 
 /** A full Samsung remote: power, inputs, d-pad, back/home/settings, volume, channels and playback. */
 @Composable
 fun TvRemoteScreen(hub: DeviceHub) {
-    val isOn by hub.tv.isOn.collectAsState()
+    val isOn by hub.activeOn.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     Column(
         Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
@@ -117,8 +128,8 @@ fun TvRemoteScreen(hub: DeviceHub) {
         // The same input bar as the Apple TV remote, with the TV's own Input menu pinned at the end.
         InputBar(
             hub,
-            if (changes < 0) emptyList() else INPUTS.map { it to if (it == hub.prefs.appleTvInput) "Apple TV" else hub.prefs.inputLabel(it) },
-        ) { InputMenuButton { hub.tvKey("KEY_SOURCE") } }
+            remember(changes) { hub.roomInputs() },
+        ) { if (!hub.tvIsRoku) InputMenuButton { hub.tvKey("KEY_SOURCE") } }
 
         // D-pad, sized to the space that's left.
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {

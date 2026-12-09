@@ -4,7 +4,7 @@ import app.tvremote.core.atv.AirPlayAuthException
 import app.tvremote.core.atv.AirPlayMrp
 import app.tvremote.core.atv.AtvNowPlaying
 import app.tvremote.core.atv.HapCredentials
-import app.tvremote.data.Prefs
+import app.tvremote.data.DevicePrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -22,7 +22,7 @@ enum class AirPlayStatus { NOT_SET_UP, CONNECTING, CONNECTED, NEEDS_PAIRING, OFF
  * AirPlay pairing, [status] says NEEDS_PAIRING until that's done once in Settings.
  */
 class AirPlayLink(
-    private val prefs: Prefs,
+    private val prefs: DevicePrefs,
     private val scope: CoroutineScope,
     private val wanted: () -> Boolean,
 ) {
@@ -121,6 +121,14 @@ class AirPlayLink(
     fun paired(creds: HapCredentials) {
         prefs.airplayCredentials = creds.serialize()
         restart()
+    }
+
+    /** Closes the session (leaving the room); [ensure] opens it again. */
+    fun stop() {
+        job?.cancel(); job = null
+        mrp?.close(); mrp = null
+        _nowPlaying.value = null
+        if (_status.value == AirPlayStatus.CONNECTED || _status.value == AirPlayStatus.CONNECTING) _status.value = AirPlayStatus.OFFLINE
     }
 
     fun restart() {

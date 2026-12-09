@@ -26,27 +26,17 @@ class Prefs(context: Context) {
 
     private fun str(key: String) = sp.getString(key, null)?.takeIf { it.isNotBlank() }
 
-    // ------------------------------------------------------------ Apple TV
-    var atvName: String?
-        get() = str("atv_name")
-        set(v) = edit { putString("atv_name", v) }
-    var atvHost: String?
-        get() = str("atv_host")
-        set(v) = edit { putString("atv_host", v) }
-    var atvPort: Int
-        get() = sp.getInt("atv_port", 0)
-        set(v) = edit { putInt("atv_port", v) }
-    /** mDNS instance name, used to find the Apple TV again if its address or port changes. */
-    var atvServiceName: String?
-        get() = str("atv_service")
-        set(v) = edit { putString("atv_service", v) }
-    var atvCredentials: String?
-        get() = str("atv_creds")
-        set(v) = edit { putString("atv_creds", v) }
-    /** The Apple TV's own AirPlay pairing (for Now Playing), when it wanted one. */
-    var airplayCredentials: String?
-        get() = str("atv_airplay_creds")
-        set(v) = edit { putString("atv_airplay_creds", v) }
+    /** Raw access for [DevicePrefs], which stores a room's devices under its own key prefix. */
+    internal fun getStr(key: String) = str(key)
+    internal fun putStr(key: String, v: String?) = edit { putString(key, v) }
+    internal fun getInt(key: String, def: Int) = sp.getInt(key, def)
+    internal fun putInt(key: String, v: Int) = edit { putInt(key, v) }
+
+    /** The Living Room's devices: the original keys, untouched, so nothing set up is ever lost. */
+    val living = DevicePrefs(this, "")
+
+    /** A room's devices. Other rooms keep the same settings under "r_<room id>_". */
+    fun devices(roomId: String): DevicePrefs = if (roomId == LIVING_ROOM) living else DevicePrefs(this, "r_${roomId}_")
 
     val identity: ClientIdentity
         get() {
@@ -56,42 +46,25 @@ class Prefs(context: Context) {
             return ClientIdentity(name = name, deviceId = dev, rpId = rp)
         }
 
-    // ------------------------------------------------------------- Samsung
-    var tvIp: String?
-        get() = str("tv_ip")
-        set(v) = edit { putString("tv_ip", v) }
-    var tvName: String?
-        get() = str("tv_name")
-        set(v) = edit { putString("tv_name", v) }
-    var tvMac: String?
-        get() = str("tv_mac")
-        set(v) = edit { putString("tv_mac", v) }
-    var tvWsToken: String?
-        get() = str("tv_ws_token")
-        set(v) = edit { putString("tv_ws_token", v) }
-    var tvIpControlToken: String?
-        get() = str("tv_ipc_token")
-        set(v) = edit { putString("tv_ipc_token", v) }
-    /** Which HDMI input the Apple TV is plugged into, e.g. "HDMI1". */
-    var appleTvInput: String
-        get() = str("atv_input") ?: "HDMI1"
-        set(v) = edit { putString("atv_input", v) }
-    /** Friendly names for inputs, e.g. HDMI2 -> "Xbox". */
-    fun inputLabel(input: String): String = str("label_$input") ?: input.replace("HDMI", "HDMI ")
-    fun setInputLabel(input: String, label: String) = edit { putString("label_$input", label) }
+    // Living Room shortcuts (same keys as always).
+    var atvName by living::atvName
+    var atvHost by living::atvHost
+    var atvPort by living::atvPort
+    var atvServiceName by living::atvServiceName
+    var atvCredentials by living::atvCredentials
+    var airplayCredentials by living::airplayCredentials
+    var tvIp by living::tvIp
+    var tvName by living::tvName
+    var tvMac by living::tvMac
+    var tvWsToken by living::tvWsToken
+    var tvIpControlToken by living::tvIpControlToken
+    var appleTvInput by living::appleTvInput
+    var inputMethod by living::inputMethod
+    var sonosIp by living::sonosIp
+    var sonosName by living::sonosName
+    fun inputLabel(input: String): String = living.inputLabel(input)
+    fun setInputLabel(input: String, label: String) = living.setInputLabel(input, label)
 
-    /** How input switching last worked on this TV: "ipc", "ws" or null if not yet known. */
-    var inputMethod: String?
-        get() = str("input_method")
-        set(v) = edit { putString("input_method", v) }
-
-    // --------------------------------------------------------------- Sonos
-    var sonosIp: String?
-        get() = str("sonos_ip")
-        set(v) = edit { putString("sonos_ip", v) }
-    var sonosName: String?
-        get() = str("sonos_name")
-        set(v) = edit { putString("sonos_name", v) }
     /** Volume change per button press. */
     var volumeStep: Int
         get() = sp.getInt("vol_step", 2)
@@ -163,11 +136,8 @@ class Prefs(context: Context) {
     fun iconUrl(serviceId: String): String? = str("icon_$serviceId")
     fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("icon_$serviceId", url).apply()
 
-    /** Cached Apple TV app list as "bundle\tname" lines. */
-    var cachedApps: Map<String, String>
-        get() = str("apps")?.lines()?.mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()
-            ?: emptyMap()
-        set(v) = edit { putString("apps", v.entries.joinToString("\n") { "${it.key}\t${it.value}" }) }
+    /** The Living Room Apple TV's cached app list. */
+    var cachedApps by living::cachedApps
 }
 
 const val LIVING_ROOM = "living"
@@ -187,4 +157,86 @@ data class TvEntry(
     val inputLabels: Map<String, String> = emptyMap(),
 ) {
     fun inputLabel(input: String): String = inputLabels[input] ?: input.removePrefix("Input").replace("HDMI", "HDMI ")
+}
+
+/**
+ * One room's devices: Apple TV, Samsung TV and Sonos settings, stored under [prefix]
+ * ("" for the Living Room, so its original keys are used unchanged).
+ */
+class DevicePrefs internal constructor(val global: Prefs, private val prefix: String) {
+    private fun str(key: String) = global.getStr(prefix + key)
+    private fun put(key: String, v: String?) = global.putStr(prefix + key, v)
+
+    val identity: ClientIdentity get() = global.identity
+    val volumeStep: Int get() = global.volumeStep
+
+    // ------------------------------------------------------------ Apple TV
+    var atvName: String?
+        get() = str("atv_name")
+        set(v) = put("atv_name", v)
+    var atvHost: String?
+        get() = str("atv_host")
+        set(v) = put("atv_host", v)
+    var atvPort: Int
+        get() = global.getInt(prefix + "atv_port", 0)
+        set(v) = global.putInt(prefix + "atv_port", v)
+    /** mDNS instance name, used to find the Apple TV again if its address or port changes. */
+    var atvServiceName: String?
+        get() = str("atv_service")
+        set(v) = put("atv_service", v)
+    var atvCredentials: String?
+        get() = str("atv_creds")
+        set(v) = put("atv_creds", v)
+    /** The Apple TV's own AirPlay pairing (for Now Playing). */
+    var airplayCredentials: String?
+        get() = str("atv_airplay_creds")
+        set(v) = put("atv_airplay_creds", v)
+
+    // ------------------------------------------------------------- Samsung
+    var tvIp: String?
+        get() = str("tv_ip")
+        set(v) = put("tv_ip", v)
+    var tvName: String?
+        get() = str("tv_name")
+        set(v) = put("tv_name", v)
+    var tvMac: String?
+        get() = str("tv_mac")
+        set(v) = put("tv_mac", v)
+    var tvWsToken: String?
+        get() = str("tv_ws_token")
+        set(v) = put("tv_ws_token", v)
+    var tvIpControlToken: String?
+        get() = str("tv_ipc_token")
+        set(v) = put("tv_ipc_token", v)
+    /** Which TV input the Apple TV is plugged into, e.g. "HDMI1" (Roku TVs: "InputHDMI1"). */
+    var appleTvInput: String
+        get() = str("atv_input") ?: "HDMI1"
+        set(v) = put("atv_input", v)
+    /** Friendly names for inputs, e.g. HDMI2 -> "Xbox". */
+    fun inputLabel(input: String): String = str("label_$input") ?: input.removePrefix("Input").replace("HDMI", "HDMI ")
+    fun setInputLabel(input: String, label: String) = put("label_$input", label)
+    /** How input switching last worked on this TV: "ipc", "ws" or null if not yet known. */
+    var inputMethod: String?
+        get() = str("input_method")
+        set(v) = put("input_method", v)
+
+    // --------------------------------------------------------------- Sonos
+    var sonosIp: String?
+        get() = str("sonos_ip")
+        set(v) = put("sonos_ip", v)
+    var sonosName: String?
+        get() = str("sonos_name")
+        set(v) = put("sonos_name", v)
+
+    /** Cached Apple TV app list as "bundle\tname" lines. */
+    var cachedApps: Map<String, String>
+        get() = str("apps")?.lines()?.mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }?.toMap()
+            ?: emptyMap()
+        set(v) = put("apps", v.entries.joinToString("\n") { "${it.key}\t${it.value}" })
+
+    /** Forgets every device of this room (removing a room). */
+    fun clear() {
+        listOf("atv_name", "atv_host", "atv_service", "atv_creds", "atv_airplay_creds", "tv_ip", "tv_name", "tv_mac",
+            "tv_ws_token", "tv_ipc_token", "atv_input", "input_method", "sonos_ip", "sonos_name", "apps").forEach { put(it, null) }
+    }
 }

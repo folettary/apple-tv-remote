@@ -90,16 +90,13 @@ fun SettingsScreen(hub: DeviceHub) {
             Label("ROOMS")
             Group {
                 hub.allTvs().forEach { (id, name) ->
-                    val living = id == app.tvremote.data.LIVING_ROOM
-                    val devices = if (living) listOfNotNull(
-                        prefs.atvCredentials?.let { "Apple TV" }, prefs.tvIp?.let { "Samsung TV" }, prefs.sonosIp?.let { "Sonos" },
-                    ).ifEmpty { listOf("Not set up") } else listOf("Roku TV")
+                    val devices = hub.devicesIn(id).map { deviceName(it) }.ifEmpty { listOf("No devices yet") }
                     NavRow(
                         title = name,
                         subtitle = devices.joinToString(" · ") + if (id == activeId) " · Remote is here" else "",
                     ) { openRoom = id }
                 }
-                ActionRow("Add a TV", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub) }
+                ActionRow("Add a room", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub) }
             }
 
             Label("MY APPS")
@@ -148,18 +145,30 @@ fun SettingsScreen(hub: DeviceHub) {
  * One room's page: its inputs, its devices and how to set them up, and renaming or removing it.
  * Input names belong to the room, so both of its remotes show the same names.
  */
+internal fun deviceName(kind: String) = when (kind) {
+    "appletv" -> "Apple TV"; "samsung" -> "Samsung TV"; "roku" -> "Roku TV"; "sonos" -> "Sonos"; else -> kind
+}
+
 @Composable
 private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
     val prefs = hub.prefs
+    val dp = prefs.devices(id)
     val living = id == app.tvremote.data.LIVING_ROOM
     val entry = prefs.extraTvs.firstOrNull { it.id == id }
     if (!living && entry == null) { onBack(); return }
     val name = if (living) prefs.livingRoomName else entry!!.name
+    val devices = hub.devicesIn(id)
+    val rokuTv = entry?.takeIf { it.kind == "roku" }
     var renamingRoom by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var removingDevice by remember { mutableStateOf<String?>(null) }
     var renamingInput by remember { mutableStateOf<String?>(null) }
-    val inputs: List<Pair<String, String>> = if (living) INPUTS.map { it to prefs.inputLabel(it) }
-        else app.tvremote.devices.RokuLink.INPUTS.map { it to entry!!.inputLabel(it) }
+    // The room's TV inputs: a Roku TV's or a Samsung's (none without a TV).
+    val inputs: List<Pair<String, String>> = when {
+        rokuTv != null -> app.tvremote.devices.RokuLink.INPUTS.map { it to rokuTv.inputLabel(it) }
+        dp.tvIp != null -> INPUTS.map { it to dp.inputLabel(it) }
+        else -> emptyList()
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
@@ -180,38 +189,44 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { hub.switchTo(id) }.padding(vertical = 4.dp),
         )
 
-        Label("INPUTS")
-        Group {
-            inputs.forEach { (input, label) ->
-                val atv = living && input == prefs.appleTvInput
-                NavRow(label, input.removePrefix("Input").replace("HDMI", "HDMI ") + if (atv) " · Apple TV" else "", trailing = "Rename") { renamingInput = input }
+        if (inputs.isNotEmpty()) {
+            Label("INPUTS")
+            Group {
+                inputs.forEach { (input, label) ->
+                    val atv = dp.atvCredentials != null && input == dp.appleTvInput
+                    NavRow(label, input.removePrefix("Input").replace("HDMI", "HDMI ") + if (atv) " · Apple TV" else "", trailing = "Rename") { renamingInput = input }
+                }
             }
-        }
-        if (living && prefs.tvIp != null) {
-            Text("Apple TV is plugged into", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                INPUTS.forEach { input -> Pill(input.replace("HDMI", "HDMI "), prefs.appleTvInput == input) { prefs.appleTvInput = input } }
+            if (dp.atvCredentials != null) {
+                Text("Apple TV is plugged into", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    inputs.forEach { (input, _) -> Pill(input.removePrefix("Input").replace("HDMI", "HDMI "), dp.appleTvInput == input) { dp.appleTvInput = input } }
+                }
             }
         }
 
-        if (living) {
-            AppleTvSetup(hub)
-            TvSetup(hub)
-            SonosSetup(hub)
-            Group { ActionRow("Run the guided setup again", Palette.Accent, Icons.Rounded.Refresh) { prefs.setupDone = false } }
-        } else {
+        // Each device in the room, with its own setup and a way to take it out of the room.
+        if ("appletv" in devices || living) AppleTvSetup(hub, id)
+        if ("samsung" in devices || living) TvSetup(hub, id)
+        if (rokuTv != null) {
             Label("ROKU TV")
             Group(padded = true) {
-                Text("${entry!!.name} at ${entry.ip}", style = MaterialTheme.typography.bodyMedium)
+                Text("Roku TV at ${rokuTv.ip}", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     "Buttons need the TV to allow them: Settings > System > Advanced system settings > Control by mobile apps > Network access > Enabled.",
                     style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                 )
             }
-            Group {
-                ActionRow("Set up again", Palette.Accent, Icons.Rounded.Refresh) { AddTv.open(hub) }
-                ActionRow("Remove this room", Palette.Red, Icons.Rounded.Delete) { removing = true }
+        }
+        if ("sonos" in devices || living) SonosSetup(hub, id)
+
+        Group {
+            ActionRow("Add a device", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub, id) }
+            if (!living) devices.forEach { d ->
+                ActionRow("Remove ${deviceName(d)}", Palette.Red, Icons.Rounded.Delete) { removingDevice = d }
             }
+            if (living) ActionRow("Run the guided setup again", Palette.Accent, Icons.Rounded.Refresh) { hub.switchTo(id); prefs.setupDone = false }
+            else ActionRow("Remove this room", Palette.Red, Icons.Rounded.Delete) { removing = true }
         }
         Spacer(Modifier.height(28.dp))
     }
@@ -234,17 +249,26 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
             text = { OutlinedTextField(text, { text = it }, singleLine = true) },
             confirmButton = {
                 TextButton(onClick = {
-                    if (living) prefs.setInputLabel(input, text.trim()) else hub.setRokuInputLabel(id, input, text)
+                    if (rokuTv != null) hub.setRokuInputLabel(id, input, text) else dp.setInputLabel(input, text.trim())
                     renamingInput = null
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { renamingInput = null }) { Text("Cancel") } },
         )
     }
+    removingDevice?.let { d ->
+        AlertDialog(
+            onDismissRequest = { removingDevice = null },
+            title = { Text("Remove ${deviceName(d)} from $name?") },
+            text = { Text("The app stops controlling it. You can add it again any time.") },
+            confirmButton = { TextButton(onClick = { hub.removeDevice(id, d); removingDevice = null }) { Text("Remove", color = Palette.Red) } },
+            dismissButton = { TextButton(onClick = { removingDevice = null }) { Text("Cancel") } },
+        )
+    }
     if (removing) AlertDialog(
         onDismissRequest = { removing = false },
         title = { Text("Remove $name?") },
-        text = { Text("The app stops controlling it. My List and everything else stay. You can add it again any time.") },
+        text = { Text("The app stops controlling its devices. My List and everything else stay. You can add it again any time.") },
         confirmButton = { TextButton(onClick = { removing = false; hub.removeTv(id); onBack() }) { Text("Remove", color = Palette.Red) } },
         dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
     )
@@ -253,9 +277,9 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
 // --------------------------------------------------------------------- Apple TV
 
 @Composable
-private fun AppleTvSetup(hub: DeviceHub) {
+private fun AppleTvSetup(hub: DeviceHub, roomId: String) {
     val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
-    val prefs = hub.prefs
+    val prefs = hub.prefs.devices(roomId)
     val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf<List<FoundAppleTv>?>(null) }
@@ -277,7 +301,7 @@ private fun AppleTvSetup(hub: DeviceHub) {
             }) { Text(if (prefs.atvCredentials == null) "Find & pair" else "Pair again") }
             if (prefs.atvCredentials != null) OutlinedButton(onClick = {
                 prefs.atvCredentials = null
-                hub.appleTv.reset()
+                hub.links(roomId).appleTv.reset()
             }) { Text("Forget") }
         }
         if (searching) CircularProgressIndicator()
@@ -295,7 +319,7 @@ private fun AppleTvSetup(hub: DeviceHub) {
             }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (prefs.atvCredentials != null) AirPlaySetup(hub)
+        if (prefs.atvCredentials != null) AirPlaySetup(hub, roomId)
     }
 
     pairing?.let { (atv, session) ->
@@ -328,8 +352,8 @@ private fun AppleTvSetup(hub: DeviceHub) {
                             prefs.atvName = atv.name
                             prefs.atvServiceName = atv.serviceName
                             prefs.cachedApps = emptyMap()
-                            hub.appleTv.reset()
-                            hub.airplay.restart()
+                            hub.links(roomId).appleTv.reset()
+                            hub.links(roomId).airplay.restart()
                             pairing = null
                         } catch (e: WrongPinException) {
                             pinError = "That code didn't work. Start again to get a new code."
@@ -351,8 +375,8 @@ private fun AppleTvSetup(hub: DeviceHub) {
  * Most Apple TVs accept the existing pairing; some want their own, done once here with a code.
  */
 @Composable
-private fun AirPlaySetup(hub: DeviceHub) {
-    val status by hub.airplay.status.collectAsState()
+private fun AirPlaySetup(hub: DeviceHub, roomId: String) {
+    val status by hub.links(roomId).airplay.status.collectAsState()
     val scope = rememberCoroutineScope()
     var session by remember { mutableStateOf<app.tvremote.core.atv.AirPlayMrp.Pairing?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -372,12 +396,12 @@ private fun AirPlaySetup(hub: DeviceHub) {
         OutlinedButton(enabled = !busy, onClick = {
             busy = true; error = null
             scope.launch {
-                runCatching { hub.airplay.startPairing() }
+                runCatching { hub.links(roomId).airplay.startPairing() }
                     .onSuccess { session = it }
                     .onFailure { error = "Couldn't start AirPlay pairing: ${it.message}" }
                 busy = false
             }
-        }) { Text(if (hub.prefs.airplayCredentials == null) "Pair for Now Playing" else "Pair Now Playing again") }
+        }) { Text(if (hub.prefs.devices(roomId).airplayCredentials == null) "Pair for Now Playing" else "Pair Now Playing again") }
     }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     // Hidden details: exactly what the Apple TV reports for what's playing.
@@ -388,8 +412,8 @@ private fun AirPlaySetup(hub: DeviceHub) {
         modifier = Modifier.clickable { showDetails = !showDetails }.padding(vertical = 6.dp),
     )
     if (showDetails) {
-        var details by remember { mutableStateOf(hub.airplay.debug) }
-        LaunchedEffect(Unit) { while (true) { details = hub.airplay.debug; kotlinx.coroutines.delay(1000) } }
+        var details by remember { mutableStateOf(hub.links(roomId).airplay.debug) }
+        LaunchedEffect(Unit) { while (true) { details = hub.links(roomId).airplay.debug; kotlinx.coroutines.delay(1000) } }
         androidx.compose.foundation.text.selection.SelectionContainer {
             Text(details, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), color = Palette.TextDim)
         }
@@ -417,7 +441,7 @@ private fun AirPlaySetup(hub: DeviceHub) {
                     working = true
                     scope.launch {
                         try {
-                            hub.airplay.paired(s.finish(pin))
+                            hub.links(roomId).airplay.paired(s.finish(pin))
                             session = null
                         } catch (e: WrongPinException) {
                             pinError = "That code didn't work. Start again to get a new code."
@@ -438,9 +462,9 @@ private fun AirPlaySetup(hub: DeviceHub) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TvSetup(hub: DeviceHub) {
+private fun TvSetup(hub: DeviceHub, roomId: String) {
     val focusMgr = androidx.compose.ui.platform.LocalFocusManager.current
-    val prefs = hub.prefs
+    val prefs = hub.prefs.devices(roomId)
     val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf<List<FoundTv>?>(null) }
@@ -455,12 +479,12 @@ private fun TvSetup(hub: DeviceHub) {
         prefs.tvWsToken = null
         prefs.tvIpControlToken = null
         prefs.inputMethod = null
-        hub.tv.reset()
+        hub.links(roomId).tv.reset()
         found = null
         busy = true
         msg = "Press Allow on the TV…"
         scope.launch {
-            msg = runCatching { hub.tv.pairRemote() }.fold({ "Connected. Now try the IP Control step below." }, { it.message })
+            msg = runCatching { hub.links(roomId).tv.pairRemote() }.fold({ "Connected. Now try the IP Control step below." }, { it.message })
             if (prefs.tvMac == null) SamsungTvInfoApi.fetch(ip)?.wifiMac?.let { prefs.tvMac = it }
             busy = false
         }
@@ -498,7 +522,7 @@ private fun TvSetup(hub: DeviceHub) {
                 busy = true
                 msg = "Accept the prompt on the TV…"
                 scope.launch {
-                    msg = runCatching { hub.tv.pairIpControl() }
+                    msg = runCatching { hub.links(roomId).tv.pairIpControl() }
                         .fold({ "IP Control paired." }, { "IP Control didn't pair (${it.message}). The app still works using the regular remote connection." })
                     busy = false
                 }
@@ -517,8 +541,8 @@ private fun TvSetup(hub: DeviceHub) {
 // -------------------------------------------------------------------- Sonos
 
 @Composable
-private fun SonosSetup(hub: DeviceHub) {
-    val prefs = hub.prefs
+private fun SonosSetup(hub: DeviceHub, roomId: String) {
+    val prefs = hub.prefs.devices(roomId)
     val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf<List<FoundSonos>?>(null) }
@@ -539,7 +563,7 @@ private fun SonosSetup(hub: DeviceHub) {
                 SettingsChoice(s.room, "${s.model} · ${s.ip}") {
                     prefs.sonosIp = s.ip
                     prefs.sonosName = s.room
-                    hub.sonos.reset()
+                    hub.links(roomId).sonos.reset()
                     found = null
                 }
             }

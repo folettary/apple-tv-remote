@@ -1,7 +1,7 @@
 package app.tvremote.devices
 
 import app.tvremote.core.sonos.SonosClient
-import app.tvremote.data.Prefs
+import app.tvremote.data.DevicePrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -18,7 +18,7 @@ import java.io.IOException
  * repeated taps never get dropped or reordered.
  */
 class SonosLink(
-    private val prefs: Prefs,
+    private val prefs: DevicePrefs,
     private val discovery: Discovery,
     private val scope: CoroutineScope,
 ) {

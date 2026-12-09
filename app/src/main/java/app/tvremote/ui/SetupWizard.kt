@@ -78,6 +78,8 @@ private enum class Step { WELCOME, APPLE_TV, TV, TV_EXTRAS, INPUT, SONOS, SEARCH
  */
 @Composable
 fun SetupWizard(hub: DeviceHub, onCancel: (() -> Unit)? = null, onFinished: () -> Unit) {
+    // The guided setup is the Living Room's; its steps work on the room the remote is in.
+    LaunchedEffect(Unit) { if (hub.activeTvId.value != app.tvremote.data.LIVING_ROOM) hub.switchTo(app.tvremote.data.LIVING_ROOM) }
     var step by rememberSaveable { mutableStateOf(Step.WELCOME) }
     val steps = Step.entries
     fun next() { step = steps[(step.ordinal + 1).coerceAtMost(steps.lastIndex)] }
@@ -250,8 +252,8 @@ private fun Welcome(onSkip: () -> Unit, onStart: () -> Unit) {
 }
 
 @Composable
-private fun AppleTvStep(hub: DeviceHub, onDone: () -> Unit) {
-    val prefs = hub.prefs
+internal fun AppleTvStep(hub: DeviceHub, onDone: () -> Unit) {
+    val prefs = hub.dp
     val scope = rememberCoroutineScope()
     var found by remember { mutableStateOf<List<FoundAppleTv>?>(null) }
     var scanTick by remember { mutableIntStateOf(0) }
@@ -358,8 +360,8 @@ private fun PinBoxes(pin: String) {
 }
 
 @Composable
-private fun TvStep(hub: DeviceHub, onDone: () -> Unit) {
-    val prefs = hub.prefs
+internal fun TvStep(hub: DeviceHub, onDone: () -> Unit) {
+    val prefs = hub.dp
     val scope = rememberCoroutineScope()
     var found by remember { mutableStateOf<List<FoundTv>?>(null) }
     var scanTick by remember { mutableIntStateOf(0) }
@@ -427,8 +429,8 @@ private fun TvStep(hub: DeviceHub, onDone: () -> Unit) {
 }
 
 @Composable
-private fun TvExtrasStep(hub: DeviceHub, onDone: () -> Unit) {
-    val prefs = hub.prefs
+internal fun TvExtrasStep(hub: DeviceHub, onDone: () -> Unit) {
+    val prefs = hub.dp
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var ok by remember { mutableStateOf(prefs.tvIpControlToken != null) }
@@ -463,14 +465,14 @@ private fun TvExtrasStep(hub: DeviceHub, onDone: () -> Unit) {
 }
 
 @Composable
-private fun InputStep(hub: DeviceHub, onDone: () -> Unit) {
-    val prefs = hub.prefs
+internal fun InputStep(hub: DeviceHub, onDone: () -> Unit) {
+    val prefs = hub.dp
     val scope = rememberCoroutineScope()
     var detecting by remember { mutableStateOf(prefs.tvIp != null) }
     var detected by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf<String?>(null) }
 
-    if (prefs.tvIp == null) { LaunchedEffect(Unit) { onDone() }; return }
+    if (prefs.tvIp == null || prefs.atvCredentials == null) { LaunchedEffect(Unit) { onDone() }; return }
 
     LaunchedEffect(Unit) {
         // Waking the Apple TV makes the TV switch to it (HDMI-CEC); then ask the TV which input that is.
@@ -512,8 +514,8 @@ private fun InputStep(hub: DeviceHub, onDone: () -> Unit) {
 }
 
 @Composable
-private fun SonosStep(hub: DeviceHub, onDone: () -> Unit) {
-    val prefs = hub.prefs
+internal fun SonosStep(hub: DeviceHub, onDone: () -> Unit) {
+    val prefs = hub.dp
     var found by remember { mutableStateOf<List<FoundSonos>?>(null) }
     var chosen by remember { mutableStateOf(prefs.sonosName) }
 

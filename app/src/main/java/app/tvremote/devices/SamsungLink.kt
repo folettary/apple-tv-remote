@@ -5,7 +5,7 @@ import app.tvremote.core.samsung.SamsungRemote
 import app.tvremote.core.samsung.SamsungRpcException
 import app.tvremote.core.samsung.SamsungTvInfoApi
 import app.tvremote.core.samsung.WakeOnLan
-import app.tvremote.data.Prefs
+import app.tvremote.data.DevicePrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +21,7 @@ import java.io.IOException
  *  - The remote-control WebSocket (port 8002): any remote key, works on every Tizen TV.
  * Wake-on-LAN is the last resort for power-on.
  */
-class SamsungLink(private val prefs: Prefs, private val scope: CoroutineScope) {
+class SamsungLink(private val prefs: DevicePrefs, private val scope: CoroutineScope) {
     private val _status = MutableStateFlow(if (prefs.tvIp == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE)
     val status: StateFlow<LinkStatus> = _status
 

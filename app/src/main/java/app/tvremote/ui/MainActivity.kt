@@ -97,8 +97,8 @@ class MainActivity : ComponentActivity() {
                     SetupWizard(hub, onCancel = if (canLeave) ({ prefs.setupDone = true }) else null) { prefs.setupDone = true }
                     return@TvRemoteTheme
                 }
-                if (AddTv.showing.value) {
-                    AddTvWizard(hub) { AddTv.showing.value = false; tab = 0 }
+                AddTv.request.value?.let { req ->
+                    androidx.compose.runtime.key(req) { AddDeviceFlow(hub, req) { AddTv.close(); tab = 0 } }
                     return@TvRemoteTheme
                 }
                 // Back on any tab but Remote goes to Remote; back on Remote leaves the app as usual.

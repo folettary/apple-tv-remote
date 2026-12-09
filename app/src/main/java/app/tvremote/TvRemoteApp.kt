@@ -34,12 +34,12 @@ class TvRemoteApp : Application(), coil.ImageLoaderFactory {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 inForeground = true
-                hub.appleTv.inForeground = true // keep reconnecting on its own while you're in the app
+                hub.inForeground = true // keep reconnecting on its own while you're in the app
                 hub.wake() // coming back to the app: check every link and fix any that died
             }
             override fun onStop(owner: LifecycleOwner) {
                 inForeground = false
-                hub.appleTv.inForeground = false
+                hub.inForeground = false
             }
         })
 
