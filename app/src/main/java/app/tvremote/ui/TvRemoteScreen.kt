@@ -83,6 +83,8 @@ fun RemotePager(hub: DeviceHub) {
                 EmptyRoom(hub)
                 return@Column
             }
+            // After Play: what's happening on the TV, above whichever remote is showing.
+            StartingCard(hub, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
             HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 1) { page ->
                 if (pages[page] == "tv") TvRemoteScreen(hub) else RemoteScreen(hub)
             }

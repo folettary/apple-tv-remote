@@ -83,6 +83,8 @@ class MainActivity : ComponentActivity() {
                 // Declared before the wizard so re-running setup from Settings returns to Settings.
                 var tab by rememberSaveable { mutableIntStateOf(0) }
                 var detail by remember { mutableStateOf<TitleRef?>(null) }
+                // Where Play was pressed, so Back on the Remote tab goes back there.
+                var returnTo by remember { mutableStateOf<Pair<Int, TitleRef?>?>(null) }
                 // Changing tabs or opening/closing a title puts the keyboard away.
                 val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
                 val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -104,6 +106,19 @@ class MainActivity : ComponentActivity() {
                 // Back on any tab but Remote goes to Remote; back on Remote leaves the app as usual.
                 // (A show page and anything open inside a tab handle back first.)
                 BackHandler(enabled = detail == null && tab != 0) { tab = 0 }
+                BackHandler(enabled = detail == null && tab == 0 && returnTo != null) {
+                    returnTo?.let { (t, d) -> tab = t; detail = d }
+                    returnTo = null
+                }
+                // After Play, go to the remote: the Starting card there follows the launch.
+                LaunchedEffect(Unit) {
+                    hub.launches.started.collect {
+                        if (prefs.remoteAfterPlay && (tab != 0 || detail != null)) {
+                            returnTo = tab to detail
+                            tab = 0; detail = null
+                        }
+                    }
+                }
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(Unit) { hub.messages.collect { snackbar.showSnackbar(it) } }
                 LaunchedEffect(Unit) {
@@ -128,7 +143,7 @@ class MainActivity : ComponentActivity() {
                             ).forEach { (label, icon, index) ->
                                 NavigationBarItem(
                                     selected = tab == index,
-                                    onClick = { tab = index; detail = null },
+                                    onClick = { tab = index; detail = null; returnTo = null },
                                     icon = { Icon(icon, null) },
                                     label = { Text(label) },
                                 )
@@ -164,7 +179,8 @@ class MainActivity : ComponentActivity() {
                         }
                         VolumeHud(hub, Modifier.align(Alignment.TopCenter))
                         GuardDialog()
-                        SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter))
+                        // On the Remote tab the Starting card shows the search steps instead.
+                        if (tab != 0) SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter))
                     }
                 }
             }
