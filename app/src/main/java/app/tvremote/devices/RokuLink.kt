@@ -162,6 +162,8 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     suspend fun launch(appId: String, contentId: String? = null, mediaType: String? = null) =
         call { it.launch(appId, contentId, mediaType) }
 
+    suspend fun player(): app.tvremote.core.roku.RokuPlayer? = runCatching { client().mediaPlayer() }.getOrNull()
+
     suspend fun activeApp(): RokuApp? = runCatching { call { it.activeApp() } }.getOrNull()
 
     suspend fun icon(appId: String): ByteArray? = runCatching { client().icon(appId) }.getOrNull()

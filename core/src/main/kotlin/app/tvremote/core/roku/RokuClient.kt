@@ -39,6 +39,12 @@ class RokuControlOffException : IOException(
         "Control by mobile apps > Network access, then choose Enabled (or Permissive).",
 )
 
+/** [state] is Roku's: play, pause, buffer, startup, close, stop or none. Times in ms. */
+data class RokuPlayer(val state: String, val app: String?, val positionMs: Long?, val durationMs: Long?) {
+    val playing get() = state == "play" || state == "buffer"
+    val paused get() = state == "pause"
+}
+
 /**
  * Roku External Control Protocol: plain HTTP on port 8060. No pairing; the only gate is
  * the TV's "Control by mobile apps" setting, which must allow key presses.
@@ -111,6 +117,9 @@ class RokuClient(
 
     suspend fun deviceInfo(): RokuInfo = parseDeviceInfo(get("query/device-info"))
 
+    /** What's playing: the app, play or pause, and where it is (query/media-player). */
+    suspend fun mediaPlayer(): RokuPlayer = parsePlayer(get("query/media-player"))
+
     /**
      * True when the TV takes key presses. query/icon is gated by the same setting as keypress
      * (Roku OS 14.1+) and changes nothing on screen, so it's a safe test.
@@ -143,6 +152,13 @@ class RokuClient(
             networkType = tag(xml, "network-type"),
             supportsWakeOnWlan = tag(xml, "supports-wake-on-wlan") == "true",
         )
+
+        fun parsePlayer(xml: String): RokuPlayer {
+            val state = Regex("""<player[^>]*\bstate="([^"]*)"""").find(xml)?.groupValues?.get(1).orEmpty()
+            val app = Regex("""<plugin[^>]*\bname="([^"]*)"""").find(xml)?.groupValues?.get(1)?.let(::unescape)
+            fun ms(t: String) = tag(xml, t)?.substringBefore(' ')?.toLongOrNull()
+            return RokuPlayer(state, app, ms("position"), ms("duration"))
+        }
 
         fun parseApps(xml: String): List<RokuApp> =
             Regex("""<app\s+([^>]*)>([^<]*)</app>""").findAll(xml).mapNotNull { m ->

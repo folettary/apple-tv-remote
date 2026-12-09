@@ -148,7 +148,7 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
             }
             Spacer(Modifier.width(8.dp))
             AppsButton(hub); Spacer(Modifier.width(8.dp))
-            PowerButton(on = isOn == true) { if (isOn == true) hub.allOff() else hub.allOn() }
+            PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
         }
         return
     }
@@ -156,7 +156,7 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TvSwitcher(hub, compact, Modifier.weight(1f))
             if (!compact) { AppsButton(hub); Spacer(Modifier.width(8.dp)) }
-            PowerButton(on = isOn == true) { if (isOn == true) hub.allOff() else hub.allOn() }
+            PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -304,7 +304,10 @@ internal fun InputBar(hub: DeviceHub, inputs: List<Pair<String, String>>, pinned
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(bg)
-                        .clickable { Haptics.tick(); hub.tvOnTo(input) }
+                        .clickable {
+                            Haptics.tick()
+                            if (roomInput[activeId] == input) hub.tvOnTo(input) else Guard.check(hub, "Switch to $label") { hub.tvOnTo(input) }
+                        }
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                 )
             }
@@ -571,7 +574,7 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     rows[i].forEach { svc ->
                         Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { Haptics.click(); hub.launchService(svc); onClose() },
+                            Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { Haptics.click(); onClose(); Guard.check(hub, "Open ${svc.displayName}") { hub.launchService(svc) } },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             AppIconImage(svc, RoundedCornerShape(18.dp), Modifier.fillMaxWidth().aspectRatio(1f))
@@ -599,7 +602,7 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
                         Text(
                             name, color = Palette.Text, style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .clickable { hub.launchBundle(bundle); onClose() }.padding(vertical = 12.dp),
+                                .clickable { onClose(); Guard.check(hub, "Open $name") { hub.launchBundle(bundle) } }.padding(vertical = 12.dp),
                         )
                     }
                 }

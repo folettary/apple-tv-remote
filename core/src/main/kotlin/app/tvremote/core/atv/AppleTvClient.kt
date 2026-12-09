@@ -1,6 +1,7 @@
 package app.tvremote.core.atv
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import java.util.UUID
@@ -46,6 +47,16 @@ class AppleTvClient(
     private var sid: Long = 0
 
     val events: SharedFlow<CompanionConnection.Event> get() = conn.events
+
+    /**
+     * Which media controls the Apple TV offers right now ("_iMC" flags): Pause means something is
+     * playing, Play without Pause means something is paused, none means nothing is up. Null until
+     * the Apple TV has said. Collected from the start so the first report isn't missed.
+     */
+    val mediaFlags = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+    private val flagsJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+        conn.events.collect { e -> if (e.name == "_iMC") (e.content["_mcF"] as? Number)?.let { mediaFlags.value = it.toLong() } }
+    }
     val isOpen: Boolean get() = conn.isOpen
     val closed get() = conn.closed
 
@@ -152,6 +163,7 @@ class AppleTvClient(
         sid = (remoteSid shl 32) or localSid
         runCatching { conn.request("TVRCSessionStart", mapOf("ProtocolVersionKey" to "1.2")) }
         conn.event("_interest", mapOf("_regEvents" to listOf("SystemStatus", "TVSystemStatus")))
+        runCatching { conn.event("_interest", mapOf("_regEvents" to listOf("_iMC"))) }
     }
 
     private suspend fun verify(creds: HapCredentials) {
@@ -213,7 +225,8 @@ class AppleTvClient(
     }
 
     fun close() {
-        runCatching { conn.event("_interest", mapOf("_deregEvents" to listOf("SystemStatus", "TVSystemStatus"))) }
+        runCatching { conn.event("_interest", mapOf("_deregEvents" to listOf("SystemStatus", "TVSystemStatus", "_iMC"))) }
+        flagsJob.cancel()
         conn.close()
     }
 

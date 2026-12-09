@@ -52,6 +52,11 @@ class AppleTvLink(
 
     fun setAwake(v: Boolean?) { _awake.value = v }
 
+    /** The live connection's media flags (see [AppleTvClient.mediaFlags]); null when unknown. */
+    private val _mediaFlags = MutableStateFlow<Long?>(null)
+    val mediaFlags: StateFlow<Long?> = _mediaFlags
+    private var flagsWatcher: Job? = null
+
     /** Asks the Apple TV whether it's awake; keeps the last answer if it can't be reached. */
     suspend fun refreshAwake() {
         if (prefs.atvCredentials == null) return
@@ -151,10 +156,13 @@ class AppleTvLink(
     }
 
     private fun watch(c: AppleTvClient) {
+        flagsWatcher?.cancel()
+        flagsWatcher = scope.launch { c.mediaFlags.collect { _mediaFlags.value = it } }
         watcher?.cancel()
         watcher = scope.launch {
             c.closed.await()
             if (client === c) {
+                _mediaFlags.value = null
                 client = null
                 _status.value = LinkStatus.OFFLINE
                 scheduleReconnect()

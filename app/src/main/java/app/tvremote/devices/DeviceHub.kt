@@ -106,6 +106,34 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val roomInput: kotlinx.coroutines.flow.StateFlow<Map<String, String>> = _roomInput
     private fun noteInput(room: String, input: String) { _roomInput.value = _roomInput.value + (room to input) }
 
+    /** Something playing or paused in the active room: on which device, and what we know about it. */
+    data class NowPlaying(val device: String, val paused: Boolean, val app: String? = null, val positionMs: Long? = null, val durationMs: Long? = null)
+
+    /**
+     * What's playing in the active room right now, or null when nothing is (or we can't tell).
+     * Apple TV: its media flags, and only while the TV is on and showing the Apple TV's input.
+     * Roku: its media player. The Samsung reports nothing about other inputs.
+     */
+    suspend fun playingNow(): NowPlaying? {
+        if (isRoku) {
+            if (roku.isOn.value == false) return null
+            val p = kotlinx.coroutines.withTimeoutOrNull(1500) { roku.player() } ?: return null
+            if (!p.playing && !p.paused) return null
+            return NowPlaying(activeName, p.paused, p.app, p.positionMs, p.durationMs)
+        }
+        if (prefs.atvCredentials == null) return null
+        if (prefs.tvIp != null && tv.isOn.value == false) return null
+        val input = _roomInput.value[LIVING_ROOM]
+        if (prefs.tvIp != null && input != null && input != prefs.appleTvInput) return null
+        if (appleTv.awake.value == false) return null
+        val flags = appleTv.mediaFlags.value ?: return null
+        return when {
+            flags and 0x2L != 0L -> NowPlaying("Apple TV", paused = false)
+            flags and 0x1L != 0L -> NowPlaying("Apple TV", paused = true)
+            else -> null
+        }
+    }
+
     /** Every TV, Living Room first. */
     fun allTvs(): List<Pair<String, String>> = listOf(LIVING_ROOM to prefs.livingRoomName) + prefs.extraTvs.map { it.id to it.name }
 

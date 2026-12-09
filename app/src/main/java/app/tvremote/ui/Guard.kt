@@ -1,0 +1,59 @@
+package app.tvremote.ui
+
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import app.tvremote.devices.DeviceHub
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+/**
+ * Guardrails against interrupting what's on by accident. An action that would take over the
+ * screen (another input, another app, Play on something else, turning things off) runs at once
+ * when nothing is playing, and asks first when something is playing or paused.
+ */
+object Guard {
+    class Pending(val now: DeviceHub.NowPlaying, val action: String, val run: () -> Unit)
+
+    val pending = mutableStateOf<Pending?>(null)
+
+    /** Runs [run] now, or asks first if something is playing. [action] names it: "Switch to HDMI 2". */
+    fun check(hub: DeviceHub, action: String, run: () -> Unit) {
+        hub.scope.launch(Dispatchers.Main) {
+            val now = runCatching { hub.playingNow() }.getOrNull()
+            if (now == null) run() else { Haptics.tick(); pending.value = Pending(now, action, run) }
+        }
+    }
+}
+
+@Composable
+fun GuardDialog() {
+    val p = Guard.pending.value ?: return
+    val n = p.now
+    val what = n.app ?: "Something"
+    val at = n.positionMs?.let { pos ->
+        " at ${clock(pos)}" + (n.durationMs?.takeIf { it > 0 }?.let { " of ${clock(it)}" } ?: "")
+    }.orEmpty()
+    AlertDialog(
+        onDismissRequest = { Guard.pending.value = null },
+        containerColor = Palette.SurfaceHigh,
+        title = { Text(if (n.paused) "Leave what's paused?" else "Interrupt what's playing?") },
+        text = { Text("$what is ${if (n.paused) "paused" else "playing"} on ${n.device}$at.", color = Palette.TextDim) },
+        confirmButton = {
+            TextButton(onClick = { Guard.pending.value = null; Haptics.click(); p.run() }) { Text(p.action, color = Palette.Accent) }
+        },
+        dismissButton = {
+            TextButton(onClick = { Guard.pending.value = null }) { Text("Keep watching", color = Palette.Text) }
+        },
+    )
+}
+
+private fun clock(ms: Long): String {
+    val s = ms / 1000
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}

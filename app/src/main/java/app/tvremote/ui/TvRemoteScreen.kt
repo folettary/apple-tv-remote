@@ -111,7 +111,7 @@ fun TvRemoteScreen(hub: DeviceHub) {
                     null -> DeviceChip("TV", Palette.Amber, "Checking")
                 }
             }
-            PowerButton(on = isOn == true) { hub.tvPower(isOn != true) }
+            PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn the TV off") { hub.tvPower(false) } else hub.tvPower(true) }
         }
 
         // The same input bar as the Apple TV remote, with the TV's own Input menu pinned at the end.

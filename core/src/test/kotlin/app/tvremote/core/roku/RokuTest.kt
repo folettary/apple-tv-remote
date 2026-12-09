@@ -93,4 +93,22 @@ class RokuTest {
         val hbo = Services.byApiId("hbo")!!
         assertEquals("999", RokuLinks.resolveApp(hbo, mapOf("999" to "HBO Max")))
     }
+
+    @Test
+    fun readsWhatsPlaying() {
+        val xml = """<?xml version="1.0" encoding="UTF-8" ?>
+<player error="false" state="pause">
+	<plugin bandwidth="10000000 bps" id="12" name="Netflix"/>
+	<format audio="eac3" captions="none" drm="widevine" video="hevc"/>
+	<position>1394000 ms</position>
+	<duration>3120000 ms</duration>
+	<is_live>false</is_live>
+</player>"""
+        val p = RokuClient.parsePlayer(xml)
+        kotlin.test.assertEquals("Netflix", p.app)
+        kotlin.test.assertTrue(p.paused)
+        kotlin.test.assertEquals(1394000L, p.positionMs)
+        kotlin.test.assertEquals(3120000L, p.durationMs)
+        kotlin.test.assertFalse(RokuClient.parsePlayer("""<player error="false" state="close"/>""").playing)
+    }
 }

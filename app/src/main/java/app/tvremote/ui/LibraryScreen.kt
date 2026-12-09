@@ -434,7 +434,7 @@ private fun ReadyCard(hub: DeviceHub, t: SavedTitle, st: SeriesStatus, onOpen: (
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (best != null) Box(Modifier.weight(1f)) { PlayPill(best) { hub.library.play(t.id, t.title, ep, best) } }
+            if (best != null) Box(Modifier.weight(1f)) { PlayPill(best) { Guard.check(hub, "Play ${t.title}") { hub.library.play(t.id, t.title, ep, best) } } }
             Box(
                 Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh)
                     .clickable { hub.library.setWatched(t.id, listOf(ep.key), true) },

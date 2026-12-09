@@ -52,6 +52,7 @@ class QuickRemoteActivity : ComponentActivity() {
                         RemoteScreen(hub, compact = true)
                         SnackbarHost(snackbar, Modifier.align(Alignment.TopCenter))
                         VolumeHud(hub, Modifier.align(Alignment.TopCenter))
+                        GuardDialog()
                     }
                 }
             }

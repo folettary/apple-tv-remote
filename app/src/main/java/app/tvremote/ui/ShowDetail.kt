@@ -256,7 +256,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             label = if (savedTitle != null && st.nextUp != null) "UP NEXT" else "LATEST EPISODE",
                             ep = hero,
                             newCount = if (savedTitle != null) st.unwatched.size else 0,
-                        ) { hub.library.play(ref.id, ref.title, hero, it) }
+                        ) { opt -> Guard.check(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
                     }
                     if (st.released) st.upcoming?.airDate?.let { d ->
                         item {
@@ -301,7 +301,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             // Nothing to mark for an episode that isn't out yet.
                             watched = if (ep.aired) savedTitle?.watched?.contains(ep.key) else null,
                             onToggleWatched = { hub.library.setWatched(ref.id, listOf(ep.key), it) },
-                            onPlay = { opt -> hub.library.play(ref.id, ref.title, ep, opt) },
+                            onPlay = { opt -> Guard.check(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, ep, opt) } },
                             hub = hub,
                             title = ref.title,
                         )
@@ -428,12 +428,12 @@ fun WatchOptions(hub: DeviceHub, options: List<WatchOption>, title: String, onPl
     val paid = options.filterNot { it.included }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (options.isEmpty()) Text("Not available to stream right now", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
-        included.forEach { opt -> PlayPill(opt) { hub.watch(opt, title); onPlayed(opt) } }
+        included.forEach { opt -> PlayPill(opt) { Guard.check(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } } }
         if (paid.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface)) {
                 paid.forEachIndexed { i, opt ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { hub.watch(opt, title); onPlayed(opt) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().clickable { Guard.check(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } }.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ServiceBadge(opt, 26)
