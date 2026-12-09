@@ -106,24 +106,14 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
 /**
  * What's on right now, between the inputs and the touchpad; gone when nothing is playing.
  * Roku: the app, play or pause, a progress bar and skip buttons. Apple TV: playing or paused
- * (title, artwork and a seek bar come with the AirPlay connection).
+ * (title, artwork and a seek bar come with the AirPlay connection). Shared with the notification.
  */
 @Composable
 private fun NowPlayingStrip(hub: DeviceHub) {
-    val activeId by hub.activeTvId.collectAsState()
-    val flags by hub.appleTv.mediaFlags.collectAsState()
-    val roomInput by hub.roomInput.collectAsState()
-    var now by remember { mutableStateOf<DeviceHub.NowPlaying?>(null) }
+    // The same live answer the notification shows.
+    val now by hub.nowPlaying.collectAsState()
     var readAt by remember { mutableStateOf(0L) }
-    // Apple TV changes arrive as they happen; the Roku is asked every few seconds while this is on screen.
-    LaunchedEffect(activeId, flags, roomInput) {
-        while (true) {
-            now = runCatching { hub.playingNow() }.getOrNull()
-            readAt = System.currentTimeMillis()
-            if (!hub.isRoku) break
-            kotlinx.coroutines.delay(3000)
-        }
-    }
+    LaunchedEffect(now) { readAt = System.currentTimeMillis() }
     // Between reads, a playing position keeps moving so the bar glides instead of jumping.
     var tick by remember { mutableStateOf(0L) }
     LaunchedEffect(now) { while (now?.paused == false && now?.positionMs != null) { kotlinx.coroutines.delay(500); tick = System.currentTimeMillis() } }

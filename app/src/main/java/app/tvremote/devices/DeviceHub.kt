@@ -26,6 +26,7 @@ import app.tvremote.data.TvEntry
 import app.tvremote.core.roku.RokuLinks
 import app.tvremote.core.roku.RokuClient
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -133,6 +134,17 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             else -> null
         }
     }
+
+    /**
+     * [playingNow], kept current while anything watches it (the Remote tab's strip, the notification).
+     * The Apple TV's answer is already in memory; the Roku is asked every few seconds.
+     */
+    val nowPlaying: kotlinx.coroutines.flow.StateFlow<NowPlaying?> = kotlinx.coroutines.flow.flow {
+        while (true) {
+            emit(runCatching { playingNow() }.getOrNull())
+            delay(if (isRoku) 4000 else 1000)
+        }
+    }.distinctUntilChanged().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), null)
 
     /** Every TV, Living Room first. */
     fun allTvs(): List<Pair<String, String>> = listOf(LIVING_ROOM to prefs.livingRoomName) + prefs.extraTvs.map { it.id to it.name }

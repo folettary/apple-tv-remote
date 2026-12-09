@@ -42,7 +42,7 @@ class RemoteService : Service() {
         super.onCreate()
         createChannel(this)
         ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, build(Status(false, "TV …", false, "Apple TV connecting", null)),
+            this, NOTIFICATION_ID, build(Status(false, "TV …", false, "Apple TV connecting", null), null),
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0,
         )
         hub.appleTv.keepAlive = true
@@ -81,9 +81,10 @@ class RemoteService : Service() {
                     else -> null
                 }
                 Status(tvOn == true, tvPart, atvAwake == true && atv == LinkStatus.CONNECTED, atvPart, volPart)
-            }.distinctUntilChanged().debounce(250).collect { st ->
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(st))
-            }
+            }.combine(hub.nowPlaying) { st, np -> st to np }
+                .distinctUntilChanged().debounce(250).collect { (st, np) ->
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(st, np))
+                }
         }
     }
 
@@ -123,7 +124,7 @@ class RemoteService : Service() {
         }
     }
 
-    private fun build(status: Status): Notification {
+    private fun build(status: Status, np: app.tvremote.devices.DeviceHub.NowPlaying?): Notification {
         val small = RemoteViews(packageName, R.layout.notification_small)
         val big = RemoteViews(packageName, R.layout.notification_big)
         big.setTextViewText(R.id.n_status, status.styled())
@@ -148,11 +149,37 @@ class RemoteService : Service() {
         bind(big, R.id.n_home, ActionReceiver.HOME)
         big.setOnClickPendingIntent(R.id.n_open, quickRemoteIntent(this))
 
+        // Now playing: what's on and where it is, with skip buttons beside play/pause.
+        val npVisible = if (np != null) android.view.View.VISIBLE else android.view.View.GONE
+        big.setViewVisibility(R.id.n_np, npVisible)
+        if (np != null) {
+            val pos = np.positionMs
+            val dur = np.durationMs
+            val line = listOfNotNull(
+                if (np.paused) "❚❚ Paused" else "▶ Playing",
+                np.app ?: np.device,
+                if (pos != null && dur != null && dur > 0) "${clock(pos)} / ${clock(dur)}" else null,
+            ).joinToString("  ·  ")
+            big.setTextViewText(R.id.n_np_text, line)
+            val hasBar = pos != null && dur != null && dur > 0
+            big.setViewVisibility(R.id.n_np_bar, if (hasBar) android.view.View.VISIBLE else android.view.View.GONE)
+            if (hasBar) big.setProgressBar(R.id.n_np_bar, 1000, ((pos!! * 1000) / dur!!).toInt().coerceIn(0, 1000), false)
+            val skip = if (pos != null) android.view.View.VISIBLE else android.view.View.GONE
+            big.setViewVisibility(R.id.n_back10, skip)
+            big.setViewVisibility(R.id.n_fwd10, skip)
+        } else {
+            big.setViewVisibility(R.id.n_back10, android.view.View.GONE)
+            big.setViewVisibility(R.id.n_fwd10, android.view.View.GONE)
+        }
+        bind(big, R.id.n_back10, ActionReceiver.SKIP_BACK)
+        bind(big, R.id.n_fwd10, ActionReceiver.SKIP_FWD)
+        val npText = np?.let { (if (it.paused) "Paused" else "Playing") + " · " + (it.app ?: it.device) }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(if (status.tvOn) R.drawable.ic_tv_on else R.drawable.ic_tv_off)
             .setContentTitle("TV Remote")
-            .setContentText(status.plain)
-            .setSubText(status.plain)
+            .setContentText(npText ?: status.plain)
+            .setSubText(npText ?: status.plain)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(small)
             .setCustomBigContentView(big)
@@ -165,6 +192,12 @@ class RemoteService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
+    }
+
+    private fun clock(ms: Long): String {
+        val s = ms / 1000
+        val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
     }
 
     private fun bind(views: RemoteViews, id: Int, action: String) {
