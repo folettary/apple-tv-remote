@@ -197,6 +197,8 @@ class AirPlayMrp(
     private val sendSeq = java.util.concurrent.atomic.AtomicLong(Random.nextLong(0x100000000L, 0x1FFFFFFFFL))
     @Volatile private var framesIn = 0
     @Volatile private var framesOut = 0
+    @Volatile private var syncIn = 0
+    @Volatile private var lastError: String? = null
     private val deviceInfo = CompletableDeferred<Unit>()
 
     private val _nowPlaying = MutableStateFlow<AtvNowPlaying?>(null)
@@ -433,7 +435,8 @@ class AirPlayMrp(
                     val seq = ByteBuffer.wrap(header, 20, 8).long
                     val payload = d.readExactly((size - 32).coerceAtLeast(0))
                     framesIn++
-                    if (payload.isNotEmpty()) runCatching { handlePayload(payload) }
+                    if (type == "sync") syncIn++
+                    if (payload.isNotEmpty()) runCatching { handlePayload(payload) }.onFailure { lastError = "${it::class.simpleName}: ${it.message}" }
                     if (type == "sync") d.write(frame("rply", null, seq, ByteArray(0)))
                 }
             } catch (e: Exception) {
@@ -487,7 +490,9 @@ class AirPlayMrp(
             .int(21, 1)
             .int(22, 1)
         send(message(15, 20, info)) // DEVICE_INFO_MESSAGE; nothing else is answered before it
-        withTimeoutOrNull(5000) { deviceInfo.await() }
+        // No answer means the Apple TV is ignoring this session (often while an older one from
+        // before an app update is still open on its side): give up so the link reconnects.
+        withTimeoutOrNull(6000) { deviceInfo.await() } ?: throw IOException("The Apple TV didn't answer Now Playing")
         send(message(38, 42, PbWriter().int(1, 2))) // SET_CONNECTION_STATE: Connected
         send(message(16, 21, PbWriter().bool(1, true).bool(2, false).bool(3, true).bool(4, true).bool(5, true))) // CLIENT_UPDATES_CONFIG
         send(message(24)) // GET_KEYBOARD_SESSION
@@ -508,8 +513,9 @@ class AirPlayMrp(
     }
 
     private fun handlePayload(payload: ByteArray) {
-        val root = BPlist.read(payload) as? Map<*, *> ?: return
-        var bytes = ((root["params"] as? Map<*, *>)?.get("data") as? ByteArray) ?: return
+        val root = BPlist.read(payload) as? Map<*, *> ?: run { lastError = "payload not a dictionary"; return }
+        var bytes = ((root["params"] as? Map<*, *>)?.get("data") as? ByteArray)
+            ?: run { lastError = "no params.data in ${root.keys}"; return }
         while (bytes.isNotEmpty()) {
             val one: ByteArray
             if (bytes[0].toInt() == 0x08) {
@@ -526,7 +532,7 @@ class AirPlayMrp(
                 one = bytes.copyOfRange(p, p + len.toInt())
                 bytes = bytes.copyOfRange(p + len.toInt(), bytes.size)
             }
-            runCatching { handle(PbMessage.read(one)) }
+            runCatching { handle(PbMessage.read(one)) }.onFailure { lastError = "message: ${it::class.simpleName}: ${it.message}" }
         }
     }
 
@@ -548,7 +554,7 @@ class AirPlayMrp(
     @Volatile private var detail: String = "No now-playing info yet"
 
     /** What's been received, then what the Apple TV last said about the current item. */
-    val debug: String get() = "frames in=$framesIn out=$framesOut messages=${synchronized(seen) { seen.toString() }} " +
+    val debug: String get() = "frames in=$framesIn (sync $syncIn) out=$framesOut${lastError?.let { " error=$it" } ?: ""} messages=${synchronized(seen) { seen.toString() }} " +
         "last=${if (lastMessageAt == 0L) "never" else "${(System.currentTimeMillis() - lastMessageAt) / 1000}s ago"}\n$detail"
     private var activeBundle: String? = null
 
