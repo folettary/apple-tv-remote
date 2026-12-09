@@ -145,9 +145,14 @@ private fun NowPlayingStrip(hub: DeviceHub) {
                         style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 2,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
+                    n.subtitle?.let {
+                        Text(
+                            it, style = MaterialTheme.typography.bodySmall, color = Palette.Text, maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
                         listOfNotNull(
-                            n.subtitle,
                             if (n.title != null && n.paused) "Paused" else null,
                             listOfNotNull(n.app?.takeIf { it != n.title }, "on ${n.device}").joinToString(" "),
                         ).joinToString(" · "),

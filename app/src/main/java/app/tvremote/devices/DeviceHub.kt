@@ -27,6 +27,7 @@ import app.tvremote.core.roku.RokuLinks
 import app.tvremote.core.roku.RokuClient
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -201,8 +202,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     val nowPlaying: kotlinx.coroutines.flow.StateFlow<NowPlaying?> = kotlinx.coroutines.flow.flow {
         while (true) {
-            emit(runCatching { playingNow() }.getOrNull())
-            delay(if (isRoku) 4000 else 1000)
+            val seen = pokes.value
+            emit(runCatching { playingNow() }.getOrNull()?.withPending())
+            kotlinx.coroutines.withTimeoutOrNull(if (isRoku) 4000L else 1000L) { pokes.first { it != seen } }
         }
     }.distinctUntilChanged().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), null)
 
@@ -386,12 +388,47 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun press(button: AtvButton) = act { if (isRoku) roku.press(button) else appleTv.withClient { it.press(button) } }
     fun longPress(button: AtvButton) = act { if (isRoku) roku.longPress(button) else appleTv.withClient { it.longPress(button) } }
     /** Jumps to [ms] in what's playing (Apple TV, through AirPlay). */
-    fun seekTo(ms: Long) = act { airplay.seek(ms / 1000.0) }
+    fun seekTo(ms: Long) { pending = Pending(paused = null, positionMs = ms); act { airplay.seek(ms / 1000.0) } }
 
-    fun playPause() = act { if (isRoku) roku.key("Play") else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
-    fun skip(seconds: Int) = act {
-        if (isRoku) { roku.key(if (seconds > 0) "Fwd" else "InstantReplay"); return@act }
-        appleTv.withClient { if (seconds > 0) it.media(AtvMediaCommand.NEXT) else it.media(AtvMediaCommand.PREVIOUS) }
+    /**
+     * What a button just did, shown right away (play/pause icon, position after a skip) until
+     * the device confirms it or a few seconds pass.
+     */
+    private data class Pending(val paused: Boolean?, val positionMs: Long?, val at: Long = System.currentTimeMillis())
+    @Volatile private var pending: Pending? = null
+        set(v) { field = v; pokes.value++ }
+    /** Bumped to refresh Now Playing at once instead of at the next poll. */
+    private val pokes = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    private fun NowPlaying.withPending(): NowPlaying {
+        val p = pending ?: return this
+        if (System.currentTimeMillis() - p.at > 4000) { pending = null; return this }
+        return copy(
+            paused = p.paused ?: paused,
+            positionMs = p.positionMs ?: positionMs,
+            positionAtMs = if (p.positionMs != null) p.at else positionAtMs,
+        )
+    }
+
+    fun playPause() {
+        nowPlaying.value?.let { pending = Pending(paused = !it.paused, positionMs = it.positionNow()) }
+        act { if (isRoku) roku.key("Play") else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
+    }
+
+    fun skip(seconds: Int) {
+        val np = nowPlaying.value
+        val pos = np?.positionNow()
+        if (!isRoku && np != null && np.canSeek && pos != null) {
+            // Apple TV: jump to an exact time, which works in every app (the skip commands don't).
+            val target = (pos + seconds * 1000L).coerceIn(0L, np.durationMs ?: Long.MAX_VALUE)
+            pending = Pending(paused = null, positionMs = target)
+            act { airplay.seek(target / 1000.0) }
+            return
+        }
+        act {
+            if (isRoku) { roku.key(if (seconds > 0) "Fwd" else "InstantReplay"); return@act }
+            appleTv.withClient { if (seconds > 0) it.media(AtvMediaCommand.NEXT) else it.media(AtvMediaCommand.PREVIOUS) }
+        }
     }
     fun swipe(dx: Int, dy: Int) = act {
         if (isRoku) {
