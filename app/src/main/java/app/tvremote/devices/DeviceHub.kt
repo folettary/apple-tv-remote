@@ -793,13 +793,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun allOn() = act {
         val st = smart
         if (isSmart && st != null) { st.powerOn(); scope.launch { delay(4000); runCatching { st.refreshState() } }; return@act }
-        coroutineScope {
-            val atv = async { runCatching { wakeAppleTvPatiently() } }
-            val tvJob = async { runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = true) } }
-            tvJob.await().getOrThrow()
-            if (atv.await().isSuccess) appleTv.setAwake(true)
-            atv.await().getOrThrow()
-        }
+        // TV first, then the Apple TV (see wakeAppleTvAfterTv for why the order matters).
+        val tvResult = runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = true) }
+        val atv = runCatching { wakeAppleTvAfterTv() }
+        // A TV the network couldn't turn on still comes on over HDMI when the Apple TV wakes.
+        if (atv.isFailure) tvResult.getOrThrow()
+        atv.getOrThrow()
         scope.launch { sonos.refresh() }
     }
 
@@ -1352,12 +1351,30 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             dp.tvIp != null -> runCatching { tv.refreshPower() }.getOrNull() != true
             else -> false
         }
-        // Turn the TV on first, without waiting on the Apple TV: when everything is off, the Apple TV
-        // in deep sleep often doesn't answer on the network until the TV wakes it over HDMI.
-        val tvJob = if (tvWasOff) scope.launch { runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = false) } } else null
-        if (tvWasOff) say("Turning on the TV and Apple TV…", progress = true)
+        // Turn the TV on first, then the Apple TV: when everything is off, the Apple TV in deep sleep
+        // often doesn't answer on the network until the TV wakes it over HDMI, and it must announce
+        // itself to a TV that's already up or the soundbar gets no sound (see wakeAppleTvAfterTv).
+        if (tvWasOff) {
+            say("Turning on the TV and Apple TV…", progress = true)
+            runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = false) }
+            wakeAppleTvAfterTv()
+            delay(1500) // give the Apple TV a moment to finish waking before opening the app
+        } else wakeAppleTvPatiently()
+    }
+
+    /**
+     * Wakes the Apple TV once the TV is already on and on its input, then wakes it once more.
+     *
+     * Order matters for sound. A waking Apple TV tells the TV over HDMI-CEC "I'm the source
+     * now", and that is what makes the TV send its sound on to the soundbar (eARC). If the Apple
+     * TV says it while the TV is still booting, the TV misses it: the picture shows and the
+     * soundbar's volume moves, but no sound comes out until a Siri remote press makes the Apple
+     * TV say it again. Waking it after the TV is up, plus a second wake a moment later, does that.
+     */
+    private suspend fun wakeAppleTvAfterTv() {
         wakeAppleTvPatiently()
-        if (tvJob != null) delay(1500) // give the Apple TV a moment to finish waking before opening the app
+        delay(2000)
+        runCatching { appleTv.withClient { it.wake() } }
     }
 
     /** Keeps trying to reach and wake the Apple TV for up to [timeoutMs], since it can take a while to come up from sleep. */
