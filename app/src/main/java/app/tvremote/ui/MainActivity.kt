@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         VolumeHud(hub, Modifier.align(Alignment.TopCenter))
-                        GuardDialog()
+                        GuardDialog(hub)
                         // On the Remote tab the Starting card shows the search steps instead.
                         if (tab != 0) SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter))
                     }

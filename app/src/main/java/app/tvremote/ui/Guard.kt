@@ -3,7 +3,12 @@ package app.tvremote.ui
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateOf
 import app.tvremote.devices.DeviceHub
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +24,27 @@ object Guard {
 
     val pending = mutableStateOf<Pending?>(null)
 
+    /** Play pressed while the room's TV is off: say where it will turn on, and let you pick another room. */
+    class PendingOff(val action: String, val run: () -> Unit)
+
+    val pendingOff = mutableStateOf<PendingOff?>(null)
+
+    /**
+     * Play: asks first when something is playing (as [check] does), or when the room's TV is
+     * known to be off, so a TV doesn't turn on in the wrong room. An unknown state (a Roku stick
+     * can't tell) plays at once.
+     */
+    fun play(hub: DeviceHub, action: String, run: () -> Unit) {
+        hub.scope.launch(Dispatchers.Main) {
+            val now = runCatching { hub.playingNow() }.getOrNull()
+            when {
+                now != null -> { Haptics.tick(); pending.value = Pending(now, action, run) }
+                hub.activeOn.value == false -> { Haptics.tick(); pendingOff.value = PendingOff(action, run) }
+                else -> run()
+            }
+        }
+    }
+
     /** Runs [run] now, or asks first if something is playing. [action] names it: "Switch to HDMI 2". */
     fun check(hub: DeviceHub, action: String, run: () -> Unit) {
         hub.scope.launch(Dispatchers.Main) {
@@ -29,7 +55,8 @@ object Guard {
 }
 
 @Composable
-fun GuardDialog() {
+fun GuardDialog(hub: DeviceHub) {
+    Guard.pendingOff.value?.let { OffDialog(hub, it); return }
     val p = Guard.pending.value ?: return
     val n = p.now
     val what = n.title?.let { t -> if (n.app != null && n.app != t) "$t (${n.app})" else t } ?: n.app ?: "Something"
@@ -46,6 +73,35 @@ fun GuardDialog() {
         },
         dismissButton = {
             TextButton(onClick = { Guard.pending.value = null }) { Text("Keep watching", color = Palette.Text) }
+        },
+    )
+}
+
+/** "Turn on Living Room?" with the room picker, so you can send it to another room instead. */
+@Composable
+private fun OffDialog(hub: DeviceHub, p: Guard.PendingOff) {
+    val on by hub.activeOn.collectAsState()
+    AlertDialog(
+        onDismissRequest = { Guard.pendingOff.value = null },
+        containerColor = Palette.SurfaceHigh,
+        title = { Text(if (on == false) "The TV is off" else p.action) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    if (on == false) "Playing will turn it on here. Tap the room to play somewhere else."
+                    else "Tap the room to play somewhere else.",
+                    color = Palette.TextDim,
+                )
+                PlayTarget(hub)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { Guard.pendingOff.value = null; Haptics.click(); p.run() }) {
+                Text(if (on == false) "Turn on and play" else "Play", color = Palette.Accent)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { Guard.pendingOff.value = null }) { Text("Cancel", color = Palette.Text) }
         },
     )
 }

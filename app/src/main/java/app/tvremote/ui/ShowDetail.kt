@@ -168,8 +168,11 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
 
     LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Row(Modifier.padding(start = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                Spacer(Modifier.weight(1f))
+                // Where Play goes, and the switch to send it to another room.
+                PlayTarget(hub)
             }
         }
         item {
@@ -256,7 +259,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             label = if (savedTitle != null && st.nextUp != null) "UP NEXT" else "LATEST EPISODE",
                             ep = hero,
                             newCount = if (savedTitle != null) st.unwatched.size else 0,
-                        ) { opt -> Guard.check(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
+                        ) { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
                     }
                     if (st.released) st.upcoming?.airDate?.let { d ->
                         item {
@@ -301,7 +304,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             // Nothing to mark for an episode that isn't out yet.
                             watched = if (ep.aired) savedTitle?.watched?.contains(ep.key) else null,
                             onToggleWatched = { hub.library.setWatched(ref.id, listOf(ep.key), it) },
-                            onPlay = { opt -> Guard.check(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, ep, opt) } },
+                            onPlay = { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, ep, opt) } },
                             hub = hub,
                             title = ref.title,
                         )
@@ -428,12 +431,12 @@ fun WatchOptions(hub: DeviceHub, options: List<WatchOption>, title: String, onPl
     val paid = options.filterNot { it.included }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (options.isEmpty()) Text("Not available to stream right now", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
-        included.forEach { opt -> PlayPill(opt) { Guard.check(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } } }
+        included.forEach { opt -> PlayPill(opt) { Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } } }
         if (paid.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface)) {
                 paid.forEachIndexed { i, opt ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { Guard.check(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().clickable { Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } }.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ServiceBadge(opt, 26)
@@ -495,7 +498,7 @@ private fun EpisodeRow(
                 )
                 Spacer(Modifier.width(10.dp))
             }
-            val canExpand = ep.summary != null || (ep.aired && ep.options.size > 1)
+            val canExpand = ep.summary != null || ep.still != null || (ep.aired && ep.options.size > 1)
             Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = canExpand) { expanded = !expanded }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("E${ep.number}", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
@@ -524,11 +527,26 @@ private fun EpisodeRow(
         }
         AnimatedVisibility(expanded) {
             Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ep.still?.let { EpisodeStill(it, ep.title) }
                 ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
                 if (ep.aired && ep.options.size > 1) WatchOptions(hub, ep.options.drop(1), title)
             }
         }
     }
+}
+
+/** The episode's still, wide like the TV. Nothing at all if it fails to load (no broken box). */
+@Composable
+private fun EpisodeStill(url: String, title: String) {
+    var failed by remember(url) { mutableStateOf(false) }
+    if (failed) return
+    AsyncImage(
+        model = url,
+        contentDescription = title,
+        contentScale = ContentScale.Crop,
+        onError = { failed = true },
+        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh),
+    )
 }
 
 /** "Coming to Netflix · Fri, Dec 18" for a title that isn't out yet. */

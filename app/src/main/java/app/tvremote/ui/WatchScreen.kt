@@ -184,7 +184,10 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     Column(Modifier.fillMaxSize().nestedScroll(tuck)) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             // The page titles double as the switch, and follow your finger as you swipe.
-            PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.padding(top = 8.dp, bottom = 4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.weight(1f).padding(top = 8.dp, bottom = 4.dp))
+                PlayTarget(hub, roomOnly = true)
+            }
             AnimatedVisibility(barShown || query.isNotEmpty() || results != null) {
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null }, onVoice = {
@@ -474,9 +477,9 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
         when {
             show.isSeries -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallAction("Episodes", Modifier.weight(1f)) { onOpen(ref) }
-                if (best != null) SmallAction("Play on ${best.serviceName}", Modifier.weight(1f), filled = true) { Guard.check(hub, "Play ${show.title}") { hub.watch(best, show.title, series = true) } }
+                if (best != null) SmallAction("Play on ${best.serviceName}", Modifier.weight(1f), filled = true) { Guard.play(hub, "Play ${show.title}") { hub.watch(best, show.title, series = true) } }
             }
-            best != null -> PlayPill(best) { Guard.check(hub, "Play ${show.title}") { hub.watch(best, show.title, series = show.isSeries) } }
+            best != null -> PlayPill(best) { Guard.play(hub, "Play ${show.title}") { hub.watch(best, show.title, series = show.isSeries) } }
             cheapest != null -> SmallAction("${cheapest.label} on ${cheapest.serviceName}", Modifier.fillMaxWidth()) { onOpen(ref) }
         }
     }
