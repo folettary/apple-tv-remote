@@ -538,10 +538,7 @@ private fun FiltersSheet(
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Filters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (soonOnly || genreLabel != null) Text(
-                    "Clear", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClear).padding(6.dp),
-                )
+                if (soonOnly || genreLabel != null) AppButton("Clear", style = ButtonStyle.Secondary, small = true, onClick = onClear)
             }
             Text("GENRE", style = SectionLabel)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

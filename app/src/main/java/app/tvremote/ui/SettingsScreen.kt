@@ -190,11 +190,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
                 androidx.compose.material3.Icon(Icons.Rounded.Edit, "Rename room", tint = Palette.TextDim)
             }
         }
-        if (hub.activeTvId.value != id) Text(
-            "Use this room's remote",
-            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { hub.switchTo(id) }.padding(vertical = 4.dp),
-        )
+        if (hub.activeTvId.value != id) AppButton("Use this room's remote", style = ButtonStyle.Secondary, small = true) { hub.switchTo(id) }
 
         if (inputs.isNotEmpty()) {
             Label("INPUTS")
@@ -240,16 +236,8 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(
-                        "Test power & volume",
-                        color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openRoku(hub, id, "tests") }.padding(vertical = 4.dp),
-                    )
-                    Text(
-                        "Setup guide",
-                        color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openRoku(hub, id, "setup") }.padding(vertical = 4.dp),
-                    )
+                    AppButton("Test power & volume", style = ButtonStyle.Secondary, small = true) { AddTv.openRoku(hub, id, "tests") }
+                    AppButton("Setup guide", style = ButtonStyle.Secondary, small = true) { AddTv.openRoku(hub, id, "setup") }
                 }
             }
         }
@@ -268,44 +256,44 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
 
     if (renamingRoom) {
         var text by remember { mutableStateOf(name) }
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { renamingRoom = false },
             title = { Text("Rename room") },
             text = { OutlinedTextField(text, { text = it }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { hub.renameTv(id, text); renamingRoom = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { renamingRoom = false }) { Text("Cancel") } },
+            confirmButton = { AppButton(style = ButtonStyle.Quiet, onClick = { hub.renameTv(id, text); renamingRoom = false }) { Text("Save") } },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { renamingRoom = false }) { Text("Cancel") } },
         )
     }
     renamingInput?.let { input ->
         var text by remember(input) { mutableStateOf(inputs.first { it.first == input }.second) }
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { renamingInput = null },
             title = { Text("Name for ${input.removePrefix("Input").replace("HDMI", "HDMI ")}") },
             text = { OutlinedTextField(text, { text = it }, singleLine = true) },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(style = ButtonStyle.Quiet, onClick = {
                     if (rokuTv != null) hub.setRokuInputLabel(id, input, text) else dp.setInputLabel(input, text.trim())
                     renamingInput = null
                 }) { Text("Save") }
             },
-            dismissButton = { TextButton(onClick = { renamingInput = null }) { Text("Cancel") } },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { renamingInput = null }) { Text("Cancel") } },
         )
     }
     removingDevice?.let { d ->
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { removingDevice = null },
             title = { Text("Remove ${deviceName(d)} from $name?") },
             text = { Text("The app stops controlling it. You can add it again any time.") },
-            confirmButton = { TextButton(onClick = { hub.removeDevice(id, d); removingDevice = null }) { Text("Remove", color = Palette.Red) } },
-            dismissButton = { TextButton(onClick = { removingDevice = null }) { Text("Cancel") } },
+            confirmButton = { AppButton("Remove", style = ButtonStyle.Danger) { hub.removeDevice(id, d); removingDevice = null } },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { removingDevice = null }) { Text("Cancel") } },
         )
     }
-    if (removing) AlertDialog(
+    if (removing) AppDialog(
         onDismissRequest = { removing = false },
         title = { Text("Remove $name?") },
         text = { Text("The app stops controlling its devices. My List and everything else stay. You can add it again any time.") },
-        confirmButton = { TextButton(onClick = { removing = false; hub.removeTv(id); onBack() }) { Text("Remove", color = Palette.Red) } },
-        dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
+        confirmButton = { AppButton("Remove", style = ButtonStyle.Danger) { removing = false; hub.removeTv(id); onBack() } },
+        dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { removing = false }) { Text("Cancel") } },
     )
 }
 
@@ -331,11 +319,7 @@ private fun GoogleTvSetup(hub: DeviceHub, roomId: String, entry: app.tvremote.da
             "To turn it on from the app, the TV needs network standby on (in its power settings; some brands call it Wake on Wi-Fi or Quick start).",
             style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
-        Text(
-            "Pair again",
-            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openGoogleTv(hub, roomId) }.padding(vertical = 4.dp),
-        )
+        AppButton("Pair again", style = ButtonStyle.Secondary, small = true) { AddTv.openGoogleTv(hub, roomId) }
     }
 }
 
@@ -371,22 +355,10 @@ private fun FireTvSetup(hub: DeviceHub, roomId: String, entry: app.tvremote.data
             style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(
-                "Test power & volume",
-                color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openFireTv(hub, roomId, "cec") }.padding(vertical = 4.dp),
-            )
-            Text(
-                "Approve again",
-                color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openFireTv(hub, roomId, "allow") }.padding(vertical = 4.dp),
-            )
+            AppButton("Test power & volume", style = ButtonStyle.Secondary, small = true) { AddTv.openFireTv(hub, roomId, "cec") }
+            AppButton("Approve again", style = ButtonStyle.Secondary, small = true) { AddTv.openFireTv(hub, roomId, "allow") }
         }
-        Text(
-            "Setup guide",
-            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { AddTv.openFireTv(hub, roomId, "setup") }.padding(vertical = 4.dp),
-        )
+        AppButton("Setup guide", style = ButtonStyle.Secondary, small = true) { AddTv.openFireTv(hub, roomId, "setup") }
         FireTvDiagnostics(hub, active)
     }
 }
@@ -402,37 +374,25 @@ private fun FireTvDiagnostics(hub: DeviceHub, active: Boolean) {
     var open by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    Text(
-        if (open) "Hide diagnostics" else "Diagnostics",
-        color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open; text = hub.fireTv.diagnostics() }.padding(vertical = 4.dp),
-    )
+    AppButton(if (open) "Hide diagnostics" else "Diagnostics", style = ButtonStyle.Secondary, small = true) { open = !open; text = hub.fireTv.diagnostics() }
     if (!open) return
     if (!active) {
         Text("Use this room's remote first, so the app is connected to its Fire TV.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
         return
     }
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(
-            if (busy) "Checking…" else "Check Prime Video",
-            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !busy) {
+        AppButton(if (busy) "Checking…" else "Check Prime Video", style = ButtonStyle.Secondary, small = true, enabled = !busy) {
                 busy = true
                 scope.launch {
                     text = runCatching { hub.fireTv.primeCheck() }.getOrElse { "Check failed: ${it.message}\n" + hub.fireTv.diagnostics() }
                     busy = false
                 }
-            }.padding(vertical = 4.dp),
-        )
-        Text(
-            "Copy",
-            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+            }
+        AppButton("Copy", style = ButtonStyle.Secondary, small = true) {
                 val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("Fire TV diagnostics", text))
                 hub.say("Copied")
-            }.padding(vertical = 4.dp),
-        )
+            }
     }
     Text(
         text.ifBlank { "Nothing yet. Open an app on the Fire TV from Apps, or tap Check Prime Video." },
@@ -458,7 +418,7 @@ private fun AppleTvSetup(hub: DeviceHub, roomId: String) {
             if (prefs.atvCredentials != null) "Paired with ${prefs.atvName ?: "Apple TV"} (${prefs.atvHost})" else "Not paired yet",
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
+            AppButton(onClick = {
                 searching = true; error = null
                 scope.launch {
                     found = runCatching { hub.discovery.appleTvs() }.onFailure { error = it.message }.getOrNull()
@@ -466,7 +426,7 @@ private fun AppleTvSetup(hub: DeviceHub, roomId: String) {
                     if (found?.isEmpty() == true) error = "No Apple TV found. Make sure your phone is on the same Wi-Fi."
                 }
             }) { Text(if (prefs.atvCredentials == null) "Find & pair" else "Pair again") }
-            if (prefs.atvCredentials != null) OutlinedButton(onClick = {
+            if (prefs.atvCredentials != null) AppButton(style = ButtonStyle.Secondary, onClick = {
                 prefs.atvCredentials = null
                 hub.links(roomId).appleTv.reset()
             }) { Text("Forget") }
@@ -493,7 +453,7 @@ private fun AppleTvSetup(hub: DeviceHub, roomId: String) {
         var pin by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
         var pinError by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { session.cancel(); pairing = null },
             title = { Text("Enter the code on your TV") },
             text = {
@@ -508,7 +468,7 @@ private fun AppleTvSetup(hub: DeviceHub, roomId: String) {
                 }
             },
             confirmButton = {
-                TextButton(enabled = pin.length == 4 && !busy, onClick = {
+                AppButton(style = ButtonStyle.Quiet, enabled = pin.length == 4 && !busy, onClick = {
                     busy = true
                     scope.launch {
                         try {
@@ -532,7 +492,7 @@ private fun AppleTvSetup(hub: DeviceHub, roomId: String) {
                     }
                 }) { Text("Pair") }
             },
-            dismissButton = { TextButton(onClick = { session.cancel(); pairing = null }) { Text("Cancel") } },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { session.cancel(); pairing = null }) { Text("Cancel") } },
         )
     }
 }
@@ -560,7 +520,7 @@ private fun AirPlaySetup(hub: DeviceHub, roomId: String) {
         color = if (status == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING) Palette.Amber else Palette.TextDim,
     )
     if (status != app.tvremote.devices.AirPlayStatus.NOT_SET_UP) {
-        OutlinedButton(enabled = !busy, onClick = {
+        AppButton(style = ButtonStyle.Secondary, enabled = !busy, onClick = {
             busy = true; error = null
             scope.launch {
                 runCatching { hub.links(roomId).airplay.startPairing() }
@@ -573,11 +533,7 @@ private fun AirPlaySetup(hub: DeviceHub, roomId: String) {
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     // Hidden details: exactly what the Apple TV reports for what's playing.
     var showDetails by remember { mutableStateOf(false) }
-    Text(
-        if (showDetails) "Hide Now Playing details" else "Now Playing details",
-        style = MaterialTheme.typography.labelMedium, color = Palette.TextDim,
-        modifier = Modifier.clickable { showDetails = !showDetails }.padding(vertical = 6.dp),
-    )
+    AppButton(if (showDetails) "Hide Now Playing details" else "Now Playing details", style = ButtonStyle.Quiet, small = true) { showDetails = !showDetails }
     if (showDetails) {
         var details by remember { mutableStateOf(hub.links(roomId).airplay.debug) }
         LaunchedEffect(Unit) { while (true) { details = hub.links(roomId).airplay.debug; kotlinx.coroutines.delay(1000) } }
@@ -590,7 +546,7 @@ private fun AirPlaySetup(hub: DeviceHub, roomId: String) {
         var pin by remember { mutableStateOf("") }
         var pinError by remember { mutableStateOf<String?>(null) }
         var working by remember { mutableStateOf(false) }
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { s.cancel(); session = null },
             title = { Text("Enter the code on your TV") },
             text = {
@@ -604,7 +560,7 @@ private fun AirPlaySetup(hub: DeviceHub, roomId: String) {
                 }
             },
             confirmButton = {
-                TextButton(enabled = pin.length == 4 && !working, onClick = {
+                AppButton(style = ButtonStyle.Quiet, enabled = pin.length == 4 && !working, onClick = {
                     working = true
                     scope.launch {
                         try {
@@ -620,7 +576,7 @@ private fun AirPlaySetup(hub: DeviceHub, roomId: String) {
                     }
                 }) { Text("Pair") }
             },
-            dismissButton = { TextButton(onClick = { s.cancel(); session = null }) { Text("Cancel") } },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { s.cancel(); session = null }) { Text("Cancel") } },
         )
     }
 }
@@ -659,7 +615,7 @@ private fun TvSetup(hub: DeviceHub, roomId: String) {
 
     Section("Samsung TV") {
         Text(if (prefs.tvIp != null) "${prefs.tvName ?: "TV"} at ${prefs.tvIp}" else "Not set up yet")
-        Button(onClick = {
+        AppButton(onClick = {
             searching = true
             scope.launch {
                 found = runCatching { hub.discovery.samsungTvs() }.getOrDefault(emptyList())
@@ -675,7 +631,7 @@ private fun TvSetup(hub: DeviceHub, roomId: String) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focusMgr.clearFocus() }),
             )
-            OutlinedButton(enabled = manualIp.isNotBlank(), onClick = { choose(manualIp, null, null) }) { Text("Use") }
+            AppButton(style = ButtonStyle.Secondary, enabled = manualIp.isNotBlank(), onClick = { choose(manualIp, null, null) }) { Text("Use") }
         }
 
         if (prefs.tvIp != null) {
@@ -685,7 +641,7 @@ private fun TvSetup(hub: DeviceHub, roomId: String) {
                 else "On the TV, turn on Settings > All Settings > Connection > Network > Expert Settings > IP Remote. Then tap below and accept the prompt on the TV.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            OutlinedButton(enabled = !busy, onClick = {
+            AppButton(style = ButtonStyle.Secondary, enabled = !busy, onClick = {
                 busy = true
                 msg = "Accept the prompt on the TV…"
                 scope.launch {
@@ -716,7 +672,7 @@ private fun SonosSetup(hub: DeviceHub, roomId: String) {
 
     Section("Sonos") {
         Text(if (prefs.sonosIp != null) "${prefs.sonosName ?: "Sonos"} at ${prefs.sonosIp}" else "Optional. Without it, volume goes through the Apple TV like the Siri remote. Picking your Sonos here (no pairing needed) adds an exact volume slider and works on any TV input.")
-        Button(onClick = {
+        AppButton(onClick = {
             searching = true
             scope.launch {
                 found = runCatching { hub.discovery.sonos() }.getOrDefault(emptyList())

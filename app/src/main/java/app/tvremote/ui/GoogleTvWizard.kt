@@ -73,7 +73,7 @@ fun GoogleTvWizard(hub: DeviceHub, roomId: String, onFinished: (added: Boolean) 
 
     Column(Modifier.fillMaxSize().background(Palette.Background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { back() }) { Text(if (step == GtvStep.FIND) "Cancel" else "Back", color = Palette.TextDim) }
+            AppButton(style = ButtonStyle.Quiet, small = true, onClick = { back() }) { Text(if (step == GtvStep.FIND) "Cancel" else "Back") }
             LinearProgressIndicator(
                 progress = { step.ordinal / (GtvStep.entries.size - 1f) },
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp).clip(CircleShape),

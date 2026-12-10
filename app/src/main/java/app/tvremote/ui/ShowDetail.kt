@@ -216,8 +216,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                         val seen = MOVIE_KEY in savedTitle.watched
                         Spacer(Modifier.height(8.dp))
                         Row(
-                            Modifier.clip(RoundedCornerShape(50)).clickable { hub.library.setWatched(ref.id, listOf(MOVIE_KEY), !seen) }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh).clickable { hub.library.setWatched(ref.id, listOf(MOVIE_KEY), !seen) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(if (seen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, tint = if (seen) Palette.Green else Palette.TextDim, modifier = Modifier.size(20.dp))
@@ -291,12 +291,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     }
                     val inSeason = eps.filter { it.season == shownSeason && it.aired }.map { it.key }
                     if (savedTitle != null && inSeason.isNotEmpty()) item {
-                        Text(
-                            "Mark season $shownSeason watched",
-                            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(8.dp))
-                                .clickable { hub.library.setWatched(ref.id, inSeason, true) }.padding(vertical = 4.dp),
-                        )
+                        AppButton("Mark season $shownSeason watched", Modifier.padding(horizontal = 20.dp), style = ButtonStyle.Secondary, small = true, icon = Icons.Rounded.Check) { hub.library.setWatched(ref.id, inSeason, true) }
                     }
                     items(eps.filter { it.season == shownSeason }.distinctBy { it.key }, key = { it.key }) { ep ->
                         EpisodeRow(
@@ -316,19 +311,19 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     }
 
     if (askCaughtUp) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { askCaughtUp = false },
             title = { Text("Add ${ref.title}") },
             text = { Text("Are you caught up? The app will then only flag episodes that come out from now on.") },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(style = ButtonStyle.Quiet, onClick = {
                     val airedKeys = data?.episodes.orEmpty().filter { it.aired }.map { it.key }.toSet()
                     hub.library.add(asShow(ref, show), airedKeys)
                     askCaughtUp = false
                 }) { Text("I'm caught up") }
             },
             dismissButton = {
-                TextButton(onClick = { hub.library.add(asShow(ref, show)); askCaughtUp = false }) { Text("Not yet") }
+                AppButton(style = ButtonStyle.Quiet, onClick = { hub.library.add(asShow(ref, show)); askCaughtUp = false }) { Text("Not yet") }
             },
         )
     }
