@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -184,10 +185,9 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     Column(Modifier.fillMaxSize().nestedScroll(tuck)) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             // The page titles double as the switch, and follow your finger as you swipe.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.weight(1f).padding(top = 8.dp, bottom = 4.dp))
-                PlayTarget(hub, roomOnly = true)
-            }
+            PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.padding(top = 8.dp, bottom = 2.dp))
+            // Where Play goes: a quiet line under the titles, so it never covers them.
+            PlayTarget(hub, Modifier.offset(x = (-4).dp), bare = true)
             AnimatedVisibility(barShown || query.isNotEmpty() || results != null) {
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null }, onVoice = {

@@ -319,8 +319,8 @@ internal fun RoomPicker(hub: DeviceHub) = TvSwitcher(hub, compact = false, modif
  * My List and title pages. It's the same room switch as the Remote tab's.
  */
 @Composable
-internal fun PlayTarget(hub: DeviceHub, modifier: Modifier = Modifier, roomOnly: Boolean = false) =
-    TvSwitcher(hub, compact = roomOnly, modifier = if (roomOnly) modifier.widthIn(max = 130.dp) else modifier, small = true, playTarget = true)
+internal fun PlayTarget(hub: DeviceHub, modifier: Modifier = Modifier, roomOnly: Boolean = false, bare: Boolean = false) =
+    TvSwitcher(hub, compact = roomOnly, modifier = if (roomOnly) modifier.widthIn(max = 130.dp) else modifier, small = true, playTarget = true, bare = bare)
 
 /** The device in the active room that Play goes to: the Apple TV if there is one, else the smart TV. */
 internal fun playerName(hub: DeviceHub): String? = when {
@@ -348,7 +348,7 @@ internal fun roomPlayerName(hub: DeviceHub, roomId: String): String? {
  * Everything (remote, Apps, Play, notification) follows the TV picked here.
  */
 @Composable
-private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false) {
+private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false, bare: Boolean = false) {
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     var open by remember { mutableStateOf(false) }
@@ -359,7 +359,7 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
     Box(modifier) {
         Row(
             Modifier.clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); open = true }
-                .then(if (playTarget) Modifier.background(Palette.SurfaceHigh).padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp) else Modifier)
+                .then(if (playTarget && !bare) Modifier.background(Palette.SurfaceHigh).padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp) else Modifier)
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -409,7 +409,7 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
 @Composable
 internal fun DeviceChip(device: String, color: Color, state: String) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(Palette.Surface).padding(horizontal = 10.dp, vertical = 5.dp),
+        Modifier.clip(RoundedCornerShape(50)).background(Palette.Surface).padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(color))
@@ -436,7 +436,7 @@ internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
                 Haptics.heavy()
                 onClick()
             }
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.PowerSettingsNew, null, tint = fg, modifier = Modifier.size(18.dp))
@@ -725,14 +725,12 @@ internal fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector,
 @Composable
 private fun AppsButton(hub: DeviceHub) {
     var open by remember { mutableStateOf(false) }
-    Row(
-        Modifier.height(40.dp).clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh)
-            .clickable { Haptics.click(); open = true }.padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    // Just the icon: the status chips beside it need the room.
+    Box(
+        Modifier.tactile(CircleShape) { open = true }.size(40.dp).background(Palette.SurfaceHigh),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Rounded.Apps, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Apps", color = Palette.Text, style = MaterialTheme.typography.labelLarge)
+        Icon(Icons.Rounded.Apps, "Apps", tint = Palette.Text, modifier = Modifier.size(20.dp))
     }
     if (open) AppsSheet(hub) { open = false }
 }

@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TAB = "tab"
         const val TAB_MY_SHOWS = 4
+        const val TAB_REMOTE = 0
     }
 
     /** A tab asked for by a notification, applied once the screen is up. */
