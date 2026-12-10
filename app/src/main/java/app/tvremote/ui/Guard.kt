@@ -63,16 +63,16 @@ fun GuardDialog(hub: DeviceHub) {
     val at = n.positionNow()?.let { pos ->
         " at ${clock(pos)}" + (n.durationMs?.takeIf { it > 0 }?.let { " of ${clock(it)}" } ?: "")
     }.orEmpty()
-    AlertDialog(
+    AppDialog(
         onDismissRequest = { Guard.pending.value = null },
         containerColor = Palette.SurfaceHigh,
         title = { Text(if (n.paused) "Leave what's paused?" else "Interrupt what's playing?") },
         text = { Text("$what is ${if (n.paused) "paused" else "playing"} on ${n.device}$at.", color = Palette.TextDim) },
         confirmButton = {
-            TextButton(onClick = { Guard.pending.value = null; Haptics.click(); p.run() }) { Text(p.action, color = Palette.Accent) }
+            AppButton(p.action) { Guard.pending.value = null; Haptics.click(); p.run() }
         },
         dismissButton = {
-            TextButton(onClick = { Guard.pending.value = null }) { Text("Keep watching", color = Palette.Text) }
+            AppButton("Keep watching", style = ButtonStyle.Quiet) { Guard.pending.value = null }
         },
     )
 }
@@ -81,7 +81,7 @@ fun GuardDialog(hub: DeviceHub) {
 @Composable
 private fun OffDialog(hub: DeviceHub, p: Guard.PendingOff) {
     val on by hub.activeOn.collectAsState()
-    AlertDialog(
+    AppDialog(
         onDismissRequest = { Guard.pendingOff.value = null },
         containerColor = Palette.SurfaceHigh,
         title = { Text(if (on == false) "The TV is off" else p.action) },
@@ -96,12 +96,12 @@ private fun OffDialog(hub: DeviceHub, p: Guard.PendingOff) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { Guard.pendingOff.value = null; Haptics.click(); p.run() }) {
-                Text(if (on == false) "Turn on and play" else "Play", color = Palette.Accent)
+            AppButton(if (on == false) "Turn on & play" else "Play") {
+                Guard.pendingOff.value = null; Haptics.click(); p.run()
             }
         },
         dismissButton = {
-            TextButton(onClick = { Guard.pendingOff.value = null }) { Text("Cancel", color = Palette.Text) }
+            AppButton("Cancel", style = ButtonStyle.Quiet) { Guard.pendingOff.value = null }
         },
     )
 }

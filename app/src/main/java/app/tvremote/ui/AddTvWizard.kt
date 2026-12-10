@@ -149,7 +149,7 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().background(Palette.Background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onFinished) { Text(if (step == AddDeviceStep.DONE) "Close" else "Cancel", color = Palette.TextDim) }
+            AppButton(style = ButtonStyle.Quiet, small = true, onClick = onFinished) { Text(if (step == AddDeviceStep.DONE) "Close" else "Cancel") }
         }
         AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "adddevice", modifier = Modifier.weight(1f)) { s ->
             Column(
@@ -246,7 +246,7 @@ fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = fal
 
     Column(Modifier.fillMaxSize().background(Palette.Background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { back() }) { Text(if (step == AddStep.KIND) "Cancel" else "Back", color = Palette.TextDim) }
+            AppButton(style = ButtonStyle.Quiet, small = true, onClick = { back() }) { Text(if (step == AddStep.KIND) "Cancel" else "Back") }
             LinearProgressIndicator(
                 progress = { step.ordinal / (steps.size - 1f) },
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp).clip(CircleShape),

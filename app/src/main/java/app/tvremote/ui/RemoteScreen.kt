@@ -359,7 +359,7 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
     Box(modifier) {
         Row(
             Modifier.clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); open = true }
-                .then(if (playTarget) Modifier.background(Palette.Surface).padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp) else Modifier)
+                .then(if (playTarget) Modifier.background(Palette.SurfaceHigh).padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp) else Modifier)
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -765,10 +765,10 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
                 }
             }
             item {
-                Text(
-                    if (showAll) "Hide other apps" else if (hub.isRoku) "All Roku apps" else if (hub.isGoogleTv) "All Google TV apps" else if (hub.isFireTv) "All Fire TV apps" else "All Apple TV apps", color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showAll = !showAll }.padding(vertical = 6.dp),
-                )
+                AppButton(
+                    if (showAll) "Hide other apps" else if (hub.isRoku) "All Roku apps" else if (hub.isGoogleTv) "All Google TV apps" else if (hub.isFireTv) "All Fire TV apps" else "All Apple TV apps",
+                    style = ButtonStyle.Secondary, small = true,
+                ) { showAll = !showAll }
             }
             if (showAll) item {
                 val apps by androidx.compose.runtime.produceState<Map<String, String>?>(null) {
