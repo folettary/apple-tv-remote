@@ -35,6 +35,47 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+
+/**
+ * Makes a button feel pressed: it shrinks a little and dims while your finger is on it, with a
+ * click you can feel the moment you touch it. [press] goes first in the modifier chain (so the
+ * whole button shrinks) and [pressClick] after its clip and background (so the dimming is clipped
+ * to its shape).
+ */
+class Press(val source: MutableInteractionSource)
+
+@Composable
+fun rememberPress() = remember { Press(MutableInteractionSource()) }
+
+fun Modifier.press(p: Press): Modifier = composed {
+    val pressed by p.source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(dampingRatio = 0.6f, stiffness = 900f), label = "press")
+    LaunchedEffect(pressed) { if (pressed) Haptics.click() }
+    graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+fun Modifier.pressClick(p: Press, enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
+    val pressed by p.source.collectIsPressedAsState()
+    clickable(interactionSource = p.source, indication = null, enabled = enabled, onClick = onClick)
+        .drawWithContent { drawContent(); if (pressed) drawRect(Color(0x33808080)) }
+}
+
+/** Both at once, first in a button's modifier chain; [shape] is the button's shape. */
+@Composable
+fun Modifier.tactile(shape: androidx.compose.ui.graphics.Shape, enabled: Boolean = true, onClick: () -> Unit): Modifier {
+    val p = rememberPress()
+    return press(p).clip(shape).pressClick(p, enabled, onClick)
+}
 
 /**
  * The app's buttons. Every tappable action is a shaped button, never bare text:
@@ -71,10 +112,11 @@ fun AppButton(
     }
     val shape = RoundedCornerShape(if (small) 12.dp else 16.dp)
     val fill = if (slot != null) Modifier.fillMaxWidth() else Modifier
+    val p = rememberPress()
     Row(
-        modifier.then(fill).heightIn(min = if (small) 38.dp else 50.dp).clip(shape).background(bg)
+        modifier.then(fill).press(p).heightIn(min = if (small) 38.dp else 50.dp).clip(shape).background(bg)
             .then(if (s == ButtonStyle.Quiet && colors == null) Modifier.border(1.dp, Palette.Outline, shape) else Modifier)
-            .clickable(enabled = enabled, onClick = onClick)
+            .pressClick(p, enabled, onClick)
             .alpha(if (enabled) 1f else 0.4f)
             .padding(horizontal = if (small) 14.dp else 18.dp, vertical = if (small) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,

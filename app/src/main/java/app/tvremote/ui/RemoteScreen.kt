@@ -331,7 +331,7 @@ internal fun playerName(hub: DeviceHub): String? = when {
 }
 
 /** The same for any room, from what's set up in it (for the room list). */
-private fun roomPlayerName(hub: DeviceHub, roomId: String): String? {
+internal fun roomPlayerName(hub: DeviceHub, roomId: String): String? {
     val d = hub.devicesIn(roomId)
     return when {
         "appletv" in d -> "Apple TV"

@@ -337,8 +337,7 @@ private fun asShow(ref: TitleRef, show: Show?): Show =
 @Composable
 fun SaveButton(saved: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(if (saved) Palette.SurfaceHigh else Palette.Text)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        Modifier.tactile(RoundedCornerShape(50), onClick = onClick).background(if (saved) Palette.SurfaceHigh else Palette.Text).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(if (saved) Icons.Rounded.Check else Icons.Rounded.Add, null, tint = if (saved) Palette.Text else Palette.Background, modifier = Modifier.size(18.dp))
@@ -402,10 +401,11 @@ fun Badge(text: String) {
 /** Wide white play button with the service icon: the obvious thing to tap. */
 @Composable
 fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
+    val p = rememberPress()
     Row(
-        Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.press(p).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp))
             .background(if (opt.included) Palette.Text else Palette.SurfaceHighest)
-            .clickable(onClick = onClick).padding(horizontal = 10.dp),
+            .pressClick(p, onClick = onClick).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ServiceBadge(opt, 32)
@@ -513,9 +513,10 @@ private fun EpisodeRow(
                 Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "Less" else "More", tint = Palette.TextDim)
             }
             if (best != null) {
+                val p = rememberPress()
                 Box(
-                    Modifier.size(42.dp).clip(CircleShape).background(if (best.included) Palette.Text else Palette.SurfaceHighest)
-                        .clickable { onPlay(best) },
+                    Modifier.press(p).size(42.dp).clip(CircleShape).background(if (best.included) Palette.Text else Palette.SurfaceHighest)
+                        .pressClick(p) { onPlay(best) },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = if (best.included) Palette.Background else Palette.Text) }
             }

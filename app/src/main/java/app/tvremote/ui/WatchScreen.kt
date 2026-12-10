@@ -488,7 +488,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
 @Composable
 private fun SmallAction(text: String, modifier: Modifier, filled: Boolean = false, onClick: () -> Unit) {
     Box(
-        modifier.height(44.dp).clip(RoundedCornerShape(14.dp)).background(if (filled) Palette.Text else Palette.SurfaceHigh).clickable(onClick = onClick),
+        modifier.tactile(RoundedCornerShape(14.dp), onClick = onClick).height(44.dp).background(if (filled) Palette.Text else Palette.SurfaceHigh),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = if (filled) Palette.Background else Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
