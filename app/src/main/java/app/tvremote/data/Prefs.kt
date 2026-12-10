@@ -281,6 +281,10 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
     var sonosName: String?
         get() = str("sonos_name")
         set(v) = put("sonos_name", v)
+    /** Sonos level (0-100) to start at when the app turns this room on; null keeps the last level. */
+    var startVolume: Int?
+        get() = global.getInt(prefix + "start_vol", -1).takeIf { it in 0..100 }
+        set(v) = global.putInt(prefix + "start_vol", v ?: -1)
 
     /** Cached Apple TV app list as "bundle\tname" lines. */
     var cachedApps: Map<String, String>
@@ -292,5 +296,6 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
     fun clear() {
         listOf("atv_name", "atv_host", "atv_service", "atv_creds", "atv_airplay_creds", "tv_ip", "tv_name", "tv_mac",
             "tv_ws_token", "tv_ipc_token", "atv_input", "input_method", "sonos_ip", "sonos_name", "apps").forEach { put(it, null) }
+        startVolume = null
     }
 }
