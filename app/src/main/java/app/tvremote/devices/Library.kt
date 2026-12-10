@@ -49,6 +49,8 @@ data class EpisodeItem(
     val pendingLink: Boolean = false,
     /** What happens in it (TVmaze's summary), if known. */
     val summary: String? = null,
+    /** A still from the episode (TVmaze), if there is one. */
+    val still: String? = null,
 ) {
     val key: String get() = key(season, number)
     val playable: Boolean get() = options.isNotEmpty()
@@ -378,6 +380,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                         airDate = date(m?.airdate),
                         options = hub.watchOptions(ep.streamingOptions),
                         summary = plain(m?.summary) ?: ep.overview?.takeIf { it.isNotBlank() },
+                        still = m?.still,
                     )
                 }
             }.let { list ->
@@ -413,7 +416,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 val pending = out && mazeId == null && (apiShow == null || streams || recent)
                 EpisodeItem(
                     m.season, m.number!!, m.name?.takeIf { it.isNotBlank() } ?: "Episode ${m.number}", d,
-                    if (pending) listOf(template) else emptyList(), pendingLink = pending, summary = plain(m.summary),
+                    if (pending) listOf(template) else emptyList(), pendingLink = pending, summary = plain(m.summary), still = m.still,
                 )
             }
             val avail = availAsync.await()
@@ -592,6 +595,7 @@ private data class SnapOption(
 private data class SnapEpisode(
     val season: Int, val number: Int, val title: String, val airDate: String? = null,
     val options: List<SnapOption> = emptyList(), val pendingLink: Boolean = false, val summary: String? = null,
+    val still: String? = null,
 )
 
 @Serializable
@@ -608,14 +612,14 @@ private data class SeriesSnap(
         fun date(s: String?) = s?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         return SeriesData(
             show,
-            episodes.map { EpisodeItem(it.season, it.number, it.title, date(it.airDate), it.options.map(SnapOption::toOption), it.pendingLink, it.summary) },
+            episodes.map { EpisodeItem(it.season, it.number, it.title, date(it.airDate), it.options.map(SnapOption::toOption), it.pendingLink, it.summary, it.still) },
             tvStatus, date(premiere), poster, outlet,
         )
     }
     companion object {
         fun of(d: SeriesData) = SeriesSnap(
             d.show.copy(seasons = null),
-            d.episodes.map { e -> SnapEpisode(e.season, e.number, e.title, e.airDate?.toString(), e.options.map(SnapOption::of), e.pendingLink, e.summary) },
+            d.episodes.map { e -> SnapEpisode(e.season, e.number, e.title, e.airDate?.toString(), e.options.map(SnapOption::of), e.pendingLink, e.summary, e.still) },
             d.tvStatus, d.premiere?.toString(), d.poster, d.outlet,
         )
     }

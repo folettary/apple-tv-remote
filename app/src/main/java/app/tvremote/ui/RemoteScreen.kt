@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -314,21 +315,58 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
 internal fun RoomPicker(hub: DeviceHub) = TvSwitcher(hub, compact = false, modifier = Modifier, small = true)
 
 /**
+ * Where Play will go: "▶ Living Room · Apple TV", tap to play somewhere else. Shown on Discover,
+ * My List and title pages. It's the same room switch as the Remote tab's.
+ */
+@Composable
+internal fun PlayTarget(hub: DeviceHub, modifier: Modifier = Modifier, roomOnly: Boolean = false) =
+    TvSwitcher(hub, compact = roomOnly, modifier = if (roomOnly) modifier.widthIn(max = 130.dp) else modifier, small = true, playTarget = true)
+
+/** The device in the active room that Play goes to: the Apple TV if there is one, else the smart TV. */
+internal fun playerName(hub: DeviceHub): String? = when {
+    hub.hasAppleTv -> "Apple TV"
+    hub.smart != null -> hub.smart?.kindName
+    hub.hasTv -> "Samsung TV"
+    else -> null
+}
+
+/** The same for any room, from what's set up in it (for the room list). */
+private fun roomPlayerName(hub: DeviceHub, roomId: String): String? {
+    val d = hub.devicesIn(roomId)
+    return when {
+        "appletv" in d -> "Apple TV"
+        "roku" in d -> "Roku"
+        "googletv" in d -> "Google TV"
+        "firetv" in d -> "Fire TV"
+        "samsung" in d -> "Samsung TV"
+        else -> null
+    }
+}
+
+/**
  * The TV's name, which doubles as the switcher: tap it to pick another TV or add one.
  * Everything (remote, Apps, Play, notification) follows the TV picked here.
  */
 @Composable
-private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false) {
+private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false) {
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     var open by remember { mutableStateOf(false) }
     val tvs = remember(changes, activeId) { hub.allTvs() }
-    val name = remember(changes, activeId) { hub.activeName }
+    val name = remember(changes, activeId) {
+        if (!playTarget || compact) hub.activeName else listOfNotNull(hub.activeName, playerName(hub) ?: "not set up").joinToString(" · ")
+    }
     Box(modifier) {
         Row(
-            Modifier.clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); open = true }.padding(vertical = 2.dp),
+            Modifier.clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); open = true }
+                .then(if (playTarget) Modifier.background(Palette.Surface).padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp) else Modifier)
+                .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (playTarget) {
+                Icon(Icons.Rounded.PlayArrow, null, tint = Palette.Accent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+            }
             Text(
                 name,
                 style = when { small -> MaterialTheme.typography.labelLarge; compact -> MaterialTheme.typography.titleLarge; else -> MaterialTheme.typography.headlineSmall },
@@ -338,12 +376,17 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            Icon(androidx.compose.material.icons.Icons.Rounded.ExpandMore, "Switch TV", tint = Palette.TextDim, modifier = if (small) Modifier.size(18.dp) else Modifier)
+            Icon(androidx.compose.material.icons.Icons.Rounded.ExpandMore, if (playTarget) "Play on another TV" else "Switch TV", tint = Palette.TextDim, modifier = if (small) Modifier.size(18.dp) else Modifier)
         }
         androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.SurfaceHigh) {
             tvs.forEach { (id, label) ->
                 androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(label, fontWeight = if (id == activeId) FontWeight.Bold else FontWeight.Normal) },
+                    text = {
+                        Column {
+                            Text(label, fontWeight = if (id == activeId) FontWeight.Bold else FontWeight.Normal)
+                            if (playTarget) Text(roomPlayerName(hub, id) ?: "Nothing set up", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                        }
+                    },
                     leadingIcon = {
                         Icon(
                             if (id == activeId) Icons.Rounded.CheckCircle else Icons.Rounded.Tv, null,

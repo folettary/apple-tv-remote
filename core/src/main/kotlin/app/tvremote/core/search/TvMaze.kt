@@ -54,7 +54,12 @@ data class TvMazeEpisode(
     val airdate: String? = null, // "2024-03-08"
     val summary: String? = null, // HTML
     val runtime: Int? = null,
-)
+    /** A still from the episode, when TVmaze has one. */
+    val image: TvMazeImage? = null,
+) {
+    /** The episode's still: the full-size one (sharp at phone width), else the small one. */
+    val still: String? get() = (image?.original ?: image?.medium)?.takeIf { it.isNotBlank() }?.replace("http://", "https://")
+}
 
 /**
  * Episode air dates from TVmaze (https://www.tvmaze.com/api), a free public API with no key.
