@@ -672,6 +672,7 @@ private fun SonosSetup(hub: DeviceHub, roomId: String) {
 
     Section("Sonos") {
         Text(if (prefs.sonosIp != null) "${prefs.sonosName ?: "Sonos"} at ${prefs.sonosIp}" else "Optional. Without it, volume goes through the Apple TV like the Siri remote. Picking your Sonos here (no pairing needed) adds an exact volume slider and works on any TV input.")
+        if (prefs.sonosIp != null) StartVolume(hub, roomId)
         AppButton(onClick = {
             searching = true
             scope.launch {
@@ -690,6 +691,32 @@ private fun SonosSetup(hub: DeviceHub, roomId: String) {
                     found = null
                 }
             }
+        }
+    }
+}
+
+/** Optional level the Sonos starts at when the app turns this room on. */
+@Composable
+private fun StartVolume(hub: DeviceHub, roomId: String) {
+    val prefs = hub.prefs.devices(roomId)
+    val scope = rememberCoroutineScope()
+    var level by remember { mutableStateOf(prefs.startVolume) }
+    fun save(v: Int?) { val c = v?.coerceIn(0, 100); level = c; prefs.startVolume = c }
+    Toggle("Start at a set volume", level != null, "When the app turns this room on") { on ->
+        if (!on) save(null)
+        else scope.launch { save(hub.links(roomId).sonos.levelNow()?.takeIf { it > 0 } ?: 20) }
+    }
+    level?.let { v ->
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Pill("−", false) { save(v - 1) }
+            Text("$v", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 6.dp))
+            Pill("+", false) { save(v + 1) }
+            Spacer(Modifier.weight(1f))
+            Pill("Use current", false) { scope.launch { hub.links(roomId).sonos.levelNow()?.let { save(it) } } }
         }
     }
 }

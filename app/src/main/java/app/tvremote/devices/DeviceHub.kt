@@ -789,16 +789,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /**
      * Right after the app turns things on: one volume-up through the Apple TV over HDMI, so
-     * there's sound without having to press volume first, then the Sonos goes back to the
-     * level it had. Only rooms with a Sonos and an Apple TV.
+     * there's sound without having to press volume first, then the Sonos goes to the room's
+     * start volume (Settings), or back to the level it had. Only rooms with a Sonos; the HDMI
+     * press only with an Apple TV.
      */
     private suspend fun wakeSoundbarOverHdmi() {
-        if (dp.sonosIp == null || !hasAppleTv) return
-        val before = sonos.levelNow()
-        delay(2500) // let the Apple TV's HDMI announcement settle first
-        if (runCatching { appleTvVolume(1) }.isFailure) return
-        delay(1500)
-        if (before != null && before > 0) runCatching { sonos.setNow(before) } else sonos.refresh()
+        if (dp.sonosIp == null) return
+        val start = dp.startVolume
+        val before = if (start == null) sonos.levelNow() else null
+        if (hasAppleTv) {
+            delay(2500) // let the Apple TV's HDMI announcement settle first
+            if (runCatching { appleTvVolume(1) }.isFailure && start == null) return
+            delay(1500)
+        }
+        val target = start ?: before?.takeIf { it > 0 }
+        if (target != null) runCatching { sonos.setNow(target) } else sonos.refresh()
     }
 
     fun toggleMute() = act {
@@ -838,13 +843,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun allOn() = act {
         val st = smart
         if (isSmart && st != null) { st.powerOn(); scope.launch { delay(4000); runCatching { st.refreshState() } }; return@act }
+        val wasOn = activeOn.value == true
         // TV first, then the Apple TV (see wakeAppleTvAfterTv for why the order matters).
         val tvResult = runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = true) }
         val atv = runCatching { wakeAppleTvAfterTv() }
         // A TV the network couldn't turn on still comes on over HDMI when the Apple TV wakes.
         if (atv.isFailure) tvResult.getOrThrow()
         atv.getOrThrow()
-        scope.launch { wakeSoundbarOverHdmi(); sonos.refresh() }
+        scope.launch { if (!wasOn) wakeSoundbarOverHdmi(); sonos.refresh() }
     }
 
     fun allOff() = act {
