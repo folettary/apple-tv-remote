@@ -74,6 +74,15 @@ class SonosLink(
         }
     }
 
+    /** The Sonos's level right now, asked of the speaker itself; null when it can't be reached. */
+    suspend fun levelNow(): Int? = runCatching { call { it.volume() } }.getOrNull()?.also { _volume.value = it }
+
+    /** Sets an exact level and waits for it (unlike [set], which is for the slider). */
+    suspend fun setNow(level: Int) {
+        _volume.value = level
+        sendLock.withLock { call { it.setVolume(level) } }
+    }
+
     /** For the slider: shows the new value immediately and sends only the latest one. */
     fun set(level: Int) {
         _volume.value = level

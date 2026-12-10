@@ -743,7 +743,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun volume(steps: Int) = volumePulse.run { value = System.currentTimeMillis() to steps }.let { volumeNow(steps) }
 
     private fun volumeNow(steps: Int) = act {
-        if (dp.sonosIp != null) { sonos.change(steps); return@act }
+        if (dp.sonosIp != null) {
+            // Ask first: a volume press could wake an Apple TV that went to sleep on its own.
+            if (hasAppleTv && !isSmart) appleTv.refreshAwake()
+            // Watching the Apple TV: go over HDMI like the Siri remote (see sonosViaHdmi). Else Wi-Fi.
+            if (sonosViaHdmi() && runCatching { appleTvVolume(steps) }.isSuccess) {
+                scope.launch { delay(800); sonos.refresh() }
+                return@act
+            }
+            sonos.change(steps); return@act
+        }
         val n = kotlin.math.abs(steps)
         when {
             isSmart -> repeat(n) { smart?.volumeStep(steps > 0) }
@@ -754,6 +763,42 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             dp.tvIp != null -> repeat(n) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
             else -> throw IOException("Nothing in ${activeName} controls volume yet.")
         }
+    }
+
+    private suspend fun appleTvVolume(steps: Int) = appleTv.withClient { atv ->
+        repeat(kotlin.math.abs(steps)) { atv.press(if (steps > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) }
+    }
+
+    /**
+     * Whether app volume for a Sonos should go through the Apple TV over HDMI instead of
+     * straight to the Sonos over Wi-Fi.
+     *
+     * After the TV comes on (however it was turned on), the HDMI chain from the TV to the
+     * Sonos starts silent, and only a volume press that travels over HDMI wakes it: the Siri or
+     * Samsung remote does that, a Wi-Fi volume change to the Sonos doesn't (its level moves on
+     * screen but there's still no sound). So while you're watching the Apple TV, the app's
+     * volume takes the same HDMI route as the Siri remote. On another input, or with the Apple
+     * TV asleep, it goes straight to the Sonos as before. Only rooms with a Sonos and an Apple TV.
+     */
+    private fun sonosViaHdmi(): Boolean {
+        if (dp.sonosIp == null || !hasAppleTv || isSmart) return false
+        if (appleTv.awake.value != true) return false
+        val input = _roomInput.value[_activeTvId.value]
+        return input == null || input == dp.appleTvInput
+    }
+
+    /**
+     * Right after the app turns things on: one volume-up through the Apple TV over HDMI, so
+     * there's sound without having to press volume first, then the Sonos goes back to the
+     * level it had. Only rooms with a Sonos and an Apple TV.
+     */
+    private suspend fun wakeSoundbarOverHdmi() {
+        if (dp.sonosIp == null || !hasAppleTv) return
+        val before = sonos.levelNow()
+        delay(2500) // let the Apple TV's HDMI announcement settle first
+        if (runCatching { appleTvVolume(1) }.isFailure) return
+        delay(1500)
+        if (before != null && before > 0) runCatching { sonos.setNow(before) } else sonos.refresh()
     }
 
     fun toggleMute() = act {
@@ -799,7 +844,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // A TV the network couldn't turn on still comes on over HDMI when the Apple TV wakes.
         if (atv.isFailure) tvResult.getOrThrow()
         atv.getOrThrow()
-        scope.launch { sonos.refresh() }
+        scope.launch { wakeSoundbarOverHdmi(); sonos.refresh() }
     }
 
     fun allOff() = act {
@@ -1358,6 +1403,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             say("Turning on the TV and Apple TV…", progress = true)
             runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = false) }
             wakeAppleTvAfterTv()
+            scope.launch { wakeSoundbarOverHdmi() }
             delay(1500) // give the Apple TV a moment to finish waking before opening the app
         } else wakeAppleTvPatiently()
     }
