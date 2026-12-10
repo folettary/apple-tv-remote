@@ -322,6 +322,14 @@ internal fun RoomPicker(hub: DeviceHub) = TvSwitcher(hub, compact = false, modif
 internal fun PlayTarget(hub: DeviceHub, modifier: Modifier = Modifier, roomOnly: Boolean = false, bare: Boolean = false) =
     TvSwitcher(hub, compact = roomOnly, modifier = if (roomOnly) modifier.widthIn(max = 130.dp) else modifier, small = true, playTarget = true, bare = bare)
 
+/**
+ * Where Play goes, as a round TV button for the top bar of Discover and My List: a green dot
+ * when that room's TV is on. Tap for the rooms, each with the device it plays on.
+ */
+@Composable
+internal fun PlayTargetButton(hub: DeviceHub, modifier: Modifier = Modifier) =
+    TvSwitcher(hub, compact = true, modifier = modifier, small = true, playTarget = true, iconOnly = true)
+
 /** The device in the active room that Play goes to: the Apple TV if there is one, else the smart TV. */
 internal fun playerName(hub: DeviceHub): String? = when {
     hub.hasAppleTv -> "Apple TV"
@@ -348,7 +356,7 @@ internal fun roomPlayerName(hub: DeviceHub, roomId: String): String? {
  * Everything (remote, Apps, Play, notification) follows the TV picked here.
  */
 @Composable
-private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false, bare: Boolean = false) {
+private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false, bare: Boolean = false, iconOnly: Boolean = false) {
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     var open by remember { mutableStateOf(false) }
@@ -356,8 +364,18 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
     val name = remember(changes, activeId) {
         if (!playTarget || compact) hub.activeName else listOfNotNull(hub.activeName, playerName(hub) ?: "not set up").joinToString(" · ")
     }
+    val on by hub.activeOn.collectAsState()
     Box(modifier) {
-        Row(
+        if (iconOnly) Box(Modifier.size(40.dp)) {
+            Box(
+                Modifier.tactile(CircleShape) { open = true }.size(40.dp).background(Palette.SurfaceHigh),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.Tv, "Play in $name", tint = Palette.Text, modifier = Modifier.size(20.dp)) }
+            if (on == true) Box(
+                Modifier.align(Alignment.BottomEnd).size(12.dp).clip(CircleShape).background(Palette.Background).padding(2.dp)
+                    .clip(CircleShape).background(Palette.Green),
+            )
+        } else Row(
             Modifier.clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); open = true }
                 .then(if (playTarget && !bare) Modifier.background(Palette.SurfaceHigh).padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp) else Modifier)
                 .padding(vertical = 2.dp),
@@ -378,7 +396,8 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
             )
             Icon(androidx.compose.material.icons.Icons.Rounded.ExpandMore, if (playTarget) "Play on another TV" else "Switch TV", tint = Palette.TextDim, modifier = if (small) Modifier.size(18.dp) else Modifier)
         }
-        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.SurfaceHigh) {
+        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.SurfaceHigh, shape = RoundedCornerShape(18.dp)) {
+            if (playTarget) Text("PLAY IN", style = SectionLabel, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             tvs.forEach { (id, label) ->
                 androidx.compose.material3.DropdownMenuItem(
                     text = {

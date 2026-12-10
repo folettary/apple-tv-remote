@@ -185,9 +185,11 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     Column(Modifier.fillMaxSize().nestedScroll(tuck)) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             // The page titles double as the switch, and follow your finger as you swipe.
-            PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.padding(top = 8.dp, bottom = 2.dp))
-            // Where Play goes: a quiet line under the titles, so it never covers them.
-            PlayTarget(hub, Modifier.offset(x = (-4).dp), bare = true)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.weight(1f).padding(top = 8.dp, bottom = 4.dp))
+                // Where Play goes: a round TV button, green dot when that room's TV is on.
+                PlayTargetButton(hub)
+            }
             AnimatedVisibility(barShown || query.isNotEmpty() || results != null) {
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null }, onVoice = {

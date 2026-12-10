@@ -175,9 +175,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             if (series.isNotEmpty()) IconButton(onClick = { refreshTick++ }) {
                 Icon(Icons.Rounded.Refresh, "Check for new episodes", tint = Palette.TextDim)
             }
+            // Where Play goes: a round TV button, green dot when that room's TV is on.
+            PlayTargetButton(hub, Modifier.padding(end = 12.dp))
         }
-        // Where Play goes: a quiet line under the titles, so it never covers them.
-        PlayTarget(hub, Modifier.padding(start = 18.dp), bare = true)
         androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { it }) { page ->
             val filter = filters[page]
             val showShows = filter != "movie"

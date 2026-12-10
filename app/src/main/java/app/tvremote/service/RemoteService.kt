@@ -184,6 +184,8 @@ class RemoteService : Service() {
             .setCustomContentView(small)
             .setCustomBigContentView(big)
             .setContentIntent(fullRemoteIntent(this))
+            // A plain, labeled button under the remote: the obvious way into the full app.
+            .addAction(R.drawable.ic_open, "Open full remote", fullRemoteIntent(this))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
