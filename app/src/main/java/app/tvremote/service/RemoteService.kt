@@ -159,7 +159,7 @@ class RemoteService : Service() {
         bind(big, R.id.n_select, ActionReceiver.SELECT)
         bind(big, R.id.n_back, ActionReceiver.BACK)
         bind(big, R.id.n_home, ActionReceiver.HOME)
-        big.setOnClickPendingIntent(R.id.n_open, quickRemoteIntent(this))
+        big.setOnClickPendingIntent(R.id.n_open, fullRemoteIntent(this))
 
         // Now playing: one quiet line. The system media player (NowPlayingMedia) is the
         // full now-playing surface with artwork and the seek bar, so nothing is shown twice.
@@ -183,7 +183,7 @@ class RemoteService : Service() {
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(small)
             .setCustomBigContentView(big)
-            .setContentIntent(quickRemoteIntent(this))
+            .setContentIntent(fullRemoteIntent(this))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -228,6 +228,16 @@ class RemoteService : Service() {
             context.startService(Intent(context, RemoteService::class.java).setAction(ACTION_STOP))
         }
 
+        /** The app itself, on the Remote tab: what the notification opens. */
+        fun fullRemoteIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+            context, 1,
+            Intent(context, app.tvremote.ui.MainActivity::class.java)
+                .putExtra(app.tvremote.ui.MainActivity.EXTRA_TAB, app.tvremote.ui.MainActivity.TAB_REMOTE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        /** The floating quick remote: what the Quick Settings tile opens. */
         fun quickRemoteIntent(context: Context): PendingIntent = PendingIntent.getActivity(
             context, 0,
             Intent(context, QuickRemoteActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

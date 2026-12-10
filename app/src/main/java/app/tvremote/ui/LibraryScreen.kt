@@ -172,11 +172,12 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             PageTabs(listOf("All", "Shows", "Movies"), pager, Modifier.weight(1f))
-            PlayTarget(hub, roomOnly = true)
             if (series.isNotEmpty()) IconButton(onClick = { refreshTick++ }) {
                 Icon(Icons.Rounded.Refresh, "Check for new episodes", tint = Palette.TextDim)
             }
         }
+        // Where Play goes: a quiet line under the titles, so it never covers them.
+        PlayTarget(hub, Modifier.padding(start = 18.dp), bare = true)
         androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { it }) { page ->
             val filter = filters[page]
             val showShows = filter != "movie"

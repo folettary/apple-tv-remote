@@ -114,7 +114,7 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
             .addAction(R.drawable.ic_play_pause, if (np.paused) "Play" else "Pause", action(ActionReceiver.PLAY_PAUSE))
             .addAction(R.drawable.ic_right, "Forward 10 seconds", action(ActionReceiver.SKIP_FWD))
             .setStyle(androidx.media.app.NotificationCompat.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
-            .setContentIntent(RemoteService.quickRemoteIntent(service))
+            .setContentIntent(RemoteService.fullRemoteIntent(service))
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setShowWhen(false)

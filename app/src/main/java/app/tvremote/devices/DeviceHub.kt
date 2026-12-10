@@ -277,8 +277,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             // A series reads "Show" over "S5 E3 · Episode title"; anything else shows its own title.
             // Some apps (Peacock) send only the episode's title: find it among My List's shows.
             val match = if (a.series == null && a.season == null && a.subtitle == null) a.title?.let { episodeInMyList(it) } else null
+            // An app that names only itself (no title at all): what Play last opened in it here, if recent.
+            val sent = if (a.title == null && a.series == null) launches.recent?.takeIf {
+                it.room == _activeTvId.value && System.currentTimeMillis() - it.at < 6 * 3600_000L &&
+                    a.app != null && it.service.equals(a.app, ignoreCase = true)
+            } else null
             val series = a.series ?: match?.first?.title
-            val title = series ?: a.title
+            val title = series ?: a.title ?: sent?.title
             val episodeTitle = if (series != null) a.title?.takeIf { it != series } else a.subtitle?.takeIf { it != title }
             val season = a.season ?: match?.second?.season
             val episode = a.episode ?: match?.second?.number
@@ -308,7 +313,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 title = title,
                 subtitle = sub,
                 artwork = a.artwork,
-                artworkUrl = a.artworkUrl ?: if (a.artwork == null) (match?.first?.poster ?: title?.let { posterForPlaying(it) }) else null,
+                artworkUrl = a.artworkUrl ?: if (a.artwork == null) (match?.first?.poster ?: sent?.poster ?: title?.let { posterForPlaying(it) }) else null,
                 canSeek = a.durationS != null,
             )
         }

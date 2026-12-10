@@ -93,6 +93,12 @@ class Launches(private val hub: DeviceHub) {
 
     private val current: Long get() = _launch.value?.id ?: -1
 
+    /** The last thing Play sent, and where: Now Playing's stand-in for apps that name nothing. */
+    data class Recent(val title: String, val service: String, val room: String, val at: Long, val poster: String?)
+
+    @Volatile var recent: Recent? = null
+        private set
+
     /** Play was tapped: the card appears right away while the devices wake and the link is found. */
     fun begin(title: String, service: String, serviceId: String, poster: String?): Long {
         watcher?.cancel(); countdownJob?.cancel()
@@ -103,6 +109,7 @@ class Launches(private val hub: DeviceHub) {
         lastSelectAt = 0; selectStage = null; touchedAt = 0; resent = false; autoPressedAt = 0
         coldStart = false; coldResent = false
         _launch.value = Launch(id, title, service, Stage.STARTING, "Opening $service…", poster = poster)
+        recent = Recent(title, service, hub.activeTvId.value, System.currentTimeMillis(), poster)
         _started.tryEmit(Unit)
         return id
     }
