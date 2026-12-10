@@ -148,7 +148,7 @@ private fun AssistActions(hub: DeviceHub, s: SearchAssist) {
 
 @Composable
 private fun PrimaryButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(
+    AppButton(
         onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(),
         colors = ButtonDefaults.buttonColors(containerColor = Palette.Text, contentColor = Palette.Background),
     ) {
@@ -158,7 +158,7 @@ private fun PrimaryButton(label: String, icon: androidx.compose.ui.graphics.vect
 
 @Composable
 private fun SecondaryButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    Button(
+    AppButton(
         onClick = onClick, modifier = Modifier.fillMaxWidth(),
         colors = ButtonDefaults.buttonColors(containerColor = Palette.SurfaceHighest, contentColor = Palette.Text),
     ) {
@@ -168,5 +168,5 @@ private fun SecondaryButton(label: String, icon: androidx.compose.ui.graphics.ve
 
 @Composable
 private fun SmallTextButton(label: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick) { Text(label, color = Palette.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+    AppButton(label, style = ButtonStyle.Secondary, small = true, onClick = onClick)
 }

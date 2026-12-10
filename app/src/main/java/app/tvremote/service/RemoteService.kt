@@ -68,6 +68,8 @@ class RemoteService : Service() {
                         tvOn == true -> "$name on"
                         rokuStatus == LinkStatus.OFFLINE -> "$name off or unreachable"
                         tvOn == false -> "$name off"
+                        // A Roku player can't tell whether its TV is on: same word as the remote.
+                        hub.tvIsRoku && hub.roku.isPlayer -> "$name ready"
                         else -> "$name …"
                     }
                     return@combine Status(tvOn == true, part, false, null, null)

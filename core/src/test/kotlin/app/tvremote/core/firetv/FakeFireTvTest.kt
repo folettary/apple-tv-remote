@@ -205,8 +205,9 @@ class FakeFireTvTest {
         assertFalse(FireTv.failed("Starting: Intent { act=android.intent.action.VIEW }"))
         assertEquals(
             "am start -a android.intent.action.VIEW -d 'https://app.primevideo.com/detail?gti=x' -n com.amazon.firebat/com.amazon.firebatcore.deeplink.DeepLinkRoutingActivity",
-            FireTv.viewCommands("https://app.primevideo.com/detail?gti=x", FireTv.PRIME).first(),
+            FireTv.viewCommands("https://app.primevideo.com/detail?gti=x", FireTv.PRIME)[1],
         )
+        assertEquals("am start -a android.intent.action.VIEW -d 'u' -p 'com.amazon.firebat'", FireTv.viewCommands("u", FireTv.PRIME).first())
         assertTrue(FireTv.launchCommands(FireTv.PRIME).first().startsWith("am start -n com.amazon.firebat/"))
         assertEquals("com.amazon.firebat", FireTv.packages.getValue("prime").first())
     }
@@ -252,6 +253,20 @@ class FakeFireTvTest {
         assertEquals(true, FireTv.parseState("  mWakefulness=Dreaming\n").awake)
         assertEquals(null, FireTv.parseState("").awake)
         assertEquals("Fire TV Stick 4K", FireTv.modelName("AFTMM"))
+        assertEquals(
+            "com.netflix.ninja/.MainActivity".let { "com.netflix.ninja/com.netflix.ninja.MainActivity" },
+            FireTv.parseState("  mResumedActivity: ActivityRecord{2b1 u0 com.netflix.ninja/.MainActivity t41}").activity?.let { FireTv.parseComponents(it).first() },
+        )
+        assertEquals(
+            listOf("com.amazon.avod/com.amazon.avod.MainActivity", "com.amazon.avod/com.amazon.avod.TvActivity"),
+            FireTv.parseComponents("No activity found\ncom.amazon.avod/.MainActivity\npriority=0 preferredOrder=0\ncom.amazon.avod/com.amazon.avod.TvActivity\n"),
+        )
+        assertTrue(FireTv.looksLikePrime("com.amazon.avod.thirdpartyclient"))
+        val v = FireTv.linkVariants("https://app.primevideo.com/detail?gti=amzn1.dv.gti.242f5d02-0b3e-4f4d-a89b-22da3f65f0ec")
+        assertEquals(3, v.size)
+        assertEquals("https://www.primevideo.com/detail/amzn1.dv.gti.242f5d02-0b3e-4f4d-a89b-22da3f65f0ec", v[1])
+        assertEquals(listOf("https://www.netflix.com/title/1"), FireTv.linkVariants("https://www.netflix.com/title/1"))
+        assertFalse(FireTv.looksLikePrime("com.netflix.ninja"))
     }
 
     @Suppress("unused") private fun sha1(b: ByteArray) = MessageDigest.getInstance("SHA-1").digest(b)

@@ -29,8 +29,8 @@ object FtvKey {
     const val WAKEUP = 224
 }
 
-/** What one look at the Fire TV says: awake or asleep, and the app in front. */
-data class FireTvState(val awake: Boolean?, val app: String?)
+/** What one look at the Fire TV says: awake or asleep, and the app (and its screen) in front. */
+data class FireTvState(val awake: Boolean?, val app: String?, val activity: String? = null)
 
 /** Something playing or paused on the Fire TV, from its media sessions. */
 data class FireTvPlaying(
@@ -77,9 +77,49 @@ object FireTv {
             "monkey -p ${AdbConnection.quote(pkg)} -c android.intent.category.LEANBACK_LAUNCHER 1",
         )
 
+    /**
+     * Asks the Fire TV which screen opens [pkg] from its home row (LAUNCHER, then
+     * LEANBACK_LAUNCHER). Read with [parseComponents].
+     */
+    fun resolveLauncherCommand(pkg: String): String {
+        val q = AdbConnection.quote(pkg)
+        return "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $q; " +
+            "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER $q"
+    }
+
+    /** "package/activity" lines in a command's output (a leading "." in the activity means the package). */
+    fun parseComponents(out: String): List<String> =
+        out.lineSequence().map { it.trim() }
+            .filter { Regex("^[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+$").matches(it) }
+            .map { c -> val (p, a) = c.split('/', limit = 2); if (a.startsWith(".")) "$p/$p$a" else c }
+            .distinct().toList()
+
+    /** Asks the Fire TV which screen of [pkg] takes [url] (read with [parseComponents]). */
+    fun resolveViewCommand(url: String, pkg: String): String =
+        "cmd package resolve-activity --brief -a android.intent.action.VIEW -d ${AdbConnection.quote(url)} ${AdbConnection.quote(pkg)}"
+
+    /**
+     * The forms of a title link to offer the app, most likely first. A Prime Video title (gti)
+     * also goes as its primevideo.com and watch.amazon.com pages, since Fire OS versions differ in
+     * which their Prime app claims.
+     */
+    fun linkVariants(url: String): List<String> {
+        val gti = app.tvremote.core.googletv.PrimeLinks.gti(url) ?: return listOf(url)
+        return listOf(
+            url,
+            app.tvremote.core.googletv.PrimeLinks.appLink(gti),
+            "https://www.primevideo.com/detail/$gti",
+            "https://watch.amazon.com/detail?gti=$gti",
+        ).distinct()
+    }
+
+    /** Packages that look like Prime Video, whatever this Fire OS version calls it. */
+    fun looksLikePrime(pkg: String): Boolean =
+        pkg == PRIME || Regex("avod|primevideo|amazonvideo|firebat", RegexOption.IGNORE_CASE).containsMatchIn(pkg)
+
     /** Ways to open [url] in [pkg], tried in order. Prime Video only takes links through its routing activity. */
     fun viewCommands(url: String, pkg: String?): List<String> =
-        if (pkg == PRIME) PRIME_ACTIVITIES.map { "am start -a android.intent.action.VIEW -d ${AdbConnection.quote(url)} -n $it" }
+        if (pkg == PRIME) listOf(viewCommand(url, pkg)) + PRIME_ACTIVITIES.map { "am start -a android.intent.action.VIEW -d ${AdbConnection.quote(url)} -n $it" }
         else listOf(viewCommand(url, pkg))
 
     /** Opens [url] in the app [pkg] (or whichever app claims it, without one). */
@@ -185,8 +225,8 @@ object FireTv {
             "Awake", "Dreaming" -> true // the screensaver counts as on
             else -> false
         }
-        val pkg = Regex("u0 ([A-Za-z0-9_.]+)/").find(out)?.groupValues?.get(1)
-        return FireTvState(awake, pkg)
+        val m = Regex("u0 ([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)").find(out)
+        return FireTvState(awake, m?.groupValues?.get(1), m?.let { it.groupValues[1] + "/" + it.groupValues[2] })
     }
 
     /**

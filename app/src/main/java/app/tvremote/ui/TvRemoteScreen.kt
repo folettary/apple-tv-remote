@@ -102,7 +102,7 @@ private fun EmptyRoom(hub: DeviceHub) {
     ) {
         Text("No devices in ${hub.activeName} yet", style = MaterialTheme.typography.titleMedium, color = Palette.Text)
         Text("Add an Apple TV, a TV or a Sonos to control them here.", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
-        androidx.compose.material3.Button(onClick = { AddTv.open(hub, hub.activeTvId.value) }) { Text("Add a device") }
+        AppButton(onClick = { AddTv.open(hub, hub.activeTvId.value) }) { Text("Add a device") }
     }
 }
 

@@ -259,6 +259,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (roku.isOn.value == false) return null
             val p = kotlinx.coroutines.withTimeoutOrNull(1500) { roku.player() } ?: return null
             if (!p.playing && !p.paused) return null
+            // A Roku player pauses by itself when the TV turns off, and keeps saying so: a pause
+            // with no playback seen lately (or after we turned it off) isn't news.
+            if (p.paused && roku.isPlayer && (roku.isOn.value == false || System.currentTimeMillis() - roku.playingSeenAt > RokuLink.PLAYER_ON_MS)) return null
             return NowPlaying(activeName, p.paused, p.app, p.positionMs, p.durationMs, title = p.app)
         }
         if (dp.atvCredentials == null) return null
@@ -327,8 +330,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val nowPlaying: kotlinx.coroutines.flow.StateFlow<NowPlaying?> = kotlinx.coroutines.flow.flow {
         while (true) {
             val seen = pokes.value
-            emit(runCatching { playingNow() }.getOrNull()?.withPending())
-            kotlinx.coroutines.withTimeoutOrNull(if (isRoku || isFireTv) 4000L else 1000L) { pokes.first { it != seen } }
+            val room = _activeTvId.value
+            val np = runCatching { playingNow() }.getOrNull()
+            // An answer that arrives after a room switch belongs to the old room: never show it.
+            emit(if (room == _activeTvId.value) np?.withPending() else null)
+            kotlinx.coroutines.withTimeoutOrNull(if (isRoku || isFireTv) 4000L else 1000L) {
+                kotlinx.coroutines.flow.combine(pokes, _activeTvId) { p, r -> p to r }.first { it != seen to room }
+            }
         }
     }.distinctUntilChanged().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), null)
 
@@ -414,6 +422,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         kotlinx.coroutines.withTimeout(3000) {
             val e = prefs.extraTvs.firstOrNull { it.id == id }
             when {
+                // A Roku player always says it's on; only playback says the TV is on.
+                e?.kind == "roku" && e.isTv == false -> RokuClient(e.ip).mediaPlayer().playing.takeIf { it }
                 e?.kind == "roku" -> RokuClient(e.ip).deviceInfo().isOn
                 e?.kind == "firetv" -> if (fireTv.entry?.id == id) fireTv.refreshPower() else kotlinx.coroutines.withContext(Dispatchers.IO) {
                     AdbConnection(e.ip, prefs.adbKey).use {
@@ -456,6 +466,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         roku.entry = prefs.extraTvs.firstOrNull { it.id == id && it.kind == "roku" }
         googleTv.entry = prefs.extraTvs.firstOrNull { it.id == id && it.kind == "googletv" }
         fireTv.entry = prefs.extraTvs.firstOrNull { it.id == id && it.kind == "firetv" }
+        // Switching rooms: what the old room was doing (and a button's pending state) goes with it.
+        if (id != _activeTvId.value) { pending = null; pokes.value++ }
         val old = _activeLinks.value
         val now = links(id)
         if (now !== old) {
@@ -731,7 +743,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun volume(steps: Int) = volumePulse.run { value = System.currentTimeMillis() to steps }.let { volumeNow(steps) }
 
     private fun volumeNow(steps: Int) = act {
-        if (dp.sonosIp != null) { sonos.change(steps); return@act }
+        if (dp.sonosIp != null) {
+            // Ask first: a volume press could wake an Apple TV that went to sleep on its own.
+            if (hasAppleTv && !isSmart) appleTv.refreshAwake()
+            // Watching the Apple TV: go over HDMI like the Siri remote (see sonosViaHdmi). Else Wi-Fi.
+            if (sonosViaHdmi() && runCatching { appleTvVolume(steps) }.isSuccess) {
+                scope.launch { delay(800); sonos.refresh() }
+                return@act
+            }
+            sonos.change(steps); return@act
+        }
         val n = kotlin.math.abs(steps)
         when {
             isSmart -> repeat(n) { smart?.volumeStep(steps > 0) }
@@ -742,6 +763,47 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             dp.tvIp != null -> repeat(n) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
             else -> throw IOException("Nothing in ${activeName} controls volume yet.")
         }
+    }
+
+    private suspend fun appleTvVolume(steps: Int) = appleTv.withClient { atv ->
+        repeat(kotlin.math.abs(steps)) { atv.press(if (steps > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) }
+    }
+
+    /**
+     * Whether app volume for a Sonos should go through the Apple TV over HDMI instead of
+     * straight to the Sonos over Wi-Fi.
+     *
+     * After the TV comes on (however it was turned on), the HDMI chain from the TV to the
+     * Sonos starts silent, and only a volume press that travels over HDMI wakes it: the Siri or
+     * Samsung remote does that, a Wi-Fi volume change to the Sonos doesn't (its level moves on
+     * screen but there's still no sound). So while you're watching the Apple TV, the app's
+     * volume takes the same HDMI route as the Siri remote. On another input, or with the Apple
+     * TV asleep, it goes straight to the Sonos as before. Only rooms with a Sonos and an Apple TV.
+     */
+    private fun sonosViaHdmi(): Boolean {
+        if (dp.sonosIp == null || !hasAppleTv || isSmart) return false
+        if (appleTv.awake.value != true) return false
+        val input = _roomInput.value[_activeTvId.value]
+        return input == null || input == dp.appleTvInput
+    }
+
+    /**
+     * Right after the app turns things on: one volume-up through the Apple TV over HDMI, so
+     * there's sound without having to press volume first, then the Sonos goes to the room's
+     * start volume (Settings), or back to the level it had. Only rooms with a Sonos; the HDMI
+     * press only with an Apple TV.
+     */
+    private suspend fun wakeSoundbarOverHdmi() {
+        if (dp.sonosIp == null) return
+        val start = dp.startVolume
+        val before = if (start == null) sonos.levelNow() else null
+        if (hasAppleTv) {
+            delay(2500) // let the Apple TV's HDMI announcement settle first
+            if (runCatching { appleTvVolume(1) }.isFailure && start == null) return
+            delay(1500)
+        }
+        val target = start ?: before?.takeIf { it > 0 }
+        if (target != null) runCatching { sonos.setNow(target) } else sonos.refresh()
     }
 
     fun toggleMute() = act {
@@ -781,14 +843,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun allOn() = act {
         val st = smart
         if (isSmart && st != null) { st.powerOn(); scope.launch { delay(4000); runCatching { st.refreshState() } }; return@act }
-        coroutineScope {
-            val atv = async { runCatching { wakeAppleTvPatiently() } }
-            val tvJob = async { runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = true) } }
-            tvJob.await().getOrThrow()
-            if (atv.await().isSuccess) appleTv.setAwake(true)
-            atv.await().getOrThrow()
-        }
-        scope.launch { sonos.refresh() }
+        val wasOn = activeOn.value == true
+        // TV first, then the Apple TV (see wakeAppleTvAfterTv for why the order matters).
+        val tvResult = runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = true) }
+        val atv = runCatching { wakeAppleTvAfterTv() }
+        // A TV the network couldn't turn on still comes on over HDMI when the Apple TV wakes.
+        if (atv.isFailure) tvResult.getOrThrow()
+        atv.getOrThrow()
+        scope.launch { if (!wasOn) wakeSoundbarOverHdmi(); sonos.refresh() }
     }
 
     fun allOff() = act {
@@ -863,8 +925,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
         if (isFireTv) {
             ensureSmartOn()
-            val pkg = fireTv.packageFor(service.apiId) ?: throw IOException("${service.displayName} isn't installed on ${activeName}'s Fire TV")
-            fireTv.launch(pkg)
+            try { fireTv.launchService(service.apiId) } catch (e: IOException) {
+                throw IOException("${service.displayName}: ${e.message}", e)
+            }
             return@act
         }
         if (isGoogleTv) {
@@ -900,15 +963,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      *  3. opening the app and typing the title into its search (Netflix, which isn't in the
      *     Apple TV app). Apps that take links just open, with a note on what went wrong.
      */
-    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false) {
+    /** [ep]: the episode's season and number, when playing one episode of a show. */
+    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null) {
         val name = if (picked.viaHulu) "Disney+" else picked.serviceName
         val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
         act {
             runCatching {
                 when {
                     isRoku -> watchOnRoku(picked, title, series, episode, id)
-                    isGoogleTv -> watchOnGoogleTv(picked, title, id)
-                    isFireTv -> watchOnFireTv(picked, title, id)
+                    isGoogleTv -> watchOnGoogleTv(picked, title, id, ep)
+                    isFireTv -> watchOnFireTv(picked, title, id, ep)
                     else -> watchOnAppleTv(picked, title, id)
                 }
             }.onFailure { launches.failed(id); if (it is kotlinx.coroutines.CancellationException) throw it; report(it) }
@@ -1070,7 +1134,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * titles use the Prime app's gti link. Without one, the app opens and the search helper
      * types the title. Hulu titles go to Disney+, as everywhere.
      */
-    private suspend fun watchOnGoogleTv(picked: WatchOption, title: String?, id: Long) {
+    private suspend fun watchOnGoogleTv(picked: WatchOption, title: String?, id: Long, ep: Pair<Int, Int>? = null) {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
         val option = looked?.getOrNull() ?: picked
         ensureSmartOn()
@@ -1078,8 +1142,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val serviceName = if (option.viaHulu) "Disney+" else option.serviceName
         // Only a link the service's TV app is known to take; anything else would open the TV's web browser.
         val direct = if (option.viaHulu || option.url.isBlank()) null else GoogleTvLinks.tvLink(serviceId, option.url)
-        val fromPage = if (direct == null && serviceId == "prime" && option.url.isNotBlank()) primeAppLink(option.url) else null
-        val url = direct ?: fromPage
+        val episodeLink = if (serviceId == "prime" && ep != null && option.url.isNotBlank()) runCatching { primeEpisodeLink(option.url, ep) }.getOrNull() else null
+        val fromPage = if (direct == null && episodeLink == null && serviceId == "prime" && option.url.isNotBlank()) primeAppLink(option.url) else null
+        val url = episodeLink ?: direct ?: fromPage
         val target = Launches.Target(appId = serviceName)
         if (url != null) {
             val t0 = System.currentTimeMillis()
@@ -1130,12 +1195,44 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return PrimeLinks.appLink(gti)
     }
 
+    /** A Prime title's web page (by its Prime id or ASIN), or null. */
+    private suspend fun primePage(id: String): String? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        PrimeLinks.pagesFor(id).firstNotNullOfOrNull { page ->
+            runCatching {
+                val req = okhttp3.Request.Builder().url(page)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                    .build()
+                primeHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+            }.getOrNull()
+        }
+    }
+
+    /**
+     * The Prime app link for one episode. Amazon's episode links (and the show's id) open the
+     * show's page, where Play resumes wherever you left off; the episode's own id opens that
+     * episode. It's read from the show's web page (or its season's), once, then remembered.
+     */
+    private suspend fun primeEpisodeLink(url: String, ep: Pair<Int, Int>): String? {
+        val (season, number) = ep
+        val base = PrimeLinks.gti(url) ?: PrimeLinks.asin(url) ?: return null
+        val key = "ep:$base:$season:$number"
+        primeIds.getString(key, null)?.let { return PrimeLinks.appLink(it) }
+        val html = primePage(base) ?: return null
+        val gti = PrimeLinks.episodeGti(html, season, number)
+            ?: PrimeLinks.seasonGti(html, season)?.let { sid -> primePage(sid)?.let { PrimeLinks.episodeGti(it, season, number) } }
+            ?: return null
+        if (gti == PrimeLinks.gti(url)) return null
+        primeIds.edit().putString(key, gti).apply()
+        return PrimeLinks.appLink(gti)
+    }
+
     /**
      * Plays a title on the Fire TV: the title's link handed to its app (Netflix, Disney+ and the
      * Apple TV app go straight to the title). Otherwise the app opens and the search helper types
      * the title. Hulu titles go to Disney+, as everywhere.
      */
-    private suspend fun watchOnFireTv(picked: WatchOption, title: String?, id: Long) {
+    private suspend fun watchOnFireTv(picked: WatchOption, title: String?, id: Long, ep: Pair<Int, Int>? = null) {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
         val option = looked?.getOrNull() ?: picked
         ensureSmartOn()
@@ -1145,22 +1242,28 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // Prime Video takes only its own gti link (an Amazon web link does nothing); other apps take their web links.
         val url = when {
             option.viaHulu || option.url.isBlank() -> null
-            serviceId == "prime" -> PrimeLinks.gti(option.url)?.let(PrimeLinks::appLink) ?: primeAppLink(option.url)
+            // One episode: its own Prime id, so Prime opens that episode, not the show's resume point.
+            serviceId == "prime" -> (if (ep != null) runCatching { primeEpisodeLink(option.url, ep) }.getOrNull() else null)
+                ?: PrimeLinks.gti(option.url)?.let(PrimeLinks::appLink) ?: primeAppLink(option.url)
             else -> GoogleTvLinks.forTv(serviceId, option.url)
         }
+        fireTv.noteLink("play ${title ?: ""}${ep?.let { " S${it.first} E${it.second}" } ?: ""}: link ${option.url.ifBlank { "(none)" }} -> ${url ?: "(app + search)"}")
         val target = Launches.Target(appId = pkg)
         if (url != null) {
+            // Was the app already on screen? Started cold, some apps (Disney+) drop the link.
+            runCatching { fireTv.refresh() }
+            val cold = fireTv.frontApp != pkg
             val t0 = System.currentTimeMillis()
             if (runCatching { fireTv.openLink(url, pkg) }.getOrDefault(false)) {
                 if (serviceId in FireTv.titleLinksWork || title == null) {
-                    launches.sent(id, Launches.Landing.TITLE, target, again = { fireTv.openLink(url, pkg) }, sentAtMs = t0)
+                    launches.sent(id, Launches.Landing.TITLE, target, again = { fireTv.openLink(url, pkg) }, sentAtMs = t0, coldStart = cold)
                 } else {
                     launches.sent(id, Launches.Landing.TITLE, target, search = { startRokuSearch(title, serviceName, serviceId) }, sentAtMs = t0)
                 }
                 return
             }
         }
-        fireTv.launch(pkg)
+        fireTv.launchService(serviceId)
         if (title != null) { startRokuSearch(title, serviceName, serviceId); launches.sent(id, Launches.Landing.SEARCH, target) }
         else { _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title."); launches.sent(id, Launches.Landing.APP, target) }
     }
@@ -1303,12 +1406,31 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             dp.tvIp != null -> runCatching { tv.refreshPower() }.getOrNull() != true
             else -> false
         }
-        // Turn the TV on first, without waiting on the Apple TV: when everything is off, the Apple TV
-        // in deep sleep often doesn't answer on the network until the TV wakes it over HDMI.
-        val tvJob = if (tvWasOff) scope.launch { runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = false) } } else null
-        if (tvWasOff) say("Turning on the TV and Apple TV…", progress = true)
+        // Turn the TV on first, then the Apple TV: when everything is off, the Apple TV in deep sleep
+        // often doesn't answer on the network until the TV wakes it over HDMI, and it must announce
+        // itself to a TV that's already up or the soundbar gets no sound (see wakeAppleTvAfterTv).
+        if (tvWasOff) {
+            say("Turning on the TV and Apple TV…", progress = true)
+            runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = false) }
+            wakeAppleTvAfterTv()
+            scope.launch { wakeSoundbarOverHdmi() }
+            delay(1500) // give the Apple TV a moment to finish waking before opening the app
+        } else wakeAppleTvPatiently()
+    }
+
+    /**
+     * Wakes the Apple TV once the TV is already on and on its input, then wakes it once more.
+     *
+     * Order matters for sound. A waking Apple TV tells the TV over HDMI-CEC "I'm the source
+     * now", and that is what makes the TV send its sound on to the soundbar (eARC). If the Apple
+     * TV says it while the TV is still booting, the TV misses it: the picture shows and the
+     * soundbar's volume moves, but no sound comes out until a Siri remote press makes the Apple
+     * TV say it again. Waking it after the TV is up, plus a second wake a moment later, does that.
+     */
+    private suspend fun wakeAppleTvAfterTv() {
         wakeAppleTvPatiently()
-        if (tvJob != null) delay(1500) // give the Apple TV a moment to finish waking before opening the app
+        delay(2000)
+        runCatching { appleTv.withClient { it.wake() } }
     }
 
     /** Keeps trying to reach and wake the Apple TV for up to [timeoutMs], since it can take a while to come up from sleep. */

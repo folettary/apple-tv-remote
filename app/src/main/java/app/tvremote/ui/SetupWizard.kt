@@ -99,7 +99,7 @@ fun SetupWizard(hub: DeviceHub, onCancel: (() -> Unit)? = null, onFinished: () -
     Column(Modifier.fillMaxSize().background(Palette.Background).statusBarsPadding().navigationBarsPadding()) {
         if (step != Step.WELCOME && step != Step.DONE) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { back() }) { Text("Back", color = Palette.TextDim) }
+                AppButton(style = ButtonStyle.Quiet, small = true, onClick = { back() }) { Text("Back") }
                 LinearProgressIndicator(
                     progress = { step.ordinal / (steps.size - 1f) },
                     modifier = Modifier.weight(1f).padding(horizontal = 12.dp).clip(CircleShape),
@@ -108,7 +108,7 @@ fun SetupWizard(hub: DeviceHub, onCancel: (() -> Unit)? = null, onFinished: () -
                 )
                 Text("${step.ordinal}/${steps.size - 2}", color = Palette.TextDim, style = MaterialTheme.typography.labelMedium)
                 // Leave setup at any point; whatever was finished is kept, the rest is in Settings.
-                TextButton(onClick = onFinished) { Text("Skip setup", color = Palette.TextDim) }
+                AppButton(style = ButtonStyle.Quiet, small = true, onClick = onFinished) { Text("Skip setup") }
             }
         }
         AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "wizard", modifier = Modifier.weight(1f)) { s ->
@@ -141,18 +141,12 @@ internal fun Title(text: String, sub: String? = null) {
 
 @Composable
 internal fun Primary(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth().height(56.dp),
-        shape = RoundedCornerShape(18.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = Palette.Text, contentColor = Palette.Background),
-    ) { Text(text, fontWeight = FontWeight.SemiBold) }
+    AppButton(text, Modifier.fillMaxWidth().height(56.dp), enabled = enabled, onClick = onClick)
 }
 
 @Composable
 internal fun Secondary(text: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) { Text(text, color = Palette.TextDim) }
+    AppButton(text, Modifier.fillMaxWidth(), style = ButtonStyle.Quiet, onClick = onClick)
 }
 
 @Composable
@@ -526,8 +520,8 @@ internal fun SonosStep(hub: DeviceHub, onDone: () -> Unit) {
         chosen != null -> {
             Success("Volume controls ${chosen}")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { hub.volume(-1) }, Modifier.weight(1f)) { Text("Test −") }
-                Button(onClick = { hub.volume(+1) }, Modifier.weight(1f)) { Text("Test +") }
+                AppButton(onClick = { hub.volume(-1) }, Modifier.weight(1f)) { Text("Test −") }
+                AppButton(onClick = { hub.volume(+1) }, Modifier.weight(1f)) { Text("Test +") }
             }
             Primary("Continue", onClick = onDone)
         }

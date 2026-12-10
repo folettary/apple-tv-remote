@@ -168,8 +168,11 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
 
     LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Row(Modifier.padding(start = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                Spacer(Modifier.weight(1f))
+                // Where Play goes, and the switch to send it to another room.
+                PlayTarget(hub)
             }
         }
         item {
@@ -213,8 +216,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                         val seen = MOVIE_KEY in savedTitle.watched
                         Spacer(Modifier.height(8.dp))
                         Row(
-                            Modifier.clip(RoundedCornerShape(50)).clickable { hub.library.setWatched(ref.id, listOf(MOVIE_KEY), !seen) }
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh).clickable { hub.library.setWatched(ref.id, listOf(MOVIE_KEY), !seen) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(if (seen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, tint = if (seen) Palette.Green else Palette.TextDim, modifier = Modifier.size(20.dp))
@@ -256,7 +259,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             label = if (savedTitle != null && st.nextUp != null) "UP NEXT" else "LATEST EPISODE",
                             ep = hero,
                             newCount = if (savedTitle != null) st.unwatched.size else 0,
-                        ) { opt -> Guard.check(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
+                        ) { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
                     }
                     if (st.released) st.upcoming?.airDate?.let { d ->
                         item {
@@ -288,12 +291,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     }
                     val inSeason = eps.filter { it.season == shownSeason && it.aired }.map { it.key }
                     if (savedTitle != null && inSeason.isNotEmpty()) item {
-                        Text(
-                            "Mark season $shownSeason watched",
-                            color = Palette.Accent, style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(8.dp))
-                                .clickable { hub.library.setWatched(ref.id, inSeason, true) }.padding(vertical = 4.dp),
-                        )
+                        AppButton("Mark season $shownSeason watched", Modifier.padding(horizontal = 20.dp), style = ButtonStyle.Secondary, small = true, icon = Icons.Rounded.Check) { hub.library.setWatched(ref.id, inSeason, true) }
                     }
                     items(eps.filter { it.season == shownSeason }.distinctBy { it.key }, key = { it.key }) { ep ->
                         EpisodeRow(
@@ -301,7 +299,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             // Nothing to mark for an episode that isn't out yet.
                             watched = if (ep.aired) savedTitle?.watched?.contains(ep.key) else null,
                             onToggleWatched = { hub.library.setWatched(ref.id, listOf(ep.key), it) },
-                            onPlay = { opt -> Guard.check(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, ep, opt) } },
+                            onPlay = { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, ep, opt) } },
                             hub = hub,
                             title = ref.title,
                         )
@@ -313,19 +311,19 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     }
 
     if (askCaughtUp) {
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { askCaughtUp = false },
             title = { Text("Add ${ref.title}") },
             text = { Text("Are you caught up? The app will then only flag episodes that come out from now on.") },
             confirmButton = {
-                TextButton(onClick = {
+                AppButton(style = ButtonStyle.Quiet, onClick = {
                     val airedKeys = data?.episodes.orEmpty().filter { it.aired }.map { it.key }.toSet()
                     hub.library.add(asShow(ref, show), airedKeys)
                     askCaughtUp = false
                 }) { Text("I'm caught up") }
             },
             dismissButton = {
-                TextButton(onClick = { hub.library.add(asShow(ref, show)); askCaughtUp = false }) { Text("Not yet") }
+                AppButton(style = ButtonStyle.Quiet, onClick = { hub.library.add(asShow(ref, show)); askCaughtUp = false }) { Text("Not yet") }
             },
         )
     }
@@ -339,8 +337,7 @@ private fun asShow(ref: TitleRef, show: Show?): Show =
 @Composable
 fun SaveButton(saved: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(if (saved) Palette.SurfaceHigh else Palette.Text)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
+        Modifier.tactile(RoundedCornerShape(50), onClick = onClick).background(if (saved) Palette.SurfaceHigh else Palette.Text).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(if (saved) Icons.Rounded.Check else Icons.Rounded.Add, null, tint = if (saved) Palette.Text else Palette.Background, modifier = Modifier.size(18.dp))
@@ -404,10 +401,11 @@ fun Badge(text: String) {
 /** Wide white play button with the service icon: the obvious thing to tap. */
 @Composable
 fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
+    val p = rememberPress()
     Row(
-        Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.press(p).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp))
             .background(if (opt.included) Palette.Text else Palette.SurfaceHighest)
-            .clickable(onClick = onClick).padding(horizontal = 10.dp),
+            .pressClick(p, onClick = onClick).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ServiceBadge(opt, 32)
@@ -428,12 +426,12 @@ fun WatchOptions(hub: DeviceHub, options: List<WatchOption>, title: String, onPl
     val paid = options.filterNot { it.included }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (options.isEmpty()) Text("Not available to stream right now", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
-        included.forEach { opt -> PlayPill(opt) { Guard.check(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } } }
+        included.forEach { opt -> PlayPill(opt) { Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } } }
         if (paid.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface)) {
                 paid.forEachIndexed { i, opt ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { Guard.check(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().clickable { Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } }.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ServiceBadge(opt, 26)
@@ -495,7 +493,7 @@ private fun EpisodeRow(
                 )
                 Spacer(Modifier.width(10.dp))
             }
-            val canExpand = ep.summary != null || (ep.aired && ep.options.size > 1)
+            val canExpand = ep.summary != null || ep.still != null || (ep.aired && ep.options.size > 1)
             Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = canExpand) { expanded = !expanded }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("E${ep.number}", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
@@ -515,20 +513,36 @@ private fun EpisodeRow(
                 Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "Less" else "More", tint = Palette.TextDim)
             }
             if (best != null) {
+                val p = rememberPress()
                 Box(
-                    Modifier.size(42.dp).clip(CircleShape).background(if (best.included) Palette.Text else Palette.SurfaceHighest)
-                        .clickable { onPlay(best) },
+                    Modifier.press(p).size(42.dp).clip(CircleShape).background(if (best.included) Palette.Text else Palette.SurfaceHighest)
+                        .pressClick(p) { onPlay(best) },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = if (best.included) Palette.Background else Palette.Text) }
             }
         }
         AnimatedVisibility(expanded) {
             Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ep.still?.let { EpisodeStill(it, ep.title) }
                 ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
                 if (ep.aired && ep.options.size > 1) WatchOptions(hub, ep.options.drop(1), title)
             }
         }
     }
+}
+
+/** The episode's still, wide like the TV. Nothing at all if it fails to load (no broken box). */
+@Composable
+private fun EpisodeStill(url: String, title: String) {
+    var failed by remember(url) { mutableStateOf(false) }
+    if (failed) return
+    AsyncImage(
+        model = url,
+        contentDescription = title,
+        contentScale = ContentScale.Crop,
+        onError = { failed = true },
+        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh),
+    )
 }
 
 /** "Coming to Netflix · Fri, Dec 18" for a title that isn't out yet. */

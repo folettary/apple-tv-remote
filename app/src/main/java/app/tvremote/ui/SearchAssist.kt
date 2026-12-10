@@ -105,9 +105,9 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
             }
 
             if (s.stage == Stage.TYPED) {
-                Button(onClick = { hub.assistDismiss() }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Palette.SurfaceHighest, contentColor = Palette.Text)) { Text("Done") }
+                AppButton(onClick = { hub.assistDismiss() }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Palette.SurfaceHighest, contentColor = Palette.Text)) { Text("Done") }
             } else if (s.typeOnTap) {
-                Button(
+                AppButton(
                     onClick = { hub.assistTypeNow() },
                     enabled = s.stage != Stage.NAVIGATING,
                     modifier = Modifier.fillMaxWidth(),
@@ -116,7 +116,7 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
                     Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Type it", fontWeight = FontWeight.SemiBold)
                 }
             } else if (s.canNavigate) {
-                Button(
+                AppButton(
                     onClick = { hub.assistGoToSearch() },
                     enabled = s.stage != Stage.NAVIGATING,
                     modifier = Modifier.fillMaxWidth(),
