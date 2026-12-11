@@ -4,6 +4,8 @@ import android.content.Context
 import app.tvremote.core.search.EpisodeMatch
 import app.tvremote.core.search.ImageSet
 import app.tvremote.core.search.Show
+import app.tvremote.core.search.StreamingDates
+import app.tvremote.core.search.Tmdb
 import app.tvremote.core.search.TvMaze
 import app.tvremote.core.search.TvMazeIds
 import app.tvremote.core.search.VerticalImage
@@ -168,7 +170,10 @@ class Library(context: Context, private val hub: DeviceHub) {
     private val sp = context.getSharedPreferences("library", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
     private val filesDir = context.filesDir
-    /** Only for the one-time move of watched marks and of shows saved with a TVmaze id. */
+    /**
+     * TVmaze: streaming release dates (see [streamingList]), and the one-time move of watched marks
+     * and of shows saved with a TVmaze id.
+     */
     private val tvMaze = TvMaze()
 
     init {
@@ -189,7 +194,7 @@ class Library(context: Context, private val hub: DeviceHub) {
     private val snapDir = java.io.File(context.cacheDir, "mylist")
     private val seriesSnaps = ConcurrentHashMap<String, SeriesData>()
     private val movieSnaps = ConcurrentHashMap<String, DeviceHub.Availability>()
-    /** TVmaze's id for a show, from snapshots saved before TMDB took over (for the one-time mark move). */
+    /** TVmaze's id for a show (kept in its snapshot), so later checks take one call. */
     private val mazeIds = ConcurrentHashMap<String, Int>()
     private val _snapshotReady = MutableStateFlow(false)
     /** True once the saved snapshot has been read (a moment after the app starts). */
@@ -366,6 +371,42 @@ class Library(context: Context, private val hub: DeviceHub) {
         return listOf(preferred.copy(url = "")) + options
     }
 
+    /**
+     * The episode list of the streaming service a show comes from, when that's one of your apps:
+     * TVmaze lists a streaming show's episodes by the day they stream, where TMDB has the TV
+     * broadcast (Dexter: Resurrection streams on Paramount+ on Friday, airs on Showtime on Sunday).
+     * Null for a broadcast show, a service you don't have, or when TVmaze can't be reached.
+     */
+    private suspend fun streamingList(showId: String, imdbId: String?, title: String, firstAirDate: String?): List<EpisodeMatch.Ep>? {
+        val known = mazeIds[showId]
+        val s = runCatching { tvMaze.series(imdbId, title, known) }.getOrNull() ?: return null
+        // Found by name only: the same show only if it premiered the same year.
+        val year = s.show.premiered?.take(4)
+        if (known == null && (imdbId == null || s.show.imdbId != imdbId) && (year == null || year != firstAirDate?.take(4))) return null
+        mazeIds[showId] = s.show.id
+        val web = s.show.webChannel?.name ?: return null
+        val sid = Tmdb.serviceId(web) ?: return null
+        val mine = hub.prefs.myServices
+        if (sid !in mine && !(sid == "hulu" && "disney" in mine)) return null
+        return s.episodes.filter { it.number != null && it.season > 0 }.map {
+            EpisodeMatch.Ep(it.season, it.number!!, it.name, it.airdate?.let { d -> runCatching { LocalDate.parse(d.take(10)) }.getOrNull() })
+        }
+    }
+
+    /**
+     * The day a series' next episode (or premiere) that TMDB dates [tmdbDate] streams, for a show
+     * not loaded in My List (Discover's Coming soon). [tmdbDate] itself when it doesn't stream earlier.
+     */
+    suspend fun streamingDate(tvId: String, imdbId: String?, tmdbDate: LocalDate): LocalDate {
+        val series = hub.tmdbSeries(tvId) ?: return tmdbDate
+        if (!StreamingDates.worthChecking(series.networks)) return tmdbDate
+        val eps = series.episodes.map { EpisodeMatch.Ep(it.season, it.number, it.name, it.airDate?.let { d -> runCatching { LocalDate.parse(d.take(10)) }.getOrNull() }) }
+        val stream = streamingList(tvId, series.imdbId ?: imdbId, series.name, series.firstAirDate) ?: return tmdbDate
+        val earlier = StreamingDates.earlier(eps, stream)
+        val ep = eps.filter { it.airDate == tmdbDate }.minWithOrNull(compareBy({ it.season }, { it.number })) ?: return tmdbDate
+        return earlier[ep.key] ?: tmdbDate
+    }
+
     /** What's already loaded for this show (any age), so a screen can draw it at once. */
     fun cached(showId: String): SeriesData? = cache[showId]?.data ?: seriesSnaps[showId]
 
@@ -393,6 +434,8 @@ class Library(context: Context, private val hub: DeviceHub) {
             val seriesAsync = async { tid?.let { hub.tmdbSeries(it) } }
             val apiShow = details.await()
             val series = seriesAsync.await()
+            // Streaming days, for a show that streams before (or instead of) its TV broadcast.
+            val streamAsync = async { if (series == null || !StreamingDates.worthChecking(series.networks)) null else streamingList(showId, series.imdbId ?: imdbId, series.name.ifBlank { title }, series.firstAirDate) }
             if (series == null) {
                 // TMDB couldn't be reached (or doesn't know the show yet): keep what was shown last
                 // rather than a list numbered another way.
@@ -416,6 +459,7 @@ class Library(context: Context, private val hub: DeviceHub) {
             val tm = series?.episodes.orEmpty()
             val tmEps = tm.map { EpisodeMatch.Ep(it.season, it.number, it.name, date(it.airDate)) }
             val tmByKey = tmEps.associateBy { it.key }
+            val streamDay = StreamingDates.earlier(tmEps, streamAsync.await().orEmpty())
             // Each catalog episode's link goes on the TMDB episode with the same title; by number
             // only when one side has no real title. An unmatched link is left off (that episode's
             // link is then looked up on play) rather than put on the wrong episode.
@@ -432,7 +476,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 EpisodeItem(
                     season = e.season, number = e.number,
                     title = e.name?.takeIf { it.isNotBlank() } ?: sa?.title?.takeIf { it.isNotBlank() } ?: "Episode ${e.number}",
-                    airDate = date(e.airDate),
+                    airDate = streamDay["S${e.season}E${e.number}"] ?: date(e.airDate),
                     options = sa?.let { hub.watchOptions(it.streamingOptions) }.orEmpty(),
                     summary = e.overview?.takeIf { it.isNotBlank() } ?: sa?.overview?.takeIf { it.isNotBlank() },
                     still = e.still,

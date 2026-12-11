@@ -117,6 +117,7 @@ internal data class TmdbTvDetails(
     @SerialName("first_air_date") val firstAirDate: String? = null,
     @SerialName("last_episode_to_air") val lastEpisodeToAir: TmdbEpisodeRef? = null,
     @SerialName("next_episode_to_air") val nextEpisodeToAir: TmdbEpisodeRef? = null,
+    val networks: List<TmdbNetwork> = emptyList(),
 )
 
 @Serializable
@@ -172,7 +173,8 @@ data class TmdbSeries(
 }
 
 /** A coming release: the date, and the app when TMDB's note names one (movies only). */
-data class DigitalRelease(val date: java.time.LocalDate, val note: String?)
+/** [networks]: for a series, where TMDB says it airs (its date is that network's). */
+data class DigitalRelease(val date: java.time.LocalDate, val note: String?, val networks: List<String> = emptyList())
 
 @Serializable
 internal data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
@@ -308,7 +310,7 @@ class Tmdb(
         val d = withContext(Dispatchers.IO) { json.decodeFromString<TmdbTvDetails>(get("tv/${item.id}")) }
         if (d.lastEpisodeToAir != null) return null
         val date = (d.nextEpisodeToAir?.airDate ?: d.firstAirDate)?.let { runCatching { java.time.LocalDate.parse(it.take(10)) }.getOrNull() } ?: return null
-        return DigitalRelease(date, null).takeIf { !date.isBefore(today) }
+        return DigitalRelease(date, null, d.networks.mapNotNull { it.name }).takeIf { !date.isBefore(today) }
     }
 
     /** A movie's digital release in the last two weeks (TMDB's where-to-watch can lag behind it), or null. */
