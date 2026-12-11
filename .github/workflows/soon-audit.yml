@@ -1,6 +1,6 @@
 name: Soon audit
 
-# Checks the Watch tab's Soon list against live TMDB and TVmaze data.
+# Checks the Watch tab's Soon list against live TMDB data.
 on:
   workflow_dispatch:
   push:

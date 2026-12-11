@@ -135,6 +135,14 @@ class Prefs(context: Context) {
     var keepRunning: Boolean
         get() = sp.getBoolean("keep_running", true)
         set(v) = edit { putBoolean("keep_running", v) }
+    /** Wi-Fi networks where one of your devices has answered (subnet, gateway and DNS), so home counts even with everything off. */
+    var homeNetworks: Set<String>
+        get() = sp.getStringSet("home_networks", null) ?: emptySet()
+        set(v) = sp.edit().putStringSet("home_networks", v).apply()
+    /** Whether the last check found the phone on a network with your devices (arriving says "Remote ready"). */
+    var wasHome: Boolean
+        get() = sp.getBoolean("was_home", true)
+        set(v) = sp.edit().putBoolean("was_home", v).apply()
     /** Phone volume keys control the Sonos while the app is open. */
     var volumeKeys: Boolean
         get() = sp.getBoolean("volume_keys", true)
@@ -170,8 +178,9 @@ class Prefs(context: Context) {
     /** The app drops a link on a cold start on this device, so it's sent again without waiting long. */
     fun resendNeeded(key: String): Boolean = sp.getBoolean("resend_$key", false)
     fun setResendNeeded(key: String, needed: Boolean) = sp.edit().putBoolean("resend_$key", needed).apply()
-    fun iconUrl(serviceId: String): String? = str("icon_$serviceId")
-    fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("icon_$serviceId", url).apply()
+    /** A service's app icon URL (TMDB's logo), kept once found. */
+    fun iconUrl(serviceId: String): String? = str("logo_$serviceId")
+    fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("logo_$serviceId", url).apply()
 
     /** The Living Room Apple TV's cached app list. */
     var cachedApps by living::cachedApps

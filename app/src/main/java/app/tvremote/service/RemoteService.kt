@@ -47,6 +47,8 @@ class RemoteService : Service() {
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0,
         )
         hub.keepAlive = true
+        running = true
+        instance = this
         hub.wake()
 
         // The TV's now playing as the phone's media player (artwork, seek bar), while something is on.
@@ -109,6 +111,8 @@ class RemoteService : Service() {
     private var nowPlayingMedia: NowPlayingMedia? = null
 
     override fun onDestroy() {
+        running = false
+        if (instance === this) instance = null
         nowPlayingMedia?.release()
         scope.cancel()
         hub.keepAlive = false
@@ -216,18 +220,40 @@ class RemoteService : Service() {
         const val NOTIFICATION_ID = 1
         const val ACTION_STOP = "app.tvremote.STOP"
 
-        fun start(context: Context) {
-            try {
-                ContextCompat.startForegroundService(context, Intent(context, RemoteService::class.java))
-            } catch (e: Exception) {
-                // Android refuses to start foreground services from the background in some
-                // cases; the app starts it again the next time it is opened.
-                Log.w("RemoteService", "Could not start service", e)
-            }
+        /** True while the notification remote is up. */
+        @Volatile var running = false
+            private set
+        @Volatile private var instance: RemoteService? = null
+
+        /**
+         * Starts the notification remote. Call it through [HomeNetwork.check], which starts it
+         * only on a network with your devices. False if Android refused.
+         */
+        fun start(context: Context): Boolean = try {
+            ContextCompat.startForegroundService(context, Intent(context, RemoteService::class.java))
+            true
+        } catch (e: Exception) {
+            // Android refuses to start foreground services from the background in some
+            // cases; the app starts it again the next time it is opened.
+            Log.w("RemoteService", "Could not start service", e)
+            false
         }
 
         fun stop(context: Context) {
-            context.startService(Intent(context, RemoteService::class.java).setAction(ACTION_STOP))
+            if (!running) return
+            runCatching { context.startService(Intent(context, RemoteService::class.java).setAction(ACTION_STOP)) }
+                .onFailure { stopNow() }
+        }
+
+        /** Takes the notification remote down (left the network with your devices). */
+        fun stopNow() {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                instance?.let { s ->
+                    s.hub.keepAlive = false
+                    ServiceCompat.stopForeground(s, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    s.stopSelf()
+                }
+            }
         }
 
         /** The app itself, on the Remote tab: what the notification opens. */

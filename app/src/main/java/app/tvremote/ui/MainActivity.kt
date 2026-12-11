@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
     private val prefs get() = (application as TvRemoteApp).prefs
 
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (prefs.keepRunning) RemoteService.start(this)
+        app.tvremote.service.HomeNetwork.check(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
         requestPermissions()
         intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { pendingTab.intValue = it }
         if (prefs.setupDone && !prefs.batteryAsked) { prefs.batteryAsked = true; askToRunInBackground(this) }
-        if (prefs.keepRunning) RemoteService.start(this)
+        app.tvremote.service.HomeNetwork.check(this)
 
         setContent {
             TvRemoteTheme {

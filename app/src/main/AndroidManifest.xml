@@ -78,6 +78,7 @@
 
         <receiver android:name=".service.ActionReceiver" android:exported="false" />
 
+        <receiver android:name=".service.HomeNetworkReceiver" android:exported="false" />
         <receiver android:name=".service.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

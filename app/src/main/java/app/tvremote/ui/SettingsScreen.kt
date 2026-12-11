@@ -142,11 +142,11 @@ fun SettingsScreen(hub: DeviceHub) {
             Label("REMOTE")
             Group {
                 Toggle(
-                    "Remote in your notifications", prefs.keepRunning, "Quick controls without opening the app",
-                    info = "Keeps a small remote in your notifications and a tile in Quick Settings, so you can pause, change volume or turn things off without opening the app. It also keeps the app connected to your devices, so buttons respond right away.",
+                    "Remote in your notifications", prefs.keepRunning, "While you're on Wi-Fi with your devices",
+                    info = "Keeps a small remote in your notifications whenever your phone is on a Wi-Fi network with one of your devices, so you can pause, change volume or turn things off without opening the app. It shows a short \"Remote ready\" note when you get home and goes away when you leave. While it's up, the app stays connected to your devices, so buttons respond right away. The Quick Settings tile works either way.",
                 ) {
                     prefs.keepRunning = it
-                    if (it) RemoteService.start(context) else RemoteService.stop(context)
+                    if (it) app.tvremote.service.HomeNetwork.check(context) else RemoteService.stop(context)
                 }
                 Toggle(
                     "Phone volume buttons change the TV's volume", prefs.volumeKeys, "While the app is open",
