@@ -117,6 +117,58 @@ internal data class TmdbTvDetails(
     @SerialName("next_episode_to_air") val nextEpisodeToAir: TmdbEpisodeRef? = null,
 )
 
+@Serializable
+data class TmdbEpisode(
+    @SerialName("season_number") val season: Int = 0,
+    @SerialName("episode_number") val number: Int = 0,
+    val name: String? = null,
+    val overview: String? = null,
+    @SerialName("air_date") val airDate: String? = null,
+    @SerialName("still_path") val stillPath: String? = null,
+) {
+    /** The episode's still, sharp at phone width. */
+    val still: String? get() = stillPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" }
+}
+
+@Serializable
+internal data class TmdbSeasonRef(@SerialName("season_number") val number: Int = 0)
+
+@Serializable
+internal data class TmdbSeasonDetail(val episodes: List<TmdbEpisode> = emptyList())
+
+@Serializable
+internal data class TmdbNetwork(val name: String? = null)
+
+@Serializable
+internal data class TmdbSeriesBase(
+    val name: String? = null,
+    val status: String? = null,
+    val overview: String? = null,
+    @SerialName("first_air_date") val firstAirDate: String? = null,
+    @SerialName("poster_path") val posterPath: String? = null,
+    val networks: List<TmdbNetwork> = emptyList(),
+    val seasons: List<TmdbSeasonRef> = emptyList(),
+    @SerialName("external_ids") val externalIds: TmdbExternalIds? = null,
+)
+
+/** A series and all its episodes, from TMDB. */
+data class TmdbSeries(
+    val id: Int,
+    val name: String,
+    /** "Returning Series", "Ended", "Canceled", "In Production", "Planned" or "Pilot". */
+    val status: String?,
+    val firstAirDate: String?,
+    val posterPath: String?,
+    val overview: String?,
+    /** Where it airs or streams, e.g. "Netflix" or "HBO". */
+    val networks: List<String>,
+    val imdbId: String?,
+    val episodes: List<TmdbEpisode>,
+) {
+    val ended: Boolean get() = status == "Ended" || status == "Canceled"
+    val poster: String? get() = posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w342$it" }
+}
+
 /** A coming release: the date, and the app when TMDB's note names one (movies only). */
 data class DigitalRelease(val date: java.time.LocalDate, val note: String?)
 
@@ -289,6 +341,38 @@ class Tmdb(
     /** The IMDb id for a TMDB title id like "tv/1399". */
     suspend fun imdbId(showId: String): String? = withContext(Dispatchers.IO) {
         json.decodeFromString<TmdbExternalIds>(get("$showId/external_ids")).imdbId?.takeIf { it.startsWith("tt") }
+    }
+
+    /**
+     * A series with every episode of every season (specials left out), in two calls for most
+     * shows: the show itself, then up to 20 seasons at once via append_to_response.
+     */
+    suspend fun series(tvId: Int): TmdbSeries = withContext(Dispatchers.IO) {
+        val base = json.decodeFromString<TmdbSeriesBase>(get("tv/$tvId", mapOf("language" to "en-US", "append_to_response" to "external_ids")))
+        val numbers = base.seasons.map { it.number }.filter { it > 0 }.distinct().sorted()
+        val episodes = numbers.chunked(20).flatMap { chunk ->
+            val body = json.parseToJsonElement(get("tv/$tvId", mapOf("language" to "en-US", "append_to_response" to chunk.joinToString(",") { "season/$it" })))
+                as? kotlinx.serialization.json.JsonObject ?: throw IOException("TMDB sent an unexpected reply")
+            chunk.flatMap { n ->
+                val season = body["season/$n"] ?: return@flatMap emptyList<TmdbEpisode>()
+                json.decodeFromJsonElement(TmdbSeasonDetail.serializer(), season).episodes
+            }
+        }.filter { it.season > 0 && it.number > 0 }.distinctBy { it.season to it.number }.sortedWith(compareBy({ it.season }, { it.number }))
+        TmdbSeries(
+            id = tvId, name = base.name.orEmpty(), status = base.status, firstAirDate = base.firstAirDate?.takeIf { it.isNotBlank() },
+            posterPath = base.posterPath, overview = base.overview, networks = base.networks.mapNotNull { it.name },
+            imdbId = base.externalIds?.imdbId?.takeIf { it.startsWith("tt") }, episodes = episodes,
+        )
+    }
+
+    /** TMDB's series id for an exact title (and year, when known): only when exactly one fits. */
+    suspend fun seriesIdByTitle(title: String, year: Int?): Int? = withContext(Dispatchers.IO) {
+        fun norm(t: String) = t.lowercase().replace("&", "and").filter { it.isLetterOrDigit() }
+        val want = norm(title).ifEmpty { return@withContext null }
+        val hits = json.decodeFromString<TmdbPage>(get("search/tv", mapOf("query" to title, "language" to "en-US"))).results
+            .filter { norm(it.name ?: "") == want }
+            .filter { h -> year == null || h.firstAirDate.isNullOrBlank() || (h.firstAirDate.take(4).toIntOrNull()?.let { kotlin.math.abs(it - year) <= 1 } ?: true) }
+        hits.singleOrNull()?.id
     }
 
     companion object {

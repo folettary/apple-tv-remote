@@ -20,7 +20,8 @@ jobs:
       - name: Run audit
         env:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
-        run: ./gradlew :core:test --tests '*SoonLiveAudit*' --rerun-tasks
+          SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
+        run: ./gradlew :core:test --tests '*ApiCompareSoonLiveAudit*' --rerun-tasks
       - name: Report
         if: always()
         run: cat core/build/api-compare.txt; cat core/build/soon-audit.txt core/build/soon-audit-seasons.txt core/build/soon-audit-upcoming.txt || true
