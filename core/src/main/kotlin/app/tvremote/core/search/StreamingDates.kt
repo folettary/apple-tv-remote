@@ -27,8 +27,9 @@ object StreamingDates {
 
     /**
      * For each episode of [tmdb] that streams before TMDB's date, its streaming date, by episode key
-     * ("S2E7"). [stream] is the streaming service's list. Episodes [stream] doesn't list yet (far
-     * ahead) get the season's lead when two or more listed episodes of that season all agree on it.
+     * ("S2E7"). [stream] is the streaming service's list. Episodes it doesn't list yet (far ahead),
+     * or lists differently (titles and order of unaired episodes can differ between catalogs), get
+     * the season's lead when two or more matched episodes of that season all agree on it.
      */
     fun earlier(tmdb: List<EpisodeMatch.Ep>, stream: List<EpisodeMatch.Ep>): Map<String, LocalDate> {
         if (stream.isEmpty()) return emptyMap()
@@ -37,12 +38,15 @@ object StreamingDates {
         val matched = HashSet<String>()
         for (t in tmdb) {
             val s = match(t, stream) ?: continue
-            matched += t.key
             val td = t.airDate ?: continue
             val sd = s.airDate ?: continue
             val lead = td.toEpochDay() - sd.toEpochDay()
+            // A lead outside 0..MAX_EARLY means the catalogs disagree about that episode (an
+            // unaired season's order or titles still changing): it says nothing about the date.
+            if (lead !in 0..MAX_EARLY) continue
+            matched += t.key
             leads.getOrPut(t.season) { mutableListOf() } += lead
-            if (lead in 1..MAX_EARLY) out[t.key] = sd
+            if (lead > 0) out[t.key] = sd
         }
         for (t in tmdb) {
             if (t.key in matched) continue

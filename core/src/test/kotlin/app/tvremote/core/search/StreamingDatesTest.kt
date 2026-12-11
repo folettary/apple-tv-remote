@@ -74,4 +74,22 @@ class StreamingDatesTest {
         assertEquals(false, StreamingDates.worthChecking(listOf("Hulu", "Disney+")))
         assertEquals(false, StreamingDates.worthChecking(listOf("Paramount+")))
     }
+
+    @Test fun unairedEpisodesListedDifferently() {
+        // Yellowjackets S4, live data Dec 11 2026: the catalogs agree on E1-E4, then differ on titles and order.
+        val tmdb = listOf(ep(4, 3, "She's Made of Iron, Sir", "2026-12-06"), ep(4, 4, "Burnout", "2026-12-13"),
+            ep(4, 5, "Gestalt", "2026-12-20"), ep(4, 6, "Oops! All Berries", "2026-12-27"), ep(4, 7, "Other Tai", "2027-01-03"))
+        val maze = listOf(ep(4, 3, "She's Made of Iron, Sir", "2026-12-04"), ep(4, 4, "Burnout", "2026-12-11"),
+            ep(4, 5, "Feed on the Weak", "2026-12-18"), ep(4, 6, "Other Ty", "2026-12-25"), ep(4, 7, "Oops! All Berries", "2027-01-01"))
+        val r = StreamingDates.earlier(tmdb, maze)
+        assertEquals(LocalDate.parse("2026-12-18"), r["S4E5"])
+        assertEquals(LocalDate.parse("2026-12-25"), r["S4E6"])
+        assertEquals(LocalDate.parse("2027-01-01"), r["S4E7"])
+    }
+
+    @Test fun sameDayShowsStayPut() {
+        val tmdb = listOf(ep(1, 1, "A", "2026-12-01"), ep(1, 2, "B", "2026-12-08"), ep(1, 3, "C", "2026-12-15"))
+        val maze = listOf(ep(1, 1, "A", "2026-12-01"), ep(1, 2, "B", "2026-12-08"))
+        assertTrue(StreamingDates.earlier(tmdb, maze).isEmpty())
+    }
 }
