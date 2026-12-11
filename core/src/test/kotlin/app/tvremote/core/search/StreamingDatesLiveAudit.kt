@@ -34,7 +34,8 @@ class StreamingDatesLiveAudit {
             changedBy[id] = earlier.size
             report.appendLine("${s.name} tv/$id networks=${s.networks} check=$check web=${m?.show?.webChannel?.name} moved=${earlier.size} expectEarlier=$streamsFirst")
             eps.filter { it.airDate != null && it.airDate!!.isAfter(today.minusDays(21)) && it.airDate!!.isBefore(today.plusDays(30)) }.forEach {
-                report.appendLine("  ${it.key} tmdb=${it.airDate} shown=${earlier[it.key] ?: it.airDate}")
+                val same = stream.firstOrNull { e -> e.key == it.key }
+                report.appendLine("  ${it.key} tmdb=${it.airDate} \"${it.title}\" stream=${same?.airDate} \"${same?.title}\" shown=${earlier[it.key] ?: it.airDate}")
             }
         }
         java.io.File("build/streaming-dates.txt").writeText(report.toString())
