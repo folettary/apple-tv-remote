@@ -9,8 +9,6 @@ import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
 import app.tvremote.core.search.Ranking
 import app.tvremote.core.search.SearchHit
-import app.tvremote.core.search.TvMaze
-import app.tvremote.core.search.toShow
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import app.tvremote.core.search.Services
@@ -350,7 +348,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /**
      * The saved show and episode whose title is [episodeTitle]. Uses episode lists already loaded;
-     * otherwise loads My List's shows once in the background (TVmaze, free; never the paid catalog).
+     * otherwise loads My List's shows once in the background (TMDB, free; never the paid catalog).
      */
     private fun episodeInMyList(episodeTitle: String): Pair<SavedTitle, EpisodeItem>? {
         val key = episodeTitle.trim().lowercase()
@@ -1574,7 +1572,40 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return opts.firstOrNull { it.included } ?: opts.firstOrNull()
     }
 
-    /** The IMDb id for a TMDB title ("tv/1399"), for matching it on TVmaze. Null for other ids. */
+    private var logos: Map<String, String>? = null
+    private val logoLock = kotlinx.coroutines.sync.Mutex()
+
+    /** A service's app icon, from TMDB's logo for it (looked up once, then kept). */
+    suspend fun serviceLogo(serviceId: String): String? = logoLock.withLock {
+        logos?.let { return@withLock it[serviceId] }
+        val t = tmdb ?: return@withLock null
+        val got = tmdbCall { t.serviceLogos().takeIf { it.isNotEmpty() } } ?: return@withLock null
+        logos = got
+        got[serviceId]
+    }
+
+    /** TMDB's series id ("tv/1399") for a saved show's id, matched through its IMDb id when it isn't TMDB's. */
+    suspend fun tmdbSeriesId(showId: String, imdbId: String?): String? {
+        if (showId.startsWith("tv/")) return showId
+        if (showId.startsWith("movie/")) return null
+        val imdb = imdbId ?: showId.takeIf { it.startsWith("tt") } ?: cachedDetails(showId)?.imdbId ?: return null
+        return tmdbIdForImdb(imdb)?.takeIf { it.startsWith("tv/") }
+    }
+
+    /** A series and all its episodes from TMDB ("tv/1399"), or null if TMDB can't be reached. */
+    suspend fun tmdbSeries(id: String): app.tvremote.core.search.TmdbSeries? {
+        val t = tmdb ?: return null
+        val n = id.removePrefix("tv/").toIntOrNull() ?: return null
+        return tmdbCall { t.series(n) }
+    }
+
+    /** TMDB's series id for a title (and year), only when exactly one series has that title. */
+    suspend fun tmdbSeriesIdByTitle(title: String, year: Int?): String? {
+        val t = tmdb ?: return null
+        return tmdbCall { t.seriesIdByTitle(title, year) ?: -1 }?.takeIf { it > 0 }?.let { "tv/$it" }
+    }
+
+    /** The IMDb id for a TMDB title ("tv/1399"). Null for other ids. */
     suspend fun tmdbImdb(showId: String): String? {
         val t = tmdb ?: return null
         if (!showId.startsWith("tv/") && !showId.startsWith("movie/")) return null
@@ -1809,11 +1840,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         searchCache[query.lowercase()]?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000L }?.second
     }
 
-    private val tvMaze = TvMaze()
-
     /**
-     * Searches TMDB (free) and TVmaze together. TVmaze adds shows not out yet, so they can
-     * still be saved to My Shows. Without a TMDB key it falls back to one paid title search.
+     * Searches TMDB (free), which also lists shows and movies that aren't out yet, so they can be
+     * saved to My List. Without a TMDB key it falls back to one paid title search.
      */
     suspend fun search(query: String): List<SearchHit> {
         cachedSearch(query)?.let { return it }
@@ -1827,27 +1856,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     } else searchClient().searchTitle(query, prefs.myServices)
                 }
             }
-            val maze = async { runCatching { tvMaze.search(query) }.getOrDefault(emptyList()) }
-            val fromApi = api.await()
-            val apiHits = fromApi.getOrDefault(emptyList())
-            val today = java.time.LocalDate.now()
-            fun norm(t: String) = t.lowercase().filter { it.isLetterOrDigit() }
-            val extras = maze.await().filter { m ->
-                val premiered = m.premiered?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
-                val upcoming = premiered == null || premiered.isAfter(today.minusMonths(6))
-                upcoming && Ranking.match(query, m.name) >= 55 && apiHits.none { h ->
-                    (m.imdbId != null && h.show.imdbId == m.imdbId) || norm(h.show.title) == norm(m.name)
-                }
-            }.take(5).map { SearchHit(it.toShow(), emptyList()) }
-            if (apiHits.isEmpty() && extras.isEmpty()) fromApi.getOrThrow()
-            // Slot each extra in by how well its title matches, so an exact match isn't at the bottom.
-            val merged = apiHits.toMutableList()
-            extras.forEach { e ->
-                val m = Ranking.match(query, e.show.title)
-                val at = merged.indexOfFirst { Ranking.match(query, it.show.title) < m }.let { if (it < 0) merged.size else it }
-                merged.add(at, e)
-            }
-            merged
+            api.await().getOrThrow()
         }
         synchronized(searchCache) { searchCache[query.lowercase()] = System.currentTimeMillis() to hits }
         return hits
@@ -1856,10 +1865,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val posterCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val posterLimit = kotlinx.coroutines.sync.Semaphore(3)
 
-    /**
-     * The catalog's poster for some series is missing or belongs to another show; TVmaze's,
-     * matched by IMDb id, is reliable. Movies and unmatched shows keep the catalog's poster.
-     */
     private val titleCache = java.util.concurrent.ConcurrentHashMap<String, app.tvremote.core.search.Show>()
 
     /**
@@ -1877,11 +1882,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     suspend fun posterFor(show: app.tvremote.core.search.Show): String? {
         // Titles with a TMDB id use TMDB's poster everywhere, so a show looks the same on every screen.
         if (show.id.startsWith("tv/") || show.id.startsWith("movie/")) return show.poster ?: titleInfo(show.id)?.poster
-        val imdb = show.imdbId
-        if (!show.isSeries || imdb == null) return show.poster
-        posterCache[imdb]?.let { return it }
-        val url = posterLimit.withPermit { tvMaze.byImdb(imdb)?.poster }
-        if (url != null) posterCache[imdb] = url
+        // Other catalogs' posters for some titles are missing or belong to another title: TMDB's,
+        // matched by IMDb id, is reliable. Titles TMDB can't place keep the poster they have.
+        val imdb = show.imdbId ?: return show.poster
+        posterCache[imdb]?.let { return it.ifBlank { null } ?: show.poster }
+        val url = posterLimit.withPermit { tmdbIdForImdb(imdb)?.let { titleInfo(it)?.poster } }
+        posterCache[imdb] = url.orEmpty()
         return url ?: show.poster
     }
 

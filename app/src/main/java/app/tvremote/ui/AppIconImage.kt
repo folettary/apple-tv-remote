@@ -20,19 +20,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import app.tvremote.TvRemoteApp
-import app.tvremote.core.search.AppIcons
 import app.tvremote.core.search.StreamingService
 import coil.compose.SubcomposeAsyncImage
 
-private val lookup = AppIcons()
-
-/** The service's real app icon (looked up once, then cached); a branded letter tile until it loads. */
+/** The service's app icon (TMDB's logo, looked up once, then cached); a branded letter tile until it loads. */
 @Composable
 fun AppIconImage(service: StreamingService, shape: Shape, modifier: Modifier = Modifier, fallbackText: TextUnit = 18.sp) {
     val prefs = TvRemoteApp.instance.prefs
     var url by remember(service.apiId) { mutableStateOf(prefs.iconUrl(service.apiId)) }
     LaunchedEffect(service.apiId) {
-        if (url == null) lookup.iconUrl(service)?.let { url = it; prefs.setIconUrl(service.apiId, it) }
+        if (url == null) runCatching { TvRemoteApp.instance.hub.serviceLogo(service.apiId) }.getOrNull()
+            ?.let { url = it; prefs.setIconUrl(service.apiId, it) }
     }
     val brand = remember(service.colorHex) {
         runCatching { Color(android.graphics.Color.parseColor(service.colorHex)) }.getOrDefault(Color.DarkGray)

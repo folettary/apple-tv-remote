@@ -39,9 +39,6 @@ data class TvMazeNamed(val name: String? = null)
 @Serializable
 data class TvMazeExternals(val imdb: String? = null)
 
-@Serializable
-data class TvMazeHit(val score: Double = 0.0, val show: TvMazeShow)
-
 /** A series as TVmaze knows it: its status and every episode it has listed, aired or not. */
 data class TvMazeSeries(val show: TvMazeShow, val episodes: List<TvMazeEpisode>)
 
@@ -62,16 +59,12 @@ data class TvMazeEpisode(
 }
 
 /**
- * Episode air dates from TVmaze (https://www.tvmaze.com/api), a free public API with no key.
- * The streaming API only knows the year an episode aired; this fills in the exact day.
+ * TVmaze (https://www.tvmaze.com/api), a free public API with no key. No longer a source of show
+ * data (TMDB is): kept only so watched marks and shows saved before the move to TMDB can be
+ * matched once, when the saved snapshot doesn't say what they meant.
  */
 class TvMaze(private val http: OkHttpClient = LanHttp.client, private val base: String = "https://api.tvmaze.com") {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-
-    suspend fun episodesByImdb(imdbId: String): List<TvMazeEpisode> = withContext(Dispatchers.IO) {
-        val show = json.decodeFromString<TvMazeShow>(get("$base/lookup/shows?imdb=$imdbId"))
-        json.decodeFromString<List<TvMazeEpisode>>(get("$base/shows/${show.id}/episodes"))
-    }
 
     /**
      * Looks a series up by IMDb id, or by exact name when TVmaze has no IMDb id for it yet
@@ -100,17 +93,6 @@ class TvMaze(private val http: OkHttpClient = LanHttp.client, private val base: 
             json.decodeFromString<List<TvMazeEpisode>>(get("$base/shows/${show.id}/episodes"))
         }.getOrDefault(emptyList())
         TvMazeSeries(show, eps)
-    }
-
-    /** Series whose name matches, best first. Includes shows that haven't premiered. */
-    suspend fun search(query: String): List<TvMazeShow> = withContext(Dispatchers.IO) {
-        val q = java.net.URLEncoder.encode(query, "UTF-8")
-        json.decodeFromString<List<TvMazeHit>>(get("$base/search/shows?q=$q")).map { it.show }
-    }
-
-    /** The show TVmaze has for an IMDb id, or null. */
-    suspend fun byImdb(imdbId: String): TvMazeShow? = withContext(Dispatchers.IO) {
-        runCatching { json.decodeFromString<TvMazeShow>(get("$base/lookup/shows?imdb=$imdbId")) }.getOrNull()
     }
 
     /**
@@ -168,19 +150,8 @@ private data class TvMazeShowWithEpisodes(
     fun toShow() = TvMazeShow(id, name, status, premiered, type, summary, image, network, webChannel, externals)
 }
 
-/** Ids of titles found only on TVmaze (not streaming yet) look like "tvmaze:12345". */
+/** Ids of titles saved from TVmaze search in earlier versions look like "tvmaze:12345". */
 object TvMazeIds {
     const val PREFIX = "tvmaze:"
     fun of(id: String): Int? = id.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)?.toIntOrNull()
 }
-
-/** A placeholder show for a series the streaming catalog doesn't have yet. */
-fun TvMazeShow.toShow(): Show = Show(
-    id = TvMazeIds.PREFIX + id,
-    title = name,
-    imdbId = imdbId,
-    showType = "series",
-    overview = plainSummary,
-    firstAirYear = premiered?.take(4)?.toIntOrNull(),
-    imageSet = poster?.let { ImageSet(verticalPoster = VerticalImage(w360 = it)) },
-)

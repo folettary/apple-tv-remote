@@ -6,6 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
@@ -75,6 +78,26 @@ import java.time.temporal.ChronoUnit
 @Composable
 fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val items by hub.library.items.collectAsState()
+    // Watched marks moved to TMDB's episode numbers: say what changed, once.
+    val numberingReport by hub.library.numberingReport.collectAsState()
+    var reportSeen by remember { mutableIntStateOf(hub.library.numberingReportSeen) }
+    if (numberingReport.size > reportSeen) {
+        val close = { hub.library.markNumberingReportSeen(); reportSeen = numberingReport.size }
+        AppDialog(
+            onDismissRequest = close,
+            title = { Text("Episode numbers updated") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("My List now uses one episode list for every show. Where a show's seasons were numbered differently, your watched episodes moved with them:")
+                    numberingReport.drop(reportSeen).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                }
+            },
+            confirmButton = { AppButton(style = ButtonStyle.Quiet, onClick = close) { Text("Got it") } },
+        )
+    }
     val snapshotReady by hub.library.snapshotReady.collectAsState()
     // Start from what My List showed last time (kept on the phone), so the page draws at once,
     // then check every title in the background and update the page in one go.

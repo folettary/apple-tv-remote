@@ -1,15 +1,20 @@
 package app.tvremote.devices
 
 import android.content.Context
+import app.tvremote.core.search.EpisodeMatch
+import app.tvremote.core.search.ImageSet
 import app.tvremote.core.search.Show
 import app.tvremote.core.search.TvMaze
 import app.tvremote.core.search.TvMazeIds
-import app.tvremote.core.search.toShow
+import app.tvremote.core.search.VerticalImage
 import app.tvremote.core.search.WatchOption
+import app.tvremote.core.search.WatchedRemap
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -30,7 +35,23 @@ data class SavedTitle(
     val watched: Set<String> = emptySet(),
     /** Ids this title was saved under before it moved to its TMDB id, so old links still find it. */
     val aliases: Set<String> = emptySet(),
+    /**
+     * Which numbering [watched] uses: 0 is the one shown before this version (streaming catalog
+     * and TVmaze), [NUMBERING_TMDB] is TMDB's. Marks are moved over once, by episode title.
+     */
+    val numbering: Int = 0,
+    /**
+     * Watched marks that couldn't be placed on TMDB's numbering for sure (old key to old episode
+     * title). Kept, never shown as watched, so nothing is lost or put on the wrong episode.
+     */
+    val parked: Map<String, String> = emptyMap(),
 )
+
+/** [SavedTitle.numbering] once watched marks follow TMDB's season and episode numbers. */
+const val NUMBERING_TMDB = 1
+
+/** Prefs key of the saved list exactly as it was before watched marks moved to TMDB's numbering. */
+private const val BACKUP_KEY = "items_backup_before_tmdb"
 
 /** A movie's "watched" mark, kept with episode keys so shows and movies share one watched record. */
 const val MOVIE_KEY = "MOVIE"
@@ -38,18 +59,18 @@ const val MOVIE_KEY = "MOVIE"
 /** The one id every screen uses for a title: TMDB's ("tv/1399", "movie/603"). */
 fun isCanonicalId(id: String) = id.startsWith("tv/") || id.startsWith("movie/")
 
-/** One episode with its air date (from TVmaze) and where to watch it. */
+/** One episode with its air date (from TMDB) and where to watch it. */
 data class EpisodeItem(
     val season: Int,
     val number: Int,
     val title: String,
     val airDate: LocalDate?,
     val options: List<WatchOption>,
-    /** Out (per TVmaze) but its link isn't saved yet; looked up when played. */
+    /** Out (per TMDB) but its link isn't saved yet; looked up when played. */
     val pendingLink: Boolean = false,
-    /** What happens in it (TVmaze's summary), if known. */
+    /** What happens in it (TMDB's overview), if known. */
     val summary: String? = null,
-    /** A still from the episode (TVmaze), if there is one. */
+    /** A still from the episode (TMDB), if there is one. */
     val still: String? = null,
 ) {
     val key: String get() = key(season, number)
@@ -119,7 +140,7 @@ data class SeriesStatus(
         }
 }
 
-/** A series with its episodes and what TVmaze says about it. */
+/** A series with its episodes and what TMDB says about it. */
 data class SeriesData(
     val show: Show,
     val episodes: List<EpisodeItem>,
@@ -140,13 +161,20 @@ enum class Schedule(val label: String) {
 
 /**
  * My Shows: saved titles, watched-episode tracking and episode timelines.
- * Timelines combine the streaming API (where to watch each episode) with TVmaze (air dates)
- * and are cached for a few hours to stay well inside the free API limits.
+ * Timelines come from TMDB (episodes, air dates, stills) with the streaming API's links to each
+ * episode, and are cached for a few hours to stay well inside the free API limits.
  */
 class Library(context: Context, private val hub: DeviceHub) {
     private val sp = context.getSharedPreferences("library", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
+    private val filesDir = context.filesDir
+    /** Only for the one-time move of watched marks and of shows saved with a TVmaze id. */
     private val tvMaze = TvMaze()
+
+    init {
+        // Before this version changes anything about saved titles, keep a copy of them as they are.
+        runCatching { backupOnce() }
+    }
 
     private val _items = MutableStateFlow(load())
     val items: StateFlow<List<SavedTitle>> = _items
@@ -161,7 +189,7 @@ class Library(context: Context, private val hub: DeviceHub) {
     private val snapDir = java.io.File(context.cacheDir, "mylist")
     private val seriesSnaps = ConcurrentHashMap<String, SeriesData>()
     private val movieSnaps = ConcurrentHashMap<String, DeviceHub.Availability>()
-    /** TVmaze's own id for a show, so the next check is one call instead of a lookup and a fetch. */
+    /** TVmaze's id for a show, from snapshots saved before TMDB took over (for the one-time mark move). */
     private val mazeIds = ConcurrentHashMap<String, Int>()
     private val _snapshotReady = MutableStateFlow(false)
     /** True once the saved snapshot has been read (a moment after the app starts). */
@@ -244,29 +272,44 @@ class Library(context: Context, private val hub: DeviceHub) {
     suspend fun migrateIds() {
         val todo = _items.value.filter { !isCanonicalId(it.id) }
         if (todo.isEmpty()) return
+        // The snapshots say what each watched mark meant; they move with their titles.
+        snapshotReady.first { it }
         val moves = mutableMapOf<String, String>()
         for (t in todo) {
             val imdb = t.imdbId ?: TvMazeIds.of(t.id)?.let { runCatching { tvMaze.series(null, t.title, it)?.show?.imdbId }.getOrNull() }
                 ?: t.id.takeIf { it.startsWith("tt") }
-            val newId = imdb?.let { hub.tmdbIdForImdb(it) } ?: continue
-            moves[t.id] = newId
+            val newId = imdb?.let { hub.tmdbIdForImdb(it) }
+                // A show saved from TVmaze before it had an IMDb id: TMDB's, when exactly one show has its title.
+                ?: if (t.isSeries && TvMazeIds.of(t.id) != null) hub.tmdbSeriesIdByTitle(t.title, t.year) else null
+            moves[t.id] = newId ?: continue
         }
         if (moves.isEmpty()) return
         val merged = LinkedHashMap<String, SavedTitle>()
         for (t in _items.value) {
             val id = moves[t.id] ?: t.id
             val moved = if (id == t.id) t else t.copy(id = id, aliases = t.aliases + t.id)
-            merged[id] = merged[id]?.let { a -> a.copy(watched = a.watched + moved.watched, aliases = a.aliases + moved.aliases, addedAt = minOf(a.addedAt, moved.addedAt)) } ?: moved
+            merged[id] = merged[id]?.let { a ->
+                a.copy(
+                    watched = a.watched + moved.watched, aliases = a.aliases + moved.aliases, addedAt = minOf(a.addedAt, moved.addedAt),
+                    numbering = minOf(a.numbering, moved.numbering), parked = a.parked + moved.parked,
+                )
+            } ?: moved
         }
         moves.forEach { (old, new) ->
             hub.moveSavedLinks(old, new); cache.remove(old)?.let { cache[new] = it }
-            // The snapshot under the old id is just dropped; the new id is checked fresh.
+            // The snapshot moves too (it's what the watched marks are matched against), unless the
+            // new id already has one.
+            val snap = seriesSnaps[old]
+            val maze = mazeIds[old]
             dropSnap(old)
+            if (snap != null) seriesSnaps.putIfAbsent(new, snap)
+            if (maze != null) mazeIds.putIfAbsent(new, maze)
         }
         hub.prefs.alertedEpisodes = hub.prefs.alertedEpisodes.map { k ->
             val id = k.substringBefore('|'); moves[id]?.let { "$it|${k.substringAfter('|')}" } ?: k
         }.toSet()
         save(merged.values.toList())
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { moves.values.toSet().forEach { writeSnap(it) } }
     }
 
     /**
@@ -293,7 +336,7 @@ class Library(context: Context, private val hub: DeviceHub) {
         if (find(show) != null) return
         save(
             listOf(
-                SavedTitle(show.id, show.title, show.imdbId, show.poster, show.isSeries, show.year, watched = caughtUpTo),
+                SavedTitle(show.id, show.title, show.imdbId, show.poster, show.isSeries, show.year, watched = caughtUpTo, numbering = NUMBERING_TMDB),
             ) + _items.value,
         )
     }
@@ -323,16 +366,14 @@ class Library(context: Context, private val hub: DeviceHub) {
         return listOf(preferred.copy(url = "")) + options
     }
 
-    private fun plain(html: String?): String? = html
-        ?.replace(Regex("<[^>]+>"), "")?.replace("&amp;", "&")?.replace("&quot;", "\"")?.replace("&#39;", "'")
-        ?.replace("&nbsp;", " ")?.trim()?.takeIf { it.isNotBlank() }
-
     /** What's already loaded for this show (any age), so a screen can draw it at once. */
     fun cached(showId: String): SeriesData? = cache[showId]?.data ?: seriesSnaps[showId]
 
     /**
-     * Episodes and air dates come from TVmaze (free) on every refresh. Links come from the paid
-     * catalog, saved on the phone for [linkMaxAgeMs]; with [allowPaid] false only saved links are used.
+     * Every episode of a series from TMDB (free): numbering, air dates, titles, summaries and
+     * stills. The streaming catalog's per-episode links (saved on the phone for [linkMaxAgeMs];
+     * with [allowPaid] false only saved links are used) are placed on TMDB's episodes by title,
+     * since the two can number a show differently.
      */
     suspend fun episodes(
         showId: String, imdbId: String?, title: String = "", refresh: Boolean = false,
@@ -340,104 +381,222 @@ class Library(context: Context, private val hub: DeviceHub) {
     ): SeriesData {
         cache[showId]?.takeIf { !refresh && System.currentTimeMillis() - it.at < 3 * 3600_000L }?.let { return it.data }
         return coroutineScope {
+            // Saved before TMDB knew the show (from the old TVmaze search); moved to its TMDB id once TMDB has it.
             val mazeId = TvMazeIds.of(showId)
+            val tid = runCatching { hub.tmdbSeriesId(showId, imdbId) }.getOrNull()
+            val linksId = if (mazeId != null) tid else showId
             val details = async {
-                if (mazeId != null) null
-                else if (allowPaid) runCatching { hub.seriesDetails(showId, linkMaxAgeMs) }.getOrNull() ?: hub.cachedDetails(showId)
-                else hub.cachedDetails(showId)
+                if (linksId == null) null
+                else if (allowPaid) runCatching { hub.seriesDetails(linksId, linkMaxAgeMs) }.getOrNull() ?: hub.cachedDetails(linksId)
+                else hub.cachedDetails(linksId)
             }
-            val imdbKnown = imdbId ?: hub.cachedDetails(showId)?.imdbId ?: if (mazeId == null) hub.tmdbImdb(showId) else null
-            // TVmaze's id from the last check (a TMDB show's never changes): one call instead of two.
-            val mazeAsync = async { runCatching { tvMaze.series(imdbKnown, title, mazeId ?: mazeIds[showId]) }.getOrNull() }
+            val seriesAsync = async { tid?.let { hub.tmdbSeries(it) } }
+            val apiShow = details.await()
+            val series = seriesAsync.await()
+            if (series == null) {
+                // TMDB couldn't be reached (or doesn't know the show yet): keep what was shown last
+                // rather than a list numbered another way.
+                (cache[showId]?.data ?: seriesSnaps[showId])?.let { return@coroutineScope it }
+            }
+            fun date(s: String?) = s?.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() }
+            val show = apiShow ?: series?.let { s ->
+                Show(
+                    id = showId, title = s.name.ifBlank { title }, imdbId = s.imdbId ?: imdbId, showType = "series",
+                    overview = s.overview.orEmpty(), firstAirYear = s.firstAirDate?.take(4)?.toIntOrNull(),
+                    imageSet = s.poster?.let { ImageSet(verticalPoster = VerticalImage(w360 = it)) },
+                )
+            } ?: Show(id = showId, title = title, imdbId = imdbId, showType = "series")
+
+            // The streaming catalog's episodes, by its own numbering ("Season 12" is season 12, not
+            // its position: the catalog can skip seasons).
+            val saEps = show.seasons.orEmpty().flatMapIndexed { si, season ->
+                val sn = Regex("""(?i)season\s+(\d+)""").find(season.title)?.groupValues?.get(1)?.toIntOrNull() ?: (si + 1)
+                season.episodes.orEmpty().mapIndexed { ei, ep -> Triple(sn, ei + 1, ep) }
+            }
+            val tm = series?.episodes.orEmpty()
+            val tmEps = tm.map { EpisodeMatch.Ep(it.season, it.number, it.name, date(it.airDate)) }
+            val tmByKey = tmEps.associateBy { it.key }
+            // Each catalog episode's link goes on the TMDB episode with the same title; by number
+            // only when one side has no real title. An unmatched link is left off (that episode's
+            // link is then looked up on play) rather than put on the wrong episode.
+            val linkFor = HashMap<String, app.tvremote.core.search.Episode>()
+            for ((sn, n, ep) in saEps) {
+                val sameKey = tmByKey["S${sn}E$n"]
+                val hit = EpisodeMatch.find(EpisodeMatch.Ep(sn, n, ep.title, null), tmEps)
+                    ?: sameKey?.takeIf { EpisodeMatch.generic(ep.title) || EpisodeMatch.generic(it.title) }
+                    ?: continue
+                if (hit.key !in linkFor || (hit.season == sn && hit.number == n)) linkFor[hit.key] = ep
+            }
+            val base = if (tm.isNotEmpty()) tm.map { e ->
+                val sa = linkFor["S${e.season}E${e.number}"]
+                EpisodeItem(
+                    season = e.season, number = e.number,
+                    title = e.name?.takeIf { it.isNotBlank() } ?: sa?.title?.takeIf { it.isNotBlank() } ?: "Episode ${e.number}",
+                    airDate = date(e.airDate),
+                    options = sa?.let { hub.watchOptions(it.streamingOptions) }.orEmpty(),
+                    summary = e.overview?.takeIf { it.isNotBlank() } ?: sa?.overview?.takeIf { it.isNotBlank() },
+                    still = e.still,
+                )
+            } else saEps.map { (sn, n, ep) ->
+                // TMDB doesn't list this show's episodes: the streaming catalog's list as it is.
+                EpisodeItem(sn, n, ep.title.ifBlank { "Episode $n" }, null, hub.watchOptions(ep.streamingOptions), summary = ep.overview?.takeIf { it.isNotBlank() })
+            }
+            // Out but without a saved link (newer seasons, or links saved before they came out):
+            // still listed and playable while the show streams on one of your apps; the link is
+            // fetched on play. Never drop aired seasons just because the saved links lack them.
+            val today = LocalDate.now()
+            val streams = base.any { it.options.isNotEmpty() } || show.streamingOptions.isNotEmpty() || apiShow == null
+            val needsTemplate = base.any { it.options.isEmpty() && it.airDate?.let { d -> !d.isAfter(today) } == true }
+            // Stand-in for a pending episode's link: the same app as the latest saved one.
+            val template = if (!needsTemplate) null else (base.lastOrNull { it.options.isNotEmpty() && it.options.first().url.isNotBlank() }?.options?.firstOrNull()
+                ?: hub.watchOptions(show.streamingOptions).firstOrNull())?.copy(url = "")
+                // No saved links: TMDB says which of your apps has it.
+                ?: hub.freeServiceOption(tid ?: show.imdbId ?: imdbId)
+                ?: WatchOption("", "your app", null, "", "subscription", null, included = true)
+            val withPending = base.map { e ->
+                val d = e.airDate
+                val out = d != null && !d.isAfter(today)
+                val recent = d != null && !d.isBefore(today.minusDays(30))
+                if (template != null && e.options.isEmpty() && out && mazeId == null && (apiShow == null || streams || recent))
+                    e.copy(options = listOf(template), pendingLink = true)
+                else e
+            }
             // The show's app, from the same availability answer search and Watch use, so the Play
             // button names the same app as the badge.
-            val availAsync = async { runCatching { hub.availability(showId, imdbKnown) }.getOrNull() }
-            val apiShow = details.await()
-            val first = mazeAsync.await()
-            val show = apiShow ?: run {
-                // Found only on TVmaze. Once it has premiered, the streaming catalog may carry it.
-                val premiered = first?.show?.premiered?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                val imdb = first?.show?.imdbId ?: imdbKnown
-                (if (allowPaid && mazeId != null && imdb != null && premiered != null && !premiered.isAfter(LocalDate.now())) runCatching { hub.seriesDetails(imdb) }.getOrNull() else null)
-                    ?: first?.show?.toShow()?.takeIf { mazeId != null }
-                    ?: Show(id = showId, title = title.ifBlank { first?.show?.name ?: "" }, imdbId = imdb, showType = "series")
-            }
-            val series = first ?: if (title.isBlank()) runCatching { tvMaze.series(null, show.title) }.getOrNull() else null
-            val maze = series?.episodes.orEmpty().filter { it.number != null && it.season > 0 }
-                .associateBy { it.season to it.number!! }
-            fun date(s: String?) = s?.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-
-            val fromApi = show.seasons.orEmpty().flatMapIndexed { si, season ->
-                // The season's own number ("Season 12"), not its position: the catalog can skip seasons.
-                val s = Regex("""(?i)season\s+(\d+)""").find(season.title)?.groupValues?.get(1)?.toIntOrNull() ?: (si + 1)
-                season.episodes.orEmpty().mapIndexed { ei, ep ->
-                    val n = ei + 1
-                    val m = maze[s to n]
-                    EpisodeItem(
-                        season = s,
-                        number = n,
-                        title = ep.title.ifBlank { m?.name ?: "Episode $n" },
-                        airDate = date(m?.airdate),
-                        options = hub.watchOptions(ep.streamingOptions),
-                        summary = plain(m?.summary) ?: ep.overview?.takeIf { it.isNotBlank() },
-                        still = m?.still,
-                    )
-                }
-            }.let { list ->
-                // Listed in the saved links but without a link yet (it just came out when they were
-                // saved): playable, with its link fetched on play.
-                val anyLinks = list.any { it.options.isNotEmpty() } || show.streamingOptions.isNotEmpty()
-                val tmpl = (list.lastOrNull { it.options.isNotEmpty() }?.options?.firstOrNull()
-                    ?: hub.watchOptions(show.streamingOptions).firstOrNull())?.copy(url = "")
-                list.map { e ->
-                    val d = e.airDate
-                    if (e.options.isEmpty() && anyLinks && tmpl != null && d != null && !d.isAfter(LocalDate.now()) && !d.isBefore(LocalDate.now().minusDays(30)))
-                        e.copy(options = listOf(tmpl), pendingLink = true)
-                    else e
-                }
-            }
-            // Episodes TVmaze knows about that the saved links don't cover: next week's, a whole new
-            // show, or ones that came out since the links were saved (their link is fetched on play).
-            val known = fromApi.map { it.season to it.number }.toSet()
-            val streams = fromApi.any { it.options.isNotEmpty() } || show.streamingOptions.isNotEmpty() || (mazeId == null && apiShow == null)
-            // Stand-in for a pending episode's link: the same app as the latest saved one.
-            val template = (fromApi.lastOrNull { it.options.isNotEmpty() && it.options.first().url.isNotBlank() }?.options?.firstOrNull()
-                ?: hub.watchOptions(show.streamingOptions).firstOrNull())?.copy(url = "")
-                // No saved links: TMDB (free) says which of your apps has it.
-                ?: hub.freeServiceOption(if (showId.startsWith("tv/")) showId else (show.imdbId ?: series?.show?.imdbId ?: imdbKnown))
-                ?: WatchOption("", "your app", null, "", "subscription", null, included = true)
-            val future = maze.values.filter { (it.season to it.number!!) !in known }.mapNotNull { m ->
-                val d = date(m.airdate)
-                val out = d != null && !d.isAfter(LocalDate.now())
-                val recent = d != null && !d.isBefore(LocalDate.now().minusDays(30))
-                // Out but not in the saved links (newer seasons, or links saved before they came
-                // out): still listed and playable while the show streams on one of your apps; the
-                // link is fetched on play. Never drop seasons just because the links lack them.
-                val pending = out && mazeId == null && (apiShow == null || streams || recent)
-                EpisodeItem(
-                    m.season, m.number!!, m.name?.takeIf { it.isNotBlank() } ?: "Episode ${m.number}", d,
-                    if (pending) listOf(template) else emptyList(), pendingLink = pending, summary = plain(m.summary), still = m.still,
-                )
-            }
-            val avail = availAsync.await()
+            val avail = runCatching { hub.availability(tid ?: showId, imdbId ?: show.imdbId) }.getOrNull()
             val preferred = (avail as? DeviceHub.Availability.Streaming)?.options?.firstOrNull { it.included }
-            val all = (fromApi + future).distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
+            val all = withPending.distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
                 .map { e -> if (preferred == null) e else e.copy(options = preferApp(e.options, preferred)) }
-            val poster = hub.titleInfo(showId)?.poster ?: if (series?.show?.imdbId != null && series.show.imdbId == (imdbId ?: show.imdbId)) series.show.poster ?: show.poster
-                else if (mazeId != null) series?.show?.poster ?: show.poster
-                else show.poster
-            val data = SeriesData(show, all, series?.show?.status,
-                // TVmaze's premiere date, or the shared availability's when TVmaze has none yet.
-                date(series?.show?.premiered) ?: (avail as? DeviceHub.Availability.Coming)?.date, poster, series?.show?.outlet?.let { if (it.equals("Hulu", true)) "Disney+" else it })
+            val poster = hub.titleInfo(tid ?: showId)?.poster ?: series?.poster ?: show.poster
+            val data = SeriesData(
+                show, all,
+                tvStatus = series?.let { if (it.ended) "Ended" else it.status },
+                // TMDB's premiere date, or the shared availability's when it has none yet.
+                premiere = date(series?.firstAirDate) ?: (avail as? DeviceHub.Availability.Coming)?.date,
+                poster = poster,
+                outlet = series?.networks?.lastOrNull()?.let { if (it.equals("Hulu", true)) "Disney+" else it },
+            )
             updatePoster(showId, poster)
             cache[showId] = Cached(System.currentTimeMillis(), data)
             if (isSaved(showId)) {
-                series?.show?.id?.let { mazeIds[showId] = it }
-                seriesSnaps[showId] = data
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { writeSnap(showId) }
+                // Watched marks move to TMDB's numbering first (once per show); until that's done
+                // the saved snapshot keeps the old list, which says what each old mark meant.
+                val settled = if (series != null && tm.isNotEmpty()) remapIfNeeded(showId, all) else (byId(showId)?.numbering ?: NUMBERING_TMDB) >= NUMBERING_TMDB
+                if (settled) {
+                    seriesSnaps[showId] = data
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { writeSnap(showId) }
+                }
             }
             data
         }
+    }
+
+    // ------------------------------------------------- watched marks to TMDB's numbering (once)
+
+    private val remapLock = kotlinx.coroutines.sync.Mutex()
+    private val _numberingReport = MutableStateFlow(loadReport())
+    /** What moving watched marks to TMDB's numbering changed, one line per show, for the user to read once. */
+    val numberingReport: StateFlow<List<String>> = _numberingReport
+    /** How many report lines the user has already seen. */
+    val numberingReportSeen: Int get() = sp.getInt("numbering_report_seen", 0)
+    fun markNumberingReportSeen() { sp.edit().putInt("numbering_report_seen", _numberingReport.value.size).apply() }
+
+    private fun loadReport(): List<String> =
+        runCatching { json.decodeFromString<List<String>>(sp.getString("numbering_report", "[]")!!) }.getOrDefault(emptyList())
+
+    private fun addReport(line: String) {
+        val list = _numberingReport.value + line
+        _numberingReport.value = list
+        sp.edit().putString("numbering_report", json.encodeToString(list)).apply()
+    }
+
+    /**
+     * A copy of the saved list exactly as it was before this version changed anything (kept in
+     * the backed-up prefs and as a file), made once.
+     */
+    private fun backupOnce() {
+        if (sp.contains(BACKUP_KEY)) return
+        val raw = sp.getString("items", "[]") ?: "[]"
+        sp.edit().putString(BACKUP_KEY, raw).commit()
+        runCatching { java.io.File(filesDir, "watched-backup-before-tmdb.json").takeIf { !it.exists() }?.writeText(raw) }
+    }
+
+    private fun setNumbering(id: String) =
+        save(_items.value.map { if (it.id == id) it.copy(numbering = NUMBERING_TMDB) else it })
+
+    /**
+     * Moves a saved show's watched marks from the numbering My List showed before (the saved
+     * snapshot, or the old sources when there's none) to TMDB's. Each mark goes to the same
+     * episode by title; a mark that can't be placed for sure, where its number now belongs to a
+     * different episode, is set aside (kept in [SavedTitle.parked] and reported), never guessed.
+     * False when it couldn't be checked now: nothing changes and it's tried again next time.
+     */
+    private suspend fun remapIfNeeded(showId: String, fresh: List<EpisodeItem>): Boolean = remapLock.withLock {
+        val t = byId(showId) ?: return@withLock true
+        if (t.numbering >= NUMBERING_TMDB) return@withLock true
+        if (t.watched.none { it != MOVIE_KEY }) { setNumbering(t.id); return@withLock true }
+        snapshotReady.first { it }
+        val old = (listOf(t.id) + t.aliases).firstNotNullOfOrNull { seriesSnaps[it] }?.episodes?.takeIf { it.isNotEmpty() }
+            ?.map { EpisodeMatch.Ep(it.season, it.number, it.title, it.airDate) }
+            ?: legacyEpisodes(t)
+            ?: return@withLock false
+        val r = WatchedRemap.remap(t.watched, old, fresh.map { EpisodeMatch.Ep(it.season, it.number, it.title, it.airDate) })
+        val current = byId(showId) ?: return@withLock true
+        save(_items.value.map {
+            if (it.id != current.id) it
+            else it.copy(watched = r.watched, numbering = NUMBERING_TMDB, parked = it.parked + r.parked.mapValues { (_, v) -> v.orEmpty() })
+        })
+        // Alerts already sent follow their episodes, so none is repeated or skipped.
+        if (r.moved.isNotEmpty()) {
+            val ids = setOf(current.id) + current.aliases
+            hub.prefs.alertedEpisodes = hub.prefs.alertedEpisodes.map { k ->
+                val id = k.substringBefore('|')
+                if (id in ids) r.moved[k.substringAfter('|')]?.let { "$id|$it" } ?: k else k
+            }.toSet()
+        }
+        if (r.moved.isNotEmpty() || r.parked.isNotEmpty()) addReport(buildString {
+            append(current.title).append(": ")
+            if (r.moved.isNotEmpty()) {
+                val byNew = r.moved.entries.sortedWith(compareBy({ keyOrder(it.key) }))
+                append("${r.moved.size} watched episode${if (r.moved.size == 1) "" else "s"} renumbered to match TMDB (")
+                append(byNew.take(4).joinToString(", ") { "${it.key} is now ${it.value}" })
+                if (byNew.size > 4) append(", …")
+                append(").")
+            }
+            if (r.parked.isNotEmpty()) {
+                if (r.moved.isNotEmpty()) append(" ")
+                append("${r.parked.size} couldn't be matched for sure, so they're set aside, not marked: ")
+                append(r.parked.entries.sortedBy { keyOrder(it.key) }.joinToString(", ") { (k, v) -> if (v.isNullOrBlank()) k else "$k \u201c$v\u201d" })
+                append(". Mark them again on the show's page if you've seen them.")
+            }
+        })
+        true
+    }
+
+    private fun keyOrder(k: String): Long =
+        Regex("""S(\d+)E(\d+)""").find(k)?.let { it.groupValues[1].toLong() * 10_000 + it.groupValues[2].toLong() } ?: Long.MAX_VALUE
+
+    /**
+     * The list My List showed for a show before this version, rebuilt the way it was built
+     * (streaming catalog's numbering, TVmaze's for anything the catalog lacked), for the one-time
+     * move of its watched marks when no saved snapshot has it. Null if it can't be rebuilt now.
+     */
+    private suspend fun legacyEpisodes(t: SavedTitle): List<EpisodeMatch.Ep>? {
+        val maze = runCatching { tvMaze.series(t.imdbId, t.title, (listOf(t.id) + t.aliases).firstNotNullOfOrNull { mazeIds[it] ?: TvMazeIds.of(it) }) }.getOrNull()
+        val m = maze?.episodes.orEmpty().filter { it.number != null && it.season > 0 }.associateBy { it.season to it.number!! }
+        fun date(s: String?) = s?.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val sa = (listOf(t.id) + t.aliases).firstNotNullOfOrNull { hub.cachedDetails(it) }
+        val fromSa = sa?.seasons.orEmpty().flatMapIndexed { si, season ->
+            val sn = Regex("""(?i)season\s+(\d+)""").find(season.title)?.groupValues?.get(1)?.toIntOrNull() ?: (si + 1)
+            season.episodes.orEmpty().mapIndexed { ei, ep ->
+                val n = ei + 1
+                EpisodeMatch.Ep(sn, n, ep.title.ifBlank { m[sn to n]?.name ?: "" }, date(m[sn to n]?.airdate))
+            }
+        }
+        val known = fromSa.map { it.key }.toSet()
+        val extra = m.values.filter { "S${it.season}E${it.number}" !in known }.map { EpisodeMatch.Ep(it.season, it.number!!, it.name, date(it.airdate)) }
+        if (maze == null && sa == null) return null
+        return (fromSa + extra).takeIf { it.isNotEmpty() }
     }
 
     fun status(saved: SavedTitle?, data: SeriesData): SeriesStatus {

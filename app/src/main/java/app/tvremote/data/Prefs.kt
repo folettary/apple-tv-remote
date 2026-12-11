@@ -170,8 +170,9 @@ class Prefs(context: Context) {
     /** The app drops a link on a cold start on this device, so it's sent again without waiting long. */
     fun resendNeeded(key: String): Boolean = sp.getBoolean("resend_$key", false)
     fun setResendNeeded(key: String, needed: Boolean) = sp.edit().putBoolean("resend_$key", needed).apply()
-    fun iconUrl(serviceId: String): String? = str("icon_$serviceId")
-    fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("icon_$serviceId", url).apply()
+    /** A service's app icon URL (TMDB's logo), kept once found. */
+    fun iconUrl(serviceId: String): String? = str("logo_$serviceId")
+    fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("logo_$serviceId", url).apply()
 
     /** The Living Room Apple TV's cached app list. */
     var cachedApps by living::cachedApps

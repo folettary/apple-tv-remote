@@ -63,6 +63,8 @@ internal data class TmdbPage(val results: List<TmdbItem> = emptyList())
 data class TmdbProvider(
     @SerialName("provider_id") val id: Int,
     @SerialName("provider_name") val name: String,
+    @SerialName("logo_path") val logoPath: String? = null,
+    @SerialName("display_priority") val displayPriority: Int = 999,
 )
 
 @Serializable
@@ -320,6 +322,22 @@ class Tmdb(
         json.decodeFromString<TmdbProviderList>(get("watch/providers/$type", mapOf("watch_region" to country))).results
     }
 
+    /**
+     * Each service's logo (its app icon), by the app's service id: the service's main entry, not
+     * its "with Ads", Kids or channel variants.
+     */
+    suspend fun serviceLogos(): Map<String, String> = withContext(Dispatchers.IO) {
+        val all = listOf("tv", "movie").flatMap { runCatching { allProviders(it) }.getOrDefault(emptyList()) }.distinctBy { it.id }
+        all.filter { !it.logoPath.isNullOrBlank() }
+            .mapNotNull { p -> serviceId(p.name)?.let { it to p } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (sid, ps) ->
+                val main = mainProviderNames[sid].orEmpty()
+                val best = ps.minWith(compareBy<TmdbProvider>({ main.indexOf(it.name).let { i -> if (i < 0) 99 else i } }, { it.displayPriority }, { it.name.length }))
+                "https://image.tmdb.org/t/p/original${best.logoPath}"
+            }
+    }
+
     /** Where a title streams in the country: (provider, kind) with kind subscription, free, rent or buy. */
     suspend fun providers(showId: String): List<Pair<TmdbProvider, String>> = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbProviders>(get("$showId/watch/providers")).results[country] ?: return@withContext emptyList()
@@ -376,6 +394,14 @@ class Tmdb(
     }
 
     companion object {
+        /** TMDB's name for each service's main entry, best first. */
+        val mainProviderNames = mapOf(
+            "netflix" to listOf("Netflix"), "hbo" to listOf("HBO Max", "Max"), "apple" to listOf("Apple TV", "Apple TV Plus", "Apple TV+"),
+            "disney" to listOf("Disney Plus", "Disney+"), "paramount" to listOf("Paramount Plus", "Paramount+", "Paramount Plus Premium", "Paramount Plus Essential"),
+            "peacock" to listOf("Peacock", "Peacock Premium", "Peacock Premium Plus"), "prime" to listOf("Amazon Prime Video", "Prime Video"),
+            "hulu" to listOf("Hulu"), "youtubetv" to listOf("YouTube TV"), "youtube" to listOf("YouTube", "YouTube Premium"),
+        )
+
         /** TMDB network ids of each service's own originals, for what's premiering there. */
         val networkIds = mapOf(
             "netflix" to listOf(213), "hbo" to listOf(49, 3186), "apple" to listOf(2552), "disney" to listOf(2739),
