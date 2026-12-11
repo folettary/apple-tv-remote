@@ -1,0 +1,76 @@
+package app.tvremote.core.search
+
+import java.time.LocalDate
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class TvAiringsTest {
+    private val sat = LocalDate.parse("2026-12-13")
+    private val sun = LocalDate.parse("2026-12-14")
+
+    @Test fun namesMatchAcrossSpellings() {
+        val mine = TvAirings.baseChannels
+        assertEquals("NBC", TvAirings.channelFor(listOf("NBC"), mine))
+        assertEquals("USA", TvAirings.channelFor(listOf("USA"), mine))
+        assertEquals("CW", TvAirings.channelFor(listOf("CW"), mine))
+        assertEquals("E!", TvAirings.channelFor(listOf("E!"), mine))
+        assertEquals("MS NOW", TvAirings.channelFor(listOf("MS NOW"), mine))
+    }
+
+    @Test fun streamersNeverMatchChannels() {
+        val mine = TvAirings.baseChannels
+        assertNull(TvAirings.channelFor(listOf("Paramount+"), mine))
+        assertNull(TvAirings.channelFor(listOf("Disney+"), mine))
+        assertNull(TvAirings.channelFor(listOf("Netflix"), mine))
+        assertNull(TvAirings.channelFor(listOf("Paramount+ with Showtime"), mine))
+        assertNull(TvAirings.channelFor(listOf("NBC"), emptyList()))
+    }
+
+    @Test fun nextDayOnlyWithThePartnerApp() {
+        assertTrue(TvAirings.streamsNextDay(listOf("NBC"), listOf("peacock")))
+        assertTrue(TvAirings.streamsNextDay(listOf("ABC"), listOf("hulu")))
+        assertTrue(TvAirings.streamsNextDay(listOf("FX"), listOf("disney")))
+        assertTrue(TvAirings.streamsNextDay(listOf("CBS"), listOf("paramount")))
+        assertFalse(TvAirings.streamsNextDay(listOf("NBC"), listOf("netflix")))
+        assertFalse(TvAirings.streamsNextDay(listOf("Peacock"), listOf("peacock")))
+    }
+
+    @Test fun recordedShowIsOutOnBroadcastDay() {
+        // SNL: NBC Saturday, Peacock Sunday, recorded on YouTube TV.
+        val w = TvAirings.ways(sat, sun, streams = true, channel = "NBC", recorded = true)
+        assertEquals(sat, w.outDate)
+        assertTrue(w.onYouTubeTv)
+        assertTrue(w.playOnYouTubeTv)
+    }
+
+    @Test fun notRecordedShowsTheLineButWaitsForStreaming() {
+        val w = TvAirings.ways(sat, sun, streams = true, channel = "NBC", recorded = false)
+        assertEquals(sun, w.outDate)
+        assertTrue(w.onYouTubeTv)
+        assertFalse(w.playOnYouTubeTv)
+    }
+
+    @Test fun streamingAsSoonMeansNoYouTubeTvLine() {
+        val w = TvAirings.ways(sat, sat, streams = true, channel = "NBC", recorded = true)
+        assertEquals(sat, w.outDate)
+        assertFalse(w.onYouTubeTv)
+        // Streams first (Dexter: Paramount+ Friday, Showtime Sunday): streaming wins.
+        val fri = LocalDate.parse("2026-12-11")
+        assertEquals(fri, TvAirings.ways(sat, fri, streams = true, channel = "NBC", recorded = true).outDate)
+    }
+
+    @Test fun onlyOnTvWhenNotOnYourApps() {
+        val w = TvAirings.ways(sat, null, streams = false, channel = "NBC", recorded = true)
+        assertEquals(sat, w.outDate)
+        assertTrue(w.playOnYouTubeTv)
+    }
+
+    @Test fun notOnYourChannelsChangesNothing() {
+        val w = TvAirings.ways(sat, sun, streams = true, channel = null, recorded = true)
+        assertEquals(sun, w.outDate)
+        assertFalse(w.onYouTubeTv)
+    }
+}

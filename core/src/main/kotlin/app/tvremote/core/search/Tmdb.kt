@@ -117,6 +117,7 @@ internal data class TmdbTvDetails(
     @SerialName("first_air_date") val firstAirDate: String? = null,
     @SerialName("last_episode_to_air") val lastEpisodeToAir: TmdbEpisodeRef? = null,
     @SerialName("next_episode_to_air") val nextEpisodeToAir: TmdbEpisodeRef? = null,
+    val networks: List<TmdbNetwork> = emptyList(),
 )
 
 @Serializable
@@ -172,7 +173,8 @@ data class TmdbSeries(
 }
 
 /** A coming release: the date, and the app when TMDB's note names one (movies only). */
-data class DigitalRelease(val date: java.time.LocalDate, val note: String?)
+/** [networks]: for a series, where TMDB says it airs (its date is that network's). */
+data class DigitalRelease(val date: java.time.LocalDate, val note: String?, val networks: List<String> = emptyList())
 
 @Serializable
 internal data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
@@ -308,7 +310,16 @@ class Tmdb(
         val d = withContext(Dispatchers.IO) { json.decodeFromString<TmdbTvDetails>(get("tv/${item.id}")) }
         if (d.lastEpisodeToAir != null) return null
         val date = (d.nextEpisodeToAir?.airDate ?: d.firstAirDate)?.let { runCatching { java.time.LocalDate.parse(it.take(10)) }.getOrNull() } ?: return null
-        return DigitalRelease(date, null).takeIf { !date.isBefore(today) }
+        return DigitalRelease(date, null, d.networks.mapNotNull { it.name }).takeIf { !date.isBefore(today) }
+    }
+
+    /**
+     * A movie's TV premiere (TMDB release type 6) from three days ago on, whose note names the
+     * channel ("Hallmark Channel"), or null. For recording on YouTube TV.
+     */
+    suspend fun tvPremiere(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): DigitalRelease? = withContext(Dispatchers.IO) {
+        val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
+        Tmdb.nextTv(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
     }
 
     /** A movie's digital release in the last two weeks (TMDB's where-to-watch can lag behind it), or null. */
@@ -431,6 +442,12 @@ class Tmdb(
             if (digital.any { !it.first.isAfter(today) }) return null
             return digital.minByOrNull { it.first }?.let { DigitalRelease(it.first, it.second?.takeIf { n -> n.isNotBlank() }) }
         }
+
+        /** The earliest TV (type 6) release from three days before [today] on that names its channel. */
+        internal fun nextTv(dates: List<TmdbReleaseDate>, today: java.time.LocalDate): DigitalRelease? =
+            dates.filter { it.type == 6 && !it.note.isNullOrBlank() }.mapNotNull { d ->
+                d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { DigitalRelease(it, d.note!!.trim()) }
+            }.filter { !it.date.isBefore(today.minusDays(3)) }.minByOrNull { it.date }
 
         /** The latest digital (type 4) release on or before [today], within [days] days. */
         internal fun recentDigital(dates: List<TmdbReleaseDate>, today: java.time.LocalDate, days: Long = 14): DigitalRelease? =

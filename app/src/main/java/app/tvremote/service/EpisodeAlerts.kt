@@ -108,6 +108,8 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
             append(ep.code)
             if (!ep.title.startsWith("Episode ")) append(" · ").append(ep.title)
             if (fresh.size > 1) append(" and more")
+            // A recording you have, out on TV before it streams.
+            if (ep.options.firstOrNull()?.serviceId == "youtubetv" && ep.tvChannel != null) append(" · ${ep.tvChannel} on YouTube TV")
         }
         val id = t.id.hashCode()
         val open = PendingIntent.getActivity(

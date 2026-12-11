@@ -12,6 +12,8 @@ import app.tvremote.core.search.SearchHit
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import app.tvremote.core.search.Services
+import app.tvremote.core.search.StreamingDates
+import app.tvremote.core.search.TvAirings
 import app.tvremote.core.search.StreamingSearch
 import app.tvremote.core.search.StreamingService
 import app.tvremote.core.search.WatchOption
@@ -977,6 +979,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         act {
             runCatching {
                 when {
+                    // A YouTube TV recording, or YouTube TV's own on-demand: there's no link to
+                    // either, so YouTube TV opens and you pick it from your Library.
+                    picked.serviceId == "youtubetv" && picked.url.isBlank() -> watchOnYouTubeTv(title, id)
                     isRoku -> watchOnRoku(picked, title, series, episode, id)
                     isGoogleTv -> watchOnGoogleTv(picked, title, id, ep)
                     isFireTv -> watchOnFireTv(picked, title, id, ep)
@@ -984,6 +989,37 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 }
             }.onFailure { launches.failed(id); if (it is kotlinx.coroutines.CancellationException) throw it; report(it) }
         }
+    }
+
+    /** Opens YouTube TV on this room's TV (each device's usual way to open an app). */
+    private suspend fun watchOnYouTubeTv(title: String?, id: Long) {
+        val service = Services.byApiId("youtubetv") ?: throw IOException("YouTube TV isn't set up")
+        val target = when {
+            isRoku -> {
+                ensureSmartOn()
+                val app = RokuLinks.resolveApp(service, runCatching { roku.apps() }.getOrDefault(emptyMap()))
+                    ?: RokuLinks.resolveApp(service, roku.apps(refresh = true))
+                    ?: throw IOException("YouTube TV isn't installed on ${activeName}")
+                roku.launch(app)
+                Launches.Target(appId = app)
+            }
+            isFireTv -> { ensureSmartOn(); Launches.Target(appId = fireTv.launchService("youtubetv")) }
+            isGoogleTv -> {
+                ensureSmartOn()
+                googleTv.openLink(GoogleTvLinks.appLinks["youtubetv"] ?: throw IOException("YouTube TV can't be opened on ${activeName} yet"))
+                Launches.Target(appId = "YouTube TV")
+            }
+            else -> {
+                ensureWatching()
+                val bundle = Services.resolveBundle(service, installedApps())
+                    ?: Services.resolveBundle(service, installedApps(refresh = true))
+                    ?: throw IOException("YouTube TV isn't installed on the Apple TV")
+                appleTv.withClient { it.launchApp(bundle) }
+                Launches.Target()
+            }
+        }
+        // The Starting card says to find it with the remote: there's no link to a recording.
+        launches.sent(id, Launches.Landing.APP, target)
     }
 
     private fun launchPoster(title: String): String? =
@@ -1480,10 +1516,17 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     sealed interface Availability {
         data class Streaming(val options: List<WatchOption>) : Availability
-        data class Coming(val date: java.time.LocalDate, val option: WatchOption?) : Availability
+        /** [tvChannel]/[tvDate]: it airs sooner on one of your YouTube TV channels (a movie's TV premiere). */
+        data class Coming(
+            val date: java.time.LocalDate, val option: WatchOption?,
+            val tvChannel: String? = null, val tvDate: java.time.LocalDate? = null,
+        ) : Availability
         data object Unavailable : Availability
     }
     private val availabilityCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Availability>>()
+
+    /** Drops the saved availability answer for a title, so the next ask is fresh. */
+    fun forgetAvailability(id: String?) { if (id == null) availabilityCache.clear() else availabilityCache.remove(id) }
 
     /** [showId] is TMDB's ("movie/1", "tv/2"); other ids are matched through [imdbId]. Null if TMDB couldn't be reached. */
     suspend fun availability(showId: String, imdbId: String? = null): Availability? {
@@ -1509,11 +1552,35 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             } else {
                 // A series' date: the episode data's (what My Shows and its page show), when loaded.
                 val episodeDate = if (type == "tv") library.cached(showId)?.episodes?.firstOrNull { !it.aired }?.airDate else null
-                Availability.Coming(episodeDate ?: r.date, serviceFromNote(r.note, tmdbId))
+                // Not in My List: the streaming day when the show streams before its TV broadcast.
+                val date = episodeDate ?: if (type == "tv" && StreamingDates.worthChecking(r.networks))
+                    runCatching { library.streamingDate(tmdbId, imdbId, r.date) }.getOrDefault(r.date) else r.date
+                Availability.Coming(date, serviceFromNote(r.note, tmdbId))
             }
         }
-        availabilityCache[showId] = System.currentTimeMillis() to a
-        return a
+        val final = if (type == "movie" && a !is Availability.Streaming && prefs.hasYttv) withTvPremiere(t, num, showId, a) else a
+        availabilityCache[showId] = System.currentTimeMillis() to final
+        return final
+    }
+
+    /**
+     * A movie that premieres on TV, on one of your YouTube TV channels, before it streams: shown
+     * with that channel and date. Once it has aired, a movie you record plays on YouTube TV.
+     */
+    private suspend fun withTvPremiere(t: Tmdb, num: Int, showId: String, a: Availability): Availability {
+        val tv = tmdbCall { listOfNotNull(t.tvPremiere(num)) }?.firstOrNull() ?: return a
+        val channel = TvAirings.channelFor(listOfNotNull(tv.note), prefs.yttvChannels) ?: return a
+        val coming = a as? Availability.Coming
+        if (coming != null && !tv.date.isBefore(coming.date)) return a
+        val recorded = library.byId(showId)?.recordsOnYttv == true
+        val today = java.time.LocalDate.now()
+        if (recorded && !tv.date.isAfter(today)) return Availability.Streaming(listOf(library.yttvOption()))
+        if (tv.date.isBefore(today)) return a
+        return Availability.Coming(
+            if (recorded) tv.date else coming?.date ?: tv.date,
+            if (recorded || coming == null) library.yttvOption() else coming.option,
+            tvChannel = channel, tvDate = tv.date,
+        )
     }
 
     /** The app a release note names ("Netflix"), when it's one the remote opens. Hulu means Disney+. */
