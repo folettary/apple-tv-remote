@@ -12,6 +12,7 @@ import app.tvremote.core.search.SearchHit
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import app.tvremote.core.search.Services
+import app.tvremote.core.search.StreamingDates
 import app.tvremote.core.search.StreamingSearch
 import app.tvremote.core.search.StreamingService
 import app.tvremote.core.search.WatchOption
@@ -1509,7 +1510,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             } else {
                 // A series' date: the episode data's (what My Shows and its page show), when loaded.
                 val episodeDate = if (type == "tv") library.cached(showId)?.episodes?.firstOrNull { !it.aired }?.airDate else null
-                Availability.Coming(episodeDate ?: r.date, serviceFromNote(r.note, tmdbId))
+                // Not in My List: the streaming day when the show streams before its TV broadcast.
+                val date = episodeDate ?: if (type == "tv" && StreamingDates.worthChecking(r.networks))
+                    runCatching { library.streamingDate(tmdbId, imdbId, r.date) }.getOrDefault(r.date) else r.date
+                Availability.Coming(date, serviceFromNote(r.note, tmdbId))
             }
         }
         availabilityCache[showId] = System.currentTimeMillis() to a

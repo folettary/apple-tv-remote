@@ -59,9 +59,9 @@ data class TvMazeEpisode(
 }
 
 /**
- * TVmaze (https://www.tvmaze.com/api), a free public API with no key. No longer a source of show
- * data (TMDB is): kept only so watched marks and shows saved before the move to TMDB can be
- * matched once, when the saved snapshot doesn't say what they meant.
+ * TVmaze (https://www.tvmaze.com/api), a free public API with no key. TMDB is the source of show
+ * data; TVmaze gives the streaming day for shows that stream before their TV broadcast (see
+ * [StreamingDates]), and matches watched marks and shows saved before the move to TMDB once.
  */
 class TvMaze(private val http: OkHttpClient = LanHttp.client, private val base: String = "https://api.tvmaze.com") {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
