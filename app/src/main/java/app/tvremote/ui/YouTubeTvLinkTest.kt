@@ -148,7 +148,7 @@ fun YouTubeTvLinkTest(hub: DeviceHub, onBack: () -> Unit) {
                 attempt("Fire TV link") {
                     val pkgs = hub.fireTv.packagesFor("youtubetv")
                     if (pkgs.isEmpty()) return@attempt "YouTube TV isn't installed"
-                    pkgs.map { pkg -> "$pkg came to front: ${hub.fireTv.openLink(link.trim(), pkg)}" }.joinToString("; ")
+                    pkgs.joinToString("; ") { pkg -> "$pkg came to front: ${hub.fireTv.openLink(link.trim(), pkg)}" }
                 }
             }
             AppButton("As youtubetv://", small = true, style = ButtonStyle.Secondary) {
@@ -160,14 +160,14 @@ fun YouTubeTvLinkTest(hub: DeviceHub, onBack: () -> Unit) {
             }
             AppButton("What links the app takes", small = true, style = ButtonStyle.Quiet) {
                 attempt("Fire TV app filters") {
-                    hub.fireTv.packagesFor("youtubetv").map { pkg ->
+                    hub.fireTv.packagesFor("youtubetv").joinToString("\n\n") { pkg ->
                         val which = hub.fireTv.shell(FireTv.resolveViewCommand(link.trim(), pkg)).trim()
                         val filters = hub.fireTv.shell(
                             "dumpsys package $pkg | grep -E 'Action:|Category:|Scheme:|Authority:|Path:|PathPrefix|PathPattern' | sort | uniq -c",
                             timeoutMs = 20_000,
                         ).trim()
                         "$pkg\nScreen for this link: $which\n$filters".take(6000)
-                    }.joinToString("\n\n").ifEmpty { "YouTube TV isn't installed" }
+                    }.ifEmpty { "YouTube TV isn't installed" }
                 }
             }
         }
