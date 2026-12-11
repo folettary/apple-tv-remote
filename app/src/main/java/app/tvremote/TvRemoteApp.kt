@@ -50,7 +50,9 @@ class TvRemoteApp : Application(), coil.ImageLoaderFactory {
             }
         }
 
-        if (prefs.keepRunning) RemoteService.start(this)
+        // The notification remote shows only on a Wi-Fi network with your devices.
+        app.tvremote.service.HomeNetwork.watch(this)
+        app.tvremote.service.HomeNetwork.check(this)
         // The remote's background service keeps the app alive, so this keeps checking.
         // One id per title everywhere: move any older saves to their TMDB id (once; keeps everything).
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch { runCatching { hub.library.migrateIds() } }

@@ -442,11 +442,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }.getOrNull()
 
-    /** Whether any of a room's devices answers on this network. */
-    private suspend fun reachable(id: String): Boolean {
+    /** Every saved device's address and usual port, in every room (to tell whether you're home). */
+    fun probeTargets(): List<Pair<String, Int>> = allTvs().flatMap { (id, _) -> probeTargets(id) }.distinct()
+
+    /** A room's devices' addresses and the ports they answer on. */
+    private fun probeTargets(id: String): List<Pair<String, Int>> {
         val d = prefs.devices(id)
         val e = prefs.extraTvs.firstOrNull { it.id == id }
-        val targets = listOfNotNull(
+        return listOfNotNull(
             e?.takeIf { it.kind == "roku" && it.ip.isNotBlank() }?.let { it.ip to 8060 },
             e?.takeIf { it.kind == "googletv" && it.ip.isNotBlank() }?.let { it.ip to 6466 },
             e?.takeIf { it.kind == "firetv" && it.ip.isNotBlank() }?.let { it.ip to 5555 },
@@ -454,6 +457,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             d.atvHost?.let { h -> h to d.atvPort.takeIf { it > 0 } },
             d.sonosIp?.let { it to 1400 },
         ).mapNotNull { (h, p) -> p?.let { h to it } }
+    }
+
+    /** Whether any of a room's devices answers on this network. */
+    private suspend fun reachable(id: String): Boolean {
+        val targets = probeTargets(id)
         if (targets.isEmpty()) return false
         return coroutineScope {
             targets.map { (h, p) ->

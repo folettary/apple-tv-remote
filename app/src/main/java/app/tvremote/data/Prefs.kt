@@ -135,6 +135,14 @@ class Prefs(context: Context) {
     var keepRunning: Boolean
         get() = sp.getBoolean("keep_running", true)
         set(v) = edit { putBoolean("keep_running", v) }
+    /** Wi-Fi networks where one of your devices has answered (subnet, gateway and DNS), so home counts even with everything off. */
+    var homeNetworks: Set<String>
+        get() = sp.getStringSet("home_networks", null) ?: emptySet()
+        set(v) = sp.edit().putStringSet("home_networks", v).apply()
+    /** Whether the last check found the phone on a network with your devices (arriving says "Remote ready"). */
+    var wasHome: Boolean
+        get() = sp.getBoolean("was_home", true)
+        set(v) = sp.edit().putBoolean("was_home", v).apply()
     /** Phone volume keys control the Sonos while the app is open. */
     var volumeKeys: Boolean
         get() = sp.getBoolean("volume_keys", true)
