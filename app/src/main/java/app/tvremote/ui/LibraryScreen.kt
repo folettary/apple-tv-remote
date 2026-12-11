@@ -298,7 +298,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                                 val c = coming(t)
                                 PosterCard(
                                     t.poster, t.title, modifier = m, tag = tagFor(t),
-                                    line1 = c?.option?.let { "On ${it.serviceName}" } ?: "Movie", line2 = if (c?.option != null) "Movie" else null,
+                                    line1 = c?.tvChannel?.let { "YouTube TV · $it" } ?: c?.option?.let { "On ${it.serviceName}" } ?: "Movie", line2 = if (c?.option != null || c?.tvChannel != null) "Movie" else null,
                                     badge = dateBadge(date), badgeColor = Palette.Accent,
                                     onClick = { onOpen(t.toRef()) },
                                 )
@@ -314,7 +314,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                                     next != null -> "Next: ${next.code}"
                                     else -> "New episodes"
                                 },
-                                line2 = if (stillAiring(s)) "✓ Up to date" else null, line2Color = Palette.Green,
+                                line2 = yttvLine(next) ?: if (stillAiring(s)) "✓ Up to date" else null,
+                                line2Color = if (yttvLine(next) != null) Palette.TextDim else Palette.Green,
                                 badge = dateBadge(date), badgeColor = Palette.Accent,
                                 corner = if (!s.released) "NEW SHOW" else null,
                                 onClick = { onOpen(t.toRef()) },
@@ -361,8 +362,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                                 val c = coming(t) ?: return@PosterRow
                                 PosterCard(
                                     t.poster, t.title, modifier = m, tag = tagFor(t),
-                                    line1 = c.option?.let { "On ${it.serviceName}" } ?: "Movie",
-                                    line2 = if (c.option != null) "Movie" else "Streaming date",
+                                    line1 = c.tvChannel?.let { "YouTube TV · $it" } ?: c.option?.let { "On ${it.serviceName}" } ?: "Movie",
+                                    line2 = if (c.option != null || c.tvChannel != null) "Movie" else "Streaming date",
                                     badge = dateBadge(c.date),
                                     badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
                                     onClick = { onOpen(t.toRef()) },
@@ -381,7 +382,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                                     next != null -> "Next: ${next.code}"
                                     else -> "New episodes"
                                 },
-                                line2 = s.schedule?.label ?: "Schedule TBA",
+                                line2 = yttvLine(next) ?: s.schedule?.label ?: "Schedule TBA",
                                 badge = date?.let { dateBadge(it) }, badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
                                 corner = if (!s.released) "NEW SHOW" else null,
                                 onClick = { onOpen(t.toRef()) },
@@ -416,6 +417,17 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 }
 
 fun SavedTitle.toRef() = TitleRef(id, title, imdbId, poster, isSeries, year)
+
+/**
+ * The card's YouTube TV line for an episode that airs on one of your channels before it streams:
+ * "YouTube TV · NBC" when you record it (the badge has its day), else "NBC Sat · YouTube TV"
+ * (the badge has the streaming day).
+ */
+private fun yttvLine(ep: app.tvremote.devices.EpisodeItem?): String? {
+    val ch = ep?.tvChannel ?: return null
+    val tv = ep.tvDate ?: return null
+    return if (ep.airDate == tv) "YouTube TV · $ch" else "$ch ${tv.format(DateTimeFormatter.ofPattern("EEE"))} · YouTube TV"
+}
 
 private val monthFormat = DateTimeFormatter.ofPattern("MMM")
 private val dowFormat = DateTimeFormatter.ofPattern("EEE")

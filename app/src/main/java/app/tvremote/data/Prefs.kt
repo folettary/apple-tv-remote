@@ -103,6 +103,19 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("my_services", null)
             ?: setOf("hbo", "netflix", "apple", "disney", "paramount", "peacock", "youtubetv", "prime")
         set(v) = edit { putStringSet("my_services", v) }
+    /**
+     * Your YouTube TV channels (network names as TMDB gives them). YouTube TV doesn't share your
+     * plan, so it starts as the base plan and you edit it. Shows on these can be recorded.
+     */
+    var yttvChannels: Set<String>
+        get() = sp.getStringSet("yttv_channels", null) ?: app.tvremote.core.search.TvAirings.baseChannels.toSet()
+        set(v) = edit { putStringSet("yttv_channels", v) }
+    /** Play goes to a YouTube TV recording first when it's out sooner than streaming (for shows you record). */
+    var preferYttv: Boolean
+        get() = sp.getBoolean("prefer_yttv", true)
+        set(v) = edit { putBoolean("prefer_yttv", v) }
+    /** YouTube TV is one of your apps, so its channel list counts. */
+    val hasYttv: Boolean get() = "youtubetv" in myServices
 
     // ----------------------------------------------------------------- TVs
     /**

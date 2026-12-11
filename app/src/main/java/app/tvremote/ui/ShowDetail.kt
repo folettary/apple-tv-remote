@@ -130,11 +130,12 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     var upcoming by remember(ref.id) { mutableStateOf<DeviceHub.Availability.Coming?>(null) }
     // The shared title record: poster and description for shows and movies alike.
     val info by produceState<Show?>(null, ref.id) { value = runCatching { hub.titleInfo(ref.id) }.getOrNull() }
-    LaunchedEffect(ref.id) {
+    LaunchedEffect(ref.id, savedTitle?.recordsOnYttv) {
         if (!ref.isSeries) {
             // Same answer as Soon, search and My List (free): watchable now, or when and where.
             val a = runCatching { hub.availability(ref.id, ref.imdbId) }.getOrNull()
             if (a is DeviceHub.Availability.Streaming && ref.options.isEmpty()) movieOptions = a.options
+            if (a !is DeviceHub.Availability.Coming) upcoming = null
             // Not out yet: no Play buttons, just when and where (the app it's coming to, if known).
             if (a is DeviceHub.Availability.Coming) {
                 upcoming = a.copy(option = a.option ?: ref.options.firstOrNull { it.included })
@@ -164,6 +165,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val eps = loaded?.episodes
     val err = error
     val shownSeason = season
+    val comingNow = upcoming
     val status = loaded?.let { hub.library.status(savedTitle, it) }
 
     LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -233,6 +235,16 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             Text(overview, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 20.dp))
         }
 
+        // Airs on one of your YouTube TV channels: record it there, and say so here.
+        val yttvChannel = if (!hub.prefs.hasYttv) null else if (ref.isSeries) loaded?.recordChannel
+            else comingNow?.tvChannel ?: "YouTube TV".takeIf { savedTitle?.recordsOnYttv == true }
+        if (yttvChannel != null) item {
+            val next = status?.let { st -> st.episodes.firstOrNull { it.tvChannel != null && it.tvDate?.isBefore(LocalDate.now().minusDays(7)) == false } }
+            Box(Modifier.padding(horizontal = 20.dp)) {
+                YouTubeTvCard(hub, ref, yttvChannel, savedTitle, next, loaded?.streamApp, movieTvDate = comingNow?.tvDate)
+            }
+        }
+
         if (!ref.isSeries) {
             err?.let { e -> item { Text(e, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) } }
             val coming = upcoming
@@ -264,7 +276,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     if (st.released) st.upcoming?.airDate?.let { d ->
                         item {
                             Text(
-                                "Next episode ${st.upcoming.code} airs ${friendlyDate(d)}" + (st.scheduleDetail?.let { " · $it" } ?: ""),
+                                (if (st.upcoming.streamGuess && st.upcoming.tvChannel == null)
+                                    "Next episode ${st.upcoming.code} streams ${friendlyDate(d)} (usually the day after it airs on TV)"
+                                else "Next episode ${st.upcoming.code} airs ${friendlyDate(d)}") + (st.scheduleDetail?.let { " · $it" } ?: ""),
                                 color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(horizontal = 20.dp),
                             )
@@ -556,6 +570,84 @@ fun ComingCard(up: DeviceHub.Availability.Coming) {
         Column(Modifier.weight(1f)) {
             Text(up.option?.let { "Coming to ${it.serviceName}" } ?: "Coming soon", fontWeight = FontWeight.SemiBold)
             Text(friendlyDate(up.date), color = Palette.Accent, style = MaterialTheme.typography.bodySmall)
+            if (up.tvChannel != null && up.tvDate != null && up.tvDate != up.date) {
+                Text("Airs ${friendlyDate(up.tvDate)} on ${up.tvChannel} · YouTube TV", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
+            }
         }
+    }
+}
+
+/**
+ * The ways to watch one episode when YouTube TV is sooner (or the streaming day is the network's
+ * usual next day): "YouTube TV · Sat, Dec 13 · NBC" over "Peacock · Sun, Dec 14".
+ */
+@Composable
+fun WatchWays(ep: EpisodeItem, streamApp: String?) {
+    val lines = buildList {
+        if (ep.tvChannel != null && ep.tvDate != null) add(Triple("YouTube TV", "${friendlyDate(ep.tvDate)} · ${ep.tvChannel}", Palette.Red))
+        if (ep.streamDate != null && (ep.tvChannel != null || ep.streamGuess)) {
+            add(Triple(streamApp ?: "Streaming", (if (ep.streamGuess) "usually " else "") + friendlyDate(ep.streamDate), Palette.Accent))
+        }
+    }
+    if (lines.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        lines.forEach { (app, whenText, dot) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+                Spacer(Modifier.width(8.dp))
+                Text("$app · $whenText", style = MaterialTheme.typography.bodySmall, color = Palette.Text)
+            }
+        }
+    }
+}
+
+/**
+ * A show or movie on one of your YouTube TV channels. The app can't see your recordings, so
+ * you mark the ones you record: they count as out the day they air and Play opens YouTube TV.
+ */
+@Composable
+private fun YouTubeTvCard(
+    hub: DeviceHub, ref: TitleRef, channel: String, saved: SavedTitle?, next: EpisodeItem?, streamApp: String?,
+    movieTvDate: LocalDate? = null,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val recorded = saved?.recordsOnYttv == true
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(Palette.Red))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (movieTvDate != null) "Airs ${friendlyDate(movieTvDate)} on $channel" else "Airs on $channel",
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Text(
+            if (recorded) "You record this on YouTube TV, so it counts as out the day it airs, and Play opens YouTube TV. Pick it from your Library there."
+            else "It's on your YouTube TV channels, so you can record it and watch it the day it airs.",
+            color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
+        )
+        if (next != null) WatchWays(next, streamApp)
+        if (saved != null) {
+            Toggle(
+                "I record this on YouTube TV", recorded, inset = false,
+                info = "YouTube TV doesn't let other apps see your recordings, so tell the app here. When it's on, an episode counts as out the day it airs on TV, and Play opens YouTube TV (there's no link straight to a recording, so you pick it from your Library). When it's off, the YouTube TV day still shows, but the app waits for the streaming day.",
+            ) { hub.library.setRecorded(saved.id, it) }
+        } else {
+            Text("Save it to My List to mark it as one you record.", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
+        }
+        if (!recorded) AppButton("Record on YouTube TV", small = true, style = ButtonStyle.Secondary) { openYouTubeTvOnPhone(context) }
+    }
+}
+
+/** YouTube TV on this phone (its app takes tv.youtube.com links), where Add records every airing. */
+private fun openYouTubeTvOnPhone(context: android.content.Context) {
+    val uri = android.net.Uri.parse("https://tv.youtube.com")
+    val inApp = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+        .setPackage("com.google.android.apps.youtube.unplugged").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(inApp) }.onFailure {
+        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }

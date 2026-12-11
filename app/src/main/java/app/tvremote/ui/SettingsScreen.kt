@@ -96,6 +96,12 @@ fun SettingsScreen(hub: DeviceHub) {
         if (changes >= 0) RoomPage(hub, id) { openRoom = null }
         return
     }
+    var openChannels by rememberSaveable { mutableStateOf(false) }
+    if (openChannels) {
+        androidx.activity.compose.BackHandler { openChannels = false }
+        if (changes >= 0) YouTubeTvChannelsPage(hub) { openChannels = false }
+        return
+    }
 
     // Whether Android still limits the app in the background; checked again each time you come back.
     fun limited() = !context.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
@@ -136,6 +142,21 @@ fun SettingsScreen(hub: DeviceHub) {
                         val on = svc.apiId in prefs.myServices
                         Pill(svc.displayName, on) { prefs.myServices = if (on) prefs.myServices - svc.apiId else prefs.myServices + svc.apiId }
                     }
+                }
+            }
+
+            if (prefs.hasYttv) {
+                Label(
+                    "YOUTUBE TV",
+                    info = "YouTube TV doesn't let other apps see your plan or your recordings. So the app keeps your channel list here, and on each show's page you mark the shows you record. When a show airs on one of your channels before it streams, My List shows both: the YouTube TV day and the streaming day.",
+                )
+                Group {
+                    NavRow("My YouTube TV channels", "${prefs.yttvChannels.size} channels") { openChannels = true }
+                    Toggle(
+                        "Play recordings first when they're sooner", prefs.preferYttv,
+                        "For shows you record on YouTube TV",
+                        info = "For a show you record, Play opens YouTube TV once it has aired. When it's also streaming on one of your apps, this decides which comes first. Off: the streaming app comes first once it's out there.",
+                    ) { prefs.preferYttv = it }
                 }
             }
 
@@ -972,7 +993,7 @@ private fun Label(text: String, info: String? = null) {
 
 /** A small (i) that opens a short, plain explanation. */
 @Composable
-private fun InfoButton(title: String, text: String, modifier: Modifier = Modifier) {
+internal fun InfoButton(title: String, text: String, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(
         modifier.padding(start = 4.dp).size(28.dp).clip(CircleShape).clickable { open = true },
@@ -1077,7 +1098,7 @@ private fun SettingsChoice(title: String, subtitle: String, onClick: () -> Unit)
 
 /** A setting you turn on or off, with an optional grey line and (i). */
 @Composable
-private fun Toggle(label: String, value: Boolean, subtitle: String? = null, info: String? = null, inset: Boolean = true, onChange: (Boolean) -> Unit) {
+internal fun Toggle(label: String, value: Boolean, subtitle: String? = null, info: String? = null, inset: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable { onChange(!value) }.padding(horizontal = if (inset) 16.dp else 0.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1104,5 +1125,57 @@ private fun AppSwitch(on: Boolean, onClick: () -> Unit) {
             .clickable(onClick = onClick).padding(3.dp),
     ) {
         Box(Modifier.offset(x = x).size(22.dp).clip(CircleShape).background(Color.White))
+    }
+}
+
+
+/**
+ * Your YouTube TV channels: the base plan to start, tap to turn one off, and add any the list
+ * doesn't have (as the show's network is spelled on its page, e.g. "Showtime").
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun YouTubeTvChannelsPage(hub: DeviceHub, onBack: () -> Unit) {
+    val prefs = hub.prefs
+    val mine = prefs.yttvChannels
+    val all = (app.tvremote.core.search.TvAirings.baseChannels + mine).distinctBy { it.lowercase() }.sortedBy { it.lowercase().removePrefix("the ") }
+    var adding by remember { mutableStateOf("") }
+    fun changed() { hub.library.reloadAll() }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.padding(top = 10.dp)) {
+            AppButton("Settings", style = ButtonStyle.Quiet, small = true, icon = Icons.AutoMirrored.Rounded.ArrowBack, onClick = onBack)
+        }
+        Text("My YouTube TV channels", style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp)
+        Text(
+            "Starts as YouTube TV's base plan. Turn off any channel you don't get, and add any you do. Shows on these channels can be recorded.",
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        )
+        Group(padded = true) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                all.forEach { ch ->
+                    val on = mine.any { it.equals(ch, true) }
+                    Pill(ch, on) {
+                        prefs.yttvChannels = if (on) mine.filterNot { it.equals(ch, true) }.toSet() else mine + ch
+                        changed()
+                    }
+                }
+            }
+        }
+        Label("ADD A CHANNEL")
+        Group(padded = true) {
+            OutlinedTextField(adding, { adding = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Channel name, e.g. Showtime") })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppButton("Add", small = true, enabled = adding.isNotBlank()) {
+                    prefs.yttvChannels = mine + adding.trim(); adding = ""; changed()
+                }
+                AppButton("Reset to base plan", small = true, style = ButtonStyle.Quiet) {
+                    prefs.yttvChannels = app.tvremote.core.search.TvAirings.baseChannels.toSet(); changed()
+                }
+            }
+        }
+        Spacer(Modifier.height(28.dp))
     }
 }

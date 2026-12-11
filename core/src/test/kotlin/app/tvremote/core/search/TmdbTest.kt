@@ -61,4 +61,17 @@ class TmdbTest {
         assertEquals(null, Tmdb.recentDigital(dates, today.minusDays(1)))
         assertEquals(null, Tmdb.recentDigital(dates, today.plusDays(30)))
     }
+
+    @Test
+    fun tvPremiereNeedsItsChannelNamed() {
+        val today = java.time.LocalDate.parse("2026-12-11")
+        val dates = listOf(
+            TmdbReleaseDate(6, "2026-12-20T00:00:00.000Z", "Hallmark Channel"),
+            TmdbReleaseDate(6, "2026-12-15T00:00:00.000Z", ""),
+            TmdbReleaseDate(6, "2026-11-01T00:00:00.000Z", "NBC"),
+            TmdbReleaseDate(4, "2026-12-14T00:00:00.000Z", "Peacock"),
+        )
+        assertEquals(DigitalRelease(java.time.LocalDate.parse("2026-12-20"), "Hallmark Channel"), Tmdb.nextTv(dates, today))
+        assertEquals(null, Tmdb.nextTv(dates.filter { it.type == 4 }, today))
+    }
 }
