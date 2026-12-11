@@ -97,5 +97,27 @@ class WatchedRemapTest {
         assertEquals(marks, accounted)
     }
 
+    @Test fun untitledAndTitledEntriesOfOneEpisodeMerge() {
+        // The old list showed one episode twice: "Episode 17" (one catalog) and its real title
+        // under another season number (the other catalog), both out the same day.
+        val old = listOf(ep(6, 17, "Episode 17", "2011-07-07"), ep(8, 4, "Law & Oracle", null))
+        val new = listOf(ep(6, 17, "Law and Oracle", "2011-07-07"))
+        val r = WatchedRemap.remap(setOf("S6E17", "S8E4"), old, new)
+        assertEquals(setOf("S6E17"), r.watched)
+        assertTrue(r.parked.isEmpty())
+    }
+
+    @Test fun partAndContainedTitlesMatch() {
+        val new = listOf(ep(4, 3, "Anthology of Interest II", "2002-01-06"), ep(7, 13, "The Futurama Holiday Spectacular", "2010-11-21"), ep(1, 1, "Space Pilot 3000", "1999-03-28"))
+        assertEquals("S4E3", EpisodeMatch.find(ep(4, 3, "Anthology of Interest, Part II", null), new)?.key)
+        assertEquals("S7E13", EpisodeMatch.find(ep(7, 13, "Holiday Spectacular", null), new)?.key)
+    }
+
+    @Test fun numberedPartsNeverSwap() {
+        val new = listOf(ep(5, 1, "Career Day Part 2", "2024-01-10"), ep(4, 9, "Career Day Part 1", "2024-01-03"))
+        assertEquals("S4E9", EpisodeMatch.find(ep(3, 1, "Career Day Part 1", null), new)?.key)
+        assertNull(EpisodeMatch.find(ep(3, 1, "Bender's Game Part 3", null), listOf(ep(6, 9, "Bender's Game Part 1", null))))
+    }
+
     private companion object { const val MOVIE = "MOVIE" }
 }

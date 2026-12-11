@@ -13,8 +13,9 @@ object EpisodeMatch {
         val key: String get() = "S${season}E$number"
     }
 
-    /** Letters and digits only, lowercase, "&" as "and", a leading "the" dropped. */
-    fun norm(t: String?): String = t.orEmpty().lowercase().replace("&", "and").filter { it.isLetterOrDigit() }.removePrefix("the")
+    /** Letters and digits only, lowercase, "&" as "and", the word "part" and a leading "the" dropped. */
+    fun norm(t: String?): String = t.orEmpty().lowercase().replace("&", "and").replace(Regex("\\bpart\\b"), " ")
+        .filter { it.isLetterOrDigit() }.removePrefix("the")
 
     private val genericRe = Regex("^(episode|chapter|part|ep|tba|tbd)?\\d*$")
 
@@ -26,8 +27,15 @@ object EpisodeMatch {
         val x = norm(a); val y = norm(b)
         if (x.isEmpty() || y.isEmpty()) return 0.0
         if (x == y) return 1.0
+        // "Part 1" and "Part 2" are different episodes, however alike the rest is.
+        val dx = x.filter { it.isDigit() }; val dy = y.filter { it.isDigit() }
+        if (dx.isNotEmpty() && dy.isNotEmpty() && dx != dy) return 0.0
         val d = levenshtein(x, y)
-        return 1.0 - d.toDouble() / maxOf(x.length, y.length)
+        val edits = 1.0 - d.toDouble() / maxOf(x.length, y.length)
+        // One title inside the other ("Holiday Spectacular" in "The Futurama Holiday Spectacular").
+        val (short, long) = if (x.length <= y.length) x to y else y to x
+        val inside = if (short.length >= 10 && short.length * 2 >= long.length && short in long) 0.9 else 0.0
+        return maxOf(edits, inside)
     }
 
     private fun levenshtein(a: String, b: String): Int {
@@ -59,15 +67,15 @@ object EpisodeMatch {
         if (!generic(old.title)) {
             val scored = list.filter { !generic(it.title) }.map { it to similarity(old.title, it.title) }.filter { it.second >= TITLE_MATCH }
             if (scored.isEmpty()) return null
-            val best = scored.maxOf { it.second }
-            val topScored = scored.filter { it.second >= best - 0.1 }
-            val top = topScored.map { it.first }
+            val exact = scored.filter { it.second == 1.0 }.map { it.first }
+            val top = exact.ifEmpty {
+                val best = scored.maxOf { it.second }
+                scored.filter { it.second >= best - 0.05 }.map { it.first }
+            }
             if (top.size == 1) return top[0]
             val byDate = top.filter { close(old.airDate, it.airDate) }
             if (byDate.size == 1) return byDate[0]
-            val exact = topScored.filter { it.second == 1.0 }.map { it.first }.ifEmpty { top }
-            val sameKey = exact.filter { it.season == old.season && it.number == old.number }
-            return sameKey.singleOrNull()
+            return top.singleOrNull { it.season == old.season && it.number == old.number }
         }
         val same = list.firstOrNull { it.season == old.season && it.number == old.number }
         if (same != null && close(old.airDate, same.airDate)) return same
@@ -132,12 +140,16 @@ object WatchedRemap {
                 else -> parked[k] = olds.firstOrNull()?.title
             }
         }
-        // Two marks landing on one episode are fine only when they were the same episode before
-        // (one show listed twice under two numberings); otherwise set both aside.
+        // Two marks landing on one episode are fine only when each is that episode (the old list
+        // could hold one episode twice, under two numberings): every titled one matches its title
+        // and at most one untitled one came out that day. Otherwise the extra ones are set aside.
         target.entries.map { it.key to it.value }.groupBy { it.second }.filter { it.value.size > 1 }.forEach { (to, entries) ->
-            val titles = entries.map { e -> oldByKey[e.first]?.firstOrNull()?.title }
-            val alike = titles.none { EpisodeMatch.generic(it) } &&
-                titles.all { t -> EpisodeMatch.similarity(t, titles[0]) >= EpisodeMatch.TITLE_MATCH }
+            val there = newByKey[to]
+            val olds = entries.map { e -> oldByKey[e.first]?.firstOrNull() }
+            val untitled = olds.filter { it == null || EpisodeMatch.generic(it.title) }
+            val alike = there != null && untitled.size <= 1 &&
+                olds.filter { it != null && !EpisodeMatch.generic(it.title) }.all { EpisodeMatch.similarity(it!!.title, there.title) >= EpisodeMatch.TITLE_MATCH } &&
+                untitled.all { o -> o != null && o.airDate != null && there.airDate != null && kotlin.math.abs(o.airDate.toEpochDay() - there.airDate.toEpochDay()) <= 1 }
             if (alike) return@forEach
             // The mark already on that number stays; the ones that would move onto it are set aside.
             val stays = entries.singleOrNull { it.first == to }?.first
