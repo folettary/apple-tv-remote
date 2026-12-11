@@ -96,12 +96,6 @@ fun SettingsScreen(hub: DeviceHub) {
         if (changes >= 0) RoomPage(hub, id) { openRoom = null }
         return
     }
-    // TEST BUILD ONLY: the YouTube TV link test page (draft PR, not for main).
-    var openYttvTest by rememberSaveable { mutableStateOf(false) }
-    if (openYttvTest) {
-        YouTubeTvLinkTest(hub) { openYttvTest = false }
-        return
-    }
 
     // Whether Android still limits the app in the background; checked again each time you come back.
     fun limited() = !context.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
@@ -191,11 +185,6 @@ fun SettingsScreen(hub: DeviceHub) {
                     )
                     AppButton("Allow", small = true) { askToRunInBackground(context) }
                 }
-            }
-
-            Label("TEST BUILD")
-            Group {
-                NavRow("YouTube TV link test", "Try YouTube TV links on each TV") { openYttvTest = true }
             }
 
             Text(
