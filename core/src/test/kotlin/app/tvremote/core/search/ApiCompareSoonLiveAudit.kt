@@ -86,7 +86,7 @@ class ApiCompareSoonLiveAudit {
     private fun mazeEps(mazeId: Int): List<Ep> = (maze("shows/$mazeId/episodes") as? JsonArray)?.mapNotNull { e ->
         val o = e.obj()
         val n = o.i("number") ?: return@mapNotNull null // specials
-        Ep(o.i("season") ?: 0, n, o.s("airdate"), o["image"].obj() != null, o.s("summary") != null, o.s("name"), o.s("airtime"), o.s("airstamp"))
+        Ep(o.i("season") ?: 0, n, o.s("airdate"), o?.get("image").obj() != null, o.s("summary") != null, o.s("name"), o.s("airtime"), o.s("airstamp"))
     } ?: emptyList()
 
     @Test
