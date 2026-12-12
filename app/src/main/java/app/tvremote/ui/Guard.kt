@@ -122,7 +122,11 @@ private fun OffSheet(hub: DeviceHub, p: Guard.PendingOff) {
     val on by hub.activeOn.collectAsState()
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
-    val rooms = remember(changes) { hub.allTvs() }
+    val here by hub.hereHouse.collectAsState()
+    // With houses: the rooms of the house you're at (or the room's own house).
+    val rooms = remember(changes, here, activeId) {
+        if (hub.hasHouses) hub.roomsIn(here ?: hub.houseOf(activeId)) else hub.allTvs()
+    }
     val room = remember(changes, activeId) { hub.activeName }
     val what = p.action.removePrefix("Play ").trim()
     ActionSheet(

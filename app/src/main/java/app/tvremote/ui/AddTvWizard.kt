@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -55,6 +56,8 @@ data class AddRequest(
     val fireTv: String? = null,
     /** Straight to Roku setup for a room: "setup" (all of it) or "tests" (HDMI-CEC, power and volume tests). */
     val roku: String? = null,
+    /** A new room: the house it goes in (null: the house you're at). */
+    val house: String? = null,
 )
 
 /** Opens "Add a room" / "Add a device" over the app, from anywhere (including the floating quick remote). */
@@ -63,8 +66,8 @@ object AddTv {
     val showing: Boolean get() = request.value != null
 
     /** [roomId] null: a new room, then its first device. Otherwise a device for that room. */
-    fun open(@Suppress("UNUSED_PARAMETER") hub: DeviceHub, roomId: String? = null) {
-        request.value = AddRequest(roomId)
+    fun open(@Suppress("UNUSED_PARAMETER") hub: DeviceHub, roomId: String? = null, house: String? = null) {
+        request.value = AddRequest(roomId, house = house)
         val app = TvRemoteApp.instance
         // MainActivity is singleTask: this brings it forward (or starts it) with the flow up.
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -116,8 +119,12 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
     LaunchedEffect(roomId) { roomId?.let { if (hub.activeTvId.value != it) hub.switchTo(it) } }
 
     if (step == AddDeviceStep.ROKU) {
-        AddTvWizard(hub, roomId, testsOnly = req.roku == "tests") {
-            if (req.roku != null) onFinished() else { step = AddDeviceStep.DONE; added = if (hub.roku.isPlayer) "Roku" else "Roku TV" }
+        AddTvWizard(hub, roomId, testsOnly = req.roku == "tests") { ok ->
+            when {
+                req.roku != null -> onFinished()
+                ok -> { step = AddDeviceStep.DONE; added = if (hub.roku.isPlayer) "Roku" else "Roku TV" }
+                else -> step = AddDeviceStep.KIND // backed out before adding: back to the list of devices
+            }
         }
         return
     }
@@ -159,11 +166,20 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
                 when (s) {
                     AddDeviceStep.NAME_ROOM -> {
                         var name by rememberSaveable { mutableStateOf("") }
+                        var house by rememberSaveable { mutableStateOf(req.house ?: hub.hereHouse.value ?: hub.houseOf(hub.activeTvId.value)) }
                         Spacer(Modifier.height(24.dp))
-                        Title("Name the room", "For example Bedroom, or Dad's. You'll pick it at the top of the remote.")
-                        TextInput(name, { name = it }, "e.g. Dad's")
+                        Title("Name the room", "For example Bedroom, or Living Room. You'll pick it at the top of the remote.")
+                        TextInput(name, { name = it }, "e.g. Bedroom")
+                        if (hub.hasHouses) {
+                            Text("In which house?", style = MaterialTheme.typography.titleSmall, color = Palette.TextDim)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                hub.prefs.houses.forEach { h ->
+                                    AppButton(h.name, style = if (h.id == house) ButtonStyle.Primary else ButtonStyle.Quiet, small = true) { house = h.id }
+                                }
+                            }
+                        }
                         Primary("Next", enabled = name.isNotBlank()) {
-                            roomId = hub.addRoom(name)
+                            roomId = hub.addRoom(name, house)
                             step = AddDeviceStep.KIND
                         }
                     }
@@ -211,7 +227,7 @@ private enum class AddStep { KIND, FIND, CONTROL, NAME, CEC, POWER, VOLUME, DONE
  * Today that's a Roku TV; Google TV slots in as another kind later.
  */
 @Composable
-fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = false, onFinished: () -> Unit) {
+fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = false, onFinished: (added: Boolean) -> Unit) {
     var step by rememberSaveable {
         mutableStateOf(
             when {
@@ -235,11 +251,12 @@ fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = fal
 
     fun back() {
         when (step) {
-            AddStep.KIND -> onFinished()
-            AddStep.FIND -> if (roomId != null) onFinished() else step = AddStep.KIND
+            // Nothing is saved before the name step: backing out here adds nothing.
+            AddStep.KIND -> onFinished(false)
+            AddStep.FIND -> if (roomId != null) onFinished(false) else step = AddStep.KIND
             AddStep.CONTROL -> step = AddStep.FIND
             AddStep.NAME -> step = AddStep.CONTROL
-            AddStep.CEC, AddStep.POWER, AddStep.VOLUME, AddStep.DONE -> onFinished() // the TV is saved by now
+            AddStep.CEC, AddStep.POWER, AddStep.VOLUME, AddStep.DONE -> onFinished(true) // the TV is saved by now
         }
     }
     BackHandler { back() }
@@ -281,9 +298,9 @@ fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = fal
                         else PowerStep(hub) { step = AddStep.VOLUME }
                     }
                     AddStep.VOLUME -> hub.roku.entry?.id?.let { id ->
-                        RokuVolumeStep(hub, id) { if (testsOnly) onFinished() else step = AddStep.DONE }
+                        RokuVolumeStep(hub, id) { if (testsOnly) onFinished(true) else step = AddStep.DONE }
                     }
-                    AddStep.DONE -> AddDone(savedName.ifBlank { hub.activeName }, onFinished)
+                    AddStep.DONE -> AddDone(savedName.ifBlank { hub.activeName }) { onFinished(true) }
                 }
             }
         }

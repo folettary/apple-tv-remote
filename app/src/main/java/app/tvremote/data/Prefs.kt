@@ -130,6 +130,24 @@ class Prefs(context: Context) {
         extraTvs = extraTvs.map { if (it.id == id) change(it) else it }
     }
 
+    /**
+     * Houses: groups of rooms, each on its own Wi-Fi. Before any were added, every room is in
+     * [HOME] ("Home"), so existing setups need nothing.
+     */
+    var houses: List<House>
+        get() = str("houses")?.let { runCatching { tvJson.decodeFromString<List<House>>(it) }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() } ?: listOf(House(HOME, "Home"))
+        set(v) = edit { putString("houses", tvJson.encodeToString(v)) }
+
+    fun updateHouse(id: String, change: (House) -> House) {
+        houses = houses.map { if (it.id == id) change(it) else it }
+    }
+
+    /** The Living Room's house (other rooms keep theirs in [TvEntry.house]). */
+    var livingHouse: String
+        get() = str("living_house") ?: HOME
+        set(v) = edit { putString("living_house", v) }
+
     /** Which TV the remote, Apps and Play go to. */
     var activeTvId: String
         get() = str("active_tv")?.takeIf { id -> id == LIVING_ROOM || extraTvs.any { it.id == id } } ?: LIVING_ROOM
@@ -200,6 +218,12 @@ class Prefs(context: Context) {
 }
 
 const val LIVING_ROOM = "living"
+/** The house every room starts in. */
+const val HOME = "home"
+
+/** A house: a group of rooms on one Wi-Fi. [networks] are fingerprints of the Wi-Fi where its devices answered. */
+@Serializable
+data class House(val id: String, val name: String, val networks: Set<String> = emptySet())
 
 private val tvJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -231,6 +255,8 @@ data class TvEntry(
     val cecPowerOn: Boolean? = null,
     /** Roku: true for a Roku TV, false for a Roku player plugged into another TV (null: not known yet). */
     val isTv: Boolean? = null,
+    /** The house this room is in. */
+    val house: String = HOME,
 ) {
     fun inputLabel(input: String): String = inputLabels[input] ?: input.removePrefix("Input").replace("HDMI", "HDMI ")
 }

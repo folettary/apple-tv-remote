@@ -114,10 +114,12 @@ fun AppButton(
     val fill = if (slot != null) Modifier.fillMaxWidth() else Modifier
     val p = rememberPress()
     Row(
-        modifier.then(fill).press(p).heightIn(min = if (small) 38.dp else 50.dp).clip(shape).background(bg)
+        // Disabled dims the whole button (fill and label together), so a button is either plainly
+        // there or plainly waiting; a bright fill with a faded label read as a broken button.
+        modifier.then(fill).press(p).alpha(if (enabled) 1f else 0.4f)
+            .heightIn(min = if (small) 38.dp else 50.dp).clip(shape).background(bg)
             .then(if (s == ButtonStyle.Quiet && colors == null) Modifier.border(1.dp, Palette.Outline, shape) else Modifier)
             .pressClick(p, enabled, onClick)
-            .alpha(if (enabled) 1f else 0.4f)
             .padding(horizontal = if (small) 14.dp else 18.dp, vertical = if (small) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,

@@ -23,6 +23,9 @@ import app.tvremote.BuildConfig
 import app.tvremote.data.Prefs
 import app.tvremote.data.DevicePrefs
 import app.tvremote.data.LIVING_ROOM
+import app.tvremote.data.HOME
+import app.tvremote.data.House
+import app.tvremote.service.HomeNetwork
 import app.tvremote.data.TvEntry
 import app.tvremote.core.roku.RokuLinks
 import app.tvremote.core.googletv.GoogleTvLinks
@@ -385,6 +388,77 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Every TV, Living Room first. */
     fun allTvs(): List<Pair<String, String>> = listOf(LIVING_ROOM to prefs.livingRoomName) + prefs.extraTvs.map { it.id to it.name }
 
+    // ---------------------------------------------------------------- houses
+
+    /** The house a room is in ([HOME] for any room whose house was removed). */
+    fun houseOf(roomId: String): String {
+        val h = if (roomId == LIVING_ROOM) prefs.livingHouse else prefs.extraTvs.firstOrNull { it.id == roomId }?.house ?: HOME
+        return h.takeIf { id -> prefs.houses.any { it.id == id } } ?: prefs.houses.first().id
+    }
+
+    /** More than one house: the room lists group by house. With one, everything looks as before. */
+    val hasHouses: Boolean get() = prefs.houses.size > 1
+
+    /** A house's rooms, Living Room first. */
+    fun roomsIn(house: String): List<Pair<String, String>> = allTvs().filter { houseOf(it.first) == house }
+
+    /** Every house with its rooms; the house you're at first. */
+    fun housesWithRooms(): List<Pair<House, List<Pair<String, String>>>> {
+        val here = _hereHouse.value ?: houseOf(_activeTvId.value)
+        return prefs.houses.sortedBy { if (it.id == here) 0 else 1 }.map { it to roomsIn(it.id) }
+    }
+
+    private val _hereHouse = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** The house whose Wi-Fi the phone is on, once known (null: unknown or none). */
+    val hereHouse: kotlinx.coroutines.flow.StateFlow<String?> = _hereHouse
+
+    fun addHouse(name: String): String {
+        val id = "house-" + System.currentTimeMillis().toString(36)
+        prefs.houses = prefs.houses + House(id, name.trim().ifBlank { "House" })
+        return id
+    }
+
+    fun renameHouse(id: String, name: String) {
+        val n = name.trim().ifBlank { return }
+        prefs.updateHouse(id) { it.copy(name = n) }
+    }
+
+    /** Removes an empty house (one with rooms must have them moved or removed first). */
+    fun removeHouse(id: String) {
+        if (prefs.houses.size < 2 || roomsIn(id).isNotEmpty()) return
+        prefs.houses = prefs.houses.filterNot { it.id == id }
+        if (_hereHouse.value == id) _hereHouse.value = null
+    }
+
+    /** Moves a room to another house. */
+    fun moveRoom(roomId: String, house: String) {
+        if (roomId == LIVING_ROOM) prefs.livingHouse = house else prefs.updateTv(roomId) { it.copy(house = house) }
+    }
+
+    /**
+     * Which house's Wi-Fi the phone is on: a Wi-Fi a house's devices have answered on before, or
+     * else the house whose devices answer now (that Wi-Fi is then remembered for it). The house
+     * you're using is asked first. Null when no house's devices are here.
+     */
+    suspend fun findHouseHere(): String? {
+        val houses = prefs.houses
+        val print = HomeNetwork.currentFingerprint(app)
+        houses.firstOrNull { print != null && print in it.networks }?.let { _hereHouse.value = it.id; return it.id }
+        val current = houseOf(_activeTvId.value)
+        val order = houses.sortedBy { if (it.id == current) 0 else 1 }
+        val found = coroutineScope {
+            order.map { h -> async { h.id.takeIf { roomsIn(h.id).any { (id, _) -> reachable(id) } } } }.awaitAll().firstOrNull { it != null }
+        }
+        if (found != null && print != null) {
+            // A Wi-Fi belongs to one house: forget it from any other.
+            prefs.houses = prefs.houses.map { h ->
+                if (h.id == found) h.copy(networks = (h.networks + print).toList().takeLast(5).toSet()) else h.copy(networks = h.networks - print)
+            }
+        }
+        _hereHouse.value = found
+        return found
+    }
+
     /** When you last picked a room yourself; the automatic pick leaves that choice alone for a while. */
     @Volatile private var pickedByHandAt = 0L
 
@@ -397,23 +471,27 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /**
-     * Opening the app: go to the room you're in. A room whose TV is on wins, the Living Room
-     * first. With nothing confirmed on, a room none of whose devices answer on this Wi-Fi (you're
-     * somewhere else) gives way to one that does. A room you picked yourself in the last 10
-     * minutes is kept.
+     * Opening the app: go to the room you're in. With more than one house, first the house whose
+     * Wi-Fi you're on, then a room in it. A room whose TV is on wins, the Living Room first. With
+     * nothing confirmed on, a room none of whose devices answer on this Wi-Fi (you're somewhere
+     * else) gives way to one that does. A room you picked yourself in the last 10 minutes is kept.
      */
     fun pickRoomOnOpen() {
         if (prefs.extraTvs.isEmpty()) return
         if (System.currentTimeMillis() - pickedByHandAt < 10 * 60_000L) return
         scope.launch {
-            val ids = listOf(LIVING_ROOM) + prefs.extraTvs.map { it.id }
+            val house = if (hasHouses) findHouseHere() else null
+            val ids = (if (house != null) roomsIn(house) else allTvs()).map { it.first }
+            if (ids.isEmpty()) return@launch
+            val active = _activeTvId.value
             val on = coroutineScope { ids.map { id -> async { id.takeIf { tvOnIn(id) == true } } }.awaitAll().filterNotNull() }
             val target = when {
-                on.isNotEmpty() -> if (_activeTvId.value in on && LIVING_ROOM !in on) return@launch else on.first()
+                on.isNotEmpty() -> if (active in on && LIVING_ROOM !in on) return@launch else on.first()
                 else -> {
-                    if (reachable(_activeTvId.value)) return@launch
+                    if (active in ids && reachable(active)) return@launch
                     val here = coroutineScope { ids.map { id -> async { id.takeIf { reachable(it) } } }.awaitAll().filterNotNull() }
-                    here.firstOrNull() ?: return@launch
+                    // At another house whose devices are all off: still move to that house.
+                    here.firstOrNull() ?: ids.firstOrNull()?.takeIf { house != null && active !in ids } ?: return@launch
                 }
             }
             if (target != _activeTvId.value && System.currentTimeMillis() - pickedByHandAt >= 10 * 60_000L) {
@@ -502,9 +580,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /** A new, empty room; devices are added to it next. Returns its id. */
-    fun addRoom(name: String): String {
+    fun addRoom(name: String, house: String = _hereHouse.value ?: houseOf(_activeTvId.value)): String {
         val id = "room-" + System.currentTimeMillis().toString(36)
-        prefs.extraTvs = prefs.extraTvs + TvEntry(id = id, kind = "room", name = name.trim().ifBlank { "Room" }, ip = "")
+        prefs.extraTvs = prefs.extraTvs + TvEntry(id = id, kind = "room", name = name.trim().ifBlank { "Room" }, ip = "", house = house)
         return id
     }
 
