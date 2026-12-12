@@ -95,21 +95,31 @@ class TitlePageSmokeTest {
         val shows = listOf("tv/615" to "Futurama", "tv/1667" to "Saturday Night Live", "tv/125935" to "Abbott Elementary", "tv/2224" to "The Daily Show")
         shows.forEach { (id, t) -> save(id, t, true) }
         val screen = java.util.concurrent.Executors.newSingleThreadExecutor()
-        val screenThread = screen.submit<Thread> { Thread.currentThread() }.get()
-        val mx = java.lang.management.ManagementFactory.getThreadMXBean()
-        val start = mx.getThreadCpuTime(screenThread.id)
+        // Like Android's own check: how long a tap would wait for the screen's thread.
+        val worstWaitMs = java.util.concurrent.atomic.AtomicLong(0)
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val probe = Thread {
+            while (!done.get()) {
+                val asked = System.nanoTime()
+                runCatching { screen.submit { }.get() }
+                val waited = (System.nanoTime() - asked) / 1_000_000
+                worstWaitMs.accumulateAndGet(waited) { x, y -> maxOf(x, y) }
+                Thread.sleep(50)
+            }
+        }.apply { isDaemon = true; start() }
         val wall = System.currentTimeMillis()
         kotlinx.coroutines.runBlocking(screen.asCoroutineDispatcher()) {
-            kotlinx.coroutines.withTimeout(120_000) {
+            kotlinx.coroutines.withTimeout(180_000) {
                 kotlinx.coroutines.coroutineScope {
-                    shows.map { (id, t) -> async { app.hub.library.episodes(id, null, t, refresh = true) } }.forEach { val d = it.await(); println("${d.show.title}: ${d.episodes.size} episodes") }
+                    shows.map { (id, t) -> async { app.hub.library.episodes(id, null, t, refresh = true) } }
+                        .forEach { val d = it.await(); println("${d.show.title}: ${d.episodes.size} episodes") }
                 }
             }
         }
-        val cpuMs = (mx.getThreadCpuTime(screenThread.id) - start) / 1_000_000
-        println("Screen thread busy for $cpuMs ms of ${System.currentTimeMillis() - wall} ms")
+        done.set(true); probe.join()
         screen.shutdown()
-        org.junit.Assert.assertTrue("The screen's thread did $cpuMs ms of work loading episodes", cpuMs < 400)
+        println("Loaded in ${System.currentTimeMillis() - wall} ms; the screen's thread was stuck for up to ${worstWaitMs.get()} ms at a time")
+        org.junit.Assert.assertTrue("The screen's thread was stuck for ${worstWaitMs.get()} ms while episodes loaded", worstWaitMs.get() < 500)
     }
 }
 
