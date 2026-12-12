@@ -143,20 +143,17 @@ class RemoteService : Service() {
 
     /** Which house the phone is at (null: none or not known yet), whether it was checked, and the room. */
     private data class Place(val house: String?, val ready: Boolean?, val room: String) {
-        /** The notification header: "Dad's House", "No house", or nothing before the first check. */
-        val header: String? get() = house ?: "No house".takeIf { ready == false }
+        /**
+         * The notification header, collapsed and expanded: "Dad's House · Living Room", "No house",
+         * or nothing before the first check. Android cuts the header line off cleanly if it's long.
+         */
+        val header: String? get() = if (house != null) "$house · $room" else "No house".takeIf { ready == false }
     }
 
     private fun build(status: Status, np: app.tvremote.devices.DeviceHub.NowPlaying?, place: Place? = null): Notification {
         val small = RemoteViews(packageName, R.layout.notification_small)
         val big = RemoteViews(packageName, R.layout.notification_big)
-        // Expanded: "Dad's House · Living Room" in bold, then the devices.
-        big.setTextViewText(R.id.n_status, if (place?.house == null) status.styled() else android.text.SpannableStringBuilder().apply {
-            val where = if (hub.isSmart) place.house else "${place.house} · ${place.room}"
-            append(where)
-            setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, where.length, 0)
-            append("     ").append(status.styled())
-        })
+        big.setTextViewText(R.id.n_status, status.styled())
         // Power button shows the TV's state: green when it's on.
         val powerTint = if (status.tvOn) 0xFF30D158.toInt() else 0xFFFFFFFF.toInt()
         small.setInt(R.id.n_power, "setColorFilter", powerTint)

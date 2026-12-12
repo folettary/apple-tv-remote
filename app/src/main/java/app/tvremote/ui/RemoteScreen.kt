@@ -338,25 +338,43 @@ private fun houseState(hub: DeviceHub): Pair<String, Color>? {
 /**
  * Which house you're connected to: "⌂ Dad's House" with a green house while you're on its
  * Wi-Fi, grey "No house" off every house's Wi-Fi. [short] keeps the first word ("Dad's").
+ * With [fitIn], the pill never takes more than that width: the name goes, the house stays,
+ * rather than anything being cut off or overlapping.
  */
 @Composable
-internal fun HousePill(hub: DeviceHub, modifier: Modifier = Modifier, short: Boolean = false, onClick: (() -> Unit)? = null) {
+internal fun HousePill(hub: DeviceHub, modifier: Modifier = Modifier, short: Boolean = false, fitIn: Dp? = null, onClick: (() -> Unit)? = null) {
     val (label, color) = houseState(hub) ?: return
     val text = if (short && color == Palette.Green) label.substringBefore(' ') else label
+    val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val showName = fitIn == null || remember(text, style, density) {
+        with(density) { measurer.measure(text, style, maxLines = 1).size.width.toDp() }
+    } + PillChrome <= fitIn
+    if (fitIn != null && !showName && fitIn < PillIconOnly) return
     Row(
         modifier.clip(RoundedCornerShape(50)).then(if (onClick != null) Modifier.clickable { Haptics.click(); onClick() } else Modifier)
-            .background(Palette.SurfaceHigh).padding(start = 9.dp, end = 11.dp, top = 6.dp, bottom = 6.dp),
+            .background(Palette.SurfaceHigh)
+            .then(if (showName) Modifier.padding(start = 9.dp, end = 11.dp) else Modifier.size(PillIconOnly))
+            .then(if (showName) Modifier.height(32.dp) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Rounded.Home, null, tint = color, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(
-            text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-            color = if (color == Palette.Green) Palette.Text else Palette.TextDim,
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
+        Icon(Icons.Rounded.Home, if (showName) null else label, tint = color, modifier = Modifier.size(16.dp))
+        if (showName) {
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text, style = style,
+                color = if (color == Palette.Green) Palette.Text else Palette.TextDim,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
     }
 }
+
+/** The pill around its text: start padding, icon, gap, end padding. */
+private val PillChrome = 9.dp + 16.dp + 5.dp + 11.dp + 2.dp
+private val PillIconOnly = 32.dp
 
 /**
  * Where Play will go: "▶ Living Room · Apple TV", tap to play somewhere else. Shown on Discover,
@@ -420,9 +438,12 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
     }
     val on by hub.activeOn.collectAsState()
     Box(modifier) {
-        if (iconOnly) Row(verticalAlignment = Alignment.CenterVertically) {
+        if (iconOnly) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
             // Which house, next to the TV button (whose check/cross says whether devices answer).
-            HousePill(hub, Modifier.padding(end = 8.dp).widthIn(max = 150.dp), short = true) { open = true }
+            // It takes only the room the page titles leave, so it never runs into them.
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).padding(start = 8.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
+                HousePill(hub, Modifier.widthIn(max = maxWidth), short = true, fitIn = maxWidth) { open = true }
+            }
             Box(Modifier.size(40.dp)) {
             Box(
                 Modifier.tactile(CircleShape) { open = true }.size(40.dp).background(Palette.SurfaceHigh),
@@ -456,9 +477,12 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
                 Icon(Icons.Rounded.Home, null, tint = house.second, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
                 Text(
-                    house.first + " · ", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
-                    color = if (house.second == Palette.Green) Palette.Text else Palette.TextDim, maxLines = 1,
+                    house.first, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                    color = if (house.second == Palette.Green) Palette.Text else Palette.TextDim,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 120.dp),
                 )
+                Text(" · ", style = MaterialTheme.typography.labelLarge, color = Palette.TextDim, maxLines = 1)
             } else if (playTarget) {
                 Icon(Icons.Rounded.PlayArrow, null, tint = Palette.Accent, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))

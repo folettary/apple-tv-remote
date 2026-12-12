@@ -477,6 +477,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         (found ?: known).also { _hereHouse.value = it }
     }
 
+    /** For layout tests: as if the phone were at [house], its devices answering or not. */
+    internal fun pretendAt(house: String?, ready: Boolean?) { _hereHouse.value = house; _playReady.value = ready; houseCheckedAt = System.currentTimeMillis() + 3_600_000 }
+
     /** Re-checks [playReady] in the background, at most every few seconds. */
     fun refreshHouse(force: Boolean = false) {
         if (!force && System.currentTimeMillis() - houseCheckedAt < 5000) return

@@ -81,7 +81,7 @@ fun RemotePager(hub: DeviceHub) {
                 RoomPicker(hub, pickerOpen)
             }
             // Which house you're connected to; tap for the same room list.
-            HousePill(hub, Modifier.padding(start = 20.dp, top = 4.dp)) { pickerOpen.value = true }
+            HousePill(hub, Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp)) { pickerOpen.value = true }
             if (pages.isEmpty()) {
                 EmptyRoom(hub)
                 return@Column
