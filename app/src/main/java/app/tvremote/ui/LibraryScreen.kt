@@ -457,10 +457,18 @@ fun relativeDays(d: LocalDate): String {
 
 @Composable
 private fun Header(text: String, count: Int) {
-    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = SectionLabel)
-        Spacer(Modifier.width(8.dp))
-        Text("$count", style = SectionLabel.copy(color = Palette.TextDim.copy(alpha = 0.6f)))
+    // A section title you can't scroll past: an accent bar, a bold sentence-case title and the
+    // count in a small pill, with room above so each section reads as its own block.
+    val title = text.lowercase().replaceFirstChar { it.uppercase() }
+    Row(Modifier.padding(top = 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 4.dp, height = 20.dp).clip(RoundedCornerShape(2.dp)).background(Palette.Accent))
+        Spacer(Modifier.width(10.dp))
+        Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.Text, letterSpacing = (-0.2).sp)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "$count", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim,
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHighest).padding(horizontal = 8.dp, vertical = 2.dp),
+        )
     }
 }
 
