@@ -20,6 +20,40 @@ object CrashLog {
             runCatching { file(app).writeText(describe(thread, error)) }
             previous?.uncaughtException(thread, error)
         }
+        watchMainThread(app)
+    }
+
+    /**
+     * Android closes an app whose screen stops answering, with no error to show. This notices when
+     * the screen's thread has been stuck for 5 seconds and saves where it's stuck (again at 15 s),
+     * so a freeze is reported like a crash. Costs one tiny check every 2 seconds.
+     */
+    private fun watchMainThread(context: Context) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val mainThread = android.os.Looper.getMainLooper().thread
+        Thread {
+            val lastBeat = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+            var saved = 0
+            while (true) {
+                runCatching {
+                    main.post { lastBeat.set(System.currentTimeMillis()) }
+                    Thread.sleep(2_000)
+                    val stuck = System.currentTimeMillis() - lastBeat.get()
+                    if (stuck < 4_000) saved = 0
+                    else if ((saved == 0 && stuck >= 5_000) || (saved == 1 && stuck >= 15_000)) {
+                        saved++
+                        val trace = mainThread.stackTrace.joinToString("\n") { "    at $it" }
+                        val others = Thread.getAllStackTraces().entries
+                            .filter { (t, st) -> t != mainThread && st.any { it.className.startsWith("app.tvremote") } }
+                            .joinToString("\n\n") { (t, st) -> "Thread ${t.name} (${t.state}):\n" + st.take(25).joinToString("\n") { "    at $it" } }
+                        file(context).writeText(
+                            "Build ${BuildConfig.VERSION_CODE} · ${ZonedDateTime.now()} · screen stuck for ${stuck / 1000} s\n\n" +
+                                "Main thread (${mainThread.state}):\n$trace\n\n$others",
+                        )
+                    }
+                }
+            }
+        }.apply { name = "freeze-watch"; isDaemon = true }.start()
     }
 
     fun describe(thread: Thread, error: Throwable): String {
