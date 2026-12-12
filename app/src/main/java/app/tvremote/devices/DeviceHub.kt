@@ -9,6 +9,7 @@ import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
 import app.tvremote.core.search.Ranking
 import app.tvremote.core.search.SearchHit
+import app.tvremote.ui.Prefetch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import app.tvremote.core.search.Services
@@ -1937,7 +1938,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             delay(2500)
             for (mode in listOf("trending", "soon")) {
                 val hits = runCatching { browse(mode, "all", null) }.getOrNull().orEmpty()
-                app.tvremote.ui.Prefetch.images(app, hits.take(18).map { it.show.poster })
+                Prefetch.images(app, hits.take(18).map { it.show.poster })
             }
         }
     }
