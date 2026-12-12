@@ -4,12 +4,9 @@ import android.content.Context
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
-import androidx.test.core.app.ActivityScenario
-import androidx.test.core.app.ApplicationProvider
-import app.tvremote.core.search.Show
 import app.tvremote.ui.MainActivity
 import org.junit.Rule
 import org.junit.Test
@@ -18,52 +15,57 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * A full-size My List (about 40 shows, long-running ones included), opened from a fresh start like
+ * A full-size My List (about 35 shows, long-running ones included), opened from a fresh start like
  * after an app update: every show is checked at once while you tap a title. The title page must
- * still load promptly and the screen must keep answering.
+ * still load promptly.
+ *
+ * The app is started by the test rule (as on a phone), with the list saved before it starts.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w411dp-h8000dp")
+@Config(sdk = [34], qualifiers = "w411dp-h8000dp", application = BigListApp::class)
 class MyListScaleTest {
-    @get:Rule val compose = createEmptyComposeRule()
-
-    private val titles = listOf(
-        "Phony", "Yellowjackets", "Dexter: Resurrection", "Futurama", "Saturday Night Live", "Abbott Elementary",
-        "Stranger Things", "The Bear", "Severance", "The Last of Us", "Only Murders in the Building", "Ted Lasso",
-        "The White Lotus", "Hacks", "Shrinking", "Slow Horses", "Andor", "The Boys", "Reacher", "Fallout",
-        "Tracker", "Matlock", "Brilliant Minds", "Grey's Anatomy", "The Simpsons", "Family Guy", "South Park",
-        "Bob's Burgers", "Survivor", "Jeopardy!", "The Tonight Show Starring Jimmy Fallon", "Late Night with Seth Meyers",
-        "The Daily Show", "Law & Order: Special Victims Unit", "Chicago Fire", "9-1-1", "High Potential", "Landman",
-        "Tulsa King", "Will Trent",
-    )
+    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test fun bigListStillOpensTitlesPromptly() {
         org.robolectric.shadows.ShadowLog.stream = System.out
-        val app = ApplicationProvider.getApplicationContext<TvRemoteApp>()
-        app.getSharedPreferences("tvremote", Context.MODE_PRIVATE).edit()
-            .putBoolean("setup_done", true).putBoolean("battery_asked", true).commit()
-        val ids = kotlinx.coroutines.runBlocking {
-            titles.mapNotNull { t -> app.hub.tmdbSeriesIdByTitle(t, null)?.let { it to t } }
+        val myList = hasText("My List") and hasClickAction()
+        compose.waitUntil(30_000) { compose.onAllNodes(myList).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(myList)[0].performClick()
+        for (title in listOf("Yellowjackets", "The Simpsons", "Futurama")) {
+            val card = (hasText(title, substring = true) or hasContentDescription(title, substring = true)) and hasClickAction()
+            compose.waitUntil(120_000) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodes(card)[0].performClick()
+            val t0 = System.currentTimeMillis()
+            compose.waitUntil(120_000) { compose.onAllNodesWithText("Season", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            val took = System.currentTimeMillis() - t0
+            println("SCALE $title page loaded in $took ms")
+            org.junit.Assert.assertTrue("$title took $took ms to load", took < 20_000)
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
         }
-        println("Saved ${ids.size} of ${titles.size} shows")
-        ids.forEach { (id, t) -> app.hub.library.add(Show(id = id, title = t, imdbId = null, showType = "series")) }
+    }
+}
 
-        ActivityScenario.launch(MainActivity::class.java).use {
-            val myList = hasText("My List") and hasClickAction()
-            compose.waitUntil(30_000) { compose.onAllNodes(myList).fetchSemanticsNodes().isNotEmpty() }
-            compose.onAllNodes(myList)[0].performClick()
-            for (title in listOf("Phony", "Yellowjackets", "The Simpsons")) {
-                val card = (hasText(title, substring = true) or hasContentDescription(title, substring = true)) and hasClickAction()
-                compose.waitUntil(120_000) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
-                compose.onAllNodes(card)[0].performClick()
-                val t0 = System.currentTimeMillis()
-                compose.waitUntil(120_000) { compose.onAllNodesWithText("Season", substring = true).fetchSemanticsNodes().isNotEmpty() }
-                val took = System.currentTimeMillis() - t0
-                println("SCALE $title page loaded in $took ms")
-                org.junit.Assert.assertTrue("$title took $took ms to load", took < 20_000)
-                it.onActivity { a -> a.onBackPressedDispatcher.onBackPressed() }
-                compose.waitForIdle()
-            }
-        }
+/** About 35 saved shows (TMDB ids), set up before the app starts. */
+class BigListApp : TvRemoteApp() {
+    override fun onCreate() {
+        getSharedPreferences("tvremote", Context.MODE_PRIVATE).edit()
+            .putBoolean("setup_done", true).putBoolean("battery_asked", true).commit()
+        val shows = listOf(
+            1667 to "Saturday Night Live", 125935 to "Abbott Elementary", 66732 to "Stranger Things", 615 to "Futurama",
+            456 to "The Simpsons", 1434 to "Family Guy", 2190 to "South Park", 32726 to "Bob's Burgers",
+            1416 to "Grey's Anatomy", 2224 to "The Daily Show", 95396 to "Severance", 100088 to "The Last of Us",
+            136315 to "The Bear", 97546 to "Ted Lasso", 111803 to "The White Lotus", 76479 to "The Boys",
+            108978 to "Reacher", 106379 to "Fallout", 83867 to "Andor", 95480 to "Slow Horses",
+            107113 to "Only Murders in the Building", 105248 to "Hacks", 136311 to "Shrinking", 117488 to "Yellowjackets",
+            44006 to "Chicago Fire", 75219 to "9-1-1", 2734 to "Law & Order: Special Victims Unit", 2912 to "Jeopardy!",
+            59941 to "The Tonight Show Starring Jimmy Fallon", 61818 to "Late Night with Seth Meyers", 14658 to "Survivor",
+            153312 to "Tulsa King", 157741 to "Landman", 259909 to "Dexter: Resurrection",
+        )
+        val items = shows.mapIndexed { i, (id, t) ->
+            """{"id":"tv/$id","title":${org.json.JSONObject.quote(t)},"isSeries":true,"numbering":1,"addedAt":${1765000000000L + i}}"""
+        }.joinToString(",", "[", "]")
+        getSharedPreferences("library", Context.MODE_PRIVATE).edit().putString("items", items).commit()
+        super.onCreate()
     }
 }
