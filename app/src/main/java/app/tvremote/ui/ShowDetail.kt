@@ -146,22 +146,37 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
 @Composable
 private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle?, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
-    var data by remember(ref.id) { mutableStateOf<SeriesData?>(null) }
-    var show by remember(ref.id) { mutableStateOf<Show?>(null) }
+    // What My List already has for this show (loaded this session, or saved from last time), so the
+    // page draws at once; a fresher answer replaces it when there is one.
+    val known = remember(ref.id) { if (ref.isSeries) hub.library.cached(ref.id) else null }
+    var data by remember(ref.id) { mutableStateOf(known) }
+    var show by remember(ref.id) { mutableStateOf(known?.show) }
     var error by remember(ref.id) { mutableStateOf<String?>(null) }
-    var season by remember(ref.id) { mutableIntStateOf(-1) }
+    var season by remember(ref.id) {
+        mutableIntStateOf(known?.let { d -> hub.library.status(savedTitle, d).let { st -> (st.nextUp ?: st.latest ?: st.upcoming)?.season } ?: d.episodes.lastOrNull()?.season } ?: -1)
+    }
     var askCaughtUp by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    var movieOptions by remember(ref.id) { mutableStateOf(ref.options) }
-    var upcoming by remember(ref.id) { mutableStateOf<DeviceHub.Availability.Coming?>(null) }
+    // A movie's last known answer (My List keeps one for saved movies), so its card draws at once.
+    val knownMovie = remember(ref.id) { if (ref.isSeries) null else hub.knownAvailability(ref.id) ?: hub.library.cachedMovie(ref.id) }
+    var movieOptions by remember(ref.id) {
+        mutableStateOf(when {
+            knownMovie is DeviceHub.Availability.Coming -> emptyList()
+            knownMovie is DeviceHub.Availability.Streaming && ref.options.isEmpty() -> knownMovie.options
+            else -> ref.options
+        })
+    }
+    var upcoming by remember(ref.id) {
+        mutableStateOf((knownMovie as? DeviceHub.Availability.Coming)?.let { it.copy(option = it.option ?: ref.options.firstOrNull { o -> o.included }) })
+    }
     // The shared title record: poster and description for shows and movies alike.
-    val info by produceState<Show?>(null, ref.id) { value = runCatching { hub.titleInfo(ref.id) }.getOrNull() }
+    val info by produceState(hub.knownTitleInfo(ref.id), ref.id) { if (value == null) value = runCatching { hub.titleInfo(ref.id) }.getOrNull() }
     LaunchedEffect(ref.id, savedTitle?.recordsOnYttv) {
         if (!ref.isSeries) {
             // Same answer as Soon, search and My List (free): watchable now, or when and where.
             val a = runCatching { hub.availability(ref.id, ref.imdbId) }.getOrNull()
-            if (a is DeviceHub.Availability.Streaming && ref.options.isEmpty()) movieOptions = a.options
+            if (a is DeviceHub.Availability.Streaming) movieOptions = if (ref.options.isEmpty()) a.options else ref.options
             if (a !is DeviceHub.Availability.Coming) upcoming = null
             // Not out yet: no Play buttons, just when and where (the app it's coming to, if known).
             if (a is DeviceHub.Availability.Coming) {
@@ -176,15 +191,23 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         }
         try {
             val d = hub.library.episodes(ref.id, ref.imdbId, ref.title)
-            val st = hub.library.status(savedTitle, d)
-            season = (st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
+            // Stay on the season you're looking at when a fresher list arrives.
+            if (season < 0 || d.episodes.none { it.season == season }) {
+                val st = hub.library.status(savedTitle, d)
+                season = (st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
+            }
             show = d.show
             data = d
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = e.message ?: "Couldn't load episodes"
+            // Already showing what was known: keep it rather than swap it for an error.
+            if (data == null) error = e.message ?: "Couldn't load episodes"
         }
+    }
+    // Rebuilt elsewhere (My List's check, recording on or off): show the newer list here too.
+    if (ref.isSeries) LaunchedEffect(ref.id) {
+        hub.library.rebuilt.collect { id -> if (id == ref.id) hub.library.cached(id)?.let { if (it != data) { data = it; show = it.show } } }
     }
     // Read state once per composition. The lazy list below runs its builder later and must
     // only use these locals; mixing live state reads with captured values crashed it.
@@ -196,6 +219,15 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     // A movie only on TV that you don't record: not "coming", but the card still offers to record it.
     val tvOnly = if (ref.isSeries || comingNow != null) null else hub.tvPremiere(ref.id)
     val status = loaded?.let { hub.library.status(savedTitle, it) }
+    // Episode pictures ready before a row is opened: this season's decoded in memory, the seasons
+    // either side saved on the phone so switching to them is quick too (not every season: a long
+    // show has a thousand episodes).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(eps, shownSeason) {
+        val list = eps ?: return@LaunchedEffect
+        Prefetch.images(context, list.filter { it.season == shownSeason }.map { it.still }, toMemory = true)
+        Prefetch.images(context, list.filter { it.season == shownSeason - 1 || it.season == shownSeason + 1 }.map { it.still })
+    }
 
     LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {

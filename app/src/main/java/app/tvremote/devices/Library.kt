@@ -435,8 +435,18 @@ class Library(context: Context, private val hub: DeviceHub) {
      */
     private suspend fun mazeSeries(showId: String, imdbId: String?, title: String, firstAirDate: String?): app.tvremote.core.search.TvMazeSeries? {
         mazeSeriesCache[showId]?.takeIf { System.currentTimeMillis() - it.first < (if (it.second == null) 20 * 60_000L else 3 * 3600_000L) }?.let { return it.second }
-        return mazeSeriesNow(showId, imdbId, title, firstAirDate).also { mazeSeriesCache[showId] = System.currentTimeMillis() to it }
+        // Asked twice at once (the show's list and its availability answer): one TVmaze look.
+        val job = synchronized(mazeLoading) {
+            mazeLoading[showId]?.takeIf { it.isActive } ?: rebuildScope.async {
+                mazeSeriesNow(showId, imdbId, title, firstAirDate).also { mazeSeriesCache[showId] = System.currentTimeMillis() to it }
+            }.also { d ->
+                mazeLoading[showId] = d
+                d.invokeOnCompletion { synchronized(mazeLoading) { if (mazeLoading[showId] === d) mazeLoading.remove(showId) } }
+            }
+        }
+        return job.await()
     }
+    private val mazeLoading = HashMap<String, kotlinx.coroutines.Deferred<app.tvremote.core.search.TvMazeSeries?>>()
     private val mazeSeriesCache = ConcurrentHashMap<String, Pair<Long, app.tvremote.core.search.TvMazeSeries?>>()
 
     private suspend fun mazeSeriesNow(showId: String, imdbId: String?, title: String, firstAirDate: String?): app.tvremote.core.search.TvMazeSeries? {
@@ -621,12 +631,25 @@ class Library(context: Context, private val hub: DeviceHub) {
     ): SeriesData {
         cache[showId]?.takeIf { !refresh && System.currentTimeMillis() - it.at < 3 * 3600_000L }?.let { return it.data }
         val gen = editGen.get()
-        val built = build(showId, imdbId, title, allowPaid, linkMaxAgeMs)
+        // One build per show at a time: a title page opened while My List is checking that show
+        // waits for the same answer instead of fetching everything a second time. Built outside the
+        // caller, so leaving the page doesn't throw away a nearly finished answer.
+        val key = "$showId|$allowPaid"
+        val job = synchronized(inFlight) {
+            inFlight[key]?.takeIf { it.first == gen && it.second.isActive }?.second
+                ?: rebuildScope.async { build(showId, imdbId, title, allowPaid, linkMaxAgeMs) }.also { d ->
+                    inFlight[key] = gen to d
+                    d.invokeOnCompletion { synchronized(inFlight) { if (inFlight[key]?.second === d) inFlight.remove(key) } }
+                }
+        }
+        val built = job.await()
         // You changed something that moves dates while this was being built: build it again.
         if (editGen.get() != gen) return episodes(showId, imdbId, title, refresh = true, allowPaid = allowPaid, linkMaxAgeMs = linkMaxAgeMs, announce = announce)
         if (announce) _rebuilt.tryEmit(showId)
         return built
     }
+
+    private val inFlight = HashMap<String, Pair<Long, kotlinx.coroutines.Deferred<SeriesData>>>()
 
     private suspend fun build(showId: String, imdbId: String?, title: String, allowPaid: Boolean, linkMaxAgeMs: Long): SeriesData {
         // Matching hundreds of episodes by title is real work: never on the screen's thread, where
@@ -642,6 +665,10 @@ class Library(context: Context, private val hub: DeviceHub) {
                 else hub.cachedDetails(linksId)
             }
             val seriesAsync = async { tid?.let { hub.tmdbSeries(it) } }
+            // Started now, beside the episode list, rather than one after another: with a TMDB id
+            // neither needs anything from the lists above.
+            val earlyAvail = if (tid == null) null else async { runCatching { hub.availability(tid, imdbId) }.getOrNull() }
+            val posterAsync = async { runCatching { hub.titleInfo(tid ?: showId)?.poster }.getOrNull() }
             val apiShow = details.await()
             val series = seriesAsync.await()
             // Streaming days, for a show that streams before (or instead of) its TV broadcast.
@@ -662,7 +689,7 @@ class Library(context: Context, private val hub: DeviceHub) {
             } ?: Show(id = showId, title = title, imdbId = imdbId, showType = "series")
             // The show's app, from the same availability answer search and Watch use, so the Play
             // button names the same app as the badge (and the next-day rule knows where it streams).
-            val availAsync = async { runCatching { hub.availability(tid ?: showId, imdbId ?: show.imdbId) }.getOrNull() }
+            val availAsync = earlyAvail ?: async { runCatching { hub.availability(showId, imdbId ?: show.imdbId) }.getOrNull() }
 
             // The streaming catalog's episodes, by its own numbering ("Season 12" is season 12, not
             // its position: the catalog can skip seasons).
@@ -771,7 +798,7 @@ class Library(context: Context, private val hub: DeviceHub) {
             val plain = withPending.distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
                 .map { e -> if (preferred == null) e else e.copy(options = preferApp(e.options, preferred)) }
             val all = withRecordings(plain, channel, byId(showId), today)
-            val poster = hub.titleInfo(tid ?: showId)?.poster ?: series?.poster ?: show.poster
+            val poster = posterAsync.await() ?: series?.poster ?: show.poster
             val data = SeriesData(
                 show, all,
                 tvStatus = series?.let { if (it.ended) "Ended" else it.status },
@@ -1046,7 +1073,7 @@ private data class TitleSnap(
 )
 
 @Serializable
-private data class SnapOption(
+internal data class SnapOption(
     val serviceId: String, val serviceName: String, val url: String, val kind: String,
     val price: String? = null, val included: Boolean, val viaHulu: Boolean = false,
     val appleTvUrl: String? = null, val showId: String? = null,
