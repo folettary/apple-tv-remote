@@ -68,6 +68,17 @@ class TvAiringsTest {
         assertTrue(w.playOnYouTubeTv)
     }
 
+    @Test fun onlyOnTvAndNotRecordedHasNoComingDate() {
+        // Nothing to watch it on: no "out" date until it's on one of your apps or you record it.
+        val fri = LocalDate.parse("2026-12-11")
+        val w = TvAirings.ways(sat, sat, streams = false, channel = "NBC", recorded = false, today = fri)
+        assertEquals(null, w.outDate)
+        assertTrue(w.onYouTubeTv)
+        assertFalse(w.playOnYouTubeTv)
+        // Already aired: the date stays, as a record of when it aired.
+        assertEquals(sat, TvAirings.ways(sat, sat, streams = false, channel = "NBC", recorded = false, today = sun).outDate)
+    }
+
     @Test fun notOnYourChannelsChangesNothing() {
         val w = TvAirings.ways(sat, sun, streams = true, channel = null, recorded = true)
         assertEquals(sun, w.outDate)

@@ -1652,6 +1652,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * A movie that premieres on TV, on one of your YouTube TV channels, before it streams: shown
      * with that channel and date. Once it has aired, a movie you record plays on YouTube TV.
      */
+    private val tvPremieres = java.util.concurrent.ConcurrentHashMap<String, Pair<String, java.time.LocalDate>>()
+
+    /** A movie's coming TV premiere on one of your channels that it isn't "coming" by (not recorded, not streaming). */
+    fun tvPremiere(showId: String): Pair<String, java.time.LocalDate>? = tvPremieres[showId]
+
     private suspend fun withTvPremiere(t: Tmdb, num: Int, showId: String, a: Availability): Availability {
         val tv = tmdbCall { listOfNotNull(t.tvPremiere(num)) }?.firstOrNull() ?: return a
         val channel = TvAirings.channelFor(listOfNotNull(tv.note), prefs.yttvChannels) ?: return a
@@ -1661,6 +1666,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val today = java.time.LocalDate.now()
         if (recorded && !tv.date.isAfter(today)) return Availability.Streaming(listOf(library.yttvOption()))
         if (tv.date.isBefore(today)) return a
+        // Only on TV and you don't record it: nothing you could watch then, so it isn't "coming".
+        // The title page still shows the channel and date (with "I record this") from [tvPremiere].
+        if (!recorded && coming == null) { tvPremieres[showId] = channel to tv.date; return a }
+        tvPremieres.remove(showId)
         return Availability.Coming(
             if (recorded) tv.date else coming?.date ?: tv.date,
             if (recorded || coming == null) library.yttvOption() else coming.option,
