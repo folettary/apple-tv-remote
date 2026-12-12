@@ -9,6 +9,8 @@ import app.tvremote.core.search.Show
 import app.tvremote.devices.SavedTitle
 import app.tvremote.ui.ShowDetail
 import app.tvremote.ui.TitleRef
+import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -84,4 +86,30 @@ class TitlePageSmokeTest {
         save("movie/603", "The Matrix", false)
         open(TitleRef("movie/603", "The Matrix", null, null, false, 1999), "Matrix")
     }
+
+    /**
+     * Build 170 froze: every show's episode list was built on the screen's thread, and matching a
+     * long show's episodes by title takes seconds. Loading must leave the screen's thread free.
+     */
+    @Test fun loadingEpisodesLeavesTheScreenThreadFree() {
+        val shows = listOf("tv/615" to "Futurama", "tv/1667" to "Saturday Night Live", "tv/125935" to "Abbott Elementary", "tv/2224" to "The Daily Show")
+        shows.forEach { (id, t) -> save(id, t, true) }
+        val screen = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val screenThread = screen.submit<Thread> { Thread.currentThread() }.get()
+        val mx = java.lang.management.ManagementFactory.getThreadMXBean()
+        val start = mx.getThreadCpuTime(screenThread.id)
+        val wall = System.currentTimeMillis()
+        kotlinx.coroutines.runBlocking(screen.asCoroutineDispatcher()) {
+            kotlinx.coroutines.withTimeout(120_000) {
+                kotlinx.coroutines.coroutineScope {
+                    shows.map { (id, t) -> async { app.hub.library.episodes(id, null, t, refresh = true) } }.forEach { val d = it.await(); println("${d.show.title}: ${d.episodes.size} episodes") }
+                }
+            }
+        }
+        val cpuMs = (mx.getThreadCpuTime(screenThread.id) - start) / 1_000_000
+        println("Screen thread busy for $cpuMs ms of ${System.currentTimeMillis() - wall} ms")
+        screen.shutdown()
+        org.junit.Assert.assertTrue("The screen's thread did $cpuMs ms of work loading episodes", cpuMs < 400)
+    }
 }
+
