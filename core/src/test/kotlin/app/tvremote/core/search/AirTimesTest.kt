@@ -62,11 +62,11 @@ class AirTimesTest {
         assertEquals(at(fri.minusDays(1), 21, 0, la), AirTimes.streamAt(fri, "netflix", overrideMinutes = -180, learnedMinutes = 600, local = la))
     }
 
-    @Test fun learnsAConsistentDropTimeAndTakesTheLatest() {
+    @Test fun learnsAConsistentDropTimeAndTakesTheEarliest() {
         val days = (0 until 4).map { LocalDate.of(2026, 11, 13).plusWeeks(it.toLong()) }
         // Seen 9:05-9:40 PM Pacific the night before each listed Friday.
         val seen = listOf(5, 20, 40, 12).mapIndexed { i, m -> days[i] to at(days[i].minusDays(1), 21, m, la) }
-        assertEquals(-180 + 40, AirTimes.learn(seen, la))
+        assertEquals(-180 + 5, AirTimes.learn(seen, la))
     }
 
     @Test fun ignoresOldCatalogSightingsAndScatter() {

@@ -89,8 +89,10 @@ object AirTimes {
      * A show's drop time worked out from when the streaming catalog first saw its past episodes:
      * [samples] pairs each episode's listed streaming day with that moment. Only sightings within a
      * day and a half of the listed day count (older episodes were often seen when the catalog first
-     * added the show). Needs three that agree within two hours; the latest of them is used, so it's
-     * never earlier than what was seen. Minutes from local midnight of the listed day.
+     * added the show). Needs three that agree within two hours; the earliest of them is used. The
+     * catalog only notices an episode some time after it's out, so every sighting is at or after
+     * the real drop time and the earliest is the closest one (the latest showed Peacock's NBC
+     * shows at 8 AM Pacific, hours late). Minutes from local midnight of the listed day.
      */
     fun learn(samples: List<Pair<LocalDate, Instant>>, local: ZoneId = ZoneId.systemDefault()): Int? {
         val offsets = samples.mapNotNull { (day, seen) ->
@@ -105,7 +107,7 @@ object AirTimes {
             val group = recent.drop(i).takeWhile { it - recent[i] <= 120 }
             if (group.size >= 3 && group.size > (best?.size ?: 0)) best = group
         }
-        return best?.last()?.toInt()
+        return best?.first()?.toInt()
     }
 
     /** "21:00" or "9:05" to a time; null when blank or unreadable. */

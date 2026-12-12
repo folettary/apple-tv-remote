@@ -230,9 +230,7 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
-        } else if (!hub.hasFreeSearch) {
-            Text("Search above to find shows and movies.", color = Palette.TextDim, modifier = Modifier.padding(horizontal = 20.dp))
-        } else {
+        } else if (hub.hasFreeSearch) {
             // Swiping literally slides the next page in; each page keeps its own place and posters.
             androidx.compose.foundation.pager.HorizontalPager(
                 pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it },
@@ -283,6 +281,18 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
             loadingMore = false
         }
     }
+    // Swipe down: a fresh list from TMDB (the page also refreshes by itself every few hours).
+    var refreshing by remember { mutableStateOf(false) }
+    fun refresh() {
+        if (refreshing) return
+        val forKey = filterKey
+        refreshing = true
+        scope.launch {
+            val fresh = runCatching { hub.browse(mode, trendType, genre, fresh = true) }.getOrNull()
+            if (forKey == filterKey && fresh != null) { browse = fresh; live = true }
+            refreshing = false
+        }
+    }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(listState) {
         androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { if (it) onScroll() }
@@ -294,6 +304,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
             (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 4
         }.collect { nearEnd -> if (nearEnd) loadMore() }
     }
+    PullRefresh(refreshing, { refresh() }, Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         val list = browse
         if (list == null) {
@@ -324,6 +335,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
             }
         }
         item { Spacer(Modifier.height(24.dp)) }
+    }
     }
 }
 
