@@ -12,8 +12,8 @@ import java.time.LocalDate
  */
 object TvAirings {
     /**
-     * The channels in Ryan's YouTube TV lineup (his live guide, Dec 2026: Bay Area locals plus the
-     * base plan and sports add-ons), as TMDB names networks. A starting point he edits in Settings.
+     * The channels in Ryan's YouTube TV lineup (every channel in his live guide, Dec 2026: Bay Area
+     * locals, the base plan and sports add-ons), as TMDB names networks. A starting point he edits in Settings.
      * Sports-only and news-only channels are kept too: they cost nothing and lineups change.
      */
     val baseChannels: List<String> = listOf(
@@ -29,6 +29,11 @@ object TvAirings {
         "ACC Network", "Big Ten Network", "CBS Sports Network", "ESPN", "ESPN2", "ESPNews", "ESPNU",
         "FS1", "FS2", "Golf Channel", "NBA TV", "NFL Network", "NBC Sports Bay Area", "NBC Sports California",
         "SEC Network",
+        // In his guide but hidden from it (the ticks only choose what the guide shows).
+        "Hallmark Channel", "Hallmark Family", "Hallmark Mystery", "Magnolia Network", "Game Show Network",
+        "ION", "OWN", "Bounce", "MTV2", "Nick Jr.", "TeenNick", "Nicktoons", "BET Her", "MTV Classic",
+        "Univision", "UniMás", "Galavision", "Fox Business", "NewsNation", "ABC News Live", "NBC News Now",
+        "Scripps News", "Localish", "The Weather Channel", "Fox Weather", "C-SPAN",
     )
 
     /**
@@ -68,6 +73,13 @@ object TvAirings {
         "starttv" to "start",
         "foxnewschannel" to "foxnews",
         "cbssports" to "cbssportsnetwork",
+        "hallmarkmoviesandmysteries" to "hallmarkmystery",
+        "hallmarkmoviesmysteries" to "hallmarkmystery",
+        "hallmarkdrama" to "hallmarkfamily",
+        "oprahwinfreynetwork" to "own",
+        "gsn" to "gameshow",
+        "ionmedia" to "ion",
+        "iontelevision" to "ion",
     )
 
     /** The first of [networks] (as TMDB names it) that's one of [channels], or null. */

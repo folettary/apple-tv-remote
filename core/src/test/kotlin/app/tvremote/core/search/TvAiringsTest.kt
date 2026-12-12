@@ -89,8 +89,11 @@ class TvAiringsTest {
         assertEquals("Turner Classic Movies", TvAirings.channelFor(listOf("Turner Classic Movies"), mine))
         assertEquals("Fox Sports 1", TvAirings.channelFor(listOf("Fox Sports 1"), mine))
         assertEquals("The CW", TvAirings.channelFor(listOf("The CW"), mine))
-        // Not in his guide (unchecked or absent).
-        assertNull(TvAirings.channelFor(listOf("Hallmark Channel"), mine))
+        // In his guide though hidden from it.
+        assertEquals("Hallmark Channel", TvAirings.channelFor(listOf("Hallmark Channel"), mine))
+        assertEquals("Hallmark Movies & Mysteries", TvAirings.channelFor(listOf("Hallmark Movies & Mysteries"), mine))
+        assertEquals("GSN", TvAirings.channelFor(listOf("GSN"), mine))
+        // Not in his guide at all.
         assertNull(TvAirings.channelFor(listOf("Lifetime"), mine))
         assertNull(TvAirings.channelFor(listOf("A&E"), mine))
     }

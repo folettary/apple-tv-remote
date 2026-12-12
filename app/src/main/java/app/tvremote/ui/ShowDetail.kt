@@ -643,12 +643,16 @@ private fun YouTubeTvCard(
     }
 }
 
-/** YouTube TV on this phone (its app takes tv.youtube.com links), where Add records every airing. */
+/**
+ * YouTube TV on this phone, where Add records every airing. Opens the app itself; the web page
+ * only when the app isn't installed. (Build 170 sent a tv.youtube.com link at the app; without a
+ * <queries> entry Android 11+ can't see the app, so that fell through to the browser.)
+ */
 private fun openYouTubeTvOnPhone(context: android.content.Context) {
-    val uri = android.net.Uri.parse("https://tv.youtube.com")
-    val inApp = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
-        .setPackage("com.google.android.apps.youtube.unplugged").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(inApp) }.onFailure {
-        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-    }
+    val pkg = "com.google.android.apps.youtube.unplugged"
+    val launch = context.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (launch != null && runCatching { context.startActivity(launch) }.isSuccess) return
+    val web = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://tv.youtube.com"))
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(web) }
 }
