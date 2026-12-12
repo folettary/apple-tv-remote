@@ -32,7 +32,18 @@ class MyListTapTest {
         val card = (hasText(title, substring = true) or hasContentDescription(title, substring = true)) and hasClickAction()
         try {
             compose.waitUntil(60_000) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+            val nodes = compose.onAllNodes(card).fetchSemanticsNodes()
+            println("TAP $title: ${nodes.size} matches, first at ${nodes[0].boundsInRoot}")
             compose.onAllNodes(card)[0].performClick()
+            val t0 = System.currentTimeMillis()
+            compose.waitForIdle()
+            println("TAP $title: idle after ${System.currentTimeMillis() - t0} ms; page open = ${compose.onAllNodes(hasContentDescription("Back")).fetchSemanticsNodes().size}")
+            repeat(6) { i ->
+                Thread.sleep(2_000)
+                val t1 = System.currentTimeMillis()
+                compose.waitForIdle()
+                println("TAP $title: +${(i + 1) * 2}s idle took ${System.currentTimeMillis() - t1} ms; page open = ${compose.onAllNodes(hasContentDescription("Back")).fetchSemanticsNodes().size}; Season = ${compose.onAllNodesWithText("Season", substring = true).fetchSemanticsNodes().size}")
+            }
             compose.waitUntil(60_000) { compose.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.waitForIdle()
             // Stay on the page while it finishes loading (that's when the crash came).
