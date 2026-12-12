@@ -23,7 +23,7 @@ import org.robolectric.annotation.Config
  * way tapping them in My List does, so a crash there fails the build instead of shipping.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w411dp-h8000dp")
 class TitlePageSmokeTest {
     @get:Rule val compose = createComposeRule()
 
