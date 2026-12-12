@@ -1639,9 +1639,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val final = when {
             type != "movie" || !prefs.hasYttv -> a
             a !is Availability.Streaming -> withTvPremiere(t, num, showId, a)
-            // Streaming and recorded too: YouTube TV is one more way to watch it (you pick).
-            library.byId(showId)?.recordsOnYttv == true && a.options.none { it.serviceId == "youtubetv" } ->
-                Availability.Streaming(a.options + library.yttvOption())
+            // Streaming and recorded too: YouTube TV is one more way to watch it (you pick), but
+            // only when it aired on one of your channels since you started recording it.
+            library.byId(showId)?.recordsOnYttv == true && a.options.none { it.serviceId == "youtubetv" } &&
+                recordedAiring(t, num, showId) -> Availability.Streaming(a.options + library.yttvOption())
             else -> a
         }
         availabilityCache[showId] = System.currentTimeMillis() to final
@@ -1657,12 +1658,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** A movie's coming TV premiere on one of your channels that it isn't "coming" by (not recorded, not streaming). */
     fun tvPremiere(showId: String): Pair<String, java.time.LocalDate>? = tvPremieres[showId]
 
+    /** The movie's TV premiere was on one of your channels, on or after the day you started recording it, and has aired. */
+    private suspend fun recordedAiring(t: Tmdb, num: Int, showId: String): Boolean {
+        val since = library.byId(showId)?.recordingSince ?: return false
+        val tv = tmdbCall { listOfNotNull(t.tvPremiere(num)) }?.firstOrNull() ?: return false
+        if (TvAirings.channelFor(listOfNotNull(tv.note), prefs.yttvChannels) == null) return false
+        return !tv.date.isBefore(since) && !tv.date.isAfter(java.time.LocalDate.now())
+    }
+
     private suspend fun withTvPremiere(t: Tmdb, num: Int, showId: String, a: Availability): Availability {
         val tv = tmdbCall { listOfNotNull(t.tvPremiere(num)) }?.firstOrNull() ?: return a
         val channel = TvAirings.channelFor(listOfNotNull(tv.note), prefs.yttvChannels) ?: return a
         val coming = a as? Availability.Coming
         if (coming != null && !tv.date.isBefore(coming.date)) return a
-        val recorded = library.byId(showId)?.recordsOnYttv == true
+        // Recorded only counts for an airing on or after the day you started recording it.
+        val recorded = library.byId(showId)?.let { it.recordsOnYttv && !tv.date.isBefore(it.recordingSince) } == true
         val today = java.time.LocalDate.now()
         if (recorded && !tv.date.isAfter(today)) return Availability.Streaming(listOf(library.yttvOption()))
         if (tv.date.isBefore(today)) return a

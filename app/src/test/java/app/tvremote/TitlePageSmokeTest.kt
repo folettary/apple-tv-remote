@@ -18,6 +18,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -141,6 +142,35 @@ class TitlePageSmokeTest {
                 val after = lib.cached("tv/1667")!!.episodes.first { it.key == next.key }
                 println("After: ${after.code} out ${after.airDate}")
                 assertEquals(next.tvDate, after.airDate)
+            }
+        }
+    }
+
+    /**
+     * Ryan, Dec 11: YouTube TV is offered only for episodes that aired since you turned recording
+     * on (it records from the day you add a show); older ones play on the streaming app. Flipping
+     * the switch re-dates the loaded list at once, so the title page never shows the old day.
+     */
+    @Test fun recordingCountsFromTheDayYouTurnItOn() {
+        save("tv/1667", "Saturday Night Live", true)
+        val lib = app.hub.library
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeout(90_000) {
+                val off = lib.episodes("tv/1667", null, "Saturday Night Live")
+                val next = off.episodes.first { !it.aired && it.tvChannel != null }
+                println("Off: ${next.code} out ${next.airDate}, TV ${next.tvDate}, streams ${next.streamDate}")
+                assertEquals(next.streamDate, next.airDate)
+                lib.setRecorded("tv/1667", true)
+                // At once, from what was loaded: no waiting for the rebuild.
+                val on = lib.cached("tv/1667")!!.episodes
+                assertEquals(next.tvDate, on.first { it.key == next.key }.airDate)
+                // Aired before today (before recording started): streaming only, no YouTube TV.
+                val older = on.filter { it.tvDate != null && it.tvDate!!.isBefore(java.time.LocalDate.now()) && it.playable }
+                println("Older aired episodes: ${older.size}; with YouTube TV: ${older.count { e -> e.options.any { it.serviceId == "youtubetv" } }}")
+                assertTrue(older.isNotEmpty())
+                assertTrue(older.none { e -> e.options.any { it.serviceId == "youtubetv" } })
+                lib.setRecorded("tv/1667", false)
+                assertEquals(next.streamDate, lib.cached("tv/1667")!!.episodes.first { it.key == next.key }.airDate)
             }
         }
     }

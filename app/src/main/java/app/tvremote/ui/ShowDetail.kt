@@ -677,7 +677,7 @@ private fun YouTubeTvCard(
         if (saved != null) {
             Toggle(
                 "I record this", recorded, inset = false,
-                info = "YouTube TV doesn't share your recordings with other apps, so mark it here. On: episodes count as out the day they air on TV, and Play opens YouTube TV (pick the recording from your Library), or asks once it's streaming too. Off: the app waits for the streaming day.",
+                info = "YouTube TV doesn't share your recordings with other apps, so mark it here. On: episodes that air from the day you turn this on count as out the day they air on TV, and Play opens YouTube TV (pick the recording from your Library), or asks once it's streaming too. Older episodes play on the streaming app. Off: the app waits for the streaming day.",
             ) { hub.library.setRecorded(saved.id, it) }
         }
     }
