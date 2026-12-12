@@ -64,6 +64,13 @@ class QuickRemoteActivity : ComponentActivity() {
         hub.wake()
     }
 
+    override fun onStop() {
+        super.onStop()
+        // Opened over the lock screen, or the phone was locked with it up: close it, so it
+        // doesn't come back over the lock screen the next time the screen turns on.
+        if (getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) finish()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
         VolumeKeys.handle(hub, event) || super.dispatchKeyEvent(event)
 }

@@ -213,6 +213,8 @@ class RemoteService : Service() {
             .setSilent(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            // Show the whole remote on the lock screen, even with "hide content" on. The buttons are
+            // broadcasts, so they work without unlocking; only "Open full remote" asks to unlock.
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
@@ -234,7 +236,13 @@ class RemoteService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "remote"
+        /**
+         * A new channel id: a channel's importance can't be raised once made, and the old
+         * "remote" channel was low importance, which phones (Samsung included) treat as silent
+         * and keep off the lock screen. This one is default importance with no sound or buzz.
+         */
+        const val CHANNEL_ID = "remote_lock"
+        private const val OLD_CHANNEL_ID = "remote"
         const val NOTIFICATION_ID = 1
         const val ACTION_STOP = "app.tvremote.STOP"
 
@@ -292,11 +300,19 @@ class RemoteService : Service() {
 
         fun createChannel(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java)
+            // Android refuses to delete a channel a running remote is still posted on; it goes next start.
+            if (nm.getNotificationChannel(OLD_CHANNEL_ID) != null) runCatching { nm.deleteNotificationChannel(OLD_CHANNEL_ID) }
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 nm.createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, "Remote controls", NotificationManager.IMPORTANCE_LOW).apply {
-                        description = "Always-available remote in the notification shade"
+                    NotificationChannel(CHANNEL_ID, "Remote controls", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                        description = "Always-available remote in the notification shade and on the lock screen"
                         setShowBadge(false)
+                        // Never makes a sound or buzzes: it's a remote, not an alert.
+                        setSound(null, null)
+                        enableVibration(false)
+                        enableLights(false)
+                        // The buttons show on the lock screen even when lock screen content is hidden.
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     },
                 )
             }
