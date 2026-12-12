@@ -58,6 +58,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -379,10 +382,22 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
                 Modifier.tactile(CircleShape) { open = true }.size(40.dp).background(Palette.SurfaceHigh),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.Tv, "Play in $name", tint = Palette.Text, modifier = Modifier.size(20.dp)) }
-            if (on == true) Box(
-                Modifier.align(Alignment.BottomEnd).size(12.dp).clip(CircleShape).background(Palette.Background).padding(2.dp)
-                    .clip(CircleShape).background(Palette.Green),
-            )
+            // At a glance: can the app reach any of your devices right now (on or off doesn't matter)?
+            // Green check: yes. Red cross: nothing answers. Nothing while the first check runs.
+            val ready by hub.playReady.collectAsState()
+            ready?.let { ok ->
+                Box(
+                    Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp).size(18.dp).clip(CircleShape).background(Palette.Background).padding(2.dp)
+                        .clip(CircleShape).background(if (ok) Palette.Green else Palette.Red),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (ok) Icons.Rounded.Check else Icons.Rounded.Close,
+                        if (ok) "Connected to your devices" else "Can't reach any of your devices",
+                        tint = Color.White, modifier = Modifier.size(10.dp),
+                    )
+                }
+            }
         } else Row(
             Modifier.clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); open = true }
                 .then(if (playTarget && !bare) Modifier.background(Palette.SurfaceHigh).padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp) else Modifier)
