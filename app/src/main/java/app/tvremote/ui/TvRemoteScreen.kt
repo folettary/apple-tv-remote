@@ -73,12 +73,15 @@ fun RemotePager(hub: DeviceHub) {
     // A fresh pager per room, so switching rooms starts on that room's first remote.
     key(activeId, pages) {
         val pager = rememberPagerState { pages.size.coerceAtLeast(1) } // saveable, so the tab comes back on the same page
+        val pickerOpen = remember { androidx.compose.runtime.mutableStateOf(false) }
         Column(Modifier.fillMaxSize()) {
             // Same big sliding titles as Discover and My List; the room is a small picker on the right.
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PageTabs(labels.ifEmpty { listOf(hub.activeName) }, pager, Modifier.weight(1f))
-                RoomPicker(hub)
+                RoomPicker(hub, pickerOpen)
             }
+            // Which house you're connected to; tap for the same room list.
+            HousePill(hub, Modifier.padding(start = 20.dp, top = 4.dp)) { pickerOpen.value = true }
             if (pages.isEmpty()) {
                 EmptyRoom(hub)
                 return@Column

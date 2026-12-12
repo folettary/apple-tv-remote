@@ -410,6 +410,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return prefs.houses.sortedBy { if (it.id == here) 0 else 1 }.map { it to roomsIn(it.id) }
     }
 
+    /** A house's name, or null for no house or one that was removed. */
+    fun houseName(id: String?): String? = id?.let { i -> prefs.houses.firstOrNull { it.id == i }?.name }
+
     private val _hereHouse = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** The house whose Wi-Fi the phone is on, once known (null: unknown or none). */
     val hereHouse: kotlinx.coroutines.flow.StateFlow<String?> = _hereHouse
