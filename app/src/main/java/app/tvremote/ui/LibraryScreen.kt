@@ -65,6 +65,7 @@ import app.tvremote.devices.SeriesData
 import app.tvremote.devices.SeriesStatus
 import coil.compose.AsyncImage
 import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.time.LocalDate
@@ -135,10 +136,14 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         // doesn't reshuffle under your finger while each one comes in. New ones appear as they load.
         val shown = data.keys.toSet()
         val updates = java.util.concurrent.ConcurrentHashMap<String, SeriesData>()
+        // Shows already on the page are re-checked a few at a time, so a title page you open
+        // meanwhile isn't stuck behind thirty background checks. New ones load all at once.
+        val quiet = kotlinx.coroutines.sync.Semaphore(3)
         coroutineScope {
             items.filter { it.isSeries && (refresh || it.id !in data || !hub.library.isFresh(it.id)) }.map { t ->
                 async {
-                    runCatching { hub.library.episodes(t.id, t.imdbId, t.title, refresh = refresh, allowPaid = false, announce = false) }
+                    suspend fun load() = hub.library.episodes(t.id, t.imdbId, t.title, refresh = refresh, allowPaid = false, announce = false)
+                    runCatching { if (t.id in shown) quiet.withPermit { load() } else load() }
                         .onSuccess { if (t.id in shown) updates[t.id] = it else data[t.id] = it; failed.remove(t.id) }
                         // A show still showing last time's answer keeps it; only a show with nothing to show is marked.
                         .onFailure { if (t.id !in data) failed[t.id] = true }

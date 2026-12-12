@@ -14,8 +14,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 open class TvRemoteApp : Application(), coil.ImageLoaderFactory {
-    /** Every poster and logo fades in instead of popping. */
-    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this).crossfade(220).build()
+    /**
+     * Posters, stills and logos: kept in memory and on the phone (TMDB's pictures never change at
+     * a given address), so anything seen before draws at once, even after the app restarts.
+     * A short fade only for pictures that weren't already in memory.
+     */
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .crossfade(120)
+        .respectCacheHeaders(false)
+        .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.30).build() }
+        .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(300L * 1024 * 1024).build() }
+        .build()
 
     lateinit var prefs: Prefs
         private set
@@ -37,6 +46,7 @@ open class TvRemoteApp : Application(), coil.ImageLoaderFactory {
                 inForeground = true
                 hub.inForeground = true // keep reconnecting on its own while you're in the app
                 hub.wake() // coming back to the app: check every link and fix any that died
+                hub.warmBrowse() // Discover and Coming soon ready before you open them
             }
             override fun onStop(owner: LifecycleOwner) {
                 inForeground = false
