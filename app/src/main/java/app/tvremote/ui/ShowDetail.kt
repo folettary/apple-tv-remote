@@ -248,7 +248,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 Spacer(Modifier.weight(1f))
                 // Where Play goes, and the switch to send it to another room.
-                PlayTarget(hub)
+                PlayTargetButton(hub)
             }
         }
         item {

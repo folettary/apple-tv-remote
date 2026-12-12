@@ -220,9 +220,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     val filters = listOf("all", "tv", "movie")
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PageTabs(listOf("All", "Shows", "Movies"), pager)
+            PageTabs(listOf("All", "Shows", "Movies"), pager, Modifier.weight(1f))
             // Where Play goes: a round TV button, green dot when that room's TV is on.
-            PlayTargetButton(hub, Modifier.weight(1f).padding(end = 12.dp))
+            PlayTargetButton(hub, Modifier.padding(end = 12.dp))
         }
         androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { it }) { page ->
             val filter = filters[page]
