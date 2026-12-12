@@ -234,11 +234,15 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         if (overview.isNotBlank()) item {
             // Three lines, so Play shows without scrolling; tap for the rest.
             var all by remember(ref.id) { mutableStateOf(false) }
-            Text(
-                overview, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
-                maxLines = if (all) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(8.dp)).clickable { all = !all },
-            )
+            var cut by remember(ref.id) { mutableStateOf(false) }
+            Column(Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = cut || all) { all = !all }) {
+                Text(
+                    overview, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = if (all) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (!all) cut = it.hasVisualOverflow },
+                )
+                if (cut || all) Text(if (all) "Less" else "More", color = Palette.Accent, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 2.dp))
+            }
         }
 
         // Airs on one of your YouTube TV channels: record it there, and say so. Below the Play card,
