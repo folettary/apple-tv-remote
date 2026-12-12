@@ -25,10 +25,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.data.House
-import app.tvremote.ui.HousePill
 import app.tvremote.ui.PageTabs
 import app.tvremote.ui.Palette
-import app.tvremote.ui.PlayTarget
 import app.tvremote.ui.PlayTargetButton
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -77,48 +75,53 @@ abstract class HouseIndicatorLayoutBase {
     private fun noOverlap(a: Rect, b: Rect, what: String) =
         assertTrue("$tag: $what overlap: $a vs $b", a.right <= b.left + 0.5f)
 
+    private fun overlaps(a: Rect, b: Rect) = a.left < b.right - 0.5f && b.left < a.right - 0.5f && a.top < b.bottom - 0.5f && b.top < a.bottom - 0.5f
+
     private fun topBars(house: String?, ready: Boolean?, label: String) {
         at(house, ready)
         compose.setContent {
             Column(Modifier.testTag("screen").fillMaxWidth().background(Palette.Background)) {
-                // Discover, as in WatchScreen.
+                // Remote, as in RemotePager.
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PageTabs(listOf("Apple TV", "TV"), rememberPagerState { 2 }, Modifier.weight(1f))
+                    app.tvremote.ui.RoomPicker(app.hub)
+                }
+                // Discover, on its Coming soon page (the widest titles), as in WatchScreen.
                 Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PageTabs(listOf("Discover", "Coming soon"), rememberPagerState(initialPage = 1) { 2 }, Modifier.padding(top = 8.dp, bottom = 4.dp))
-                    PlayTargetButton(app.hub, Modifier.weight(1f))
+                    PageTabs(listOf("Discover", "Coming soon"), rememberPagerState(initialPage = 1) { 2 }, Modifier.weight(1f).padding(top = 8.dp, bottom = 4.dp))
+                    PlayTargetButton(app.hub)
                 }
                 // My List, as in LibraryScreen.
                 Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PageTabs(listOf("All", "Shows", "Movies"), rememberPagerState { 3 })
-                    PlayTargetButton(app.hub, Modifier.weight(1f).padding(end = 12.dp))
+                    PageTabs(listOf("All", "Shows", "Movies"), rememberPagerState { 3 }, Modifier.weight(1f))
+                    PlayTargetButton(app.hub, Modifier.padding(end = 12.dp))
                 }
                 // Title page, as in ShowDetail.
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = {}) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                     Spacer(Modifier.weight(1f))
-                    PlayTarget(app.hub)
+                    PlayTargetButton(app.hub)
                 }
-                // Remote tab's pill.
-                HousePill(app.hub, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp)) {}
+                Spacer(Modifier.padding(8.dp))
             }
         }
         compose.waitForIdle()
         shot(label)
         val w = screenWidth()
-        val tvs = compose.onAllNodesWithContentDescription("Play in", substring = true, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
-        assertTrue("$tag: two TV buttons", tvs.size == 2)
-        // The TV icon (20 dp) inside the button: whole, and on screen.
         val dp = compose.density.density
-        tvs.forEach { assertTrue("$tag: TV button squeezed or off screen $it", it.right <= w + 0.5f && it.width >= 19.5f * dp) }
-        // Page titles stay left of anything house-related and of the TV button.
-        val discoverTabs = bounds("Coming soon").first()
-        val listTabs = bounds("Movies").first()
-        noOverlap(discoverTabs, tvs[0], "Coming soon / TV button")
-        noOverlap(listTabs, tvs[1], "Movies / TV button")
-        val name = house?.substringBefore(' ') ?: "No house"
-        bounds(name).forEach { r ->
-            assertTrue("$tag: house text off screen $r", r.right <= w + 0.5f && r.left >= 0f)
-            if (r.top < discoverTabs.bottom && r.bottom > discoverTabs.top) { noOverlap(discoverTabs, r, "Discover / house"); noOverlap(r, tvs[0], "house / TV") }
-            if (r.top < listTabs.bottom && r.bottom > listTabs.top) { noOverlap(listTabs, r, "My List / house"); noOverlap(r, tvs[1], "house / TV") }
+        val tvs = compose.onAllNodesWithContentDescription("in ", substring = true, useUnmergedTree = true).fetchSemanticsNodes()
+            .map { it.boundsInRoot }.filter { it.width < 30f * dp }
+        assertTrue("$tag: four TV buttons, got ${tvs.size}", tvs.size == 4)
+        // Every TV button in the same place from the right edge.
+        tvs.forEach { assertTrue("$tag: TV button squeezed, off screen or moved $it", it.right <= w + 0.5f && it.width >= 19.5f * dp && kotlin.math.abs(it.right - tvs[0].right) < 1f) }
+        val titles = listOf("TV", "Coming soon", "Movies").flatMap { bounds(it, sub = false) }
+        val names = if (house == null && ready != false) emptyList() else bounds(house ?: "No house", sub = false)
+        assertTrue("$tag: the house shows under every TV button (${names.size})", names.size == 4)
+        names.forEach { r ->
+            assertTrue("$tag: house name off screen $r", r.right <= w + 0.5f && r.left >= 0f)
+            assertTrue("$tag: house name wider than allowed $r", r.width <= 72.5f * dp)
+            titles.forEach { t -> assertTrue("$tag: house name $r runs into title $t", !overlaps(r, t)) }
+            tvs.forEach { t -> assertTrue("$tag: house name $r covers the TV button $t", !overlaps(r, t)) }
         }
     }
 
