@@ -261,6 +261,9 @@ class Launches(private val hub: DeviceHub) {
                 if (selectStage == Stage.TITLE_PAGE && now - lastSelectAt < 15_000 && mayAutoPress && landing == Landing.TITLE) {
                     hub.prefs.setPressPlayLearned(learnKey, true)
                 }
+                // The search helper opened a result for you: if Now Playing names another title,
+                // the helper stays to say so (with Back to results) and this card steps aside.
+                if (landing == Landing.SEARCH && !hub.checkSearchPick(hub.assist.value?.text ?: l.title)) { _launch.value = null; return }
                 hub.assistDismiss()
                 update(id) { it.copy(stage = Stage.PLAYING, status = "Playing", countdown = null, canOpenAgain = false, canSearch = false) }
                 delay(1800)

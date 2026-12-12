@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -116,10 +117,10 @@ fun StartingCard(hub: DeviceHub, modifier: Modifier = Modifier) {
 private fun StageIcon(stage: Stage?, assist: SearchAssist.Stage?) {
     val busy = when {
         stage == Stage.PLAYING -> false
-        assist != null -> assist == SearchAssist.Stage.NAVIGATING
+        assist != null -> assist == SearchAssist.Stage.NAVIGATING || assist == SearchAssist.Stage.OPENING || assist == SearchAssist.Stage.PRESSED
         else -> stage == Stage.STARTING || stage == Stage.WATCHING || stage == Stage.CHECKING
     }
-    val done = stage == Stage.PLAYING || assist == SearchAssist.Stage.TYPED
+    val done = stage == Stage.PLAYING || assist == SearchAssist.Stage.TYPED || assist == SearchAssist.Stage.RESULT
     Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
         when {
             done -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
@@ -135,11 +136,21 @@ private fun assistText(s: SearchAssist): String = when (s.stage) {
     SearchAssist.Stage.NAVIGATING -> if (s.typeOnTap) "Typing…" else "Going to Search in ${s.service}…"
     SearchAssist.Stage.TYPED -> "Typed into ${s.service} search. Pick it from the results with the remote below."
     SearchAssist.Stage.NOT_FOUND -> "Couldn't find Search from here. Open it with the remote: the title gets typed as soon as the search box opens."
+    SearchAssist.Stage.OPENING -> "Typed it. Opening the top result…"
+    SearchAssist.Stage.RESULT -> "Opened the top result in ${s.service}. If it's ${s.text}, press Play."
+    SearchAssist.Stage.PRESSED -> "Pressing Play…"
+    SearchAssist.Stage.WRONG -> "That's ${s.playingInstead ?: "another title"}, not ${s.text}. Go back and pick it from the results."
 }
 
 @Composable
 private fun AssistActions(hub: DeviceHub, s: SearchAssist) {
     when {
+        s.stage == SearchAssist.Stage.RESULT -> {
+            PrimaryButton("Press Play", Icons.Rounded.PlayArrow) { Haptics.click(); hub.assistPlayResult() }
+            SmallTextButton("Wrong title? Back to results") { hub.assistBackToResults() }
+        }
+        s.stage == SearchAssist.Stage.WRONG -> PrimaryButton("Back to results", Icons.AutoMirrored.Rounded.ArrowBack) { hub.assistBackToResults() }
+        s.stage == SearchAssist.Stage.OPENING || s.stage == SearchAssist.Stage.PRESSED -> Unit
         s.stage == SearchAssist.Stage.TYPED -> SecondaryButton("Done", Icons.Rounded.CheckCircle) { hub.assistDismiss() }
         s.typeOnTap -> PrimaryButton("Type it", Icons.Rounded.Search, enabled = s.stage != SearchAssist.Stage.NAVIGATING) { hub.assistTypeNow() }
         s.canNavigate -> PrimaryButton("Search for me", Icons.Rounded.Search, enabled = s.stage != SearchAssist.Stage.NAVIGATING) { hub.assistGoToSearch() }
