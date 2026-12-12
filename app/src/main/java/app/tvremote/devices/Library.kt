@@ -393,6 +393,14 @@ class Library(context: Context, private val hub: DeviceHub) {
      * Null for a broadcast show, a service you don't have, or when TVmaze can't be reached.
      */
     private suspend fun streamingList(showId: String, imdbId: String?, title: String, firstAirDate: String?): List<EpisodeMatch.Ep>? {
+        // One TVmaze look per show every few hours: My List, title pages and the shared availability
+        // answer all ask, and TVmaze only allows about 20 calls every 10 seconds.
+        streamingLists[showId]?.takeIf { System.currentTimeMillis() - it.first < (if (it.second == null) 20 * 60_000L else 3 * 3600_000L) }?.let { return it.second }
+        return streamingListNow(showId, imdbId, title, firstAirDate).also { streamingLists[showId] = System.currentTimeMillis() to it }
+    }
+    private val streamingLists = ConcurrentHashMap<String, Pair<Long, List<EpisodeMatch.Ep>?>>()
+
+    private suspend fun streamingListNow(showId: String, imdbId: String?, title: String, firstAirDate: String?): List<EpisodeMatch.Ep>? {
         val known = mazeIds[showId]
         val s = runCatching { tvMaze.series(imdbId, title, known) }.getOrNull() ?: return null
         // Found by name only: the same show only if it premiered the same year.
