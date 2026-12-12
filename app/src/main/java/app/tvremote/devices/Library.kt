@@ -426,7 +426,7 @@ class Library(context: Context, private val hub: DeviceHub) {
      * Null for a broadcast show, a service you don't have, or when TVmaze can't be reached.
      */
     private suspend fun streamingList(showId: String, imdbId: String?, title: String, firstAirDate: String?): List<EpisodeMatch.Ep>? =
-        streamingListOf(mazeSeries(showId, imdbId, title, firstAirDate) ?: return null)
+        mazeSeries(showId, imdbId, title, firstAirDate)?.let { streamingListOf(it) }
 
     /**
      * The show on TVmaze (its episodes' streaming days and TV listing times). One look per show
@@ -731,7 +731,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 val sa = linkFor["S${e.season}E${e.number}"] ?: return@mapNotNull null
                 // The day it was listed to stream, as the episodes below date it (the day after for a next-day partner).
                 val listed = streamDay["S${e.season}E${e.number}"] ?: date(e.airDate)?.let { if (nextDay) it.plusDays(1) else it } ?: return@mapNotNull null
-                val seen = sa.streamingOptions.filter { it.service.id == streamService }.mapNotNull { it.availableSince }.minOrNull()
+                val seen = sa.streamingOptions.values.flatten().filter { it.service.id == streamService }.mapNotNull { it.availableSince }.minOrNull()
                     ?: return@mapNotNull null
                 listed to java.time.Instant.ofEpochSecond(seen)
             })

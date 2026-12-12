@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
+import app.tvremote.core.search.AirTimes
 import app.tvremote.core.search.Ranking
 import app.tvremote.core.search.SearchHit
 import app.tvremote.ui.Prefetch
@@ -1630,7 +1631,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val availabilityUntil = java.util.concurrent.ConcurrentHashMap<String, java.time.Instant>()
 
     /** When a movie's TV premiere on [date] counts as aired: TMDB has no time, so 9 PM local. */
-    private fun tvPremiereAt(date: java.time.LocalDate) = app.tvremote.core.search.AirTimes.tvAt(date, null, null, false)
+    private fun tvPremiereAt(date: java.time.LocalDate) = AirTimes.tvAt(date, null, null, false)
 
     /** The title record if it's already loaded (no network), so a page can draw it at once. */
     fun knownTitleInfo(showId: String): app.tvremote.core.search.Show? = titleCache[showId]
@@ -1668,7 +1669,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 val recent = if (type == "movie") tmdbCall { listOfNotNull(t.justReleased(num)) }?.firstOrNull() else null
                 val opt = recent?.let { serviceFromNote(it.note, tmdbId) }
                 // Out today, but not until the app's usual drop time (midnight Eastern for most).
-                val dropsAt = if (recent != null && opt != null) app.tvremote.core.search.AirTimes.serviceDefault(recent.date, opt.serviceId) else null
+                val dropsAt = if (recent != null && opt != null) AirTimes.serviceDefault(recent.date, opt.serviceId) else null
                 when {
                     opt == null || !opt.included -> Availability.Unavailable
                     dropsAt != null && java.time.Instant.now().isBefore(dropsAt) -> {

@@ -771,7 +771,7 @@ private val streamTimeChoices = listOf(-360, -180, 0, 180, 360, 540, 720, 1080, 
  * episode, so "9 PM the night before" reads as "Thu 9 PM" for a Friday listing.
  */
 @Composable
-private fun StreamTimeRow(hub: DeviceHub, saved: SavedTitle, st: app.tvremote.devices.SeriesStatus, appName: String) {
+private fun StreamTimeRow(hub: DeviceHub, saved: SavedTitle, st: SeriesStatus, appName: String) {
     var open by remember { mutableStateOf(false) }
     val sample = st.episodes.firstOrNull { !it.aired && it.streamAt != null && it.streamDate != null }
         ?: st.episodes.lastOrNull { it.streamAt != null && it.streamDate != null }
