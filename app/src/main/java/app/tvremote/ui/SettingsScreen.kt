@@ -92,7 +92,8 @@ fun SettingsScreen(hub: DeviceHub) {
     // A room's own page opens over the list; back returns to the list.
     var openRoom by rememberSaveable { mutableStateOf<String?>(null) }
     var addingHouse by rememberSaveable { mutableStateOf(false) }
-    var editingHouse by rememberSaveable { mutableStateOf<String?>(null) }
+    // With more than one house: a house's own page (its rooms) opens first, then a room's.
+    var openHouse by rememberSaveable { mutableStateOf<String?>(null) }
     if (addingHouse) {
         var text by remember { mutableStateOf("") }
         AppDialog(
@@ -106,34 +107,20 @@ fun SettingsScreen(hub: DeviceHub) {
             },
             confirmButton = {
                 AppButton(style = ButtonStyle.Primary, enabled = text.isNotBlank(), onClick = {
-                    val id = hub.addHouse(text); addingHouse = false; AddTv.open(hub, house = id)
+                    val id = hub.addHouse(text); addingHouse = false; openHouse = id; AddTv.open(hub, house = id)
                 }) { Text("Next") }
             },
             dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { addingHouse = false }) { Text("Cancel") } },
         )
     }
-    editingHouse?.let { hid ->
-        val house = hub.prefs.houses.firstOrNull { it.id == hid }
-        if (house == null) { editingHouse = null; return@let }
-        var text by remember(hid) { mutableStateOf(house.name) }
-        val empty = hub.roomsIn(hid).isEmpty()
-        AppDialog(
-            onDismissRequest = { editingHouse = null },
-            title = { Text(house.name) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(text, { text = it }, singleLine = true)
-                    if (empty) AppButton("Remove this house", Modifier.fillMaxWidth(), style = ButtonStyle.Danger) { hub.removeHouse(hid); editingHouse = null }
-                    else Text("To remove it, move its rooms to another house first (in each room's page), or remove them.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-                }
-            },
-            confirmButton = { AppButton(style = ButtonStyle.Primary, onClick = { hub.renameHouse(hid, text); editingHouse = null }) { Text("Save") } },
-            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { editingHouse = null }) { Text("Cancel") } },
-        )
-    }
     openRoom?.let { id ->
         androidx.activity.compose.BackHandler { openRoom = null }
         if (changes >= 0) RoomPage(hub, id) { openRoom = null }
+        return
+    }
+    openHouse?.let { hid ->
+        androidx.activity.compose.BackHandler { openHouse = null }
+        if (changes >= 0) HousePage(hub, hid, onOpenRoom = { openRoom = it }) { openHouse = null }
         return
     }
     var openChannels by rememberSaveable { mutableStateOf(false) }
@@ -159,30 +146,29 @@ fun SettingsScreen(hub: DeviceHub) {
         ) {
             Text("Settings", style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
 
-            // One house: a plain list of rooms. More: a group per house, the house you're at first.
-            val houses = if (hub.hasHouses) hub.housesWithRooms() else listOf(hub.prefs.houses.first() to hub.allTvs())
-            houses.forEach { (house, rooms) ->
-                Label(if (hub.hasHouses) house.name.uppercase() else "ROOMS")
+            if (hub.hasHouses) {
+                // Houses first; each opens its own page with its rooms, so this list stays short.
+                Label("HOUSES")
                 Group {
-                    rooms.forEach { (id, name) ->
-                        val devices = hub.devicesIn(id).map { deviceName(it) }.ifEmpty { listOf("No devices yet") }
-                        NavRow(
-                            title = name,
-                            subtitle = devices.joinToString(" · ") + if (id == activeId) " · Remote is here" else "",
-                        ) { openRoom = id }
+                    val here = hub.hereHouse.value
+                    hub.housesWithRooms().forEach { (house, rooms) ->
+                        val notes = listOfNotNull(
+                            when (rooms.size) { 0 -> "No rooms yet"; 1 -> "1 room"; else -> "${rooms.size} rooms" },
+                            "You're here".takeIf { house.id == here },
+                            "Remote is here".takeIf { rooms.any { it.first == activeId } && house.id != here },
+                        )
+                        NavRow(title = house.name, subtitle = notes.joinToString(" · ")) { openHouse = house.id }
                     }
-                    if (rooms.isEmpty()) Text("No rooms yet", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
-                    ActionRow("Add a room", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub, house = house.id) }
-                    if (hub.hasHouses) ActionRow("Rename or remove ${house.name}", Palette.TextDim, Icons.Rounded.Edit) { editingHouse = house.id }
+                    ActionRow("Add a house", Palette.Accent, Icons.Rounded.Add) { addingHouse = true }
+                }
+            } else {
+                Label("ROOMS")
+                Group {
+                    RoomRows(hub, hub.allTvs(), activeId) { openRoom = it }
+                    ActionRow("Add a room", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub) }
+                    ActionRow("Add a house", Palette.Accent, Icons.Rounded.Add) { addingHouse = true }
                 }
             }
-            Group {
-                ActionRow("Add a house", Palette.Accent, Icons.Rounded.Add) { addingHouse = true }
-            }
-            Text(
-                "A house is a group of rooms on its own Wi-Fi, like a family member's home. The app goes to the house you're at.",
-                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 4.dp),
-            )
 
             Label("MY APPS")
             Group(padded = true) {
@@ -290,6 +276,80 @@ internal fun deviceName(kind: String) = when (kind) {
  * One room's page: its inputs, a card per device (plain status and the one fix), the room's own
  * actions, then Advanced (closed) with addresses, extra pairings and diagnostics.
  */
+/** The rooms of a list, each with its devices; the room the remote is on says so. */
+@Composable
+private fun RoomRows(hub: DeviceHub, rooms: List<Pair<String, String>>, activeId: String, onOpen: (String) -> Unit) {
+    rooms.forEach { (id, name) ->
+        val devices = hub.devicesIn(id).map { deviceName(it) }.ifEmpty { listOf("No devices yet") }
+        NavRow(title = name, subtitle = devices.joinToString(" · ") + if (id == activeId) " · Remote is here" else "") { onOpen(id) }
+    }
+}
+
+/** One house: its rooms, adding a room, and renaming or removing the house. */
+@Composable
+private fun HousePage(hub: DeviceHub, id: String, onOpenRoom: (String) -> Unit, onBack: () -> Unit) {
+    val house = hub.prefs.houses.firstOrNull { it.id == id }
+    if (house == null) { onBack(); return }
+    val activeId by hub.activeTvId.collectAsState()
+    val here by hub.hereHouse.collectAsState()
+    val rooms = hub.roomsIn(id)
+    var renaming by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.padding(end = 4.dp)) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
+            }
+            Text(
+                house.name, style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, maxLines = 1,
+                modifier = Modifier.weight(1f).clickable { renaming = true },
+            )
+            androidx.compose.material3.IconButton(onClick = { renaming = true }) {
+                Icon(Icons.Rounded.Edit, "Rename house", tint = Palette.TextDim)
+            }
+        }
+        if (here == id) Text("You're here: the remote picks this house's rooms on this Wi-Fi.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 4.dp))
+
+        Label("ROOMS")
+        Group {
+            if (rooms.isEmpty()) Text("No rooms yet", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+            RoomRows(hub, rooms, activeId, onOpenRoom)
+            ActionRow("Add a room", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub, house = id) }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        if (hub.hasHouses) {
+            if (rooms.isEmpty()) AppButton("Remove this house", Modifier.fillMaxWidth(), style = ButtonStyle.Danger) { removing = true }
+            else Text(
+                "To remove this house, move its rooms to another house (on each room's page) or remove them first.",
+                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+
+    if (renaming) {
+        var text by remember { mutableStateOf(house.name) }
+        AppDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text("Rename house") },
+            text = { OutlinedTextField(text, { text = it }, singleLine = true) },
+            confirmButton = { AppButton(style = ButtonStyle.Primary, enabled = text.isNotBlank(), onClick = { hub.renameHouse(id, text); renaming = false }) { Text("Save") } },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { renaming = false }) { Text("Cancel") } },
+        )
+    }
+    if (removing) AppDialog(
+        onDismissRequest = { removing = false },
+        title = { Text("Remove ${house.name}?") },
+        text = { Text("It has no rooms. You can add it again any time.") },
+        confirmButton = { AppButton(style = ButtonStyle.Danger, onClick = { removing = false; hub.removeHouse(id); onBack() }) { Text("Remove") } },
+        dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { removing = false }) { Text("Cancel") } },
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
