@@ -138,15 +138,25 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         coroutineScope {
             items.filter { it.isSeries && (refresh || it.id !in data || !hub.library.isFresh(it.id)) }.map { t ->
                 async {
-                    runCatching { hub.library.episodes(t.id, t.imdbId, t.title, refresh = refresh, allowPaid = false) }
+                    runCatching { hub.library.episodes(t.id, t.imdbId, t.title, refresh = refresh, allowPaid = false, announce = false) }
                         .onSuccess { if (t.id in shown) updates[t.id] = it else data[t.id] = it; failed.remove(t.id) }
                         // A show still showing last time's answer keeps it; only a show with nothing to show is marked.
                         .onFailure { if (t.id !in data) failed[t.id] = true }
                 }
             }.awaitAll()
         }
-        updates.forEach { (id, d) -> if (data[id] != d) data[id] = d }
+        // The newest answer for each show (a change you made meanwhile may have rebuilt it again).
+        updates.forEach { (id, d) -> val now = hub.library.cached(id) ?: d; if (data[id] != now) data[id] = now }
     }
+    // A show rebuilt by something you did (recording on or off, its page loading newer data) shows
+    // here at once, so My List and the title page never disagree.
+    LaunchedEffect(Unit) {
+        hub.library.rebuilt.collect { id ->
+            hub.library.cached(id)?.let { if (data[id] != it) data[id] = it }
+            hub.library.cachedMovie(id)?.let { if (movieState[id] != it) movieState[id] = it }
+        }
+    }
+    LaunchedEffect(Unit) { hub.library.reloaded.collect { refreshTick++ } }
 
     // Everything below is plain values computed once per composition.
     val series = items.filter { it.isSeries }

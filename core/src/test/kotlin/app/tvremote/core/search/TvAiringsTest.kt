@@ -73,4 +73,12 @@ class TvAiringsTest {
         assertEquals(sun, w.outDate)
         assertFalse(w.onYouTubeTv)
     }
+
+    @Test fun networkShowsPlayOnTheirNextDayPartner() {
+        assertEquals("peacock", TvAirings.partnerApp(listOf("NBC"), listOf("prime", "peacock")))
+        assertEquals("disney", TvAirings.partnerApp(listOf("ABC"), listOf("disney")))
+        assertEquals("hulu", TvAirings.partnerApp(listOf("ABC"), listOf("hulu")))
+        assertEquals(null, TvAirings.partnerApp(listOf("NBC"), listOf("prime")))
+        assertEquals(null, TvAirings.partnerApp(listOf("HBO"), listOf("hbo")))
+    }
 }

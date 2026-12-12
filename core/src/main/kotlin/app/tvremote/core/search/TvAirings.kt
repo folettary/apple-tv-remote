@@ -75,6 +75,17 @@ object TvAirings {
      * True when a show on [networks] usually streams the day after it airs on one of [apps] (the
      * apps TMDB says it's on): NBC on Peacock, ABC or FX on Hulu, CBS on Paramount+.
      */
+    /**
+     * The app a network show streams on the next day (Peacock for NBC), when it's one of [apps]:
+     * that's the app to name and play, even if the catalog lists another app first.
+     */
+    fun partnerApp(networks: List<String>, apps: Collection<String>): String? {
+        val have = apps.toSet()
+        return networks.firstNotNullOfOrNull { n ->
+            nextDay[normalize(n)]?.let { app -> app.takeIf { it in have } ?: "hulu".takeIf { app == "disney" && it in have } }
+        }
+    }
+
     fun streamsNextDay(networks: List<String>, apps: Collection<String>): Boolean {
         val have = apps.map { if (it == "hulu") "disney" else it }.toSet()
         return networks.any { nextDay[normalize(it)]?.let { app -> app in have } == true }

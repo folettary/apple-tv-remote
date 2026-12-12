@@ -10,6 +10,7 @@ import app.tvremote.devices.SavedTitle
 import app.tvremote.ui.ShowDetail
 import app.tvremote.ui.TitleRef
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -121,5 +122,23 @@ class TitlePageSmokeTest {
         println("Loaded in ${System.currentTimeMillis() - wall} ms; the screen's thread was stuck for up to ${worstWaitMs.get()} ms at a time")
         org.junit.Assert.assertTrue("The screen's thread was stuck for ${worstWaitMs.get()} ms while episodes loaded", worstWaitMs.get() < 500)
     }
-}
 
+    /** Turning recording on moves the next episode to its TV day in My List at once, not hours later. */
+    @Test fun recordingChangeReachesMyListAtOnce() {
+        save("tv/1667", "Saturday Night Live", true)
+        val lib = app.hub.library
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeout(90_000) {
+                val before = lib.episodes("tv/1667", null, "Saturday Night Live")
+                val next = before.episodes.first { !it.aired && it.tvChannel != null }
+                println("Before: ${next.code} out ${next.airDate}, on TV ${next.tvDate}")
+                val heard = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { lib.rebuilt.first { it == "tv/1667" } }
+                lib.setRecorded("tv/1667", true)
+                heard.await()
+                val after = lib.cached("tv/1667")!!.episodes.first { it.key == next.key }
+                println("After: ${after.code} out ${after.airDate}")
+                assertEquals(next.tvDate, after.airDate)
+            }
+        }
+    }
+}
