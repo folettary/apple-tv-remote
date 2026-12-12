@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -55,6 +56,8 @@ data class AddRequest(
     val fireTv: String? = null,
     /** Straight to Roku setup for a room: "setup" (all of it) or "tests" (HDMI-CEC, power and volume tests). */
     val roku: String? = null,
+    /** A new room: the house it goes in (null: the house you're at). */
+    val house: String? = null,
 )
 
 /** Opens "Add a room" / "Add a device" over the app, from anywhere (including the floating quick remote). */
@@ -63,8 +66,8 @@ object AddTv {
     val showing: Boolean get() = request.value != null
 
     /** [roomId] null: a new room, then its first device. Otherwise a device for that room. */
-    fun open(@Suppress("UNUSED_PARAMETER") hub: DeviceHub, roomId: String? = null) {
-        request.value = AddRequest(roomId)
+    fun open(@Suppress("UNUSED_PARAMETER") hub: DeviceHub, roomId: String? = null, house: String? = null) {
+        request.value = AddRequest(roomId, house = house)
         val app = TvRemoteApp.instance
         // MainActivity is singleTask: this brings it forward (or starts it) with the flow up.
         app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -163,11 +166,20 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
                 when (s) {
                     AddDeviceStep.NAME_ROOM -> {
                         var name by rememberSaveable { mutableStateOf("") }
+                        var house by rememberSaveable { mutableStateOf(req.house ?: hub.hereHouse.value ?: hub.houseOf(hub.activeTvId.value)) }
                         Spacer(Modifier.height(24.dp))
-                        Title("Name the room", "For example Bedroom, or Dad's. You'll pick it at the top of the remote.")
-                        TextInput(name, { name = it }, "e.g. Dad's")
+                        Title("Name the room", "For example Bedroom, or Living Room. You'll pick it at the top of the remote.")
+                        TextInput(name, { name = it }, "e.g. Bedroom")
+                        if (hub.hasHouses) {
+                            Text("In which house?", style = MaterialTheme.typography.titleSmall, color = Palette.TextDim)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                hub.prefs.houses.forEach { h ->
+                                    AppButton(h.name, style = if (h.id == house) ButtonStyle.Primary else ButtonStyle.Quiet, small = true) { house = h.id }
+                                }
+                            }
+                        }
                         Primary("Next", enabled = name.isNotBlank()) {
-                            roomId = hub.addRoom(name)
+                            roomId = hub.addRoom(name, house)
                             step = AddDeviceStep.KIND
                         }
                     }

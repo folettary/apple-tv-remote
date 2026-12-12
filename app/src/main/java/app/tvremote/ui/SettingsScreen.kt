@@ -91,6 +91,46 @@ fun SettingsScreen(hub: DeviceHub) {
     val context = LocalContext.current
     // A room's own page opens over the list; back returns to the list.
     var openRoom by rememberSaveable { mutableStateOf<String?>(null) }
+    var addingHouse by rememberSaveable { mutableStateOf(false) }
+    var editingHouse by rememberSaveable { mutableStateOf<String?>(null) }
+    if (addingHouse) {
+        var text by remember { mutableStateOf("") }
+        AppDialog(
+            onDismissRequest = { addingHouse = false },
+            title = { Text("Add a house") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("For example Dad's. Next you'll name its first room and add its devices, on that house's Wi-Fi.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("e.g. Dad's") })
+                }
+            },
+            confirmButton = {
+                AppButton(style = ButtonStyle.Primary, enabled = text.isNotBlank(), onClick = {
+                    val id = hub.addHouse(text); addingHouse = false; AddTv.open(hub, house = id)
+                }) { Text("Next") }
+            },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { addingHouse = false }) { Text("Cancel") } },
+        )
+    }
+    editingHouse?.let { hid ->
+        val house = hub.prefs.houses.firstOrNull { it.id == hid }
+        if (house == null) { editingHouse = null; return@let }
+        var text by remember(hid) { mutableStateOf(house.name) }
+        val empty = hub.roomsIn(hid).isEmpty()
+        AppDialog(
+            onDismissRequest = { editingHouse = null },
+            title = { Text(house.name) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(text, { text = it }, singleLine = true)
+                    if (empty) AppButton("Remove this house", Modifier.fillMaxWidth(), style = ButtonStyle.Danger) { hub.removeHouse(hid); editingHouse = null }
+                    else Text("To remove it, move its rooms to another house first (in each room's page), or remove them.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                }
+            },
+            confirmButton = { AppButton(style = ButtonStyle.Primary, onClick = { hub.renameHouse(hid, text); editingHouse = null }) { Text("Save") } },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { editingHouse = null }) { Text("Cancel") } },
+        )
+    }
     openRoom?.let { id ->
         androidx.activity.compose.BackHandler { openRoom = null }
         if (changes >= 0) RoomPage(hub, id) { openRoom = null }
@@ -119,17 +159,30 @@ fun SettingsScreen(hub: DeviceHub) {
         ) {
             Text("Settings", style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
 
-            Label("ROOMS")
-            Group {
-                hub.allTvs().forEach { (id, name) ->
-                    val devices = hub.devicesIn(id).map { deviceName(it) }.ifEmpty { listOf("No devices yet") }
-                    NavRow(
-                        title = name,
-                        subtitle = devices.joinToString(" · ") + if (id == activeId) " · Remote is here" else "",
-                    ) { openRoom = id }
+            // One house: a plain list of rooms. More: a group per house, the house you're at first.
+            val houses = if (hub.hasHouses) hub.housesWithRooms() else listOf(hub.prefs.houses.first() to hub.allTvs())
+            houses.forEach { (house, rooms) ->
+                Label(if (hub.hasHouses) house.name.uppercase() else "ROOMS")
+                Group {
+                    rooms.forEach { (id, name) ->
+                        val devices = hub.devicesIn(id).map { deviceName(it) }.ifEmpty { listOf("No devices yet") }
+                        NavRow(
+                            title = name,
+                            subtitle = devices.joinToString(" · ") + if (id == activeId) " · Remote is here" else "",
+                        ) { openRoom = id }
+                    }
+                    if (rooms.isEmpty()) Text("No rooms yet", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+                    ActionRow("Add a room", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub, house = house.id) }
+                    if (hub.hasHouses) ActionRow("Rename or remove ${house.name}", Palette.TextDim, Icons.Rounded.Edit) { editingHouse = house.id }
                 }
-                ActionRow("Add a room", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub) }
             }
+            Group {
+                ActionRow("Add a house", Palette.Accent, Icons.Rounded.Add) { addingHouse = true }
+            }
+            Text(
+                "A house is a group of rooms on its own Wi-Fi, like a family member's home. The app goes to the house you're at.",
+                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 4.dp),
+            )
 
             Label("MY APPS")
             Group(padded = true) {
@@ -237,6 +290,7 @@ internal fun deviceName(kind: String) = when (kind) {
  * One room's page: its inputs, a card per device (plain status and the one fix), the room's own
  * actions, then Advanced (closed) with addresses, extra pairings and diagnostics.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
     val prefs = hub.prefs
@@ -279,6 +333,14 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
             }
         }
         if (!active) AppButton("Use this room's remote", style = ButtonStyle.Secondary, small = true) { hub.switchTo(id) }
+
+        if (hub.hasHouses) {
+            Label("HOUSE")
+            val inHouse = hub.houseOf(id)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                hub.prefs.houses.forEach { h -> Pill(h.name, h.id == inHouse) { hub.moveRoom(id, h.id) } }
+            }
+        }
 
         if (inputs.isNotEmpty()) {
             Label("INPUTS", info = "The TV's inputs (the HDMI ports on the back). Give them names like \"Apple TV\" or \"Xbox\" so the remote's Input button shows names instead of numbers. Tap one to rename it.")

@@ -90,13 +90,20 @@ object HomeNetwork {
                 when {
                     home && !running -> {
                         val started = RemoteService.start(app)
-                        if (!wasHome || !started) ready(app, started)
+                        if (!wasHome || !started) ready(app, started, houseName(app))
                     }
-                    home && !wasHome -> ready(app, true)
+                    home && !wasHome -> ready(app, true, houseName(app))
                     !home && running -> RemoteService.stopNow()
                 }
             }
         }.also { pending = it }
+    }
+
+    /** The Wi-Fi the phone is on now, as a fingerprint (subnet, gateway, DNS), or null off Wi-Fi. */
+    fun currentFingerprint(context: Context): String? {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        val net = wifiNetwork(cm) ?: return null
+        return fingerprint(cm.getLinkProperties(net))
     }
 
     private fun wifiNetwork(cm: ConnectivityManager): Network? =
@@ -157,8 +164,16 @@ object HomeNetwork {
         return subnet(addr, v4.prefixLength) == subnet(v4.address, v4.prefixLength)
     }
 
+    /** With more than one house: the one you just arrived at (it also moves the remote there). */
+    private suspend fun houseName(app: TvRemoteApp): String? {
+        if (app.prefs.houses.size < 2) return null
+        val id = runCatching { app.hub.findHouseHere() }.getOrNull() ?: return null
+        app.hub.pickRoomOnOpen()
+        return app.prefs.houses.firstOrNull { it.id == id }?.name
+    }
+
     /** A short heads-up note that the remote is ready (or, if Android didn't let it start, a tap away). */
-    private fun ready(app: TvRemoteApp, started: Boolean) {
+    private fun ready(app: TvRemoteApp, started: Boolean, house: String? = null) {
         val now = System.currentTimeMillis()
         if (started && now - lastReadyAt < 15 * 60_000L) return
         lastReadyAt = now
@@ -173,7 +188,7 @@ object HomeNetwork {
         }
         val n = NotificationCompat.Builder(app, READY_CHANNEL)
             .setSmallIcon(R.drawable.ic_tv_off)
-            .setContentTitle("Remote ready")
+            .setContentTitle(if (house != null) "Remote ready at $house" else "Remote ready")
             .setContentText(if (started) "Your devices are on this Wi-Fi. The remote is in your notifications." else "Your devices are on this Wi-Fi. Tap to turn on the remote.")
             .setContentIntent(RemoteService.fullRemoteIntent(app))
             .setPriority(NotificationCompat.PRIORITY_HIGH)

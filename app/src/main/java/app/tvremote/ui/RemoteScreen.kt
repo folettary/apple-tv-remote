@@ -361,6 +361,14 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
     val changes by hub.prefs.changes.collectAsState()
     var open by remember { mutableStateOf(false) }
     val tvs = remember(changes, activeId) { hub.allTvs() }
+    val here by hub.hereHouse.collectAsState()
+    // With more than one house: rooms grouped under their house, the house you're at first.
+    // A room at a house you're not at says so.
+    val groups = remember(changes, activeId, here) {
+        if (!hub.hasHouses) listOf(null to tvs.map { it to false })
+        else hub.housesWithRooms().filter { it.second.isNotEmpty() }
+            .map { (h, rooms) -> h.name to rooms.map { it to (here != null && h.id != here) } }
+    }
     val name = remember(changes, activeId) {
         if (!playTarget || compact) hub.activeName else listOfNotNull(hub.activeName, playerName(hub) ?: "not set up").joinToString(" · ")
     }
@@ -398,12 +406,16 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
         }
         androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.SurfaceHigh, shape = RoundedCornerShape(18.dp)) {
             if (playTarget) Text("PLAY IN", style = SectionLabel, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-            tvs.forEach { (id, label) ->
+            groups.forEach { (house, rooms) ->
+            if (house != null) Text(house.uppercase(), style = SectionLabel, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp))
+            rooms.forEach { (room, away) ->
+                val (id, label) = room
                 androidx.compose.material3.DropdownMenuItem(
                     text = {
                         Column {
-                            Text(label, fontWeight = if (id == activeId) FontWeight.Bold else FontWeight.Normal)
+                            Text(label, fontWeight = if (id == activeId) FontWeight.Bold else FontWeight.Normal, color = if (away) Palette.TextDim else Palette.Text)
                             if (playTarget) Text(roomPlayerName(hub, id) ?: "Nothing set up", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                            if (away) Text("Not on this Wi-Fi", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                         }
                     },
                     leadingIcon = {
@@ -414,6 +426,7 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
                     },
                     onClick = { open = false; if (id != activeId) { Haptics.click(); hub.switchTo(id) } },
                 )
+            }
             }
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text("Add a room") },
