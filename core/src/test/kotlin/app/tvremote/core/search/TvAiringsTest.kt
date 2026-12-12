@@ -81,4 +81,17 @@ class TvAiringsTest {
         assertEquals(null, TvAirings.partnerApp(listOf("NBC"), listOf("prime")))
         assertEquals(null, TvAirings.partnerApp(listOf("HBO"), listOf("hbo")))
     }
+
+    @Test fun ryansLineupMatchesTmdbSpellings() {
+        val mine = TvAirings.baseChannels
+        assertEquals("Nat Geo WILD", TvAirings.channelFor(listOf("Nat Geo WILD"), mine))
+        assertEquals("BTN", TvAirings.channelFor(listOf("BTN"), mine))
+        assertEquals("Turner Classic Movies", TvAirings.channelFor(listOf("Turner Classic Movies"), mine))
+        assertEquals("Fox Sports 1", TvAirings.channelFor(listOf("Fox Sports 1"), mine))
+        assertEquals("The CW", TvAirings.channelFor(listOf("The CW"), mine))
+        // Not in his guide (unchecked or absent).
+        assertNull(TvAirings.channelFor(listOf("Hallmark Channel"), mine))
+        assertNull(TvAirings.channelFor(listOf("Lifetime"), mine))
+        assertNull(TvAirings.channelFor(listOf("A&E"), mine))
+    }
 }

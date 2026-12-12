@@ -12,17 +12,23 @@ import java.time.LocalDate
  */
 object TvAirings {
     /**
-     * YouTube TV's base plan (100+ channels), the networks TMDB names for shows. A starting point
-     * the user edits in Settings: YouTube TV also sells smaller plans, and lineups change.
+     * The channels in Ryan's YouTube TV lineup (his live guide, Dec 2026: Bay Area locals plus the
+     * base plan and sports add-ons), as TMDB names networks. A starting point he edits in Settings.
+     * Sports-only and news-only channels are kept too: they cost nothing and lineups change.
      */
     val baseChannels: List<String> = listOf(
-        "ABC", "CBS", "FOX", "NBC", "PBS", "The CW", "Telemundo",
-        "AMC", "A&E", "Adult Swim", "Animal Planet", "BBC America", "BET", "Bravo", "Cartoon Network",
-        "CNBC", "CNN", "Comedy Central", "Discovery", "Disney Channel", "E!", "ESPN", "Food Network",
-        "Fox News", "Freeform", "FX", "FXX", "Hallmark Channel", "HGTV", "History", "IFC",
-        "Investigation Discovery", "Lifetime", "Magnolia Network", "MSNBC", "MTV", "National Geographic",
-        "Nickelodeon", "Oxygen", "Paramount Network", "Smithsonian Channel", "SundanceTV", "Syfy",
-        "TBS", "TLC", "TNT", "Travel Channel", "truTV", "TV Land", "USA Network", "WE tv",
+        // Locals: ABC 7, KPIX 5, NBC 11, FOX 2, KRON, KQED/KVIE, Telemundo 48.
+        "ABC", "CBS", "NBC", "FOX", "The CW", "PBS", "Telemundo",
+        "Adult Swim", "AMC", "Animal Planet", "BBC America", "BET", "Bravo", "Cartoon Network", "CMT",
+        "Comedy Central", "Cozi TV", "Discovery", "Disney Channel", "Disney Junior", "Disney XD", "E!",
+        "Food Network", "Freeform", "FX", "FXX", "FXM", "HGTV", "IFC", "Investigation Discovery", "MTV",
+        "National Geographic", "Nat Geo Wild", "Nickelodeon", "Oxygen", "Paramount Network", "Pop",
+        "Smithsonian Channel", "Start TV", "Comet", "SundanceTV", "Syfy", "TBS", "TCM", "TLC", "TNT",
+        "Travel Channel", "truTV", "TV Land", "USA Network", "VH1", "WE tv",
+        "BBC News", "CNBC", "CNN", "Fox News", "HLN", "MSNBC",
+        "ACC Network", "Big Ten Network", "CBS Sports Network", "ESPN", "ESPN2", "ESPNews", "ESPNU",
+        "FS1", "FS2", "Golf Channel", "NBA TV", "NFL Network", "NBC Sports Bay Area", "NBC Sports California",
+        "SEC Network",
     )
 
     /**
@@ -51,6 +57,17 @@ object TvAirings {
         "syfychannel" to "syfy",
         "scifi" to "syfy",
         "cartoonnetworkadultswim" to "adultswim",
+        "natgeowild" to "nationalgeographicwild",
+        "fs1" to "foxsports1",
+        "fs2" to "foxsports2",
+        "btn" to "bigten",
+        "bigtennetwork" to "bigten",
+        "turnerclassicmovies" to "tcm",
+        "cozi" to "cozitv",
+        "comettv" to "comet",
+        "starttv" to "start",
+        "foxnewschannel" to "foxnews",
+        "cbssports" to "cbssportsnetwork",
     )
 
     /** The first of [networks] (as TMDB names it) that's one of [channels], or null. */
