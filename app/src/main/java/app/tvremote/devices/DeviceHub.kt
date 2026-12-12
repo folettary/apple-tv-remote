@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
+import app.tvremote.core.atv.SearchPick
 import app.tvremote.core.search.AirTimes
 import app.tvremote.core.search.Ranking
 import app.tvremote.core.search.SearchHit
@@ -1183,16 +1184,31 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val text: String, val service: String, val stage: Stage, val serviceId: String = "",
         /** The TV can't tell when a search box is open (Roku): the title is typed when you tap Type it. */
         val typeOnTap: Boolean = false,
+        /** What started playing instead of the title, when Now Playing says it's another one. */
+        val playingInstead: String? = null,
     ) {
         /** Only Netflix's layout is known well enough to walk to Search automatically. */
         val canNavigate: Boolean get() = serviceId == "netflix" && !typeOnTap
-        enum class Stage { WAITING, NAVIGATING, TYPED, NOT_FOUND }
+        /** Netflix on the Apple TV: once typed, the top result's page is opened for you (never played). */
+        val picksTop: Boolean get() = serviceId == "netflix" && !typeOnTap
+        enum class Stage {
+            WAITING, NAVIGATING, TYPED, NOT_FOUND,
+            /** Moving from the search box to the top result and opening it. */
+            OPENING,
+            /** The top result's page is open: Press Play, or go back to the results. */
+            RESULT,
+            /** Play was pressed on that page; waiting for it to start. */
+            PRESSED,
+            /** Something else started playing ([playingInstead]). */
+            WRONG,
+        }
     }
     private val _assist = kotlinx.coroutines.flow.MutableStateFlow<SearchAssist?>(null)
     val assist: kotlinx.coroutines.flow.StateFlow<SearchAssist?> = _assist
 
     private var typingJob: kotlinx.coroutines.Job? = null
     private var navJob: kotlinx.coroutines.Job? = null
+    private var pickJob: kotlinx.coroutines.Job? = null
 
     private fun setStage(stage: SearchAssist.Stage) { _assist.value = _assist.value?.copy(stage = stage) }
 
@@ -1204,13 +1220,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * Apple TV (opened by "Search for me" or by hand), the title is typed into it.
      */
     private fun typeWhenSearchOpens(text: String, serviceName: String, serviceId: String) {
-        typingJob?.cancel(); navJob?.cancel()
+        typingJob?.cancel(); navJob?.cancel(); pickJob?.cancel()
         _assist.value = SearchAssist(text, serviceName, SearchAssist.Stage.WAITING, serviceId)
         typingJob = scope.launch {
             val end = System.currentTimeMillis() + 180_000
             delay(2500)
             while (System.currentTimeMillis() < end && _assist.value?.text == text) {
-                if (tryType(text)) { navJob?.cancel(); setStage(SearchAssist.Stage.TYPED); return@launch }
+                if (tryType(text)) { navJob?.cancel(); typed(text); return@launch }
                 delay(1200)
             }
         }
@@ -1223,7 +1239,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     fun assistGoToSearch() {
         val a = _assist.value ?: return
-        navJob?.cancel()
+        navJob?.cancel(); pickJob?.cancel()
         setStage(SearchAssist.Stage.NAVIGATING)
         navJob = scope.launch {
             suspend fun keys(vararg b: AtvButton) = b.forEach { appleTv.withClient { c -> c.press(it) }; delay(280) }
@@ -1243,12 +1259,93 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 },
             )
             for (route in routes) {
-                if (tryType(a.text)) break
+                if (tryType(a.text)) { typingJob?.cancel(); typed(a.text); return@launch }
                 runCatching { route() }
-                if (landed()) { setStage(SearchAssist.Stage.TYPED); return@launch }
+                if (landed()) { typingJob?.cancel(); typed(a.text); return@launch }
             }
-            if (_assist.value?.stage != SearchAssist.Stage.TYPED) setStage(SearchAssist.Stage.NOT_FOUND)
+            if (_assist.value?.stage == SearchAssist.Stage.NAVIGATING) setStage(SearchAssist.Stage.NOT_FOUND)
         }
+    }
+
+    /** The title is in the search box: Netflix on the Apple TV goes on to open the top result. */
+    private fun typed(text: String) {
+        setStage(SearchAssist.Stage.TYPED)
+        if (_assist.value?.picksTop == true) openTopResult(text)
+    }
+
+    /**
+     * Opens the top search result's page with remote presses (Apple TV, Netflix). The Apple TV
+     * can't show us the screen, so each step is checked the one way it can be: the keyboard loses
+     * focus when Down reaches the results. If it doesn't, nothing is selected and you pick the
+     * result yourself. Nothing plays here: the page's Play is yours to press.
+     */
+    private fun openTopResult(text: String) {
+        pickJob?.cancel()
+        pickJob = scope.launch {
+            fun still() = _assist.value?.text == text
+            suspend fun key(b: AtvButton, wait: Long) { appleTv.withClient { it.press(b) }; delay(wait) }
+            suspend fun inBox() = runCatching { appleTv.withClient { it.textFieldFocused() } }.getOrDefault(true)
+            setStage(SearchAssist.Stage.OPENING)
+            delay(2500) // Netflix fills in the results as the title goes in
+            var out = false
+            for (attempt in 0 until 2) {
+                if (!still()) return@launch
+                // A second try waits longer: the results may still have been loading.
+                if (attempt > 0) delay(1500)
+                runCatching { key(AtvButton.DOWN, 800) }
+                out = !inBox()
+                if (out) break
+            }
+            if (!still()) return@launch
+            if (!out) { setStage(SearchAssist.Stage.TYPED); return@launch }
+            // Onto the first poster in the row (Netflix's 2025 layout has no side menu to open here).
+            runCatching { repeat(3) { key(AtvButton.LEFT, 250) } }
+            if (!still()) return@launch
+            runCatching { key(AtvButton.SELECT, 0) }.onFailure { setStage(SearchAssist.Stage.TYPED); return@launch }
+            setStage(SearchAssist.Stage.RESULT)
+        }
+    }
+
+    /** The card's Press Play on the opened result's page. Launches watches for it to start. */
+    fun assistPlayResult() {
+        val a = _assist.value ?: return
+        if (a.stage != SearchAssist.Stage.RESULT) return
+        pickJob?.cancel()
+        setStage(SearchAssist.Stage.PRESSED)
+        press(AtvButton.SELECT, fromLaunch = true)
+        pickJob = scope.launch {
+            delay(12_000)
+            // Nothing started (or it couldn't be seen): back to offering Play.
+            if (_assist.value?.text == a.text && _assist.value?.stage == SearchAssist.Stage.PRESSED) setStage(SearchAssist.Stage.RESULT)
+        }
+    }
+
+    /** Wrong title: Back once, to the results (or out of the player), and you pick it. */
+    fun assistBackToResults() {
+        val a = _assist.value ?: return
+        pickJob?.cancel()
+        press(AtvButton.MENU, fromLaunch = true)
+        _assist.value = a.copy(stage = SearchAssist.Stage.TYPED, playingInstead = null)
+    }
+
+    /**
+     * Something started after the search helper opened a result: true when it's [wanted] or Now
+     * Playing names nothing to compare (then the helper closes as usual). False when it's another
+     * title: the helper stays, saying what's playing, with Back to results.
+     */
+    internal suspend fun checkSearchPick(wanted: String): Boolean {
+        val a = _assist.value ?: return true
+        if (!a.picksTop || a.stage !in setOf(SearchAssist.Stage.RESULT, SearchAssist.Stage.PRESSED, SearchAssist.Stage.OPENING)) return true
+        // Metadata can arrive a moment after the play state.
+        var np = airplay.nowPlaying.value
+        val end = System.currentTimeMillis() + 3000
+        while (np?.title.isNullOrBlank() && np?.series.isNullOrBlank() && System.currentTimeMillis() < end) { delay(400); np = airplay.nowPlaying.value }
+        if (np == null || np.bundleId?.startsWith("com.netflix") == false) return true
+        val ok = SearchPick.matches(wanted, np.title, np.series, np.subtitle) ?: return true
+        if (ok) return true
+        pickJob?.cancel()
+        _assist.value = _assist.value?.copy(stage = SearchAssist.Stage.WRONG, playingInstead = np.series ?: np.title)
+        return false
     }
 
     /** Roku: types the title into the search box you've opened on the TV. */
@@ -1542,11 +1639,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     private fun startRokuSearch(title: String, serviceName: String, serviceId: String) {
-        typingJob?.cancel(); navJob?.cancel()
+        typingJob?.cancel(); navJob?.cancel(); pickJob?.cancel()
         _assist.value = SearchAssist(title, serviceName, SearchAssist.Stage.WAITING, serviceId, typeOnTap = true)
     }
 
-    fun assistDismiss() { typingJob?.cancel(); navJob?.cancel(); _assist.value = null }
+    fun assistDismiss() { typingJob?.cancel(); navJob?.cancel(); pickJob?.cancel(); _assist.value = null }
 
     /**
      * Gets everything ready to watch on the Apple TV: wakes it, and if the TV is off turns it

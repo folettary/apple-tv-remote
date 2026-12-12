@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,8 +74,8 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (s.stage) {
-                    Stage.NAVIGATING -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Palette.Accent)
-                    Stage.TYPED -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
+                    Stage.NAVIGATING, Stage.OPENING, Stage.PRESSED -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Palette.Accent)
+                    Stage.TYPED, Stage.RESULT -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
                     else -> Icon(Icons.Rounded.Search, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(10.dp))
@@ -86,8 +87,12 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
                         Stage.NAVIGATING -> if (s.typeOnTap) "Typing…" else "Going to Search in ${s.service}…"
                         Stage.TYPED -> "Typed into ${s.service} search. Pick it from the results on the TV."
                         Stage.NOT_FOUND -> "Couldn't find Search from here. Open it with the arrows: the title gets typed as soon as the search box opens."
+                        Stage.OPENING -> "Typed it. Opening the top result…"
+                        Stage.RESULT -> "Opened the top result in ${s.service}. If it's ${s.text}, press Play."
+                        Stage.PRESSED -> "Pressing Play…"
+                        Stage.WRONG -> "That's ${s.playingInstead ?: "another title"}, not ${s.text}. Go back and pick it from the results."
                     },
-                    color = if (s.stage == Stage.TYPED) Palette.Text else Palette.TextDim,
+                    color = if (s.stage == Stage.TYPED || s.stage == Stage.RESULT || s.stage == Stage.WRONG) Palette.Text else Palette.TextDim,
                     fontSize = 14.sp,
                 )
             }
@@ -104,7 +109,20 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
                 RemoteButton(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Right", size = 44.dp) { hub.press(AtvButton.RIGHT) }
             }
 
-            if (s.stage == Stage.TYPED) {
+            if (s.stage == Stage.RESULT) {
+                AppButton(
+                    onClick = { hub.assistPlayResult() },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Palette.Text, contentColor = Palette.Background),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Press Play", fontWeight = FontWeight.SemiBold)
+                }
+                AppButton("Wrong title? Back to results", style = ButtonStyle.Secondary, small = true, onClick = { hub.assistBackToResults() })
+            } else if (s.stage == Stage.WRONG) {
+                AppButton(onClick = { hub.assistBackToResults() }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Palette.Text, contentColor = Palette.Background)) { Text("Back to results", fontWeight = FontWeight.SemiBold) }
+            } else if (s.stage == Stage.OPENING || s.stage == Stage.PRESSED) {
+                Unit
+            } else if (s.stage == Stage.TYPED) {
                 AppButton(onClick = { hub.assistDismiss() }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Palette.SurfaceHighest, contentColor = Palette.Text)) { Text("Done") }
             } else if (s.typeOnTap) {
                 AppButton(
