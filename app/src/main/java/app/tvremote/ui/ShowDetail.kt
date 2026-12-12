@@ -462,7 +462,7 @@ fun Badge(text: String) {
 fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
     val p = rememberPress()
     Row(
-        Modifier.press(p).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.playDim().press(p).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp))
             .background(if (opt.included) Palette.Text else Palette.SurfaceHighest)
             .pressClick(p, onClick = onClick).padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -490,7 +490,7 @@ fun WatchOptions(hub: DeviceHub, options: List<WatchOption>, title: String, onPl
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface)) {
                 paid.forEachIndexed { i, opt ->
                     Row(
-                        Modifier.fillMaxWidth().clickable { Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().playDim().clickable { Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } }.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ServiceBadge(opt, 26)
@@ -575,7 +575,7 @@ private fun EpisodeRow(
             if (best != null) {
                 val p = rememberPress()
                 Box(
-                    Modifier.press(p).size(42.dp).clip(CircleShape).background(if (best.included) Palette.Text else Palette.SurfaceHighest)
+                    Modifier.playDim().press(p).size(42.dp).clip(CircleShape).background(if (best.included) Palette.Text else Palette.SurfaceHighest)
                         .pressClick(p) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = if (best.included) Palette.Background else Palette.Text) }

@@ -435,28 +435,47 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (roomId == LIVING_ROOM) prefs.livingHouse = house else prefs.updateTv(roomId) { it.copy(house = house) }
     }
 
+    private val _playReady = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
     /**
-     * Which house's Wi-Fi the phone is on: a Wi-Fi a house's devices have answered on before, or
-     * else the house whose devices answer now (that Wi-Fi is then remembered for it). The house
-     * you're using is asked first. Null when no house's devices are here.
+     * Whether Play can reach anything: the phone is on Wi-Fi and at least one device of some house
+     * answers. False greys out every Play button; null (not checked yet) leaves them on.
      */
-    suspend fun findHouseHere(): String? {
+    val playReady: kotlinx.coroutines.flow.StateFlow<Boolean?> = _playReady
+    private val houseCheck = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var houseCheckedAt = 0L
+
+    /**
+     * Which house the phone is at, and whether its devices can be reached ([playReady]). Each
+     * house's devices are tried on their usual ports: a Wi-Fi where they answered before first,
+     * then the house you're using, then the rest. The Wi-Fi is remembered for the house that
+     * answers. If none answers, a Wi-Fi known for a house still says which house you're at,
+     * but Play stays greyed out. Null off Wi-Fi or with no house here.
+     */
+    suspend fun findHouseHere(): String? = houseCheck.withLock {
+        houseCheckedAt = System.currentTimeMillis()
         val houses = prefs.houses
         val print = HomeNetwork.currentFingerprint(app)
-        houses.firstOrNull { print != null && print in it.networks }?.let { _hereHouse.value = it.id; return it.id }
+        if (print == null) { _hereHouse.value = null; _playReady.value = false; return@withLock null }
+        val known = houses.firstOrNull { print in it.networks }?.id
         val current = houseOf(_activeTvId.value)
-        val order = houses.sortedBy { if (it.id == current) 0 else 1 }
+        val order = houses.sortedBy { when (it.id) { known -> 0; current -> 1; else -> 2 } }
         val found = coroutineScope {
             order.map { h -> async { h.id.takeIf { roomsIn(h.id).any { (id, _) -> reachable(id) } } } }.awaitAll().firstOrNull { it != null }
         }
-        if (found != null && print != null) {
+        if (found != null && found != known) {
             // A Wi-Fi belongs to one house: forget it from any other.
             prefs.houses = prefs.houses.map { h ->
                 if (h.id == found) h.copy(networks = (h.networks + print).toList().takeLast(5).toSet()) else h.copy(networks = h.networks - print)
             }
         }
-        _hereHouse.value = found
-        return found
+        _playReady.value = found != null
+        (found ?: known).also { _hereHouse.value = it }
+    }
+
+    /** Re-checks [playReady] in the background, at most every few seconds. */
+    fun refreshHouse(force: Boolean = false) {
+        if (!force && System.currentTimeMillis() - houseCheckedAt < 5000) return
+        scope.launch { runCatching { findHouseHere() } }
     }
 
     /** When you last picked a room yourself; the automatic pick leaves that choice alone for a while. */
@@ -706,6 +725,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Called when the app or notification becomes visible. */
     fun wake() {
+        refreshHouse()
         googleTv.ensure()
         fireTv.ensure()
         smart?.let { st -> scope.launch { runCatching { st.refreshState() } } }
@@ -738,6 +758,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             while (true) {
                 delay(15_000)
                 if (keepAlive || inForeground || tvIsRoku) refreshPowerStates()
+                // Devices come and go (a TV unplugged, leaving the house): keep Play's state true.
+                if (inForeground) refreshHouse()
             }
         }
     }
@@ -754,6 +776,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
 
             override fun onLost(network: Network) {
+                refreshHouse(force = true)
                 tv.disconnect()
                 googleTv.disconnect()
                 fireTv.disconnect()

@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -74,6 +75,15 @@ object Guard {
      */
     fun play(hub: DeviceHub, action: String, run: () -> Unit) {
         hub.scope.launch(Dispatchers.Main) {
+            // Greyed out: nothing of yours answers here. Check once more in case that just changed.
+            if (hub.playReady.value == false) {
+                runCatching { hub.findHouseHere() }
+                if (hub.playReady.value == false) {
+                    Haptics.tick()
+                    hub.say("Can't reach any of your devices. Join the Wi-Fi of a house with your TVs.")
+                    return@launch
+                }
+            }
             val now = runCatching { hub.playingNow() }.getOrNull()
             when {
                 now != null -> { Haptics.tick(); pending.value = Pending(now, action, run) }
@@ -231,4 +241,14 @@ private fun clock(ms: Long): String {
     val m = (s % 3600) / 60
     val sec = s % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
+
+/**
+ * Greys out a Play button while none of your devices can be reached (see [DeviceHub.playReady]).
+ * Tapping it still explains why.
+ */
+@Composable
+fun Modifier.playDim(): Modifier {
+    val ready by app.tvremote.TvRemoteApp.instance.hub.playReady.collectAsState()
+    return if (ready != false) this else this.then(Modifier.alpha(0.35f))
 }
