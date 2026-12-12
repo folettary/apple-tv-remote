@@ -137,13 +137,23 @@ object TvAirings {
     /**
      * [tvDate]: TMDB's broadcast date. [streamDate]: when it streams on one of your apps (null when
      * it doesn't). The YouTube TV line shows when the broadcast comes first, or the show doesn't
-     * stream on your apps at all. Only a show you record counts as out on its broadcast day.
+     * stream on your apps at all. Only a show you record counts as out on its broadcast day: one
+     * you don't record that only airs on TV has no coming date (you couldn't watch it then).
      */
-    fun ways(tvDate: LocalDate?, streamDate: LocalDate?, streams: Boolean, channel: String?, recorded: Boolean): Ways {
+    fun ways(
+        tvDate: LocalDate?, streamDate: LocalDate?, streams: Boolean, channel: String?, recorded: Boolean,
+        today: LocalDate = LocalDate.now(),
+    ): Ways {
         val sooner = channel != null && tvDate != null && (!streams || streamDate == null || tvDate.isBefore(streamDate))
         val useTv = sooner && recorded
+        val tvOnlyUnrecorded = sooner && !recorded && !streams && tvDate!!.isAfter(today)
         return Ways(
-            outDate = if (useTv) tvDate else streamDate ?: tvDate,
+            outDate = when {
+                useTv -> tvDate
+                tvOnlyUnrecorded -> null
+                streams -> streamDate ?: tvDate
+                else -> tvDate
+            },
             onYouTubeTv = sooner,
             playOnYouTubeTv = useTv,
         )

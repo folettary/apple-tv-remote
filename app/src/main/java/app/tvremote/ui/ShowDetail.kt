@@ -166,6 +166,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val err = error
     val shownSeason = season
     val comingNow = upcoming
+    // A movie only on TV that you don't record: not "coming", but the card still offers to record it.
+    val tvOnly = if (ref.isSeries || comingNow != null) null else hub.tvPremiere(ref.id)
     val status = loaded?.let { hub.library.status(savedTitle, it) }
 
     LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -248,13 +250,13 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         // Airs on one of your YouTube TV channels: record it there, and say so. Below the Play card,
         // so Play is the first thing on the page.
         val yttvChannel = if (!hub.prefs.hasYttv) null else if (ref.isSeries) loaded?.recordChannel
-            else comingNow?.tvChannel ?: "YouTube TV".takeIf { savedTitle?.recordsOnYttv == true }
+            else comingNow?.tvChannel ?: tvOnly?.first ?: "YouTube TV".takeIf { savedTitle?.recordsOnYttv == true }
         fun androidx.compose.foundation.lazy.LazyListScope.youTubeTvItem() {
             if (yttvChannel != null) item {
                 // The next airing (today or later); the latest one already has its own card above.
                 val next = status?.let { st -> st.episodes.firstOrNull { it.tvChannel != null && it.tvDate?.isBefore(LocalDate.now()) == false } }
                 Box(Modifier.padding(horizontal = 20.dp)) {
-                    YouTubeTvCard(hub, ref, yttvChannel, savedTitle, next, loaded?.streamApp, movieTvDate = comingNow?.tvDate)
+                    YouTubeTvCard(hub, ref, yttvChannel, savedTitle, next, loaded?.streamApp, movieTvDate = comingNow?.tvDate ?: tvOnly?.second)
                 }
             }
         }
@@ -675,7 +677,7 @@ private fun YouTubeTvCard(
         if (saved != null) {
             Toggle(
                 "I record this", recorded, inset = false,
-                info = "YouTube TV doesn't share your recordings with other apps, so mark it here. On: episodes count as out the day they air on TV, and Play opens YouTube TV (pick the recording from your Library), or asks once it's streaming too. Off: the app waits for the streaming day.",
+                info = "YouTube TV doesn't share your recordings with other apps, so mark it here. On: episodes that air from the day you turn this on count as out the day they air on TV, and Play opens YouTube TV (pick the recording from your Library), or asks once it's streaming too. Older episodes play on the streaming app. Off: the app waits for the streaming day.",
             ) { hub.library.setRecorded(saved.id, it) }
         }
     }

@@ -51,7 +51,18 @@ data class SavedTitle(
     val parked: Map<String, String> = emptyMap(),
     /** You record this on YouTube TV, so its broadcast counts as out and Play can go there. */
     val recordsOnYttv: Boolean = false,
-)
+    /**
+     * The day you turned [recordsOnYttv] on ("2026-12-11"). YouTube TV records airings from the day
+     * you add a show, so only episodes that aired on or after it are offered there.
+     */
+    val recordedSince: String? = null,
+) {
+    /** Since when you record it; before this field existed, the day YouTube TV support shipped. */
+    val recordingSince: LocalDate get() = recordedSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: RECORDING_SHIPPED
+}
+
+/** The day "I record this" shipped (build 170): titles turned on before [SavedTitle.recordedSince] existed. */
+val RECORDING_SHIPPED: LocalDate = LocalDate.of(2026, 12, 11)
 
 /** [SavedTitle.numbering] once watched marks follow TMDB's season and episode numbers. */
 const val NUMBERING_TMDB = 1
@@ -167,6 +178,11 @@ data class SeriesData(
     val recordChannel: String? = null,
     /** The app it streams on for you ("Peacock"), for the streaming line next to YouTube TV. */
     val streamApp: String? = null,
+    /**
+     * [episodes] as they'd be if you didn't record it, so turning recording on or off re-dates
+     * them at once, with no fetching. Not saved in snapshots (null there: use [episodes]).
+     */
+    val unrecorded: List<EpisodeItem>? = null,
 )
 
 /** How the next season (or a new show) is scheduled to come out. */
@@ -438,6 +454,22 @@ class Library(context: Context, private val hub: DeviceHub) {
      * A recorded episode on YouTube TV once it has aired there: before it streams, YouTube TV is
      * the only way; after, it's first (or second, if you'd rather stream) next to the streaming app.
      */
+    /**
+     * [plain] (episodes dated as if you don't record it) with your recordings applied: an episode
+     * that airs on [channel] on or after the day you turned recording on counts as out on its TV
+     * day (when that's sooner) and plays on YouTube TV. Older ones stay streaming only.
+     */
+    private fun withRecordings(plain: List<EpisodeItem>, channel: String?, saved: SavedTitle?, today: LocalDate): List<EpisodeItem> {
+        if (channel == null || saved?.recordsOnYttv != true) return plain
+        val since = saved.recordingSince
+        return plain.map { e ->
+            val tv = e.tvDate ?: return@map e
+            if (tv.isBefore(since)) return@map e
+            val ways = TvAirings.ways(tv, e.streamDate, e.streamDate != null, channel, recorded = true, today = today)
+            withRecording(e.copy(airDate = ways.outDate, tvChannel = channel), today)
+        }
+    }
+
     private fun withRecording(e: EpisodeItem, today: LocalDate): EpisodeItem {
         if (e.tvChannel == null) return e
         val aired = e.tvDate?.let { !it.isAfter(today) } ?: return e
@@ -462,9 +494,19 @@ class Library(context: Context, private val hub: DeviceHub) {
     fun setRecorded(id: String, on: Boolean) {
         val t = byId(id) ?: return
         editGen.incrementAndGet()
-        save(_items.value.map { if (it.id == t.id) it.copy(recordsOnYttv = on) else it })
-        cache.remove(t.id)
+        val since = if (on) LocalDate.now().toString() else t.recordedSince
+        save(_items.value.map { if (it.id == t.id) it.copy(recordsOnYttv = on, recordedSince = since) else it })
         hub.forgetAvailability(t.id)
+        // Re-dated right away from what's loaded (no fetching), so the title page and My List
+        // agree the moment you flip it; the full rebuild below follows.
+        val had = cache[t.id]?.data
+        val plain = had?.unrecorded
+        if (had != null && plain != null) {
+            val now = had.copy(episodes = withRecordings(plain, had.recordChannel, byId(t.id), LocalDate.now()))
+            cache[t.id] = Cached(System.currentTimeMillis(), now)
+            if (seriesSnaps.containsKey(t.id)) seriesSnaps[t.id] = now
+            _rebuilt.tryEmit(t.id)
+        } else cache.remove(t.id)
         // Rebuilt now (not on the next look), so My List shows the new dates as soon as you're back.
         rebuildScope.launch {
             runCatching {
@@ -573,7 +615,8 @@ class Library(context: Context, private val hub: DeviceHub) {
             val networks = series?.networks.orEmpty()
             val nextDay = streamApps.isNotEmpty() && StreamingDates.worthChecking(networks) && TvAirings.streamsNextDay(networks, streamApps)
             val channel = if (hub.prefs.hasYttv) TvAirings.channelFor(networks, hub.prefs.yttvChannels) else null
-            val recorded = byId(showId)?.recordsOnYttv == true
+            // Dated as if not recorded; recordings are applied last ([withRecordings]).
+            val recorded = false
             // Each catalog episode's link goes on the TMDB episode with the same title; by number
             // only when one side has no real title. An unmatched link is left off (that episode's
             // link is then looked up on play) rather than put on the wrong episode.
@@ -635,9 +678,9 @@ class Library(context: Context, private val hub: DeviceHub) {
             val partner = TvAirings.partnerApp(networks, streamApps)
             val preferred = (avail as? DeviceHub.Availability.Streaming)?.options?.filter { it.included }
                 ?.let { l -> l.firstOrNull { it.serviceId == partner } ?: l.firstOrNull { it.serviceId != "youtubetv" } ?: l.firstOrNull() }
-            val all = withPending.distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
+            val plain = withPending.distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
                 .map { e -> if (preferred == null) e else e.copy(options = preferApp(e.options, preferred)) }
-                .map { e -> if (recorded) withRecording(e, today) else e }
+            val all = withRecordings(plain, channel, byId(showId), today)
             val poster = hub.titleInfo(tid ?: showId)?.poster ?: series?.poster ?: show.poster
             val data = SeriesData(
                 show, all,
@@ -648,6 +691,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 outlet = series?.networks?.lastOrNull()?.let { if (it.equals("Hulu", true)) "Disney+" else it },
                 recordChannel = channel,
                 streamApp = preferred?.takeIf { it.serviceId != "youtubetv" }?.let { if (it.viaHulu) "Disney+" else it.serviceName },
+                unrecorded = plain,
             )
             updatePoster(showId, poster)
             cache[showId] = Cached(System.currentTimeMillis(), data)
