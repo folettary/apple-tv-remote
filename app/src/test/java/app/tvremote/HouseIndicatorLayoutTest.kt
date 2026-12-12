@@ -106,7 +106,9 @@ abstract class HouseIndicatorLayoutBase {
         val w = screenWidth()
         val tvs = compose.onAllNodesWithContentDescription("Play in", substring = true, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
         assertTrue("$tag: two TV buttons", tvs.size == 2)
-        tvs.forEach { assertTrue("$tag: TV button off screen $it", it.right <= w + 0.5f && it.width >= 39f) }
+        // The TV icon (20 dp) inside the button: whole, and on screen.
+        val dp = compose.density.density
+        tvs.forEach { assertTrue("$tag: TV button squeezed or off screen $it", it.right <= w + 0.5f && it.width >= 19.5f * dp) }
         // Page titles stay left of anything house-related and of the TV button.
         val discoverTabs = bounds("Coming soon").first()
         val listTabs = bounds("Movies").first()
