@@ -1966,6 +1966,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return url ?: show.poster
     }
 
+    /** Sorts saved options for your apps. No network, so it never needs the search key. */
     fun watchOptions(byCountry: Map<String, List<app.tvremote.core.search.StreamingOption>>) =
-        searchClient().options(byCountry, prefs.myServices)
+        StreamingSearch(prefs.searchApiKey.orEmpty()).options(byCountry, prefs.myServices)
 }
