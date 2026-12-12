@@ -141,4 +141,17 @@ class TitlePageSmokeTest {
             }
         }
     }
+
+    /** A recorded episode that's streaming too: Play offers both, the preferred first; otherwise no question. */
+    @Test fun recordedAndStreamingAsksWhich() {
+        fun opt(id: String, name: String) = app.tvremote.core.search.WatchOption(id, name, null, "", "subscription", null, included = true)
+        val yt = opt("youtubetv", "YouTube TV"); val pea = opt("peacock", "Peacock")
+        val out = java.time.LocalDate.now().minusDays(1)
+        val both = app.tvremote.devices.EpisodeItem(52, 7, "Ep", out, listOf(yt, pea))
+        assertEquals(listOf(yt, pea), app.tvremote.ui.playChoices(both))
+        assertEquals(listOf(pea, yt), app.tvremote.ui.playChoices(both.copy(options = listOf(pea, yt))))
+        assertEquals(emptyList<Any>(), app.tvremote.ui.playChoices(both.copy(options = listOf(yt))))
+        assertEquals(emptyList<Any>(), app.tvremote.ui.playChoices(both.copy(options = listOf(pea))))
+        assertEquals(emptyList<Any>(), app.tvremote.ui.playChoices(both.copy(airDate = out.plusDays(5))))
+    }
 }
