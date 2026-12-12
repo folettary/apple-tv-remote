@@ -47,6 +47,10 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import app.tvremote.TvRemoteApp
 import app.tvremote.service.RemoteService
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -120,6 +124,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                CrashReportDialog()
                 val snackbar = remember { SnackbarHostState() }
                 LaunchedEffect(Unit) { hub.messages.collect { snackbar.showSnackbar(it) } }
                 LaunchedEffect(Unit) {
@@ -222,3 +227,33 @@ fun askToRunInBackground(context: android.content.Context) {
         )
     }
 }
+
+/** After a crash: the exact error, once, with Copy, so it can be sent and fixed at the root. */
+@androidx.compose.runtime.Composable
+private fun CrashReportDialog() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var report by remember { mutableStateOf(app.tvremote.CrashLog.pending(context)) }
+    val text = report ?: return
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val close = { app.tvremote.CrashLog.markSeen(context); report = null }
+    AppDialog(
+        onDismissRequest = close,
+        title = { Text("The app closed unexpectedly") },
+        text = {
+            androidx.compose.foundation.layout.Column {
+                Text("Copy this and send it to Claude so the cause can be fixed. It's also kept under Settings.")
+                androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 10.dp))
+                Text(
+                    text.take(4000),
+                    Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    color = Palette.TextDim,
+                )
+            }
+        },
+        confirmButton = { AppButton("Copy") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)); close() } },
+        dismissButton = { AppButton("Close", style = ButtonStyle.Quiet) { close() } },
+    )
+}
+

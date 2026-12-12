@@ -393,6 +393,14 @@ class Library(context: Context, private val hub: DeviceHub) {
      * Null for a broadcast show, a service you don't have, or when TVmaze can't be reached.
      */
     private suspend fun streamingList(showId: String, imdbId: String?, title: String, firstAirDate: String?): List<EpisodeMatch.Ep>? {
+        // One TVmaze look per show every few hours: My List, title pages and the shared availability
+        // answer all ask, and TVmaze only allows about 20 calls every 10 seconds.
+        streamingLists[showId]?.takeIf { System.currentTimeMillis() - it.first < (if (it.second == null) 20 * 60_000L else 3 * 3600_000L) }?.let { return it.second }
+        return streamingListNow(showId, imdbId, title, firstAirDate).also { streamingLists[showId] = System.currentTimeMillis() to it }
+    }
+    private val streamingLists = ConcurrentHashMap<String, Pair<Long, List<EpisodeMatch.Ep>?>>()
+
+    private suspend fun streamingListNow(showId: String, imdbId: String?, title: String, firstAirDate: String?): List<EpisodeMatch.Ep>? {
         val known = mazeIds[showId]
         val s = runCatching { tvMaze.series(imdbId, title, known) }.getOrNull() ?: return null
         // Found by name only: the same show only if it premiered the same year.
@@ -412,7 +420,10 @@ class Library(context: Context, private val hub: DeviceHub) {
      * The day a series' next episode (or premiere) that TMDB dates [tmdbDate] streams, for a show
      * not loaded in My List (Discover's Coming soon). [tmdbDate] itself when it doesn't stream earlier.
      */
-    suspend fun streamingDate(tvId: String, imdbId: String?, tmdbDate: LocalDate): LocalDate {
+    suspend fun streamingDate(tvId: String, imdbId: String?, tmdbDate: LocalDate): LocalDate =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { streamingDateNow(tvId, imdbId, tmdbDate) }
+
+    private suspend fun streamingDateNow(tvId: String, imdbId: String?, tmdbDate: LocalDate): LocalDate {
         val series = hub.tmdbSeries(tvId) ?: return tmdbDate
         if (!StreamingDates.worthChecking(series.networks)) return tmdbDate
         val eps = series.episodes.map { EpisodeMatch.Ep(it.season, it.number, it.name, it.airDate?.let { d -> runCatching { LocalDate.parse(d.take(10)) }.getOrNull() }) }
@@ -474,7 +485,9 @@ class Library(context: Context, private val hub: DeviceHub) {
         allowPaid: Boolean = true, linkMaxAgeMs: Long = 30L * 24 * 3600_000,
     ): SeriesData {
         cache[showId]?.takeIf { !refresh && System.currentTimeMillis() - it.at < 3 * 3600_000L }?.let { return it.data }
-        return coroutineScope {
+        // Matching hundreds of episodes by title is real work: never on the screen's thread, where
+        // My List checking every show at once would freeze the app (build 170).
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { coroutineScope {
             // Saved before TMDB knew the show (from the old TVmaze search); moved to its TMDB id once TMDB has it.
             val mazeId = TvMazeIds.of(showId)
             val tid = runCatching { hub.tmdbSeriesId(showId, imdbId) }.getOrNull()
@@ -610,7 +623,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 }
             }
             data
-        }
+        } }
     }
 
     // ------------------------------------------------- watched marks to TMDB's numbering (once)

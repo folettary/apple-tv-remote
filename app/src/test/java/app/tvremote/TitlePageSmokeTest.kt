@@ -1,0 +1,125 @@
+package app.tvremote
+
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
+import androidx.test.core.app.ApplicationProvider
+import app.tvremote.core.search.Show
+import app.tvremote.devices.SavedTitle
+import app.tvremote.ui.ShowDetail
+import app.tvremote.ui.TitleRef
+import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Opens real title pages (live TMDB data, as on the phone) for saved shows and movies, the
+ * way tapping them in My List does, so a crash there fails the build instead of shipping.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w411dp-h8000dp")
+class TitlePageSmokeTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val app get() = ApplicationProvider.getApplicationContext<TvRemoteApp>()
+
+    @Test fun savedListFromBeforeYouTubeTvStillReads() {
+        // A saved title exactly as builds before 170 wrote it (no recordsOnYttv).
+        val old = """[{"id":"tv/1667","title":"Saturday Night Live","isSeries":true,"watched":["S51E1"],"numbering":1}]"""
+        val list = Json { ignoreUnknownKeys = true }.decodeFromString<List<SavedTitle>>(old)
+        assertEquals("tv/1667", list.single().id)
+        assertFalse(list.single().recordsOnYttv)
+    }
+
+    private fun open(ref: TitleRef, waitFor: String) {
+        org.robolectric.shadows.ShadowLog.stream = System.out
+        val hub = app.hub
+        // The data first, on its own, so a failure there shows its real error.
+        if (ref.isSeries) {
+            val d = kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeout(60_000) { hub.library.episodes(ref.id, ref.imdbId, ref.title) }
+            }
+            println("${ref.title}: ${d.episodes.size} episodes, channel=${d.recordChannel}, app=${d.streamApp}, next=${d.episodes.firstOrNull { !it.aired }}")
+        }
+        compose.setContent { ShowDetail(hub, ref) {} }
+        try {
+            compose.waitUntil(45_000) { compose.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            println(compose.onRoot(useUnmergedTree = true).printToString(maxDepth = 30))
+        }
+        compose.waitForIdle()
+    }
+
+    private fun save(id: String, title: String, series: Boolean) =
+        app.hub.library.add(Show(id = id, title = title, imdbId = null, showType = if (series) "series" else "movie"))
+
+    @Test fun networkShowOnYouTubeTv() {
+        save("tv/1667", "Saturday Night Live", true)
+        open(TitleRef("tv/1667", "Saturday Night Live", null, null, true, 1975), "Season")
+    }
+
+    @Test fun networkShowRecordedOnYouTubeTv() {
+        save("tv/1667", "Saturday Night Live", true)
+        app.hub.library.setRecorded("tv/1667", true)
+        open(TitleRef("tv/1667", "Saturday Night Live", null, null, true, 1975), "Season")
+    }
+
+    @Test fun streamingShow() {
+        save("tv/66732", "Stranger Things", true)
+        open(TitleRef("tv/66732", "Stranger Things", null, null, true, 2016), "Season")
+    }
+
+    @Test fun broadcastShowOnHulu() {
+        save("tv/125935", "Abbott Elementary", true)
+        open(TitleRef("tv/125935", "Abbott Elementary", null, null, true, 2021), "Season")
+    }
+
+    @Test fun movie() {
+        save("movie/603", "The Matrix", false)
+        open(TitleRef("movie/603", "The Matrix", null, null, false, 1999), "Matrix")
+    }
+
+    /**
+     * Build 170 froze: every show's episode list was built on the screen's thread, and matching a
+     * long show's episodes by title takes seconds. Loading must leave the screen's thread free.
+     */
+    @Test fun loadingEpisodesLeavesTheScreenThreadFree() {
+        val shows = listOf("tv/615" to "Futurama", "tv/1667" to "Saturday Night Live", "tv/125935" to "Abbott Elementary", "tv/2224" to "The Daily Show")
+        shows.forEach { (id, t) -> save(id, t, true) }
+        val screen = java.util.concurrent.Executors.newSingleThreadExecutor()
+        // Like Android's own check: how long a tap would wait for the screen's thread.
+        val worstWaitMs = java.util.concurrent.atomic.AtomicLong(0)
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val probe = Thread {
+            while (!done.get()) {
+                val asked = System.nanoTime()
+                runCatching { screen.submit { }.get() }
+                val waited = (System.nanoTime() - asked) / 1_000_000
+                worstWaitMs.accumulateAndGet(waited) { x, y -> maxOf(x, y) }
+                Thread.sleep(50)
+            }
+        }.apply { isDaemon = true; start() }
+        val wall = System.currentTimeMillis()
+        kotlinx.coroutines.runBlocking(screen.asCoroutineDispatcher()) {
+            kotlinx.coroutines.withTimeout(180_000) {
+                kotlinx.coroutines.coroutineScope {
+                    shows.map { (id, t) -> async { app.hub.library.episodes(id, null, t, refresh = true) } }
+                        .forEach { val d = it.await(); println("${d.show.title}: ${d.episodes.size} episodes") }
+                }
+            }
+        }
+        done.set(true); probe.join()
+        screen.shutdown()
+        println("Loaded in ${System.currentTimeMillis() - wall} ms; the screen's thread was stuck for up to ${worstWaitMs.get()} ms at a time")
+        org.junit.Assert.assertTrue("The screen's thread was stuck for ${worstWaitMs.get()} ms while episodes loaded", worstWaitMs.get() < 500)
+    }
+}
+

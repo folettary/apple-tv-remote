@@ -13,7 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class TvRemoteApp : Application(), coil.ImageLoaderFactory {
+open class TvRemoteApp : Application(), coil.ImageLoaderFactory {
     /** Every poster and logo fades in instead of popping. */
     override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this).crossfade(220).build()
 
@@ -28,6 +28,7 @@ class TvRemoteApp : Application(), coil.ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        CrashLog.install(this)
         prefs = Prefs(this)
         hub = DeviceHub(this, prefs)
 

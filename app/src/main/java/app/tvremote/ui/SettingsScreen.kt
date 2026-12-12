@@ -208,6 +208,15 @@ fun SettingsScreen(hub: DeviceHub) {
                 }
             }
 
+            app.tvremote.CrashLog.lastSeen(context)?.let { report ->
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                Label("LAST CRASH")
+                Group(padded = true) {
+                    Text(report.lineSequence().take(4).joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    AppButton("Copy crash report", small = true) { clipboard.setText(androidx.compose.ui.text.AnnotatedString(report)) }
+                }
+            }
+
             Text(
                 "Build ${BuildConfig.VERSION_CODE}",
                 style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,

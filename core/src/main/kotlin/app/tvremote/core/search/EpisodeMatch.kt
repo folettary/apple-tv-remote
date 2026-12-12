@@ -14,8 +14,20 @@ object EpisodeMatch {
     }
 
     /** Letters and digits only, lowercase, "&" as "and", the word "part" and a leading "the" dropped. */
-    fun norm(t: String?): String = t.orEmpty().lowercase().replace("&", "and").replace(Regex("\\bpart\\b"), " ")
-        .filter { it.isLetterOrDigit() }.removePrefix("the")
+    fun norm(t: String?): String {
+        val raw = t.orEmpty()
+        normCache[raw]?.let { return it }
+        val n = raw.lowercase().replace("&", "and").replace(partRe, " ").filter { it.isLetterOrDigit() }.removePrefix("the")
+        // Matching compares every episode title with every other: each title is worked out once.
+        if (normCache.size > 50_000) normCache.clear()
+        normCache[raw] = n
+        return n
+    }
+
+    private val normCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Built once: compiling it on every call made long shows slow to match. */
+    private val partRe = Regex("\\bpart\\b")
 
     private val genericRe = Regex("^(episode|chapter|part|ep|tba|tbd)?\\d*$")
 
