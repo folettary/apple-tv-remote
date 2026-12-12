@@ -239,7 +239,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         val yttvChannel = if (!hub.prefs.hasYttv) null else if (ref.isSeries) loaded?.recordChannel
             else comingNow?.tvChannel ?: "YouTube TV".takeIf { savedTitle?.recordsOnYttv == true }
         if (yttvChannel != null) item {
-            val next = status?.let { st -> st.episodes.firstOrNull { it.tvChannel != null && it.tvDate?.isBefore(LocalDate.now().minusDays(7)) == false } }
+            // The next airing (today or later); the latest one already has its own card below.
+            val next = status?.let { st -> st.episodes.firstOrNull { it.tvChannel != null && it.tvDate?.isBefore(LocalDate.now()) == false } }
             Box(Modifier.padding(horizontal = 20.dp)) {
                 YouTubeTvCard(hub, ref, yttvChannel, savedTitle, next, loaded?.streamApp, movieTvDate = comingNow?.tvDate)
             }
@@ -625,15 +626,15 @@ private fun YouTubeTvCard(
             )
         }
         Text(
-            if (recorded) "You record this on YouTube TV, so it counts as out the day it airs, and Play opens YouTube TV. Pick it from your Library there."
-            else "It's on your YouTube TV channels, so you can record it and watch it the day it airs.",
+            if (recorded) "Ready the day it airs. Play opens YouTube TV."
+            else "Record it on YouTube TV to watch the day it airs.",
             color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
         )
         if (next != null) WatchWays(next, streamApp)
         if (saved != null) {
             Toggle(
                 "I record this on YouTube TV", recorded, inset = false,
-                info = "YouTube TV doesn't let other apps see your recordings, so tell the app here. When it's on, an episode counts as out the day it airs on TV, and Play opens YouTube TV (there's no link straight to a recording, so you pick it from your Library). When it's off, the YouTube TV day still shows, but the app waits for the streaming day.",
+                info = "YouTube TV doesn't share your recordings with other apps, so mark it here. On: episodes count as out the day they air, and Play opens YouTube TV (pick the recording from your Library). Off: the app waits for the streaming day.",
             ) { hub.library.setRecorded(saved.id, it) }
         } else {
             Text("Save it to My List to mark it as one you record.", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)

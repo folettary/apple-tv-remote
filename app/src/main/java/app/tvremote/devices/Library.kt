@@ -13,6 +13,7 @@ import app.tvremote.core.search.VerticalImage
 import app.tvremote.core.search.WatchOption
 import app.tvremote.core.search.WatchedRemap
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -460,16 +461,40 @@ class Library(context: Context, private val hub: DeviceHub) {
     /** Marks a show (or movie) as one you record on YouTube TV, and reloads its dates. */
     fun setRecorded(id: String, on: Boolean) {
         val t = byId(id) ?: return
+        editGen.incrementAndGet()
         save(_items.value.map { if (it.id == t.id) it.copy(recordsOnYttv = on) else it })
         cache.remove(t.id)
         hub.forgetAvailability(t.id)
+        // Rebuilt now (not on the next look), so My List shows the new dates as soon as you're back.
+        rebuildScope.launch {
+            runCatching {
+                if (t.isSeries) episodes(t.id, t.imdbId, t.title, refresh = true, allowPaid = false)
+                else byId(t.id)?.let { movieAvailability(it) }?.also { _rebuilt.tryEmit(t.id) }
+            }
+        }
     }
 
     /** Forgets loaded episode lists and answers (the YouTube TV channels changed), so the next look rebuilds them. */
     fun reloadAll() {
+        editGen.incrementAndGet()
         cache.clear()
         hub.forgetAvailability(null)
+        _reloaded.tryEmit(Unit)
     }
+
+    /**
+     * Bumped by every change of yours that changes dates (recording on or off, your channels). A list
+     * that started building before it is built again, so an older answer never lands after a newer one.
+     */
+    private val editGen = java.util.concurrent.atomic.AtomicLong(0)
+    private val rebuildScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default)
+
+    /** A show's list was rebuilt after a change of yours (or on its page): My List shows it right away. */
+    private val _rebuilt = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 64)
+    val rebuilt: kotlinx.coroutines.flow.SharedFlow<String> = _rebuilt
+    private val _reloaded = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    /** Every list needs rebuilding (your YouTube TV channels changed). */
+    val reloaded: kotlinx.coroutines.flow.SharedFlow<Unit> = _reloaded
 
     /** What's already loaded for this show (any age), so a screen can draw it at once. */
     fun cached(showId: String): SeriesData? = cache[showId]?.data ?: seriesSnaps[showId]
@@ -483,8 +508,19 @@ class Library(context: Context, private val hub: DeviceHub) {
     suspend fun episodes(
         showId: String, imdbId: String?, title: String = "", refresh: Boolean = false,
         allowPaid: Boolean = true, linkMaxAgeMs: Long = 30L * 24 * 3600_000,
+        /** False for My List's own background check, which shows its results together. */
+        announce: Boolean = true,
     ): SeriesData {
         cache[showId]?.takeIf { !refresh && System.currentTimeMillis() - it.at < 3 * 3600_000L }?.let { return it.data }
+        val gen = editGen.get()
+        val built = build(showId, imdbId, title, allowPaid, linkMaxAgeMs)
+        // You changed something that moves dates while this was being built: build it again.
+        if (editGen.get() != gen) return episodes(showId, imdbId, title, refresh = true, allowPaid = allowPaid, linkMaxAgeMs = linkMaxAgeMs, announce = announce)
+        if (announce) _rebuilt.tryEmit(showId)
+        return built
+    }
+
+    private suspend fun build(showId: String, imdbId: String?, title: String, allowPaid: Boolean, linkMaxAgeMs: Long): SeriesData {
         // Matching hundreds of episodes by title is real work: never on the screen's thread, where
         // My List checking every show at once would freeze the app (build 170).
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { coroutineScope {
@@ -595,8 +631,10 @@ class Library(context: Context, private val hub: DeviceHub) {
                 else e
             }
             // A streaming app over YouTube TV's own on-demand, which can only open YouTube TV.
+            // A network show's next-day partner (Peacock for NBC) first, when you have it.
+            val partner = TvAirings.partnerApp(networks, streamApps)
             val preferred = (avail as? DeviceHub.Availability.Streaming)?.options?.filter { it.included }
-                ?.let { l -> l.firstOrNull { it.serviceId != "youtubetv" } ?: l.firstOrNull() }
+                ?.let { l -> l.firstOrNull { it.serviceId == partner } ?: l.firstOrNull { it.serviceId != "youtubetv" } ?: l.firstOrNull() }
             val all = withPending.distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
                 .map { e -> if (preferred == null) e else e.copy(options = preferApp(e.options, preferred)) }
                 .map { e -> if (recorded) withRecording(e, today) else e }
