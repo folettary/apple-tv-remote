@@ -28,6 +28,7 @@ import app.tvremote.data.House
 import app.tvremote.ui.PageTabs
 import app.tvremote.ui.Palette
 import app.tvremote.ui.PlayTargetButton
+import app.tvremote.ui.RoomPicker
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -84,7 +85,7 @@ abstract class HouseIndicatorLayoutBase {
                 // Remote, as in RemotePager.
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     PageTabs(listOf("Apple TV", "TV"), rememberPagerState { 2 }, Modifier.weight(1f))
-                    app.tvremote.ui.RoomPicker(app.hub)
+                    RoomPicker(app.hub)
                 }
                 // Discover, on its Coming soon page (the widest titles), as in WatchScreen.
                 Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
