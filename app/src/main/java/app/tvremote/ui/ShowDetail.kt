@@ -761,7 +761,16 @@ private fun NextEpisodeCard(
                 // You record it: nothing to set up. "Recording" until it airs, then Play opens your
                 // recording in YouTube TV on the TV. Not recorded: Record opens YouTube TV on the phone.
                 val recorded = saved?.recordsOnYttv == true
-                val aired = next?.tvAt?.let { !java.time.Instant.now().isBefore(it) } ?: tvDay?.let { !it.isAfter(LocalDate.now()) } ?: false
+                // Play as soon as the airing starts (not when it ends): flips on its own at the start time.
+                val startsAt = next?.tvAt
+                var started by remember(startsAt, tvDay) {
+                    mutableStateOf(startsAt?.let { !java.time.Instant.now().isBefore(it) } ?: tvDay?.let { !it.isAfter(LocalDate.now()) } ?: false)
+                }
+                if (startsAt != null && !started) LaunchedEffect(startsAt) {
+                    kotlinx.coroutines.delay(maxOf(0L, startsAt.toEpochMilli() - System.currentTimeMillis()))
+                    started = true
+                }
+                val aired = started
                 when {
                     recorded && aired -> AppButton("Play", Modifier.playDim(), small = true, icon = Icons.Rounded.PlayArrow) {
                         val yttv = hub.library.yttvOption()
