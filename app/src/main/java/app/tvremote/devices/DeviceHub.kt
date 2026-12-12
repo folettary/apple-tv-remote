@@ -24,6 +24,8 @@ import app.tvremote.data.Prefs
 import app.tvremote.data.DevicePrefs
 import app.tvremote.data.LIVING_ROOM
 import app.tvremote.data.HOME
+import app.tvremote.data.House
+import app.tvremote.service.HomeNetwork
 import app.tvremote.data.TvEntry
 import app.tvremote.core.roku.RokuLinks
 import app.tvremote.core.googletv.GoogleTvLinks
@@ -401,7 +403,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun roomsIn(house: String): List<Pair<String, String>> = allTvs().filter { houseOf(it.first) == house }
 
     /** Every house with its rooms; the house you're at first. */
-    fun housesWithRooms(): List<Pair<app.tvremote.data.House, List<Pair<String, String>>>> {
+    fun housesWithRooms(): List<Pair<House, List<Pair<String, String>>>> {
         val here = _hereHouse.value ?: houseOf(_activeTvId.value)
         return prefs.houses.sortedBy { if (it.id == here) 0 else 1 }.map { it to roomsIn(it.id) }
     }
@@ -412,7 +414,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun addHouse(name: String): String {
         val id = "house-" + System.currentTimeMillis().toString(36)
-        prefs.houses = prefs.houses + app.tvremote.data.House(id, name.trim().ifBlank { "House" })
+        prefs.houses = prefs.houses + House(id, name.trim().ifBlank { "House" })
         return id
     }
 
@@ -440,7 +442,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     suspend fun findHouseHere(): String? {
         val houses = prefs.houses
-        val print = app.tvremote.service.HomeNetwork.currentFingerprint(app)
+        val print = HomeNetwork.currentFingerprint(app)
         houses.firstOrNull { print != null && print in it.networks }?.let { _hereHouse.value = it.id; return it.id }
         val current = houseOf(_activeTvId.value)
         val order = houses.sortedBy { if (it.id == current) 0 else 1 }
