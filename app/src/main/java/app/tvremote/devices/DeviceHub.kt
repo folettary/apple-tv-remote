@@ -1896,9 +1896,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * "soon"; [type] is "all", "tv" or "movie"; [genre] narrows it. With [more], loads the next
      * batch and returns the longer list. Only titles included with your apps.
      */
-    suspend fun browse(mode: String, type: String, genre: app.tvremote.core.search.Genre?, more: Boolean = false): List<SearchHit> = browseLock.withLock {
+    suspend fun browse(mode: String, type: String, genre: app.tvremote.core.search.Genre?, more: Boolean = false, fresh: Boolean = false): List<SearchHit> = browseLock.withLock {
         val t = tmdb ?: throw IOException("Browsing needs the free TMDB key.")
         val key = browseKey(mode, type, genre)
+        // Swiped down: start the list over from TMDB.
+        if (fresh) browseLists.remove(key)
         var list = browseLists[key]?.takeIf { System.currentTimeMillis() - it.at < 3 * 3600_000L }
         if (list == null) { list = BrowseList(System.currentTimeMillis()); browseLists[key] = list }
         if (list.hits.isNotEmpty() && !more) return@withLock list.hits.toList()

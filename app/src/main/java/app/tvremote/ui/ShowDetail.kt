@@ -34,6 +34,9 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -172,8 +175,14 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     }
     // The shared title record: poster and description for shows and movies alike.
     val info by produceState(hub.knownTitleInfo(ref.id), ref.id) { if (value == null) value = runCatching { hub.titleInfo(ref.id) }.getOrNull() }
-    LaunchedEffect(ref.id, savedTitle?.recordsOnYttv) {
+    // Swipe down: check again now rather than use the answer from the last few hours.
+    var refreshTick by remember(ref.id) { mutableIntStateOf(0) }
+    var refreshing by remember(ref.id) { mutableStateOf(false) }
+    LaunchedEffect(ref.id, savedTitle?.recordsOnYttv, refreshTick) {
+      val fresh = refreshTick > 0
+      try {
         if (!ref.isSeries) {
+            if (fresh) hub.forgetAvailability(ref.id)
             // Same answer as Soon, search and My List (free): watchable now, or when and where.
             val a = runCatching { hub.availability(ref.id, ref.imdbId) }.getOrNull()
             if (a is DeviceHub.Availability.Streaming) movieOptions = if (ref.options.isEmpty()) a.options else ref.options
@@ -190,7 +199,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             return@LaunchedEffect
         }
         try {
-            val d = hub.library.episodes(ref.id, ref.imdbId, ref.title)
+            val d = hub.library.episodes(ref.id, ref.imdbId, ref.title, refresh = fresh)
             // Stay on the season you're looking at when a fresher list arrives.
             if (season < 0 || d.episodes.none { it.season == season }) {
                 val st = hub.library.status(savedTitle, d)
@@ -204,6 +213,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             // Already showing what was known: keep it rather than swap it for an error.
             if (data == null) error = e.message ?: "Couldn't load episodes"
         }
+      } finally {
+        refreshing = false
+      }
     }
     // Rebuilt elsewhere (My List's check, recording on or off): show the newer list here too.
     if (ref.isSeries) LaunchedEffect(ref.id) {
@@ -229,7 +241,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         Prefetch.images(context, list.filter { it.season == shownSeason - 1 || it.season == shownSeason + 1 }.map { it.still })
     }
 
-    LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    PullRefresh(refreshing, { if (!refreshing) { refreshing = true; refreshTick++ } }, Modifier.fillMaxSize().background(Palette.Background)) {
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
@@ -256,7 +269,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             status == null -> ""
                             !status.released -> status.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Premiere date TBA"
                             status.ended -> "Ended"
-                            status.nextDate != null -> "Next episode ${friendlyWhen(status.nextDate, status.upcoming?.outAt?.takeIf { status.upcoming.outDay == status.nextDate })}"
+                            // The next episode's day and time are on its card below, once.
                             else -> ""
                         }
                     if (status != null && (status.release != null || status.schedule != null)) {
@@ -311,11 +324,14 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         val yttvChannel = if (!hub.prefs.hasYttv) null else if (ref.isSeries) loaded?.recordChannel
             else comingNow?.tvChannel ?: tvOnly?.first ?: "YouTube TV".takeIf { savedTitle?.recordsOnYttv == true }
         fun androidx.compose.foundation.lazy.LazyListScope.youTubeTvItem() {
-            if (yttvChannel != null) item {
-                // The next airing (today or later); the latest one already has its own card above.
-                val next = status?.let { st -> st.episodes.firstOrNull { it.tvChannel != null && it.tvDate?.isBefore(LocalDate.now()) == false } }
+            // Series: the next episode (its premiere has its own card while the show isn't out yet).
+            val next = status?.takeIf { ref.isSeries && it.released }?.upcoming
+            if (yttvChannel != null || next != null) item {
                 Box(Modifier.padding(horizontal = 20.dp)) {
-                    YouTubeTvCard(hub, ref, yttvChannel, savedTitle, next, loaded?.streamApp, movieTvDate = comingNow?.tvDate ?: tvOnly?.second)
+                    NextEpisodeCard(
+                        hub, yttvChannel, savedTitle, status, next, loaded?.streamApp, loaded?.outlet,
+                        movieTvDate = comingNow?.tvDate ?: tvOnly?.second,
+                    )
                 }
             }
         }
@@ -350,22 +366,6 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                         ) { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
                     }
                     youTubeTvItem()
-                    if (st.released) st.upcoming?.airDate?.let { d ->
-                        item {
-                            Text(
-                                (if (st.upcoming.streamGuess && st.upcoming.tvChannel == null)
-                                    "Next episode ${st.upcoming.code} streams ${friendlyWhen(d, st.upcoming.outAt)} (usually the day after it airs on TV)"
-                                else "Next episode ${st.upcoming.code} airs ${friendlyWhen(d, st.upcoming.outAt)}") + (st.scheduleDetail?.let { " · $it" } ?: ""),
-                                color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 20.dp),
-                            )
-                        }
-                    }
-                    // When it streams, which you can set for the show (no service publishes it).
-                    val streamApp = loaded?.streamApp
-                    if (savedTitle != null && streamApp != null && eps.any { it.streamAt != null }) item {
-                        StreamTimeRow(hub, savedTitle, st, streamApp)
-                    }
                     val seasons = eps.map { it.season }.distinct()
                     item {
                         Row(
@@ -404,6 +404,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             }
         }
         item { Spacer(Modifier.height(32.dp)) }
+    }
     }
 
     if (askCaughtUp) {
@@ -452,10 +453,11 @@ fun HeroEpisode(label: String, ep: EpisodeItem, newCount: Int, onPlay: (WatchOpt
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = SectionLabel, modifier = Modifier.weight(1f))
-            if (newCount > 1) Badge("$newCount NEW") else if (ep.isNew) Badge("NEW")
+            if (newCount > 1) Badge("$newCount TO WATCH") else if (ep.isNew) Badge("NEW")
         }
         Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        ep.airDate?.let { Text("Released ${friendlyDate(it)}", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
+        // Only a recent date says something; "Released Mar 9" on a backlog episode doesn't.
+        ep.airDate?.takeIf { !it.isBefore(LocalDate.now().minusDays(7)) }?.let { Text(friendlyDate(it), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(6.dp))
         var choosing by remember(ep.key) { mutableStateOf(false) }
         PlayPill(best) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) }
@@ -504,12 +506,7 @@ private fun NotOutCard(st: SeriesStatus, app: WatchOption?) {
                 style = MaterialTheme.typography.titleMedium,
             )
         }
-        st.scheduleDetail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        Text(
-            if (st.nextDate != null) "${relativeDays(st.nextDate)}. Save it to My List and it'll move to the top when episodes arrive."
-            else "Save it to My List and it'll show the date once it's announced.",
-            color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
-        )
+        st.scheduleDetail?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
     }
 }
 
@@ -688,63 +685,90 @@ fun ComingCard(up: DeviceHub.Availability.Coming) {
     }
 }
 
-/**
- * The ways to watch one episode when YouTube TV is sooner (or the streaming day is the network's
- * usual next day): "YouTube TV · Sat, Dec 13 · NBC" over "Peacock · Sun, Dec 14".
- */
-@Composable
-fun WatchWays(ep: EpisodeItem, streamApp: String?) {
-    val lines = buildList {
-        if (ep.tvChannel != null && ep.tvDate != null) add(Triple("YouTube TV", "${friendlyDate(ep.tvDate)} · ${ep.tvChannel}", Palette.Red))
-        if (ep.streamDate != null && (ep.tvChannel != null || ep.streamGuess)) {
-            add(Triple(streamApp ?: "Streaming", (if (ep.streamGuess) "usually " else "") + friendlyDate(ep.streamDate), Palette.Accent))
-        }
-    }
-    if (lines.isEmpty()) return
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        lines.forEach { (app, whenText, dot) ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
-                Spacer(Modifier.width(8.dp))
-                Text("$app · $whenText", style = MaterialTheme.typography.bodySmall, color = Palette.Text)
-            }
-        }
-    }
-}
+/** "Tue, Dec 15 · 6 AM": a day, and the clock time when it's known. */
+private fun dayAndTime(d: LocalDate, at: java.time.Instant?): String =
+    if (at == null) friendlyDate(d)
+    else friendlyDate(at.atZone(java.time.ZoneId.systemDefault()).toLocalDate()) + " · " + clockTime(at)
 
 /**
- * A show or movie on one of your YouTube TV channels. The app can't see your recordings, so
- * you mark the ones you record: they count as out the day they air and Play opens YouTube TV.
+ * Everything about when the next episode (or a movie's TV premiere) is on, said once: a row for
+ * each way to watch it with its own day and time. Tap the streaming row to set the show's time;
+ * Record and "I record this" belong to the YouTube TV row. Replaces the old YouTube TV card, the
+ * "Next episode … airs" line and the "New episodes stream … · Change" line.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun YouTubeTvCard(
-    hub: DeviceHub, ref: TitleRef, channel: String, saved: SavedTitle?, next: EpisodeItem?, streamApp: String?,
-    movieTvDate: LocalDate? = null,
+private fun NextEpisodeCard(
+    hub: DeviceHub, channel: String?, saved: SavedTitle?, st: SeriesStatus?, next: EpisodeItem?,
+    streamApp: String?, outlet: String?, movieTvDate: LocalDate? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val recorded = saved?.recordsOnYttv == true
-    // Compact: the network and its days, whether you record it, and the button to record it.
+    var picking by remember { mutableStateOf(false) }
+    val streams = next?.streamDate != null && streamApp != null
+    val onTv = channel != null
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(Palette.Red))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (movieTvDate != null) "Airs ${friendlyDate(movieTvDate)} on $channel" else "Airs on $channel",
-                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
-            )
-            AppButton("Record", small = true, style = ButtonStyle.Secondary) { openYouTubeTvOnPhone(context) }
+        Text(if (next != null) "NEXT EPISODE" else if (movieTvDate != null) "ON TV" else "ON YOUTUBE TV", style = SectionLabel)
+        if (next != null) Text(
+            "${next.code} · ${next.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+        )
+        var first = true
+        @Composable
+        fun Way(service: app.tvremote.core.search.StreamingService?, name: String, whenText: String?, onClick: (() -> Unit)?, trailing: @Composable () -> Unit) {
+            if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Outline))
+            first = false
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .then(if (onClick != null) Modifier.tactile(RoundedCornerShape(12.dp), onClick = onClick) else Modifier)
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (service != null) AppIconImage(service, RoundedCornerShape(8.dp), Modifier.size(32.dp), fallbackText = 9.sp)
+                else Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Tv, null, tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (whenText != null) Text(whenText, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                }
+                trailing()
+            }
         }
-        if (next != null) WatchWays(next, streamApp)
-        if (saved != null) {
+        if (next != null && streams) {
+            Way(
+                app.tvremote.core.search.Services.all.firstOrNull { it.displayName.equals(streamApp, ignoreCase = true) }, streamApp!!,
+                dayAndTime(next.streamDate!!, next.streamAt),
+                onClick = if (saved != null && st != null && next.streamAt != null) ({ picking = true }) else null,
+            ) {
+                if (saved != null && next.streamAt != null) {
+                    Icon(Icons.Rounded.Schedule, "Change when it streams", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.ChevronRight, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+        if (onTv) {
+            val tvDay = next?.tvDate ?: movieTvDate
+            Way(
+                app.tvremote.core.search.Services.byApiId("youtubetv"), "YouTube TV · $channel",
+                tvDay?.let { dayAndTime(it, next?.tvAt) }, onClick = null,
+            ) { AppButton("Record", small = true, style = ButtonStyle.Secondary) { openYouTubeTvOnPhone(context) } }
+        }
+        // Neither: just when it's on (a show only on TV, or one that streams the moment it airs).
+        if (next != null && !streams && !onTv) {
+            next.airDate?.let { d -> Way(null, outlet ?: "On TV", dayAndTime(d, next.outAt), onClick = null) {} }
+        }
+        if (saved != null && channel != null) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Outline))
             Toggle(
-                "I record this", recorded, inset = false,
+                "I record this", saved.recordsOnYttv, inset = false,
                 info = "YouTube TV doesn't share your recordings with other apps, so mark it here. On: episodes that air from the day you turn this on count as out the day they air on TV, and Play opens YouTube TV (pick the recording from your Library), or asks once it's streaming too. Older episodes play on the streaming app. Off: the app waits for the streaming day.",
             ) { hub.library.setRecorded(saved.id, it) }
         }
     }
+    if (picking && saved != null && st != null && streamApp != null) StreamTimeDialog(hub, saved, st, streamApp) { picking = false }
 }
 
 /**
@@ -766,53 +790,44 @@ private fun openYouTubeTvOnPhone(context: android.content.Context) {
 private val streamTimeChoices = listOf(-360, -180, 0, 180, 360, 540, 720, 1080, 1260)
 
 /**
- * "Streams Thu 9 PM on Paramount+ · Change": when new episodes are out on the streaming app, and a
- * way to set it for the show. Times are shown as days and clock times of the next (or latest)
- * episode, so "9 PM the night before" reads as "Thu 9 PM" for a Friday listing.
+ * When new episodes are out on the streaming app, set for the show: no service publishes it.
+ * Choices are shown as the day and clock time of the next (or latest) episode, so "9 PM the night
+ * before" reads as "Thu 9 PM" for a Friday listing.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StreamTimeRow(hub: DeviceHub, saved: SavedTitle, st: SeriesStatus, appName: String) {
-    var open by remember { mutableStateOf(false) }
+private fun StreamTimeDialog(hub: DeviceHub, saved: SavedTitle, st: SeriesStatus, appName: String, onDismiss: () -> Unit) {
     val sample = st.episodes.firstOrNull { !it.aired && it.streamAt != null && it.streamDate != null }
         ?: st.episodes.lastOrNull { it.streamAt != null && it.streamDate != null }
-    val listed = sample?.streamDate
+    val listed = sample?.streamDate ?: return
     val zone = java.time.ZoneId.systemDefault()
-    fun at(minutes: Int) = listed!!.atStartOfDay(zone).plusMinutes(minutes.toLong()).toInstant()
+    fun at(minutes: Int) = listed.atStartOfDay(zone).plusMinutes(minutes.toLong()).toInstant()
     fun dayTime(i: java.time.Instant) = i.atZone(zone).format(DateTimeFormatter.ofPattern("EEE")) + " " + clockTime(i)
-    val now = sample?.streamAt?.let { dayTime(it) } ?: return
-    Row(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            "New episodes stream $now on $appName" + if (saved.streamMinutes != null) " (your time)" else "",
-            color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(10.dp))
-        AppButton("Change", style = ButtonStyle.Quiet, small = true) { open = true }
-    }
-    if (open) {
-        var pick by remember { mutableStateOf(saved.streamMinutes) }
-        AppDialog(
-            onDismissRequest = { open = false },
-            title = { Text("When does it stream?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("No service publishes drop times, so the app uses $appName's usual time. If you know better, pick it. No alert or Play button shows up before then.")
-                    Spacer(Modifier.height(6.dp))
+    var pick by remember { mutableStateOf(saved.streamMinutes) }
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New episodes on $appName") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Automatic is $appName's usual time.", color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     (listOf<Int?>(null) + streamTimeChoices).forEach { m ->
                         val chosen = pick == m
                         Text(
                             if (m == null) "Automatic" else dayTime(at(m)),
                             color = if (chosen) Palette.Background else Palette.Text,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .background(if (chosen) Palette.Text else Palette.SurfaceHigh)
+                            fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                                .background(if (chosen) Palette.Text else Palette.SurfaceHighest)
                                 .tactile(RoundedCornerShape(12.dp)) { pick = m }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
                         )
                     }
                 }
-            },
-            dismissButton = { AppButton("Cancel") { open = false } },
-            confirmButton = { AppButton("Save") { hub.library.setStreamMinutes(saved.id, pick); open = false } },
-        )
-    }
+            }
+        },
+        dismissButton = { AppButton("Cancel") { onDismiss() } },
+        confirmButton = { AppButton("Save") { hub.library.setStreamMinutes(saved.id, pick); onDismiss() } },
+    )
 }

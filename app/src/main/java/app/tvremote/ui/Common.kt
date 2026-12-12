@@ -9,6 +9,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
@@ -127,4 +128,36 @@ fun StatusDot(label: String, status: LinkStatus) {
         Spacer(Modifier.width(6.dp))
         Text(label, style = MaterialTheme.typography.labelMedium)
     }
+}
+
+/**
+ * Swipe down to refresh, the one way to ask for fresh data anywhere in the app (no refresh
+ * buttons, no hint text). The spinner stays at least a moment, so a quick answer still reads as
+ * "checked" instead of a flicker.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun PullRefresh(
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) {
+    val state = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+    var held by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(held) { if (held) { kotlinx.coroutines.delay(700); held = false } }
+    val spinning = refreshing || held
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = spinning,
+        onRefresh = { held = true; Haptics.tick(); onRefresh() },
+        modifier = modifier,
+        state = state,
+        indicator = {
+            androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                state = state, isRefreshing = spinning, modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = Palette.SurfaceHigh, color = Palette.Accent,
+            )
+        },
+        content = content,
+    )
 }
