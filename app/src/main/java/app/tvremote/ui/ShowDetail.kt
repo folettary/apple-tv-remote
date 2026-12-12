@@ -232,17 +232,26 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         }
         val overview = ref.overview.ifBlank { info?.overview?.takeIf { it.isNotBlank() } ?: show?.overview.orEmpty() }
         if (overview.isNotBlank()) item {
-            Text(overview, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 20.dp))
+            // Three lines, so Play shows without scrolling; tap for the rest.
+            var all by remember(ref.id) { mutableStateOf(false) }
+            Text(
+                overview, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
+                maxLines = if (all) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(8.dp)).clickable { all = !all },
+            )
         }
 
-        // Airs on one of your YouTube TV channels: record it there, and say so here.
+        // Airs on one of your YouTube TV channels: record it there, and say so. Below the Play card,
+        // so Play is the first thing on the page.
         val yttvChannel = if (!hub.prefs.hasYttv) null else if (ref.isSeries) loaded?.recordChannel
             else comingNow?.tvChannel ?: "YouTube TV".takeIf { savedTitle?.recordsOnYttv == true }
-        if (yttvChannel != null) item {
-            // The next airing (today or later); the latest one already has its own card below.
-            val next = status?.let { st -> st.episodes.firstOrNull { it.tvChannel != null && it.tvDate?.isBefore(LocalDate.now()) == false } }
-            Box(Modifier.padding(horizontal = 20.dp)) {
-                YouTubeTvCard(hub, ref, yttvChannel, savedTitle, next, loaded?.streamApp, movieTvDate = comingNow?.tvDate)
+        fun androidx.compose.foundation.lazy.LazyListScope.youTubeTvItem() {
+            if (yttvChannel != null) item {
+                // The next airing (today or later); the latest one already has its own card above.
+                val next = status?.let { st -> st.episodes.firstOrNull { it.tvChannel != null && it.tvDate?.isBefore(LocalDate.now()) == false } }
+                Box(Modifier.padding(horizontal = 20.dp)) {
+                    YouTubeTvCard(hub, ref, yttvChannel, savedTitle, next, loaded?.streamApp, movieTvDate = comingNow?.tvDate)
+                }
             }
         }
 
@@ -254,6 +263,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     if (coming != null) ComingCard(coming) else WatchOptions(hub, movieOptions, ref.title)
                 }
             }
+            youTubeTvItem()
         } else {
             if (err != null) {
                 item { Text(err, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) }
@@ -274,6 +284,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             newCount = if (savedTitle != null) st.unwatched.size else 0,
                         ) { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
                     }
+                    youTubeTvItem()
                     if (st.released) st.upcoming?.airDate?.let { d ->
                         item {
                             Text(
@@ -376,8 +387,35 @@ fun HeroEpisode(label: String, ep: EpisodeItem, newCount: Int, onPlay: (WatchOpt
         Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         ep.airDate?.let { Text("Released ${friendlyDate(it)}", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
         Spacer(Modifier.height(6.dp))
-        PlayPill(best) { onPlay(best) }
+        var choosing by remember(ep.key) { mutableStateOf(false) }
+        PlayPill(best) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) }
+        if (choosing) PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) }
     }
+}
+
+/**
+ * A recording you have and a streaming app that has it too: Play asks which, the preferred one
+ * first. Empty when there's only one way.
+ */
+fun playChoices(ep: EpisodeItem): List<WatchOption> {
+    if (!ep.aired || ep.options.isEmpty()) return emptyList()
+    val yt = ep.options.firstOrNull { it.serviceId == "youtubetv" } ?: return emptyList()
+    val stream = ep.options.firstOrNull { it.serviceId != "youtubetv" && it.included } ?: return emptyList()
+    val first = ep.options.first()
+    return listOf(first, if (first.serviceId == "youtubetv") stream else yt)
+}
+
+@Composable
+private fun PlayChoiceDialog(ep: EpisodeItem, onDismiss: () -> Unit, onPick: (WatchOption) -> Unit) {
+    val (a, b) = playChoices(ep).takeIf { it.size == 2 } ?: return
+    fun name(o: WatchOption) = if (o.viaHulu) "Disney+" else o.serviceName
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Watch ${ep.code} on") },
+        text = { Text("Your YouTube TV recording, or ${name(if (a.serviceId == "youtubetv") b else a)}.", color = Palette.TextDim) },
+        confirmButton = { AppButton(name(a)) { onPick(a) } },
+        dismissButton = { AppButton(name(b), style = ButtonStyle.Secondary) { onPick(b) } },
+    )
 }
 
 /** Shown for a series with nothing out yet: when it premieres, if anyone knows. */
@@ -494,6 +532,7 @@ private fun EpisodeRow(
     title: String,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var choosing by remember(ep.key) { mutableStateOf(false) }
     val best = if (ep.aired) ep.options.firstOrNull() else null
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(12.dp),
@@ -531,9 +570,10 @@ private fun EpisodeRow(
                 val p = rememberPress()
                 Box(
                     Modifier.press(p).size(42.dp).clip(CircleShape).background(if (best.included) Palette.Text else Palette.SurfaceHighest)
-                        .pressClick(p) { onPlay(best) },
+                        .pressClick(p) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = if (best.included) Palette.Background else Palette.Text) }
+                if (choosing) PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) }
             }
         }
         AnimatedVisibility(expanded) {
@@ -613,33 +653,27 @@ private fun YouTubeTvCard(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val recorded = saved?.recordsOnYttv == true
+    // Compact: the network and its days, whether you record it, and the button to record it.
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(Palette.Red))
             Spacer(Modifier.width(8.dp))
             Text(
                 if (movieTvDate != null) "Airs ${friendlyDate(movieTvDate)} on $channel" else "Airs on $channel",
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
             )
+            AppButton("Record", small = true, style = ButtonStyle.Secondary) { openYouTubeTvOnPhone(context) }
         }
-        Text(
-            if (recorded) "Ready the day it airs. Play opens YouTube TV."
-            else "Record it on YouTube TV to watch the day it airs.",
-            color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
-        )
         if (next != null) WatchWays(next, streamApp)
         if (saved != null) {
             Toggle(
-                "I record this on YouTube TV", recorded, inset = false,
-                info = "YouTube TV doesn't share your recordings with other apps, so mark it here. On: episodes count as out the day they air, and Play opens YouTube TV (pick the recording from your Library). Off: the app waits for the streaming day.",
+                "I record this", recorded, inset = false,
+                info = "YouTube TV doesn't share your recordings with other apps, so mark it here. On: episodes count as out the day they air on TV, and Play opens YouTube TV (pick the recording from your Library), or asks once it's streaming too. Off: the app waits for the streaming day.",
             ) { hub.library.setRecorded(saved.id, it) }
-        } else {
-            Text("Save it to My List to mark it as one you record.", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
         }
-        if (!recorded) AppButton("Record on YouTube TV", small = true, style = ButtonStyle.Secondary) { openYouTubeTvOnPhone(context) }
     }
 }
 

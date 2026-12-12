@@ -1558,7 +1558,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 Availability.Coming(date, serviceFromNote(r.note, tmdbId))
             }
         }
-        val final = if (type == "movie" && a !is Availability.Streaming && prefs.hasYttv) withTvPremiere(t, num, showId, a) else a
+        val final = when {
+            type != "movie" || !prefs.hasYttv -> a
+            a !is Availability.Streaming -> withTvPremiere(t, num, showId, a)
+            // Streaming and recorded too: YouTube TV is one more way to watch it (you pick).
+            library.byId(showId)?.recordsOnYttv == true && a.options.none { it.serviceId == "youtubetv" } ->
+                Availability.Streaming(a.options + library.yttvOption())
+            else -> a
+        }
         availabilityCache[showId] = System.currentTimeMillis() to final
         return final
     }
