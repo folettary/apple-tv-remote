@@ -257,4 +257,3 @@ private fun CrashReportDialog() {
     )
 }
 
-private fun Modifier.heightIn(max = 320.dp) = this.then(Modifier.heightIn(max = 320.dp))
