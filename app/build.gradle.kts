@@ -91,7 +91,7 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     testLogging {
-        events("failed")
+        events("failed", "standard_out", "standard_error")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         showStackTraces = true
     }

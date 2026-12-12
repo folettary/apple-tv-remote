@@ -2,6 +2,8 @@ package app.tvremote
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.core.search.Show
 import app.tvremote.devices.SavedTitle
@@ -36,9 +38,21 @@ class TitlePageSmokeTest {
     }
 
     private fun open(ref: TitleRef, waitFor: String) {
+        org.robolectric.shadows.ShadowLog.stream = System.out
         val hub = app.hub
+        // The data first, on its own, so a failure there shows its real error.
+        if (ref.isSeries) {
+            val d = kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeout(60_000) { hub.library.episodes(ref.id, ref.imdbId, ref.title) }
+            }
+            println("${ref.title}: ${d.episodes.size} episodes, channel=${d.recordChannel}, app=${d.streamApp}, next=${d.episodes.firstOrNull { !it.aired }}")
+        }
         compose.setContent { ShowDetail(hub, ref) {} }
-        compose.waitUntil(45_000) { compose.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            compose.waitUntil(45_000) { compose.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            println(compose.onRoot(useUnmergedTree = true).printToString(maxDepth = 30))
+        }
         compose.waitForIdle()
     }
 
