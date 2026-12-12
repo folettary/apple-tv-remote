@@ -104,6 +104,33 @@ fun friendlyDate(d: LocalDate): String {
     }
 }
 
+private val clockFormat = DateTimeFormatter.ofPattern("h:mm a")
+
+/** "8:29 PM", "9 PM": a moment as local clock time. */
+fun clockTime(at: java.time.Instant): String {
+    val t = at.atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+    return if (t.minute == 0) "${if (t.hour % 12 == 0) 12 else t.hour % 12} ${if (t.hour < 12) "AM" else "PM"}" else t.format(clockFormat)
+}
+
+/**
+ * [friendlyDate] plus the time when it's this week: "Tonight 8:29 PM", "Tomorrow 9 PM", "Thu 6 PM".
+ * [at] is the moment it's out; its local day wins over [d] (a listed day) when they differ.
+ */
+fun friendlyWhen(d: LocalDate, at: java.time.Instant?): String {
+    at ?: return friendlyDate(d)
+    val local = at.atZone(java.time.ZoneId.systemDefault())
+    val day = local.toLocalDate()
+    val days = ChronoUnit.DAYS.between(LocalDate.now(), day)
+    if (days !in 0..6) return friendlyDate(day)
+    val name = when {
+        days == 0L && local.hour >= 17 -> "Tonight"
+        days == 0L -> "Today"
+        days == 1L -> "Tomorrow"
+        else -> day.format(DateTimeFormatter.ofPattern("EEE"))
+    }
+    return "$name ${clockTime(at)}"
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
@@ -119,22 +146,37 @@ fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
 @Composable
 private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle?, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
-    var data by remember(ref.id) { mutableStateOf<SeriesData?>(null) }
-    var show by remember(ref.id) { mutableStateOf<Show?>(null) }
+    // What My List already has for this show (loaded this session, or saved from last time), so the
+    // page draws at once; a fresher answer replaces it when there is one.
+    val known = remember(ref.id) { if (ref.isSeries) hub.library.cached(ref.id) else null }
+    var data by remember(ref.id) { mutableStateOf(known) }
+    var show by remember(ref.id) { mutableStateOf(known?.show) }
     var error by remember(ref.id) { mutableStateOf<String?>(null) }
-    var season by remember(ref.id) { mutableIntStateOf(-1) }
+    var season by remember(ref.id) {
+        mutableIntStateOf(known?.let { d -> hub.library.status(savedTitle, d).let { st -> (st.nextUp ?: st.latest ?: st.upcoming)?.season } ?: d.episodes.lastOrNull()?.season } ?: -1)
+    }
     var askCaughtUp by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    var movieOptions by remember(ref.id) { mutableStateOf(ref.options) }
-    var upcoming by remember(ref.id) { mutableStateOf<DeviceHub.Availability.Coming?>(null) }
+    // A movie's last known answer (My List keeps one for saved movies), so its card draws at once.
+    val knownMovie = remember(ref.id) { if (ref.isSeries) null else hub.knownAvailability(ref.id) ?: hub.library.cachedMovie(ref.id) }
+    var movieOptions by remember(ref.id) {
+        mutableStateOf(when {
+            knownMovie is DeviceHub.Availability.Coming -> emptyList()
+            knownMovie is DeviceHub.Availability.Streaming && ref.options.isEmpty() -> knownMovie.options
+            else -> ref.options
+        })
+    }
+    var upcoming by remember(ref.id) {
+        mutableStateOf((knownMovie as? DeviceHub.Availability.Coming)?.let { it.copy(option = it.option ?: ref.options.firstOrNull { o -> o.included }) })
+    }
     // The shared title record: poster and description for shows and movies alike.
-    val info by produceState<Show?>(null, ref.id) { value = runCatching { hub.titleInfo(ref.id) }.getOrNull() }
+    val info by produceState(hub.knownTitleInfo(ref.id), ref.id) { if (value == null) value = runCatching { hub.titleInfo(ref.id) }.getOrNull() }
     LaunchedEffect(ref.id, savedTitle?.recordsOnYttv) {
         if (!ref.isSeries) {
             // Same answer as Soon, search and My List (free): watchable now, or when and where.
             val a = runCatching { hub.availability(ref.id, ref.imdbId) }.getOrNull()
-            if (a is DeviceHub.Availability.Streaming && ref.options.isEmpty()) movieOptions = a.options
+            if (a is DeviceHub.Availability.Streaming) movieOptions = if (ref.options.isEmpty()) a.options else ref.options
             if (a !is DeviceHub.Availability.Coming) upcoming = null
             // Not out yet: no Play buttons, just when and where (the app it's coming to, if known).
             if (a is DeviceHub.Availability.Coming) {
@@ -149,15 +191,23 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         }
         try {
             val d = hub.library.episodes(ref.id, ref.imdbId, ref.title)
-            val st = hub.library.status(savedTitle, d)
-            season = (st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
+            // Stay on the season you're looking at when a fresher list arrives.
+            if (season < 0 || d.episodes.none { it.season == season }) {
+                val st = hub.library.status(savedTitle, d)
+                season = (st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
+            }
             show = d.show
             data = d
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = e.message ?: "Couldn't load episodes"
+            // Already showing what was known: keep it rather than swap it for an error.
+            if (data == null) error = e.message ?: "Couldn't load episodes"
         }
+    }
+    // Rebuilt elsewhere (My List's check, recording on or off): show the newer list here too.
+    if (ref.isSeries) LaunchedEffect(ref.id) {
+        hub.library.rebuilt.collect { id -> if (id == ref.id) hub.library.cached(id)?.let { if (it != data) { data = it; show = it.show } } }
     }
     // Read state once per composition. The lazy list below runs its builder later and must
     // only use these locals; mixing live state reads with captured values crashed it.
@@ -169,6 +219,15 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     // A movie only on TV that you don't record: not "coming", but the card still offers to record it.
     val tvOnly = if (ref.isSeries || comingNow != null) null else hub.tvPremiere(ref.id)
     val status = loaded?.let { hub.library.status(savedTitle, it) }
+    // Episode pictures ready before a row is opened: this season's decoded in memory, the seasons
+    // either side saved on the phone so switching to them is quick too (not every season: a long
+    // show has a thousand episodes).
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(eps, shownSeason) {
+        val list = eps ?: return@LaunchedEffect
+        Prefetch.images(context, list.filter { it.season == shownSeason }.map { it.still }, toMemory = true)
+        Prefetch.images(context, list.filter { it.season == shownSeason - 1 || it.season == shownSeason + 1 }.map { it.still })
+    }
 
     LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -197,7 +256,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             status == null -> ""
                             !status.released -> status.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Premiere date TBA"
                             status.ended -> "Ended"
-                            status.nextDate != null -> "Next episode ${friendlyDate(status.nextDate)}"
+                            status.nextDate != null -> "Next episode ${friendlyWhen(status.nextDate, status.upcoming?.outAt?.takeIf { status.upcoming.outDay == status.nextDate })}"
                             else -> ""
                         }
                     if (status != null && (status.release != null || status.schedule != null)) {
@@ -295,12 +354,17 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                         item {
                             Text(
                                 (if (st.upcoming.streamGuess && st.upcoming.tvChannel == null)
-                                    "Next episode ${st.upcoming.code} streams ${friendlyDate(d)} (usually the day after it airs on TV)"
-                                else "Next episode ${st.upcoming.code} airs ${friendlyDate(d)}") + (st.scheduleDetail?.let { " · $it" } ?: ""),
+                                    "Next episode ${st.upcoming.code} streams ${friendlyWhen(d, st.upcoming.outAt)} (usually the day after it airs on TV)"
+                                else "Next episode ${st.upcoming.code} airs ${friendlyWhen(d, st.upcoming.outAt)}") + (st.scheduleDetail?.let { " · $it" } ?: ""),
                                 color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(horizontal = 20.dp),
                             )
                         }
+                    }
+                    // When it streams, which you can set for the show (no service publishes it).
+                    val streamApp = loaded?.streamApp
+                    if (savedTitle != null && streamApp != null && eps.any { it.streamAt != null }) item {
+                        StreamTimeRow(hub, savedTitle, st, streamApp)
                     }
                     val seasons = eps.map { it.season }.distinct()
                     item {
@@ -563,7 +627,7 @@ private fun EpisodeRow(
                 }
                 Text(
                     buildString {
-                        append(ep.airDate?.let { if (ep.aired) friendlyDate(it) else "Airs ${friendlyDate(it)}" } ?: "")
+                        append(ep.airDate?.let { if (ep.aired) friendlyDate(it) else "Airs ${friendlyWhen(it, ep.outAt)}" } ?: "")
                         if (best != null) { if (isNotEmpty()) append(" · "); append(best.serviceName); if (!best.included) append(" · ${best.label}") }
                     },
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
@@ -695,4 +759,60 @@ private fun openYouTubeTvOnPhone(context: android.content.Context) {
     val web = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://tv.youtube.com"))
         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(web) }
+}
+
+
+/** Choices for when a show streams: minutes from midnight of the day its episodes are listed. */
+private val streamTimeChoices = listOf(-360, -180, 0, 180, 360, 540, 720, 1080, 1260)
+
+/**
+ * "Streams Thu 9 PM on Paramount+ · Change": when new episodes are out on the streaming app, and a
+ * way to set it for the show. Times are shown as days and clock times of the next (or latest)
+ * episode, so "9 PM the night before" reads as "Thu 9 PM" for a Friday listing.
+ */
+@Composable
+private fun StreamTimeRow(hub: DeviceHub, saved: SavedTitle, st: SeriesStatus, appName: String) {
+    var open by remember { mutableStateOf(false) }
+    val sample = st.episodes.firstOrNull { !it.aired && it.streamAt != null && it.streamDate != null }
+        ?: st.episodes.lastOrNull { it.streamAt != null && it.streamDate != null }
+    val listed = sample?.streamDate
+    val zone = java.time.ZoneId.systemDefault()
+    fun at(minutes: Int) = listed!!.atStartOfDay(zone).plusMinutes(minutes.toLong()).toInstant()
+    fun dayTime(i: java.time.Instant) = i.atZone(zone).format(DateTimeFormatter.ofPattern("EEE")) + " " + clockTime(i)
+    val now = sample?.streamAt?.let { dayTime(it) } ?: return
+    Row(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "New episodes stream $now on $appName" + if (saved.streamMinutes != null) " (your time)" else "",
+            color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(10.dp))
+        AppButton("Change", style = ButtonStyle.Quiet, small = true) { open = true }
+    }
+    if (open) {
+        var pick by remember { mutableStateOf(saved.streamMinutes) }
+        AppDialog(
+            onDismissRequest = { open = false },
+            title = { Text("When does it stream?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("No service publishes drop times, so the app uses $appName's usual time. If you know better, pick it. No alert or Play button shows up before then.")
+                    Spacer(Modifier.height(6.dp))
+                    (listOf<Int?>(null) + streamTimeChoices).forEach { m ->
+                        val chosen = pick == m
+                        Text(
+                            if (m == null) "Automatic" else dayTime(at(m)),
+                            color = if (chosen) Palette.Background else Palette.Text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(if (chosen) Palette.Text else Palette.SurfaceHigh)
+                                .tactile(RoundedCornerShape(12.dp)) { pick = m }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            },
+            dismissButton = { AppButton("Cancel") { open = false } },
+            confirmButton = { AppButton("Save") { hub.library.setStreamMinutes(saved.id, pick); open = false } },
+        )
+    }
 }

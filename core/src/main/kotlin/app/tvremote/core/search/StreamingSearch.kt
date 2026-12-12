@@ -77,6 +77,8 @@ data class StreamingOption(
     val quality: String? = null,
     val price: Price? = null,
     val addon: Addon? = null,
+    /** When the catalog first saw this option (Unix seconds); for an episode, soon after it dropped. */
+    val availableSince: Long? = null,
 )
 
 @Serializable

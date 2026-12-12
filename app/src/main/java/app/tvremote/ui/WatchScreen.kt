@@ -248,21 +248,33 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLabel: String?, onOpen: (TitleRef) -> Unit, onScroll: () -> Unit) {
     val genre = app.tvremote.core.search.Tmdb.genres.firstOrNull { it.label == genreLabel }
     val scope = rememberCoroutineScope()
-    var browse by remember { mutableStateOf<List<SearchHit>?>(null) }
+    // Starts from the list as it last looked (kept on the phone), so the page draws at once; the
+    // fresh list replaces it when it's in.
+    var browse by remember { mutableStateOf(hub.knownBrowse(mode, trendType, genre)) }
     var loadingMore by remember { mutableStateOf(false) }
+    // True once [browse] is this run's own list for the current filters (more can load after it).
+    var live by remember { mutableStateOf(false) }
     // Switching filters keeps the current posters on screen (softly dimmed) until the new ones
     // are ready, then fades them in: no blank flash, no jump.
     var switching by remember { mutableStateOf(false) }
     val filterKey = "$mode|$trendType|$genreLabel"
+    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(filterKey) {
-        switching = browse != null
+        live = false
         loadingMore = false
-        browse = runCatching { hub.browse(mode, trendType, genre) }.getOrDefault(emptyList())
+        val known = hub.knownBrowse(mode, trendType, genre)
+        if (known != null) browse = known
+        switching = known == null && browse != null
+        val fresh = runCatching { hub.browse(mode, trendType, genre) }.getOrNull()
+        browse = fresh ?: known ?: emptyList()
+        live = fresh != null
         switching = false
     }
+    // Posters a little below the screen, fetched ahead so they're there when you scroll to them.
+    LaunchedEffect(browse) { browse?.let { l -> Prefetch.images(context, l.take(36).map { it.show.poster }) } }
     val gridAlpha by androidx.compose.animation.core.animateFloatAsState(if (switching) 0.35f else 1f, label = "grid")
     fun loadMore() {
-        if (loadingMore || browse == null || !hub.browseHasMore(mode, trendType, genre)) return
+        if (loadingMore || !live || browse == null || !hub.browseHasMore(mode, trendType, genre)) return
         val forKey = filterKey
         loadingMore = true
         scope.launch {
@@ -276,7 +288,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
         androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { if (it) onScroll() }
     }
     // Endless list: the next batch loads as you near the bottom.
-    LaunchedEffect(listState, filterKey) {
+    LaunchedEffect(listState, filterKey, live) {
         androidx.compose.runtime.snapshotFlow {
             val info = listState.layoutInfo
             (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 4

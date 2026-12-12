@@ -7,8 +7,10 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
+import app.tvremote.core.search.AirTimes
 import app.tvremote.core.search.Ranking
 import app.tvremote.core.search.SearchHit
+import app.tvremote.ui.Prefetch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import app.tvremote.core.search.Services
@@ -1625,6 +1627,20 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         data object Unavailable : Availability
     }
     private val availabilityCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Availability>>()
+    /** A saved answer that changes at a known moment (a movie out tonight) is only good until then. */
+    private val availabilityUntil = java.util.concurrent.ConcurrentHashMap<String, java.time.Instant>()
+
+    /** When a movie's TV premiere on [date] counts as aired: TMDB has no time, so 9 PM local. */
+    private fun tvPremiereAt(date: java.time.LocalDate) = AirTimes.tvAt(date, null, null, false)
+
+    /** The title record if it's already loaded (no network), so a page can draw it at once. */
+    fun knownTitleInfo(showId: String): app.tvremote.core.search.Show? = titleCache[showId]
+
+    /** The shared availability answer if one was worked out in the last few hours (no network). */
+    fun knownAvailability(showId: String): Availability? =
+        availabilityCache[showId]?.takeIf {
+            System.currentTimeMillis() - it.first < 6 * 3600_000L && availabilityUntil[showId]?.let { u -> java.time.Instant.now().isBefore(u) } != false
+        }?.second
 
     /** Drops the saved availability answer for a title, so the next ask is fresh. */
     fun forgetAvailability(id: String?) { if (id == null) availabilityCache.clear() else availabilityCache.remove(id) }
@@ -1632,7 +1648,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** [showId] is TMDB's ("movie/1", "tv/2"); other ids are matched through [imdbId]. Null if TMDB couldn't be reached. */
     suspend fun availability(showId: String, imdbId: String? = null): Availability? {
         val t = tmdb ?: return null
-        availabilityCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
+        availabilityCache[showId]?.takeIf {
+            System.currentTimeMillis() - it.first < 6 * 3600_000L && availabilityUntil[showId]?.let { u -> java.time.Instant.now().isBefore(u) } != false
+        }?.let { return it.second }
+        availabilityUntil.remove(showId)
         val tmdbId = if (showId.startsWith("movie/") || showId.startsWith("tv/")) showId
             else (imdbId ?: showId.takeIf { it.startsWith("tt") })?.let { tmdbCall { t.findByImdb(it) ?: "" } }?.ifBlank { null } ?: return null
         val type = tmdbId.substringBefore('/')
@@ -1649,7 +1668,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 // play, falling back to the Apple TV app or the app's search like any other title).
                 val recent = if (type == "movie") tmdbCall { listOfNotNull(t.justReleased(num)) }?.firstOrNull() else null
                 val opt = recent?.let { serviceFromNote(it.note, tmdbId) }
-                if (opt != null && opt.included) Availability.Streaming(listOf(opt)) else Availability.Unavailable
+                // Out today, but not until the app's usual drop time (midnight Eastern for most).
+                val dropsAt = if (recent != null && opt != null) AirTimes.serviceDefault(recent.date, opt.serviceId) else null
+                when {
+                    opt == null || !opt.included -> Availability.Unavailable
+                    dropsAt != null && java.time.Instant.now().isBefore(dropsAt) -> {
+                        availabilityUntil[showId] = dropsAt
+                        Availability.Coming(recent!!.date, opt)
+                    }
+                    else -> Availability.Streaming(listOf(opt))
+                }
             } else {
                 // A series' date: the episode data's (what My Shows and its page show), when loaded.
                 val episodeDate = if (type == "tv") library.cached(showId)?.episodes?.firstOrNull { !it.aired }?.airDate else null
@@ -1686,7 +1714,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val since = library.byId(showId)?.recordingSince ?: return false
         val tv = tmdbCall { listOfNotNull(t.tvPremiere(num)) }?.firstOrNull() ?: return false
         if (TvAirings.channelFor(listOfNotNull(tv.note), prefs.yttvChannels) == null) return false
-        return !tv.date.isBefore(since) && !tv.date.isAfter(java.time.LocalDate.now())
+        return !tv.date.isBefore(since) && !java.time.Instant.now().isBefore(tvPremiereAt(tv.date))
     }
 
     private suspend fun withTvPremiere(t: Tmdb, num: Int, showId: String, a: Availability): Availability {
@@ -1697,7 +1725,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // Recorded only counts for an airing on or after the day you started recording it.
         val recorded = library.byId(showId)?.let { it.recordsOnYttv && !tv.date.isBefore(it.recordingSince) } == true
         val today = java.time.LocalDate.now()
-        if (recorded && !tv.date.isAfter(today)) return Availability.Streaming(listOf(library.yttvOption()))
+        val premiereAt = tvPremiereAt(tv.date)
+        if (recorded && !java.time.Instant.now().isBefore(premiereAt)) return Availability.Streaming(listOf(library.yttvOption()))
+        if (recorded && !tv.date.isAfter(today)) availabilityUntil[showId] = premiereAt
         if (tv.date.isBefore(today)) return a
         // Only on TV and you don't record it: nothing you could watch then, so it isn't "coming".
         // The title page still shows the channel and date (with "I record this") from [tvPremiere].
@@ -1720,7 +1750,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             included = sid in prefs.myServices || (named == "hulu" && "hulu" in prefs.myServices), viaHulu = named == "hulu", showId = showId,
         )
     }
-    private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(4)
+    // TMDB allows about 40 requests a second; 8 at once stays well under that while a page's
+    // own requests don't queue long behind My List's background checks.
+    private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(8)
 
     /** Where a TMDB title streams, as options whose link is looked up when played. */
     private suspend fun tmdbOptions(showId: String): List<WatchOption> {
@@ -1798,8 +1830,20 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     suspend fun tmdbSeries(id: String): app.tvremote.core.search.TmdbSeries? {
         val t = tmdb ?: return null
         val n = id.removePrefix("tv/").toIntOrNull() ?: return null
-        return tmdbCall { t.series(n) }
+        // A show's whole episode list is several large calls. Its page, My List and the shared
+        // availability answer all ask for it within moments of each other: one fetch serves them
+        // all (kept a few minutes), and a second ask while it's loading waits for the first.
+        seriesMem[id]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.let { return it.second }
+        val job = synchronized(seriesLoading) {
+            seriesLoading[id]?.takeIf { it.isActive } ?: scope.async { tmdbCall { t.series(n) } }.also { d ->
+                seriesLoading[id] = d
+                d.invokeOnCompletion { synchronized(seriesLoading) { if (seriesLoading[id] === d) seriesLoading.remove(id) } }
+            }
+        }
+        return job.await()?.also { seriesMem[id] = System.currentTimeMillis() to it }
     }
+    private val seriesMem = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, app.tvremote.core.search.TmdbSeries>>()
+    private val seriesLoading = HashMap<String, kotlinx.coroutines.Deferred<app.tvremote.core.search.TmdbSeries?>>()
 
     /** TMDB's series id for a title (and year), only when exactly one series has that title. */
     suspend fun tmdbSeriesIdByTitle(title: String, year: Int?): String? {
@@ -1854,7 +1898,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     suspend fun browse(mode: String, type: String, genre: app.tvremote.core.search.Genre?, more: Boolean = false): List<SearchHit> = browseLock.withLock {
         val t = tmdb ?: throw IOException("Browsing needs the free TMDB key.")
-        val key = "$mode|$type|${genre?.label}|${prefs.myServices.sorted()}"
+        val key = browseKey(mode, type, genre)
         var list = browseLists[key]?.takeIf { System.currentTimeMillis() - it.at < 3 * 3600_000L }
         if (list == null) { list = BrowseList(System.currentTimeMillis()); browseLists[key] = list }
         if (list.hits.isNotEmpty() && !more) return@withLock list.hits.toList()
@@ -1868,12 +1912,62 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (raw == 0 || list.batch >= 25) list.done = true
             hits.forEach { h -> if (list.seen.add(h.show.id)) list.hits += h }
         }
+        if (before == 0 && list.hits.isNotEmpty()) list.hits.toList().let { first -> kotlinx.coroutines.withContext(Dispatchers.IO) { saveBrowse(key, first) } }
         list.hits.toList()
+    }
+
+    // Discover and Coming soon as they last looked, kept on the phone, so the pages draw at once
+    // (even right after the app starts) while a fresh list loads behind them.
+    @kotlinx.serialization.Serializable
+    private data class BrowseSnapHit(val show: app.tvremote.core.search.Show, val options: List<SnapOption> = emptyList(), val releaseDate: String? = null)
+    private val browseJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val browseDir by lazy { java.io.File(app.cacheDir, "browse") }
+    private fun browseKey(mode: String, type: String, genre: app.tvremote.core.search.Genre?) = "$mode|$type|${genre?.label}|${prefs.myServices.sorted()}"
+    private fun browseFile(key: String) = java.io.File(browseDir, key.replace(Regex("[^A-Za-z0-9]"), "_") + ".json")
+
+    /**
+     * What the list for these filters showed last (this run, or saved from a recent one), with no
+     * network; null when there's nothing. Coming soon leaves out anything whose date has passed.
+     */
+    fun knownBrowse(mode: String, type: String, genre: app.tvremote.core.search.Genre?): List<SearchHit>? {
+        val key = browseKey(mode, type, genre)
+        browseLists[key]?.takeIf { it.hits.isNotEmpty() }?.let { return it.hits.toList() }
+        val f = browseFile(key)
+        if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 3 * 24 * 3600_000L) return null
+        val today = java.time.LocalDate.now().toString()
+        return runCatching {
+            browseJson.decodeFromString<List<BrowseSnapHit>>(f.readText())
+                .filter { mode != "soon" || (it.releaseDate ?: "") >= today }
+                .map { SearchHit(it.show, it.options.map(SnapOption::toOption), it.releaseDate) }
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun saveBrowse(key: String, hits: List<SearchHit>) {
+        runCatching {
+            browseDir.mkdirs()
+            val tmp = java.io.File(browseDir, browseFile(key).name + ".tmp")
+            tmp.writeText(browseJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(BrowseSnapHit.serializer()),
+                hits.take(60).map { BrowseSnapHit(it.show.copy(seasons = null), it.options.map(SnapOption::of), it.releaseDate) }))
+            tmp.renameTo(browseFile(key))
+        }
+    }
+
+    /** Loads Discover's and Coming soon's first lists in the background, so they're ready when opened. */
+    fun warmBrowse() {
+        if (tmdb == null) return
+        scope.launch {
+            // After My List's own start, which matters more.
+            delay(2500)
+            for (mode in listOf("trending", "soon")) {
+                val hits = runCatching { browse(mode, "all", null) }.getOrNull().orEmpty()
+                Prefetch.images(app, hits.take(18).map { it.show.poster })
+            }
+        }
     }
 
     /** Whether the list for these filters has more to load. */
     fun browseHasMore(mode: String, type: String, genre: app.tvremote.core.search.Genre?): Boolean =
-        browseLists["$mode|$type|${genre?.label}|${prefs.myServices.sorted()}"]?.done != true
+        browseLists[browseKey(mode, type, genre)]?.done != true
 
     /** One batch: how many titles TMDB returned (0 = the end), and those on your apps. */
     private suspend fun browseBatch(t: Tmdb, mode: String, type: String, genre: app.tvremote.core.search.Genre?, batch: Int): Pair<Int, List<SearchHit>> {
