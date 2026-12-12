@@ -27,6 +27,12 @@ jobs:
 
       # Opens real title pages on the JVM (Robolectric) with live TMDB data, so a screen that
       # crashes fails the build instead of reaching the phone.
+      # Robolectric's Android jar (about 150 MB from Maven Central, which rate-limits): kept between runs.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-android-all-14
+
       - name: Screen smoke tests
         env:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
