@@ -971,7 +971,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun allOff() = act {
         val st = smart
-        if (isSmart && st != null) { st.powerOff(); scope.launch { delay(3000); runCatching { st.refreshState() } }; return@act }
+        if (isSmart && st != null) { st.powerOff(); tvStaysOnNote(); scope.launch { delay(3000); runCatching { st.refreshState() } }; return@act }
         atvOffAt = System.currentTimeMillis()
         val atv = runCatching { appleTv.withClient { it.sleep() } }
         if (atv.isSuccess) appleTv.setAwake(false)
@@ -1007,8 +1007,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
     fun tvPower(on: Boolean) = act {
-        smart?.let { st -> if (on) st.powerOn() else st.powerOff(); delay(3000); runCatching { st.refreshState() }; return@act }
+        smart?.let { st -> if (on) st.powerOn() else { st.powerOff(); tvStaysOnNote() }; delay(3000); runCatching { st.refreshState() }; return@act }
         if (on) tv.powerOn() else tv.powerOff(); delay(3000); runCatching { tv.refreshPower() } }
+    /** A TV that ignores the Fire TV's "off" (it just shows No Signal): say so plainly after sleeping the Fire TV. */
+    private fun tvStaysOnNote() {
+        if (smart === fireTv && fireTv.entry?.cecPowerOff == false) say("The Fire TV is asleep. This TV doesn't turn off with it, so turn the TV off with its own remote.")
+    }
     fun appleTvPower(on: Boolean) = act {
         if (!on) atvOffAt = System.currentTimeMillis()
         appleTv.withClient { if (on) it.wake() else it.sleep() }; appleTv.setAwake(on)

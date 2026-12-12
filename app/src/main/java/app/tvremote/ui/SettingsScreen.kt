@@ -945,7 +945,7 @@ private fun FireTvCard(hub: DeviceHub, roomId: String, entry: TvEntry, active: B
                 null -> "Volume hasn't been tested yet."
             },
         )
-        if (entry.cecPowerOff == false) Note("The TV doesn't turn off with the Fire TV. Turn on Anynet+ Auto Turn Off on the TV, then test again.")
+        if (entry.cecPowerOff == false) Note("This TV doesn't turn off with the Fire TV (it shows No Signal). The app puts the Fire TV to sleep; turn the TV off with its own remote.")
         if (blocked) {
             Note("The Fire TV no longer allows this phone.", Palette.Amber)
             AppButton("Approve again", small = true) { AddTv.openFireTv(hub, roomId, "allow") }
