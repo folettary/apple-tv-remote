@@ -22,6 +22,8 @@ data class TvMazeShow(
     val network: TvMazeNamed? = null,
     val webChannel: TvMazeNamed? = null,
     val externals: TvMazeExternals? = null,
+    /** Its usual slot, e.g. "23:29" on Saturday, in its network's time zone. */
+    val schedule: TvMazeSchedule? = null,
 ) {
     val poster: String? get() = image?.medium ?: image?.original
     /** Where it airs or streams, e.g. "Prime Video" or "HBO". */
@@ -34,7 +36,13 @@ data class TvMazeShow(
 data class TvMazeImage(val medium: String? = null, val original: String? = null)
 
 @Serializable
-data class TvMazeNamed(val name: String? = null)
+data class TvMazeNamed(val name: String? = null, val country: TvMazeCountry? = null)
+
+@Serializable
+data class TvMazeCountry(val code: String? = null, val timezone: String? = null)
+
+@Serializable
+data class TvMazeSchedule(val time: String? = null, val days: List<String> = emptyList())
 
 @Serializable
 data class TvMazeExternals(val imdb: String? = null)
@@ -49,6 +57,10 @@ data class TvMazeEpisode(
     val season: Int = 0,
     val number: Int? = null,
     val airdate: String? = null, // "2024-03-08"
+    /** Start time in the network's time zone ("21:00"); blank for streaming-only shows. */
+    val airtime: String? = null,
+    /** The East Coast start as an instant ("2026-12-13T04:29:00+00:00"). */
+    val airstamp: String? = null,
     val summary: String? = null, // HTML
     val runtime: Int? = null,
     /** A still from the episode, when TVmaze has one. */
@@ -145,9 +157,10 @@ private data class TvMazeShowWithEpisodes(
     val network: TvMazeNamed? = null,
     val webChannel: TvMazeNamed? = null,
     val externals: TvMazeExternals? = null,
+    val schedule: TvMazeSchedule? = null,
     @kotlinx.serialization.SerialName("_embedded") val embedded: TvMazeEmbedded? = null,
 ) {
-    fun toShow() = TvMazeShow(id, name, status, premiered, type, summary, image, network, webChannel, externals)
+    fun toShow() = TvMazeShow(id, name, status, premiered, type, summary, image, network, webChannel, externals, schedule)
 }
 
 /** Ids of titles saved from TVmaze search in earlier versions look like "tvmaze:12345". */

@@ -1625,6 +1625,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         data object Unavailable : Availability
     }
     private val availabilityCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Availability>>()
+    /** A saved answer that changes at a known moment (a movie out tonight) is only good until then. */
+    private val availabilityUntil = java.util.concurrent.ConcurrentHashMap<String, java.time.Instant>()
+
+    /** When a movie's TV premiere on [date] counts as aired: TMDB has no time, so 9 PM local. */
+    private fun tvPremiereAt(date: java.time.LocalDate) = app.tvremote.core.search.AirTimes.tvAt(date, null, null, false)
 
     /** Drops the saved availability answer for a title, so the next ask is fresh. */
     fun forgetAvailability(id: String?) { if (id == null) availabilityCache.clear() else availabilityCache.remove(id) }
@@ -1632,7 +1637,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** [showId] is TMDB's ("movie/1", "tv/2"); other ids are matched through [imdbId]. Null if TMDB couldn't be reached. */
     suspend fun availability(showId: String, imdbId: String? = null): Availability? {
         val t = tmdb ?: return null
-        availabilityCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
+        availabilityCache[showId]?.takeIf {
+            System.currentTimeMillis() - it.first < 6 * 3600_000L && availabilityUntil[showId]?.let { u -> java.time.Instant.now().isBefore(u) } != false
+        }?.let { return it.second }
+        availabilityUntil.remove(showId)
         val tmdbId = if (showId.startsWith("movie/") || showId.startsWith("tv/")) showId
             else (imdbId ?: showId.takeIf { it.startsWith("tt") })?.let { tmdbCall { t.findByImdb(it) ?: "" } }?.ifBlank { null } ?: return null
         val type = tmdbId.substringBefore('/')
@@ -1649,7 +1657,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 // play, falling back to the Apple TV app or the app's search like any other title).
                 val recent = if (type == "movie") tmdbCall { listOfNotNull(t.justReleased(num)) }?.firstOrNull() else null
                 val opt = recent?.let { serviceFromNote(it.note, tmdbId) }
-                if (opt != null && opt.included) Availability.Streaming(listOf(opt)) else Availability.Unavailable
+                // Out today, but not until the app's usual drop time (midnight Eastern for most).
+                val dropsAt = if (recent != null && opt != null) app.tvremote.core.search.AirTimes.serviceDefault(recent.date, opt.serviceId) else null
+                when {
+                    opt == null || !opt.included -> Availability.Unavailable
+                    dropsAt != null && java.time.Instant.now().isBefore(dropsAt) -> {
+                        availabilityUntil[showId] = dropsAt
+                        Availability.Coming(recent!!.date, opt)
+                    }
+                    else -> Availability.Streaming(listOf(opt))
+                }
             } else {
                 // A series' date: the episode data's (what My Shows and its page show), when loaded.
                 val episodeDate = if (type == "tv") library.cached(showId)?.episodes?.firstOrNull { !it.aired }?.airDate else null
@@ -1686,7 +1703,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val since = library.byId(showId)?.recordingSince ?: return false
         val tv = tmdbCall { listOfNotNull(t.tvPremiere(num)) }?.firstOrNull() ?: return false
         if (TvAirings.channelFor(listOfNotNull(tv.note), prefs.yttvChannels) == null) return false
-        return !tv.date.isBefore(since) && !tv.date.isAfter(java.time.LocalDate.now())
+        return !tv.date.isBefore(since) && !java.time.Instant.now().isBefore(tvPremiereAt(tv.date))
     }
 
     private suspend fun withTvPremiere(t: Tmdb, num: Int, showId: String, a: Availability): Availability {
@@ -1697,7 +1714,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // Recorded only counts for an airing on or after the day you started recording it.
         val recorded = library.byId(showId)?.let { it.recordsOnYttv && !tv.date.isBefore(it.recordingSince) } == true
         val today = java.time.LocalDate.now()
-        if (recorded && !tv.date.isAfter(today)) return Availability.Streaming(listOf(library.yttvOption()))
+        val premiereAt = tvPremiereAt(tv.date)
+        if (recorded && !java.time.Instant.now().isBefore(premiereAt)) return Availability.Streaming(listOf(library.yttvOption()))
+        if (recorded && !tv.date.isAfter(today)) availabilityUntil[showId] = premiereAt
         if (tv.date.isBefore(today)) return a
         // Only on TV and you don't record it: nothing you could watch then, so it isn't "coming".
         // The title page still shows the channel and date (with "I record this") from [tvPremiere].

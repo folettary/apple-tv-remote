@@ -1,6 +1,7 @@
 package app.tvremote.devices
 
 import android.content.Context
+import app.tvremote.core.search.AirTimes
 import app.tvremote.core.search.EpisodeMatch
 import app.tvremote.core.search.ImageSet
 import app.tvremote.core.search.Show
@@ -56,6 +57,11 @@ data class SavedTitle(
      * you add a show, so only episodes that aired on or after it are offered there.
      */
     val recordedSince: String? = null,
+    /**
+     * When a series streams, set by you: minutes from midnight of the day its episodes are listed
+     * (-180 = 9 PM the night before). Null: the app's usual time for the app it streams on.
+     */
+    val streamMinutes: Int? = null,
 ) {
     /** Since when you record it; before this field existed, the day YouTube TV support shipped. */
     val recordingSince: LocalDate get() = recordedSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: RECORDING_SHIPPED
@@ -97,11 +103,21 @@ data class EpisodeItem(
     val streamDate: LocalDate? = null,
     /** [streamDate] is the network's usual next-day rule, not a listed date. */
     val streamGuess: Boolean = false,
+    /** When it airs on TV, where you are (TVmaze's listing time), if known. */
+    val tvAt: java.time.Instant? = null,
+    /** When it's out on your streaming app (the app's usual time, learned, or yours). */
+    val streamAt: java.time.Instant? = null,
+    /** The moment it's out the way [airDate] counts (TV for a recording, else streaming). */
+    val outAt: java.time.Instant? = null,
 ) {
     val key: String get() = key(season, number)
     val playable: Boolean get() = options.isNotEmpty()
-    val aired: Boolean get() = airDate?.let { !it.isAfter(LocalDate.now()) } ?: options.isNotEmpty()
+    /** Out now: from [outAt] when known (not from midnight of its day), else by day. */
+    val aired: Boolean get() = outAt?.let { !java.time.Instant.now().isBefore(it) }
+        ?: airDate?.let { !it.isAfter(LocalDate.now()) } ?: options.isNotEmpty()
     val isNew: Boolean get() = airDate?.let { !it.isBefore(LocalDate.now().minusDays(7)) && aired } ?: false
+    /** The local day it's out ([airDate] can be the listed day: Friday for a Thursday 9 PM drop). */
+    val outDay: LocalDate? get() = outAt?.atZone(java.time.ZoneId.systemDefault())?.toLocalDate() ?: airDate
     val code: String get() = "S$season E$number"
 
     companion object {
@@ -409,21 +425,48 @@ class Library(context: Context, private val hub: DeviceHub) {
      * broadcast (Dexter: Resurrection streams on Paramount+ on Friday, airs on Showtime on Sunday).
      * Null for a broadcast show, a service you don't have, or when TVmaze can't be reached.
      */
-    private suspend fun streamingList(showId: String, imdbId: String?, title: String, firstAirDate: String?): List<EpisodeMatch.Ep>? {
-        // One TVmaze look per show every few hours: My List, title pages and the shared availability
-        // answer all ask, and TVmaze only allows about 20 calls every 10 seconds.
-        streamingLists[showId]?.takeIf { System.currentTimeMillis() - it.first < (if (it.second == null) 20 * 60_000L else 3 * 3600_000L) }?.let { return it.second }
-        return streamingListNow(showId, imdbId, title, firstAirDate).also { streamingLists[showId] = System.currentTimeMillis() to it }
-    }
-    private val streamingLists = ConcurrentHashMap<String, Pair<Long, List<EpisodeMatch.Ep>?>>()
+    private suspend fun streamingList(showId: String, imdbId: String?, title: String, firstAirDate: String?): List<EpisodeMatch.Ep>? =
+        streamingListOf(mazeSeries(showId, imdbId, title, firstAirDate) ?: return null)
 
-    private suspend fun streamingListNow(showId: String, imdbId: String?, title: String, firstAirDate: String?): List<EpisodeMatch.Ep>? {
+    /**
+     * The show on TVmaze (its episodes' streaming days and TV listing times). One look per show
+     * every few hours: My List, title pages and the shared availability answer all ask, and TVmaze
+     * only allows about 20 calls every 10 seconds.
+     */
+    private suspend fun mazeSeries(showId: String, imdbId: String?, title: String, firstAirDate: String?): app.tvremote.core.search.TvMazeSeries? {
+        mazeSeriesCache[showId]?.takeIf { System.currentTimeMillis() - it.first < (if (it.second == null) 20 * 60_000L else 3 * 3600_000L) }?.let { return it.second }
+        return mazeSeriesNow(showId, imdbId, title, firstAirDate).also { mazeSeriesCache[showId] = System.currentTimeMillis() to it }
+    }
+    private val mazeSeriesCache = ConcurrentHashMap<String, Pair<Long, app.tvremote.core.search.TvMazeSeries?>>()
+
+    private suspend fun mazeSeriesNow(showId: String, imdbId: String?, title: String, firstAirDate: String?): app.tvremote.core.search.TvMazeSeries? {
         val known = mazeIds[showId]
         val s = runCatching { tvMaze.series(imdbId, title, known) }.getOrNull() ?: return null
         // Found by name only: the same show only if it premiered the same year.
         val year = s.show.premiered?.take(4)
         if (known == null && (imdbId == null || s.show.imdbId != imdbId) && (year == null || year != firstAirDate?.take(4))) return null
         mazeIds[showId] = s.show.id
+        return s
+    }
+
+    /**
+     * When each day's episode airs on TV where you are, from TVmaze's listing (TV networks only;
+     * a streaming-only show has no TV time). Earliest airing per day.
+     */
+    private fun tvTimes(s: app.tvremote.core.search.TvMazeSeries?): Map<LocalDate, java.time.Instant> {
+        val network = s?.show?.network ?: return emptyMap()
+        val zone = network.country?.timezone
+        val live = AirTimes.isLive(s.show.name, s.show.type)
+        val out = HashMap<LocalDate, java.time.Instant>()
+        for (e in s.episodes) {
+            val d = e.airdate?.let { runCatching { LocalDate.parse(it.take(10)) }.getOrNull() } ?: continue
+            val at = AirTimes.tvAt(d, e.airtime?.takeIf { it.isNotBlank() } ?: s.show.schedule?.time, zone, live)
+            out.merge(d, at) { a, b -> minOf(a, b) }
+        }
+        return out
+    }
+
+    private fun streamingListOf(s: app.tvremote.core.search.TvMazeSeries): List<EpisodeMatch.Ep>? {
         val web = s.show.webChannel?.name ?: return null
         val sid = Tmdb.serviceId(web) ?: return null
         val mine = hub.prefs.myServices
@@ -466,17 +509,40 @@ class Library(context: Context, private val hub: DeviceHub) {
             val tv = e.tvDate ?: return@map e
             if (tv.isBefore(since)) return@map e
             val ways = TvAirings.ways(tv, e.streamDate, e.streamDate != null, channel, recorded = true, today = today)
-            withRecording(e.copy(airDate = ways.outDate, tvChannel = channel), today)
+            withRecording(e.copy(airDate = ways.outDate, tvChannel = channel, outAt = outAt(ways, e.tvAt, e.streamAt, e.streamDate != null)), today)
         }
+    }
+
+    /** The moment an episode is out the way [ways] dates it: its TV airing for a recording, else streaming. */
+    private fun outAt(ways: TvAirings.Ways, tvAt: java.time.Instant?, streamAt: java.time.Instant?, streams: Boolean): java.time.Instant? = when {
+        ways.outDate == null -> null
+        ways.playOnYouTubeTv -> tvAt
+        streams -> streamAt ?: tvAt
+        else -> tvAt
+    }
+
+    /** The app a show's drop time follows: its next-day partner (Peacock for NBC), else the first of your apps. */
+    private fun partnerOrFirst(networks: List<String>, streamApps: List<String>): String? =
+        TvAirings.partnerApp(networks, streamApps) ?: streamApps.firstOrNull()
+
+    /** Sets (or clears, with null) when a series streams, and re-dates it. */
+    fun setStreamMinutes(id: String, minutes: Int?) {
+        val t = byId(id) ?: return
+        editGen.incrementAndGet()
+        save(_items.value.map { if (it.id == t.id) it.copy(streamMinutes = minutes) else it })
+        cache.remove(t.id)
+        rebuildScope.launch { runCatching { episodes(t.id, t.imdbId, t.title, refresh = true, allowPaid = false) } }
     }
 
     private fun withRecording(e: EpisodeItem, today: LocalDate): EpisodeItem {
         if (e.tvChannel == null) return e
-        val aired = e.tvDate?.let { !it.isAfter(today) } ?: return e
+        val now = java.time.Instant.now()
+        // On YouTube TV once it has started airing, not from midnight of its day.
+        val aired = e.tvAt?.let { !now.isBefore(it) } ?: e.tvDate?.let { !it.isAfter(today) } ?: return e
         if (!aired) return e
         val yttv = yttvOption()
         val streaming = e.options.filter { it.serviceId != "youtubetv" }
-        val streamingOut = e.streamDate?.let { !it.isAfter(today) } == true && streaming.isNotEmpty()
+        val streamingOut = (e.streamAt?.let { !now.isBefore(it) } ?: e.streamDate?.let { !it.isAfter(today) }) == true && streaming.isNotEmpty()
         return when {
             !streamingOut -> e.copy(options = listOf(yttv), pendingLink = false)
             hub.prefs.preferYttv -> e.copy(options = listOf(yttv) + streaming)
@@ -579,7 +645,8 @@ class Library(context: Context, private val hub: DeviceHub) {
             val apiShow = details.await()
             val series = seriesAsync.await()
             // Streaming days, for a show that streams before (or instead of) its TV broadcast.
-            val streamAsync = async { if (series == null || !StreamingDates.worthChecking(series.networks)) null else streamingList(showId, series.imdbId ?: imdbId, series.name.ifBlank { title }, series.firstAirDate) }
+            // TVmaze, for a show on TV: its streaming days and its TV listing times.
+            val mazeAsync = async { if (series == null || !StreamingDates.worthChecking(series.networks)) null else mazeSeries(showId, series.imdbId ?: imdbId, series.name.ifBlank { title }, series.firstAirDate) }
             if (series == null) {
                 // TMDB couldn't be reached (or doesn't know the show yet): keep what was shown last
                 // rather than a list numbered another way.
@@ -606,7 +673,9 @@ class Library(context: Context, private val hub: DeviceHub) {
             val tm = series?.episodes.orEmpty()
             val tmEps = tm.map { EpisodeMatch.Ep(it.season, it.number, it.name, date(it.airDate)) }
             val tmByKey = tmEps.associateBy { it.key }
-            val streamDay = StreamingDates.earlier(tmEps, streamAsync.await().orEmpty())
+            val maze = mazeAsync.await()
+            val streamDay = StreamingDates.earlier(tmEps, maze?.let { streamingListOf(it) }.orEmpty())
+            val tvTimes = tvTimes(maze)
             val today = LocalDate.now()
             val avail = availAsync.await()
             // Where it streams on your apps (YouTube TV's own on-demand aside), for the next-day rule.
@@ -628,6 +697,18 @@ class Library(context: Context, private val hub: DeviceHub) {
                     ?: continue
                 if (hit.key !in linkFor || (hit.season == sn && hit.number == n)) linkFor[hit.key] = ep
             }
+            // The streaming app's drop time: yours for the show, else learned from when the catalog
+            // first saw recent episodes, else the app's usual time.
+            val streamService = partnerOrFirst(networks, streamApps)
+            val learned = AirTimes.learn(tm.mapNotNull { e ->
+                val sa = linkFor["S${e.season}E${e.number}"] ?: return@mapNotNull null
+                // The day it was listed to stream, as the episodes below date it (the day after for a next-day partner).
+                val listed = streamDay["S${e.season}E${e.number}"] ?: date(e.airDate)?.let { if (nextDay) it.plusDays(1) else it } ?: return@mapNotNull null
+                val seen = sa.streamingOptions.filter { it.service.id == streamService }.mapNotNull { it.availableSince }.minOrNull()
+                    ?: return@mapNotNull null
+                listed to java.time.Instant.ofEpochSecond(seen)
+            })
+            val mine = byId(showId)?.streamMinutes
             val base = if (tm.isNotEmpty()) tm.map { e ->
                 val sa = linkFor["S${e.season}E${e.number}"]
                 val tv = date(e.airDate)
@@ -637,6 +718,13 @@ class Library(context: Context, private val hub: DeviceHub) {
                 val guess = early == null && nextDay && tv != null && !tv.isBefore(today.minusDays(14))
                 val stream = early ?: if (guess) tv!!.plusDays(1) else tv
                 val ways = TvAirings.ways(tv, stream, streamApps.isNotEmpty(), channel, recorded)
+                val tvAt = tv?.let { d -> if (networks.isEmpty() || StreamingDates.worthChecking(networks)) tvTimes[d] ?: AirTimes.tvAt(d, null, null, false) else null }
+                val streamAt = stream?.takeIf { streamApps.isNotEmpty() }?.let { d ->
+                    AirTimes.streamAt(
+                        d, streamService, tvAt = tvAt?.takeIf { early == null && !guess && d == tv }, nextDayGuess = guess,
+                        overrideMinutes = mine, learnedMinutes = learned,
+                    )
+                }
                 EpisodeItem(
                     season = e.season, number = e.number,
                     title = e.name?.takeIf { it.isNotBlank() } ?: sa?.title?.takeIf { it.isNotBlank() } ?: "Episode ${e.number}",
@@ -648,6 +736,8 @@ class Library(context: Context, private val hub: DeviceHub) {
                     tvChannel = channel?.takeIf { ways.onYouTubeTv },
                     streamDate = stream?.takeIf { streamApps.isNotEmpty() },
                     streamGuess = guess && streamApps.isNotEmpty(),
+                    tvAt = tvAt, streamAt = streamAt,
+                    outAt = outAt(ways, tvAt, streamAt, streamApps.isNotEmpty()),
                 )
             } else saEps.map { (sn, n, ep) ->
                 // TMDB doesn't list this show's episodes: the streaming catalog's list as it is.
@@ -657,7 +747,7 @@ class Library(context: Context, private val hub: DeviceHub) {
             // still listed and playable while the show streams on one of your apps; the link is
             // fetched on play. Never drop aired seasons just because the saved links lack them.
             val streams = base.any { it.options.isNotEmpty() } || show.streamingOptions.isNotEmpty() || apiShow == null
-            val needsTemplate = base.any { it.options.isEmpty() && it.airDate?.let { d -> !d.isAfter(today) } == true }
+            val needsTemplate = base.any { it.options.isEmpty() && it.aired }
             // Stand-in for a pending episode's link: the same app as the latest saved one.
             val template = if (!needsTemplate) null else (base.lastOrNull { it.options.isNotEmpty() && it.options.first().url.isNotBlank() }?.options?.firstOrNull()
                 ?: hub.watchOptions(show.streamingOptions).firstOrNull())?.copy(url = "")
@@ -667,7 +757,7 @@ class Library(context: Context, private val hub: DeviceHub) {
             val withPending = base.map { e ->
                 // Its streaming link is due when it streams, not when a recording of it is out.
                 val d = e.streamDate ?: e.airDate
-                val out = d != null && !d.isAfter(today)
+                val out = (e.streamAt ?: e.outAt)?.let { !java.time.Instant.now().isBefore(it) } ?: (d != null && !d.isAfter(today))
                 val recent = d != null && !d.isBefore(today.minusDays(30))
                 if (template != null && e.options.isEmpty() && out && mazeId == null && (apiShow == null || streams || recent))
                     e.copy(options = listOf(template), pendingLink = true)
@@ -838,7 +928,7 @@ class Library(context: Context, private val hub: DeviceHub) {
             upcoming = upcoming,
             released = released,
             ended = data.tvStatus == "Ended",
-            nextDate = upcoming?.airDate?.takeIf { !it.isBefore(today) } ?: premiere,
+            nextDate = upcoming?.outDay?.takeIf { !it.isBefore(today) } ?: premiere,
             watchedCount = aired.count { it.key in watched },
             airedCount = aired.size,
             release = releasePattern(episodes, released, data.tvStatus == "Ended"),
@@ -976,6 +1066,10 @@ private data class SnapEpisode(
     val tvChannel: String? = null,
     val streamDate: String? = null,
     val streamGuess: Boolean = false,
+    /** [EpisodeItem.tvAt], [EpisodeItem.streamAt], [EpisodeItem.outAt] as epoch seconds. */
+    val tvAt: Long? = null,
+    val streamAt: Long? = null,
+    val outAt: Long? = null,
 )
 
 @Serializable
@@ -998,6 +1092,8 @@ private data class SeriesSnap(
                 EpisodeItem(
                     it.season, it.number, it.title, date(it.airDate), it.options.map(SnapOption::toOption), it.pendingLink, it.summary, it.still,
                     tvDate = date(it.tvDate), tvChannel = it.tvChannel, streamDate = date(it.streamDate), streamGuess = it.streamGuess,
+                    tvAt = it.tvAt?.let(java.time.Instant::ofEpochSecond), streamAt = it.streamAt?.let(java.time.Instant::ofEpochSecond),
+                    outAt = it.outAt?.let(java.time.Instant::ofEpochSecond),
                 )
             },
             tvStatus, date(premiere), poster, outlet, recordChannel, streamApp,
@@ -1010,6 +1106,7 @@ private data class SeriesSnap(
                 SnapEpisode(
                     e.season, e.number, e.title, e.airDate?.toString(), e.options.map(SnapOption::of), e.pendingLink, e.summary, e.still,
                     e.tvDate?.toString(), e.tvChannel, e.streamDate?.toString(), e.streamGuess,
+                    e.tvAt?.epochSecond, e.streamAt?.epochSecond, e.outAt?.epochSecond,
                 )
             },
             d.tvStatus, d.premiere?.toString(), d.poster, d.outlet, d.recordChannel, d.streamApp,

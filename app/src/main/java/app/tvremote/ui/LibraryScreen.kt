@@ -573,7 +573,9 @@ private fun DatedRow(t: SavedTitle, st: SeriesStatus, onOpen: () -> Unit) {
                 style = MaterialTheme.typography.labelLarge, maxLines = 1,
             )
             Text(
-                date?.let { shortDate(it) } ?: (t.year?.takeIf { it > LocalDate.now().year }?.let { "$it" } ?: ""),
+                // This week: the time it's out ("8:29 PM"), not just the day.
+                next?.outAt?.takeIf { soon && next.outDay == date && !next.aired }?.let { clockTime(it) }
+                    ?: date?.let { shortDate(it) } ?: (t.year?.takeIf { it > LocalDate.now().year }?.let { "$it" } ?: ""),
                 color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1,
             )
         }

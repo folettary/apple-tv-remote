@@ -35,21 +35,30 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
         scope.launch {
             delay(30_000) // let the app settle first
             while (true) {
-                runCatching { check() }
-                delay(3 * 3600_000L)
+                val next = runCatching { check() }.getOrNull()
+                // Every few hours, or a couple of minutes after the next episode is out (tonight's
+                // 8:29 PM airing), whichever is sooner.
+                val untilNext = next?.let { java.time.Duration.between(java.time.Instant.now(), it).toMillis() + 2 * 60_000L }
+                delay((untilNext ?: Long.MAX_VALUE).coerceIn(60_000L, 3 * 3600_000L))
             }
         }
     }
 
-    suspend fun check() {
-        if (!prefs.episodeAlerts) return
+    /** Posts alerts for what's out now; returns when the next known episode is out (to check again then). */
+    suspend fun check(): java.time.Instant? {
+        if (!prefs.episodeAlerts) return null
+        val now = java.time.Instant.now()
+        var next: java.time.Instant? = null
         val seen = prefs.alertedEpisodes
         val seeded = prefs.alertsSeeded
         val nowSeen = seen.toMutableSet()
         val today = LocalDate.now()
         for (t in library.items.value.filter { it.isSeries }) {
             val data = runCatching { library.episodes(t.id, t.imdbId, t.title, refresh = true, allowPaid = false) }.getOrNull() ?: continue
-            // Out in the last few days, not watched, not announced yet.
+            data.episodes.mapNotNull { it.outAt }.filter { it.isAfter(now) }.minOrNull()?.let { at ->
+                if (next?.isBefore(at) != true) next = at
+            }
+            // Out (at its air or streaming time, not from midnight) in the last few days, not watched, not announced yet.
             val fresh = data.episodes.filter { ep ->
                 val d = ep.airDate
                 ep.aired && d != null && !d.isBefore(today.minusDays(3)) &&
@@ -70,6 +79,7 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
         }
         prefs.alertedEpisodes = if (nowSeen.size > 600) nowSeen.toList().takeLast(400).toSet() else nowSeen
         prefs.alertsSeeded = true
+        return next
     }
 
     private suspend fun postMovie(t: SavedTitle, service: String) {
