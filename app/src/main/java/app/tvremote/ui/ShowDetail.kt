@@ -392,6 +392,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     items(eps.filter { it.season == shownSeason }.distinctBy { it.key }, key = { it.key }) { ep ->
                         EpisodeRow(
                             ep = ep,
+                            // The next episode to watch opens already expanded.
+                            startExpanded = ep.key == hero?.key,
                             // Nothing to mark for an episode that isn't out yet.
                             watched = if (ep.aired) savedTitle?.watched?.contains(ep.key) else null,
                             onToggleWatched = { hub.library.setWatched(ref.id, listOf(ep.key), it) },
@@ -592,13 +594,14 @@ fun ServiceBadge(opt: WatchOption, sizeDp: Int) {
 @Composable
 private fun EpisodeRow(
     ep: EpisodeItem,
+    startExpanded: Boolean = false,
     watched: Boolean?,
     onToggleWatched: (Boolean) -> Unit,
     onPlay: (WatchOption) -> Unit,
     hub: DeviceHub,
     title: String,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(ep.key, startExpanded) { mutableStateOf(startExpanded) }
     var choosing by remember(ep.key) { mutableStateOf(false) }
     val best = if (ep.aired) ep.options.firstOrNull() else null
     Column(

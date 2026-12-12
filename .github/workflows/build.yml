@@ -38,6 +38,19 @@ jobs:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
         run: ./gradlew :app:testDebugUnitTest
 
+      # Pictures of the top bars with the house indicator (HouseIndicatorLayoutTest), to check by eye.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: house-indicator-screens
+          path: app/build/house-indicator
+          if-no-files-found: ignore
+
+      # The same pictures in the log, for a reviewer who can read logs but not download artifacts.
+      - name: House indicator pictures (base64)
+        if: always() && github.event_name == 'pull_request'
+        run: for f in app/build/house-indicator/*.png; do [ -f "$f" ] && echo "IMG $(basename "$f") $(base64 -w0 "$f")"; done; true
+
       - name: Build APK
         env:
           SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}

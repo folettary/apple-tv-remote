@@ -44,10 +44,13 @@
             </intent-filter>
         </activity>
 
-        <!-- Compact remote that floats over other apps; opened from the notification and Quick Settings tile. -->
+        <!-- Compact remote that floats over other apps; opened from the notification and Quick Settings tile.
+             showWhenLocked: the tile opens it over the lock screen without unlocking. It only sends
+             remote keys (no app launches), so nothing on the phone is reachable from it. -->
         <activity
             android:name=".ui.QuickRemoteActivity"
             android:exported="false"
+            android:showWhenLocked="true"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
             android:screenOrientation="portrait"

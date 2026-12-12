@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -315,7 +316,65 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
 
 /** The room, small, at the top right of the Remote tab: tap to pick another TV or add one. */
 @Composable
-internal fun RoomPicker(hub: DeviceHub) = TvSwitcher(hub, compact = false, modifier = Modifier, small = true)
+internal fun RoomPicker(hub: DeviceHub, open: androidx.compose.runtime.MutableState<Boolean>? = null) = TvSwitcher(hub, compact = false, modifier = Modifier, small = true, openState = open)
+
+/**
+ * The house pill's look: the house whose Wi-Fi you're on (green), or grey "No house". It says
+ * nothing about the TV: the check/cross on the TV button does that. Null while the first check runs.
+ */
+@Composable
+private fun houseState(hub: DeviceHub): Pair<String, Color>? {
+    val here by hub.hereHouse.collectAsState()
+    val ready by hub.playReady.collectAsState()
+    val changes by hub.prefs.changes.collectAsState()
+    val name = remember(here, changes) { hub.houseName(here) }
+    return when {
+        name != null -> name to Palette.Green
+        ready == false -> "No house" to Palette.TextDim
+        else -> null
+    }
+}
+
+/**
+ * Which house you're connected to: "⌂ Dad's House" with a green house while you're on its
+ * Wi-Fi, grey "No house" off every house's Wi-Fi. [short] keeps the first word ("Dad's").
+ * With [fitIn], the pill never takes more than that width: the name goes, the house stays,
+ * rather than anything being cut off or overlapping.
+ */
+@Composable
+internal fun HousePill(hub: DeviceHub, modifier: Modifier = Modifier, short: Boolean = false, fitIn: Dp? = null, onClick: (() -> Unit)? = null) {
+    val (label, color) = houseState(hub) ?: return
+    val text = if (short && color == Palette.Green) label.substringBefore(' ') else label
+    val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val showName = fitIn == null || remember(text, style, density) {
+        with(density) { measurer.measure(text, style, maxLines = 1).size.width.toDp() }
+    } + PillChrome <= fitIn
+    if (fitIn != null && !showName && fitIn < PillIconOnly) return
+    Row(
+        modifier.clip(RoundedCornerShape(50)).then(if (onClick != null) Modifier.clickable { Haptics.click(); onClick() } else Modifier)
+            .background(Palette.SurfaceHigh)
+            .then(if (showName) Modifier.padding(start = 9.dp, end = 11.dp) else Modifier.size(PillIconOnly))
+            .then(if (showName) Modifier.height(32.dp) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Rounded.Home, if (showName) null else label, tint = color, modifier = Modifier.size(16.dp))
+        if (showName) {
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text, style = style,
+                color = if (color == Palette.Green) Palette.Text else Palette.TextDim,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** The pill around its text: start padding, icon, gap, end padding. */
+private val PillChrome = 9.dp + 16.dp + 5.dp + 11.dp + 2.dp
+private val PillIconOnly = 32.dp
 
 /**
  * Where Play will go: "▶ Living Room · Apple TV", tap to play somewhere else. Shown on Discover,
@@ -359,10 +418,12 @@ internal fun roomPlayerName(hub: DeviceHub, roomId: String): String? {
  * Everything (remote, Apps, Play, notification) follows the TV picked here.
  */
 @Composable
-private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false, bare: Boolean = false, iconOnly: Boolean = false) {
+private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false, bare: Boolean = false, iconOnly: Boolean = false, openState: androidx.compose.runtime.MutableState<Boolean>? = null) {
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
-    var open by remember { mutableStateOf(false) }
+    val ownOpen = remember { mutableStateOf(false) }
+    var open by (openState ?: ownOpen)
+    val house = if (playTarget && !compact) houseState(hub) else null
     val tvs = remember(changes, activeId) { hub.allTvs() }
     val here by hub.hereHouse.collectAsState()
     // With more than one house: rooms grouped under their house, the house you're at first.
@@ -377,7 +438,13 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
     }
     val on by hub.activeOn.collectAsState()
     Box(modifier) {
-        if (iconOnly) Box(Modifier.size(40.dp)) {
+        if (iconOnly) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+            // Which house, next to the TV button (whose check/cross says whether devices answer).
+            // It takes only the room the page titles leave, so it never runs into them.
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).padding(start = 8.dp, end = 8.dp), contentAlignment = Alignment.CenterEnd) {
+                HousePill(hub, Modifier.widthIn(max = maxWidth), short = true, fitIn = maxWidth) { open = true }
+            }
+            Box(Modifier.size(40.dp)) {
             Box(
                 Modifier.tactile(CircleShape) { open = true }.size(40.dp).background(Palette.SurfaceHigh),
                 contentAlignment = Alignment.Center,
@@ -398,13 +465,25 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
                     )
                 }
             }
+            }
         } else Row(
             Modifier.clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); open = true }
                 .then(if (playTarget && !bare) Modifier.background(Palette.SurfaceHigh).padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp) else Modifier)
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (playTarget) {
+            if (house != null) {
+                // Title pages: the house first, in its state's color, then the room and player.
+                Icon(Icons.Rounded.Home, null, tint = house.second, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    house.first, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                    color = if (house.second == Palette.Green) Palette.Text else Palette.TextDim,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 120.dp),
+                )
+                Text(" · ", style = MaterialTheme.typography.labelLarge, color = Palette.TextDim, maxLines = 1)
+            } else if (playTarget) {
                 Icon(Icons.Rounded.PlayArrow, null, tint = Palette.Accent, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
             }

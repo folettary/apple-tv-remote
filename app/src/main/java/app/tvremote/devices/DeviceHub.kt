@@ -410,6 +410,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return prefs.houses.sortedBy { if (it.id == here) 0 else 1 }.map { it to roomsIn(it.id) }
     }
 
+    /** A house's name, or null for no house or one that was removed. */
+    fun houseName(id: String?): String? = id?.let { i -> prefs.houses.firstOrNull { it.id == i }?.name }
+
     private val _hereHouse = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** The house whose Wi-Fi the phone is on, once known (null: unknown or none). */
     val hereHouse: kotlinx.coroutines.flow.StateFlow<String?> = _hereHouse
@@ -473,6 +476,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         _playReady.value = found != null
         (found ?: known).also { _hereHouse.value = it }
     }
+
+    /** For layout tests: as if the phone were at [house], its devices answering or not. */
+    internal fun pretendAt(house: String?, ready: Boolean?) { _hereHouse.value = house; _playReady.value = ready; houseCheckedAt = System.currentTimeMillis() + 3_600_000 }
 
     /** Re-checks [playReady] in the background, at most every few seconds. */
     fun refreshHouse(force: Boolean = false) {

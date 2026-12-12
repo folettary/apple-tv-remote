@@ -93,8 +93,9 @@ class RemoteService : Service() {
                 Status(tvOn == true, tvPart ?: hub.activeName, atvAwake == true && atv == LinkStatus.CONNECTED, atvPart, volPart)
             }
             }.combine(hub.nowPlaying) { st, np -> st to np }
-                .distinctUntilChanged().debounce(250).collect { (st, np) ->
-                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(st, np))
+                .combine(combine(hub.hereHouse, hub.playReady, hub.prefs.changes) { h, r, _ -> Place(hub.houseName(h), r, hub.activeName) }) { (st, np), place -> Triple(st, np, place) }
+                .distinctUntilChanged().debounce(250).collect { (st, np, place) ->
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(st, np, place))
                 }
         }
     }
@@ -140,7 +141,16 @@ class RemoteService : Service() {
         }
     }
 
-    private fun build(status: Status, np: app.tvremote.devices.DeviceHub.NowPlaying?): Notification {
+    /** Which house the phone is at (null: none or not known yet), whether it was checked, and the room. */
+    private data class Place(val house: String?, val ready: Boolean?, val room: String) {
+        /**
+         * The notification header, collapsed and expanded: "Dad's House · Living Room", "No house",
+         * or nothing before the first check. Android cuts the header line off cleanly if it's long.
+         */
+        val header: String? get() = if (house != null) "$house · $room" else "No house".takeIf { ready == false }
+    }
+
+    private fun build(status: Status, np: app.tvremote.devices.DeviceHub.NowPlaying?, place: Place? = null): Notification {
         val small = RemoteViews(packageName, R.layout.notification_small)
         val big = RemoteViews(packageName, R.layout.notification_big)
         big.setTextViewText(R.id.n_status, status.styled())
@@ -180,10 +190,18 @@ class RemoteService : Service() {
         val npText = np?.let { (if (it.paused) "Paused" else "Playing") + " · " + (it.app ?: it.device) }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(if (status.tvOn) R.drawable.ic_tv_on else R.drawable.ic_tv_off)
+            // Status bar icon: TV when it's on; otherwise a house when you're at one (connected to
+            // the house, TV not on), a crossed-out house when you're at none. Old icon before the first check.
+            .setSmallIcon(when {
+                status.tvOn -> R.drawable.ic_tv_on
+                place?.house != null -> R.drawable.ic_house
+                place?.ready == false -> R.drawable.ic_house_off
+                else -> R.drawable.ic_tv_off
+            })
             .setContentTitle("TV Remote")
             .setContentText(npText ?: status.plain)
-            .setSubText(npText ?: status.plain)
+            // The header line, shown collapsed and expanded: which house you're connected to.
+            .setSubText(place?.header ?: npText ?: status.plain)
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(small)
             .setCustomBigContentView(big)
@@ -195,6 +213,8 @@ class RemoteService : Service() {
             .setSilent(true)
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            // Show the whole remote on the lock screen, even with "hide content" on. The buttons are
+            // broadcasts, so they work without unlocking; only "Open full remote" asks to unlock.
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
@@ -216,7 +236,13 @@ class RemoteService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "remote"
+        /**
+         * A new channel id: a channel's importance can't be raised once made, and the old
+         * "remote" channel was low importance, which phones (Samsung included) treat as silent
+         * and keep off the lock screen. This one is default importance with no sound or buzz.
+         */
+        const val CHANNEL_ID = "remote_lock"
+        private const val OLD_CHANNEL_ID = "remote"
         const val NOTIFICATION_ID = 1
         const val ACTION_STOP = "app.tvremote.STOP"
 
@@ -274,11 +300,19 @@ class RemoteService : Service() {
 
         fun createChannel(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java)
+            // Android refuses to delete a channel a running remote is still posted on; it goes next start.
+            if (nm.getNotificationChannel(OLD_CHANNEL_ID) != null) runCatching { nm.deleteNotificationChannel(OLD_CHANNEL_ID) }
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 nm.createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, "Remote controls", NotificationManager.IMPORTANCE_LOW).apply {
-                        description = "Always-available remote in the notification shade"
+                    NotificationChannel(CHANNEL_ID, "Remote controls", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                        description = "Always-available remote in the notification shade and on the lock screen"
                         setShowBadge(false)
+                        // Never makes a sound or buzzes: it's a remote, not an alert.
+                        setSound(null, null)
+                        enableVibration(false)
+                        enableLights(false)
+                        // The buttons show on the lock screen even when lock screen content is hidden.
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     },
                 )
             }
