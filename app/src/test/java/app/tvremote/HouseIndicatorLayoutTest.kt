@@ -17,10 +17,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsNode
@@ -48,7 +45,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 abstract class HouseIndicatorLayoutBase {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = androidx.compose.ui.test.junit4.createAndroidComposeRule<androidx.activity.ComponentActivity>()
     private val app get() = ApplicationProvider.getApplicationContext<TvRemoteApp>()
     abstract val tag: String
 
@@ -65,12 +62,15 @@ abstract class HouseIndicatorLayoutBase {
     private fun tv(): Rect = compose.onAllNodesWithContentDescription("Play in", substring = true, useUnmergedTree = true)
         .fetchSemanticsNodes().first().boundsInRoot
 
-    private fun shot(name: String) {
+    /** A picture for a look by eye; best effort, the bounds checks below are what pass or fail. */
+    private fun shot(name: String) = runCatching {
         compose.waitForIdle()
-        val bmp = compose.onNodeWithTag("screen").captureToImage().asAndroidBitmap()
+        val view = compose.activity.window.decorView.rootView
+        val bmp = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
+        compose.runOnUiThread { view.draw(android.graphics.Canvas(bmp)) }
         val dir = java.io.File("build/house-indicator").apply { mkdirs() }
         java.io.FileOutputStream(java.io.File(dir, "$tag-$name.png")).use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-    }
+    }.onFailure { println("$tag-$name: no picture ($it)") }
 
     private fun screenWidth(): Float = compose.onNodeWithTag("screen").fetchSemanticsNode().boundsInRoot.right
 
