@@ -363,12 +363,12 @@ private fun HouseUnder(hub: DeviceHub, onClick: () -> Unit, button: @Composable 
         val b = parts[0].measure(androidx.compose.ui.unit.Constraints())
         val left = 8.dp.roundToPx()
         val slot = left + b.width
-        val t = parts.getOrNull(1)?.measure(androidx.compose.ui.unit.Constraints(maxWidth = 72.dp.roundToPx()))
+        val t = parts.getOrNull(1)?.measure(androidx.compose.ui.unit.Constraints(maxWidth = 70.dp.roundToPx()))
         val gap = 3.dp.roundToPx()
         layout(slot, b.height + (t?.let { gap + it.height } ?: 0)) {
             b.place(left, 0)
-            // Centered on the button, but never more than 12 dp past its right edge.
-            t?.place(minOf(left + (b.width - t.width) / 2, slot + 12.dp.roundToPx() - t.width), b.height + gap)
+            // Centered on the button, but never more than 16 dp past its right edge (the pages keep 20 dp there).
+            t?.place(minOf(left + (b.width - t.width) / 2, slot + 16.dp.roundToPx() - t.width), b.height + gap)
         }
     }
 }

@@ -120,7 +120,7 @@ abstract class HouseIndicatorLayoutBase {
         assertTrue("$tag: the house shows under every TV button (${names.size})", names.size == 4)
         names.forEach { r ->
             assertTrue("$tag: house name off screen $r", r.right <= w + 0.5f && r.left >= 0f)
-            assertTrue("$tag: house name wider than allowed $r", r.width <= 72.5f * dp)
+            assertTrue("$tag: house name wider than allowed $r", r.width <= 70.5f * dp)
             titles.forEach { t -> assertTrue("$tag: house name $r runs into title $t", !overlaps(r, t)) }
             tvs.forEach { t -> assertTrue("$tag: house name $r covers the TV button $t", !overlaps(r, t)) }
         }
