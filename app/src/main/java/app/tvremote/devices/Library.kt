@@ -517,7 +517,11 @@ class Library(context: Context, private val hub: DeviceHub) {
         val since = saved.recordingSince
         return plain.map { e ->
             val tv = e.tvDate ?: return@map e
-            if (tv.isBefore(since)) return@map e
+            // Recorded if it airs after you turned recording on. By the airing's moment when known:
+            // a late-night network listing (SNL, 11:29 PM Eastern) can fall on the next local day,
+            // and it still gets recorded when it hadn't aired yet.
+            val sinceAt = since.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()
+            if (e.tvAt?.isBefore(sinceAt) ?: tv.isBefore(since)) return@map e
             val ways = TvAirings.ways(tv, e.streamDate, e.streamDate != null, channel, recorded = true, today = today)
             withRecording(e.copy(airDate = ways.outDate, tvChannel = channel, outAt = outAt(ways, e.tvAt, e.streamAt, e.streamDate != null)), today)
         }
