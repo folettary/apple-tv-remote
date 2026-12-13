@@ -9,6 +9,8 @@ import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
 import app.tvremote.core.atv.SearchPick
 import app.tvremote.core.search.AirTimes
+import app.tvremote.core.search.MyApps
+import app.tvremote.core.search.PrimeChannel
 import app.tvremote.core.search.Ranking
 import app.tvremote.core.search.SearchHit
 import app.tvremote.ui.Prefetch
@@ -1948,7 +1950,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val list = fetched
             .mapNotNull { (p, kind) ->
                 // A channel inside Prime Video (MGM+): yours when you ticked it, and it plays in Prime Video.
-                val channel = app.tvremote.core.search.MyApps.primeChannelName(p.name)
+                val channel = MyApps.primeChannelName(p.name)
                 if (channel != null) {
                     if (kind != "subscription" || !apps.hasPrimeChannel(channel)) return@mapNotNull null
                     return@mapNotNull WatchOption(
@@ -2051,7 +2053,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return runCatching { t.imdbId(showId) }.getOrNull()
     }
 
-    private var providerIdsFor: Pair<app.tvremote.core.search.MyApps, Map<String, List<Int>>>? = null
+    private var providerIdsFor: Pair<MyApps, Map<String, List<Int>>>? = null
 
     /** TMDB's provider ids for each of your services (Hulu counts when you watch it inside Disney+). */
     private suspend fun myProviderIds(t: Tmdb): Map<String, List<Int>> {
@@ -2062,7 +2064,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             .flatten().distinctBy { it.id }
         val ids = all.mapNotNull { p ->
             // Your Prime Video channels (MGM+) are found with Prime Video.
-            app.tvremote.core.search.MyApps.primeChannelName(p.name)?.let { ch -> return@mapNotNull if (apps.hasPrimeChannel(ch)) "prime" to p.id else null }
+            MyApps.primeChannelName(p.name)?.let { ch -> return@mapNotNull if (apps.hasPrimeChannel(ch)) "prime" to p.id else null }
             Tmdb.serviceId(p.name)?.let { it to p.id }
         }
             .filter { (sid, _) -> sid in mine || (sid == "hulu" && ("disney" in mine || "hulu" in mine)) }
@@ -2392,8 +2394,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         StreamingSearch(prefs.searchApiKey.orEmpty()).options(byCountry, myApps)
 
     /** Your apps, your order for them, and the channels you get inside Prime Video. */
-    val myApps: app.tvremote.core.search.MyApps
-        get() = app.tvremote.core.search.MyApps(prefs.myServices, prefs.appOrder, prefs.primeChannels)
+    val myApps: MyApps
+        get() = MyApps(prefs.myServices, prefs.appOrder, prefs.primeChannels)
 
     /**
      * Your apps, their order or your Prime channels changed: every answer about where titles play
@@ -2406,10 +2408,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         library.reloadAll()
     }
 
-    private var primeChannelList: List<app.tvremote.core.search.PrimeChannel>? = null
+    private var primeChannelList: List<PrimeChannel>? = null
 
     /** The channels sold inside Prime Video, most watched first, with their logos (looked up once). */
-    suspend fun primeChannels(): List<app.tvremote.core.search.PrimeChannel> {
+    suspend fun primeChannels(): List<PrimeChannel> {
         primeChannelList?.let { return it }
         val t = tmdb ?: return emptyList()
         return tmdbCall { t.primeChannels().takeIf { it.isNotEmpty() } }?.also { list ->
@@ -2419,7 +2421,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /** The key a channel's logo is kept under, beside the apps' logos. */
-    fun channelIconKey(channel: String) = "channel_" + app.tvremote.core.search.MyApps.channelKey(channel)
+    fun channelIconKey(channel: String) = "channel_" + MyApps.channelKey(channel)
 }
 
 /** A show paused this long, with nothing new from it, is treated as left over (see playingNow). */
