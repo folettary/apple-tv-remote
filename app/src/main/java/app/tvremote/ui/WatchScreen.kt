@@ -134,7 +134,8 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 
     // Live search: results follow the text as you type. Waits for a short pause so each
     // keystroke doesn't spend a search from the free daily quota; repeats come from a cache.
-    LaunchedEffect(if (live) query else submitted, query.isBlank()) {
+    var retryTick by remember { mutableStateOf(0) }
+    LaunchedEffect(if (live) query else submitted, query.isBlank(), retryTick) {
         val q = (if (live) query else submitted).trim()
         if (query.isBlank()) { results = null; error = null; loading = false; return@LaunchedEffect }
         if (q.length < 2) {
@@ -218,12 +219,9 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         if (hits != null || loading || error != null) {
             // Searching: results take over the page, across both Discover and Coming soon.
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (loading && hits == null) item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Palette.Text, strokeWidth = 2.dp)
-                    }
-                }
-                error?.let { msg -> item { Text(msg, color = Palette.Red) } }
+                // Searching: placeholder cards shaped like results, not a spinner.
+                if (loading && hits == null) items(3) { Placeholder(Modifier.fillMaxWidth().height(150.dp), radius = 22.dp) }
+                error?.let { msg -> item { ErrorCard("Search didn't work", msg) { retryTick++ } } }
                 if (hits != null) {
                     if (hits.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
                     items(hits.distinctBy { it.show.id }, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
@@ -328,9 +326,10 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
                     repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                 }
             }
+            // The next batch on its way: a row of placeholder posters where it will land.
             if (loadingMore) item {
-                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(3) { Placeholder(Modifier.weight(1f).aspectRatio(2f / 3f)) }
                 }
             }
         }
@@ -353,7 +352,7 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
                 color = if (on) Palette.Text else Palette.TextDim, style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
                     .background(if (on) Palette.SurfaceHighest else Color.Transparent)
-                    .clickable { onSelect(k) }.padding(vertical = 9.dp),
+                    .clickable { Haptics.tick(); onSelect(k) }.padding(vertical = 9.dp),
             )
         }
     }
@@ -385,7 +384,7 @@ private fun Chip(label: String, on: Boolean, compact: Boolean = false, onClick: 
         style = MaterialTheme.typography.labelLarge,
         maxLines = 1,
         modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Palette.Text else Palette.SurfaceHigh)
-            .clickable(onClick = onClick).padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp),
+            .clickable { Haptics.tick(); onClick() }.padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp),
     )
 }
 
@@ -410,32 +409,9 @@ private fun SearchField(value: String, loading: Boolean, onChange: (String) -> U
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (loading) CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+        if (loading) BusyDot(8.dp)
         if (value.isNotEmpty()) IconButton(onClick = onClear) { Icon(Icons.Rounded.Clear, "Clear", tint = Palette.TextDim) }
         else IconButton(onClick = onVoice) { Icon(Icons.Rounded.Mic, "Voice search", tint = Palette.Text) }
-    }
-}
-
-/** tvOS-style grid of the user's apps, with their real icons. */
-@Composable
-private fun AppGrid(hub: DeviceHub) {
-    val mine = Services.all.filter { it.apiId in hub.prefs.myServices }
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        mine.chunked(3).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                row.forEach { svc ->
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { hub.launchService(svc) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        AppIconImage(svc, RoundedCornerShape(22.dp), Modifier.fillMaxWidth().aspectRatio(1f))
-                        Spacer(Modifier.height(6.dp))
-                        Text(svc.displayName, style = MaterialTheme.typography.labelMedium, color = Palette.TextDim, maxLines = 1)
-                    }
-                }
-                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
     }
 }
 
@@ -462,7 +438,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
             Column(Modifier.weight(1f)) {
                 Text(show.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    listOfNotNull(show.year?.toString(), if (show.isSeries) "Series" else "Movie").joinToString(" · "),
+                    listOfNotNull(show.year?.toString(), if (show.isSeries) "Show" else "Movie").joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                 )
                 Spacer(Modifier.height(6.dp))
@@ -491,7 +467,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
             // One tap adds (or removes) without leaving search.
             IconButton(onClick = {
                 Haptics.click()
-                if (savedEntry != null) hub.library.remove(savedEntry.id) else hub.library.add(show)
+                if (savedEntry != null) hub.library.removeWithUndo(savedEntry.id) else hub.library.add(show)
             }) {
                 Icon(
                     if (isSaved) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
@@ -500,7 +476,27 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
                 )
             }
         }
+        // A show in My List plays your next episode, the same as its page and My List (and asks
+        // YouTube TV or the streaming app when both have it).
+        val next = remember(savedEntry, show.id) {
+            savedEntry?.takeIf { show.isSeries }?.let { t ->
+                hub.library.cached(t.id)?.let { d -> hub.library.status(t, d).let { it.nextUp ?: it.latest } }
+            }?.takeIf { it.aired && it.options.isNotEmpty() }
+        }
+        var choosing by remember(show.id) { mutableStateOf(false) }
+        fun playNext(opt: app.tvremote.core.search.WatchOption) {
+            val t = savedEntry ?: return
+            val ep = next ?: return
+            Guard.play(hub, "Play ${show.title}") { hub.library.play(t.id, show.title, ep, opt) }
+        }
+        if (choosing && next != null) PlayChoiceDialog(next, onDismiss = { choosing = false }) { choosing = false; playNext(it) }
         when {
+            show.isSeries && next != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmallAction("Episodes", Modifier.weight(1f)) { onOpen(ref) }
+                SmallAction("Play ${next.code}", Modifier.weight(1f).playDim(), filled = true) {
+                    if (playChoices(next).size == 2) choosing = true else playNext(next.options.first())
+                }
+            }
             show.isSeries -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallAction("Episodes", Modifier.weight(1f)) { onOpen(ref) }
                 if (best != null) SmallAction("Play on ${best.serviceName}", Modifier.weight(1f).playDim(), filled = true) { Guard.play(hub, "Play ${show.title}") { hub.watch(best, show.title, series = true) } }
@@ -528,27 +524,31 @@ private fun SortMenu(sort: String, soonOnly: Boolean, onSort: (String) -> Unit) 
     val labels = listOf("trending" to "Trending", "popular" to "Popular", "new" to "Newest")
     Box {
         Row(
-            Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = !soonOnly) { open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+            Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = !soonOnly) { Haptics.tick(); open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.AutoMirrored.Rounded.Sort, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text(if (soonOnly) "Soonest" else labels.first { it.first == sort }.second, style = MaterialTheme.typography.labelLarge, color = Palette.Text)
         }
-        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = Palette.SurfaceHigh) {
+        if (open) AppSheet("Sort", onDismiss = { open = false }) {
             labels.forEach { (k, label) ->
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(label, fontWeight = if (k == sort) FontWeight.Bold else FontWeight.Normal) },
-                    onClick = { onSort(k); open = false },
-                )
+                SheetRow(label, sortHints[k], selected = k == sort) { onSort(k); open = false }
             }
         }
     }
 }
 
+private val sortHints = mapOf(
+    "trending" to "What people are watching this week",
+    "popular" to "Most popular overall",
+    "newest" to "Latest releases first",
+    "new" to "Latest releases first",
+)
+
 @Composable
 private fun FilterButton(active: Int, onClick: () -> Unit) {
-    Box(Modifier.size(36.dp).clip(CircleShape).background(if (active > 0) Palette.Text else Palette.Surface).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(36.dp).clip(CircleShape).background(if (active > 0) Palette.Text else Palette.Surface).clickable { Haptics.tick(); onClick() }, contentAlignment = Alignment.Center) {
         Icon(Icons.Rounded.Tune, "Filters", tint = if (active > 0) Palette.Background else Palette.Text, modifier = Modifier.size(18.dp))
     }
 }

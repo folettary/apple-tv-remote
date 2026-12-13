@@ -38,7 +38,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -102,7 +101,7 @@ fun SettingsScreen(hub: DeviceHub) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("For example Dad's. Next you'll name its first room and add its devices, on that house's Wi-Fi.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-                    OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("e.g. Dad's") })
+                    AppTextField(text, { text = it }, label = "House name", placeholder = "e.g. Dad's", autoFocus = true)
                 }
             },
             confirmButton = {
@@ -336,7 +335,7 @@ private fun HousePage(hub: DeviceHub, id: String, onOpenRoom: (String) -> Unit, 
         AppDialog(
             onDismissRequest = { renaming = false },
             title = { Text("Rename house") },
-            text = { OutlinedTextField(text, { text = it }, singleLine = true) },
+            text = { AppTextField(text, { text = it }, label = "House name", autoFocus = true) },
             confirmButton = { AppButton(style = ButtonStyle.Primary, enabled = text.isNotBlank(), onClick = { hub.renameHouse(id, text); renaming = false }) { Text("Save") } },
             dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { renaming = false }) { Text("Cancel") } },
         )
@@ -465,8 +464,8 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         AppDialog(
             onDismissRequest = { renamingRoom = false },
             title = { Text("Rename room") },
-            text = { OutlinedTextField(text, { text = it }, singleLine = true) },
-            confirmButton = { AppButton(style = ButtonStyle.Quiet, onClick = { hub.renameTv(id, text); renamingRoom = false }) { Text("Save") } },
+            text = { AppTextField(text, { text = it }, label = "Room name", autoFocus = true) },
+            confirmButton = { AppButton(style = ButtonStyle.Quiet, enabled = text.isNotBlank(), onClick = { hub.renameTv(id, text); renamingRoom = false }) { Text("Save") } },
             dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { renamingRoom = false }) { Text("Cancel") } },
         )
     }
@@ -475,7 +474,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         AppDialog(
             onDismissRequest = { renamingInput = null },
             title = { Text("Name for ${inputName(input)}") },
-            text = { OutlinedTextField(text, { text = it }, singleLine = true) },
+            text = { AppTextField(text, { text = it }, label = "Input name", autoFocus = true) },
             confirmButton = {
                 AppButton(style = ButtonStyle.Quiet, onClick = {
                     if (rokuTv != null) hub.setRokuInputLabel(id, input, text) else dp.setInputLabel(input, text.trim())
@@ -635,13 +634,8 @@ private fun rememberAppleTvPairing(hub: DeviceHub, roomId: String): AppleTvPairi
                 title = { Text("Enter the code on your TV") },
                 text = {
                     Column {
-                        OutlinedTextField(
-                            pin, { pin = it.filter(Char::isDigit).take(4) },
-                            label = { Text("4-digit code") }, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focusMgr.clearFocus() }),
-                        )
-                        pinError?.let { Text(it, color = Palette.Red) }
+                        PinField(pin, { pin = it })
+                        pinError?.let { Text(it, color = Palette.Red, modifier = Modifier.padding(top = 10.dp)) }
                     }
                 },
                 confirmButton = {
@@ -741,12 +735,8 @@ private fun AirPlayPairButton(hub: DeviceHub, roomId: String, label: String, sty
             title = { Text("Enter the code on your TV") },
             text = {
                 Column {
-                    OutlinedTextField(
-                        pin, { pin = it.filter(Char::isDigit).take(4) },
-                        label = { Text("4-digit code") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                    )
-                    pinError?.let { Text(it, color = Palette.Red) }
+                    PinField(pin, { pin = it })
+                    pinError?.let { Text(it, color = Palette.Red, modifier = Modifier.padding(top = 10.dp)) }
                 }
             },
             confirmButton = {
@@ -836,11 +826,7 @@ private fun SamsungAdvanced(hub: DeviceHub, roomId: String) {
     Section("Samsung TV") {
         Note("${prefs.tvName ?: "TV"} at ${prefs.tvIp}")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                manualIp, { manualIp = it.trim() }, label = { Text("TV's address") }, singleLine = true, modifier = Modifier.weight(1f),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focusMgr.clearFocus() }),
-            )
+            AppTextField(manualIp, { manualIp = it.trim() }, Modifier.weight(1f), label = "TV's address", keyboard = KeyboardType.Decimal)
             AppButton(style = ButtonStyle.Secondary, enabled = manualIp.isNotBlank() && !busy, onClick = {
                 busy = true
                 chooseSamsung(hub, roomId, manualIp, null, null, scope, { msg = it }) { busy = false }
@@ -1297,7 +1283,7 @@ private fun YouTubeTvChannelsPage(hub: DeviceHub, onBack: () -> Unit) {
         }
         Label("ADD A CHANNEL")
         Group(padded = true) {
-            OutlinedTextField(adding, { adding = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Channel name, e.g. Showtime") })
+            AppTextField(adding, { adding = it }, label = "Channel name", placeholder = "e.g. Showtime")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppButton("Add", small = true, enabled = adding.isNotBlank()) {
                     prefs.yttvChannels = mine + adding.trim(); adding = ""; changed()

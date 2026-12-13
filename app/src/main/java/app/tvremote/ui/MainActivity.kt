@@ -25,14 +25,8 @@ import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarResult
 import kotlinx.coroutines.launch
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -57,7 +51,12 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_TAB = "tab"
         const val TAB_MY_SHOWS = 4
         const val TAB_REMOTE = 0
+        /** A saved title's id: open its page (from a new-episode notification). */
+        const val EXTRA_TITLE = "title"
     }
+
+    /** A title page asked for by a notification, opened once the screen is up. */
+    private val pendingTitle = androidx.compose.runtime.mutableStateOf<String?>(null)
 
     /** A tab asked for by a notification, applied once the screen is up. */
     private val pendingTab = androidx.compose.runtime.mutableIntStateOf(-1)
@@ -65,6 +64,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         intent.getIntExtra(EXTRA_TAB, -1).takeIf { it >= 0 }?.let { pendingTab.intValue = it }
+        intent.getStringExtra(EXTRA_TITLE)?.let { pendingTitle.value = it }
     }
 
     private val hub get() = (application as TvRemoteApp).hub
@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         requestPermissions()
         intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { pendingTab.intValue = it }
+        intent?.getStringExtra(EXTRA_TITLE)?.let { pendingTitle.value = it }
         if (prefs.setupDone && !prefs.batteryAsked) { prefs.batteryAsked = true; askToRunInBackground(this) }
         app.tvremote.service.HomeNetwork.check(this)
 
@@ -96,6 +97,13 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(tab, detail?.id) { focusManager.clearFocus(true); keyboard?.hide() }
                 val askedTab = pendingTab.intValue
                 LaunchedEffect(askedTab) { if (askedTab >= 0) { tab = askedTab; detail = null; pendingTab.intValue = -1 } }
+                // A new-episode notification: straight to that title's page, over My List.
+                val askedTitle = pendingTitle.value
+                LaunchedEffect(askedTitle) {
+                    val id = askedTitle ?: return@LaunchedEffect
+                    pendingTitle.value = null
+                    hub.library.byId(id)?.let { tab = 4; detail = it.toRef() }
+                }
                 // Keeps each tab's saved state (search text, scroll position) while you're on another tab.
                 val tabStates = rememberSaveableStateHolder()
                 if (changes >= 0 && !prefs.setupDone) {
@@ -125,36 +133,18 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 CrashReportDialog()
-                val snackbar = remember { SnackbarHostState() }
-                LaunchedEffect(Unit) { hub.messages.collect { snackbar.showSnackbar(it) } }
-                LaunchedEffect(Unit) {
-                    hub.offers.collect { offer ->
-                        launch {
-                            val r = snackbar.showSnackbar(offer.text, actionLabel = offer.actionLabel, duration = SnackbarDuration.Long)
-                            if (r == SnackbarResult.ActionPerformed) offer.action()
-                        }
-                    }
-                }
-
                 Scaffold(
-                    snackbarHost = { SnackbarHost(snackbar) },
                     containerColor = Palette.Background,
                     bottomBar = {
-                        NavigationBar(containerColor = Palette.Surface) {
+                        TabBar(
                             listOf(
-                                Triple("Remote", Icons.Filled.SettingsRemote, 0),
-                                Triple("Discover", Icons.Filled.Movie, 1),
-                                Triple("My List", Icons.Filled.VideoLibrary, 4),
-                                Triple("Settings", Icons.Filled.Settings, 3),
-                            ).forEach { (label, icon, index) ->
-                                NavigationBarItem(
-                                    selected = tab == index,
-                                    onClick = { tab = index; detail = null; returnTo = null },
-                                    icon = { Icon(icon, null) },
-                                    label = { Text(label) },
-                                )
-                            }
-                        }
+                                TabItem("Remote", Icons.Filled.SettingsRemote, 0),
+                                TabItem("Discover", Icons.Filled.Movie, 1),
+                                TabItem("My List", Icons.Filled.VideoLibrary, 4),
+                                TabItem("Settings", Icons.Filled.Settings, 3),
+                            ),
+                            selected = tab,
+                        ) { index -> tab = index; detail = null; returnTo = null }
                     },
                 ) { padding ->
                     Box(
@@ -184,6 +174,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         VolumeHud(hub, Modifier.align(Alignment.TopCenter))
+                        NoticeHost(hub, Modifier.align(Alignment.TopCenter))
                         GuardDialog(hub)
                         // On the Remote tab the Starting card shows the search steps instead.
                         if (tab != 0) SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter))

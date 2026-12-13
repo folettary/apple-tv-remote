@@ -1,0 +1,239 @@
+package app.tvremote.ui
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** Something didn't load: what, why in a line, and Try again. Used in place of bare red text. */
+@Composable
+fun ErrorCard(title: String, reason: String?, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Palette.Red))
+            Spacer(Modifier.width(10.dp))
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        }
+        if (!reason.isNullOrBlank()) Text(reason, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (onRetry != null) {
+            Spacer(Modifier.height(8.dp))
+            AppButton("Try again", style = ButtonStyle.Secondary, small = true, icon = Icons.Rounded.Refresh) { Haptics.click(); onRetry() }
+        }
+    }
+}
+
+/**
+ * The app's text box (the setup wizard's style): a rounded field with a small label on top,
+ * an accent outline while you type in it. Replaces Android's outlined fields.
+ */
+@Composable
+fun AppTextField(
+    value: String,
+    onChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = null,
+    placeholder: String? = null,
+    keyboard: KeyboardType = KeyboardType.Text,
+    autoFocus: Boolean = false,
+    onDone: (() -> Unit)? = null,
+) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val requester = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier.fillMaxWidth().clip(shape).background(Palette.SurfaceHigh)
+            .border(1.5.dp, if (focused) Palette.Accent else Color.Transparent, shape)
+            .clickable { requester.requestFocus() }
+            .padding(horizontal = 14.dp, vertical = if (label != null) 10.dp else 14.dp),
+    ) {
+        if (label != null) Text(label, color = Palette.TextDim, fontSize = 12.sp)
+        Box {
+            if (value.isEmpty() && placeholder != null) Text(placeholder, color = Palette.TextDim, style = MaterialTheme.typography.bodyLarge)
+            BasicTextField(
+                value, onChange, singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Palette.Text),
+                cursorBrush = SolidColor(Palette.Accent),
+                keyboardOptions = KeyboardOptions(keyboardType = keyboard, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); onDone?.invoke() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(requester)
+                    .onFocusChanged { focused = it.isFocused },
+            )
+        }
+    }
+    if (autoFocus) LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
+}
+
+/** One box per digit for a pairing code: the box you're on is outlined. Types into a hidden field. */
+@Composable
+fun PinField(value: String, onChange: (String) -> Unit, length: Int = 4, onDone: (() -> Unit)? = null) {
+    val requester = remember { FocusRequester() }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    BasicTextField(
+        value, { v -> onChange(v.filter(Char::isDigit).take(length)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); onDone?.invoke() }),
+        modifier = Modifier.focusRequester(requester),
+        decorationBox = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+                repeat(length) { i ->
+                    val shape = RoundedCornerShape(14.dp)
+                    Box(
+                        Modifier.size(width = 52.dp, height = 62.dp).clip(shape).background(Palette.SurfaceHigh)
+                            .border(1.5.dp, if (i == value.length.coerceAtMost(length - 1)) Palette.Accent else Color.Transparent, shape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(value.getOrNull(i)?.toString() ?: "", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Palette.Text)
+                    }
+                }
+            }
+        },
+    )
+    LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
+}
+
+/**
+ * The app's bottom sheet: rounded top, a small grab bar, a title, and rows. Replaces Android's
+ * dropdown menus (room picker, sort).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppSheet(title: String?, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.Surface,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Palette.SurfaceHighest))
+        },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
+                .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (title != null) Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp))
+            content()
+        }
+    }
+}
+
+/** A small grey label over a group of rows in [AppSheet] (a house's name). */
+@Composable
+fun SheetLabel(text: String) {
+    Text(text.uppercase(), style = SectionLabel, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+}
+
+/** One choice in [AppSheet]: a rounded card, an optional leading icon, a subtitle, and a check when it's the current one. */
+@Composable
+fun SheetRow(
+    title: String,
+    subtitle: String? = null,
+    selected: Boolean = false,
+    icon: ImageVector? = null,
+    leading: (@Composable () -> Unit)? = null,
+    subtitleDot: Color? = null,
+    dim: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(Palette.SurfaceHigh)
+            .border(1.5.dp, if (selected) Palette.Accent else Color.Transparent, shape)
+            .clickable { Haptics.tick(); onClick() }
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
+        else if (icon != null) {
+            Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = if (dim) Palette.TextDim else Palette.Text, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold, color = if (dim) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Row(verticalAlignment = Alignment.CenterVertically) {
+                if (subtitleDot != null) {
+                    Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(subtitleDot))
+                    Spacer(Modifier.width(5.dp))
+                }
+                Text(subtitle, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (selected) Icon(Icons.Rounded.Check, "Selected", tint = Palette.Accent, modifier = Modifier.size(20.dp))
+    }
+}
+
+/** A softly pulsing placeholder shape, used where something is loading (instead of a spinner). */
+@Composable
+fun Placeholder(modifier: Modifier, radius: Dp = 14.dp) {
+    val pulse = rememberInfiniteTransition(label = "placeholder")
+    val alpha by pulse.animateFloat(0.45f, 0.9f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "alpha")
+    Box(modifier.clip(RoundedCornerShape(radius)).background(Palette.Surface.copy(alpha = alpha)))
+}
+
+/** Working on it: a small accent dot that softly pulses (the app's stand-in for a spinner). */
+@Composable
+fun BusyDot(size: Dp = 10.dp) {
+    val pulse = rememberInfiniteTransition(label = "busy")
+    val scale by pulse.animateFloat(0.6f, 1f, infiniteRepeatable(tween(650), RepeatMode.Reverse), label = "scale")
+    Box(Modifier.size(size * 1.8f), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size * scale).clip(RoundedCornerShape(50)).background(Palette.Accent.copy(alpha = 0.5f + 0.5f * scale)))
+    }
+}

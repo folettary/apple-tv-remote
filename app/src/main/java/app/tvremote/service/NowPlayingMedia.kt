@@ -86,21 +86,27 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, sub)
-                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, if (np.canSeek) np.durationMs ?: -1 else -1)
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, if (np.canSeek && !np.live) np.durationMs ?: -1 else -1)
                 .apply { art?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) } }
                 .build(),
         )
-        var actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE or
-            PlaybackStateCompat.ACTION_FAST_FORWARD or PlaybackStateCompat.ACTION_REWIND
-        if (np.canSeek) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
-        val pos = np.positionMs ?: PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
+        var actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE
+        // ±10 s only where they work (an Apple TV needs its position to jump to).
+        if (np.canSkip) actions = actions or PlaybackStateCompat.ACTION_FAST_FORWARD or PlaybackStateCompat.ACTION_REWIND
+        if (np.canSeek && !np.live) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
+        // A live channel's clock isn't a place in a show: no position, so no bar.
+        val pos = np.positionMs?.takeUnless { np.live } ?: PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
         val updated = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - np.positionAtMs).coerceAtLeast(0)
         session.setPlaybackState(
             PlaybackStateCompat.Builder()
                 .setActions(actions)
                 .setState(if (np.paused) PlaybackStateCompat.STATE_PAUSED else PlaybackStateCompat.STATE_PLAYING, pos, if (np.paused) 0f else 1f, updated)
-                .addCustomAction(PlaybackStateCompat.CustomAction.Builder(BACK, "Back 10 seconds", R.drawable.ic_left).build())
-                .addCustomAction(PlaybackStateCompat.CustomAction.Builder(FWD, "Forward 10 seconds", R.drawable.ic_right).build())
+                .apply {
+                    if (np.canSkip) {
+                        addCustomAction(PlaybackStateCompat.CustomAction.Builder(BACK, "Back 10 seconds", R.drawable.ic_left).build())
+                        addCustomAction(PlaybackStateCompat.CustomAction.Builder(FWD, "Forward 10 seconds", R.drawable.ic_right).build())
+                    }
+                }
                 .build(),
         )
         session.isActive = true
@@ -110,10 +116,15 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
             .setContentTitle(title)
             .setContentText(sub)
             .setLargeIcon(art)
-            .addAction(R.drawable.ic_left, "Back 10 seconds", action(ActionReceiver.SKIP_BACK))
-            .addAction(R.drawable.ic_play_pause, if (np.paused) "Play" else "Pause", action(ActionReceiver.PLAY_PAUSE))
-            .addAction(R.drawable.ic_right, "Forward 10 seconds", action(ActionReceiver.SKIP_FWD))
-            .setStyle(androidx.media.app.NotificationCompat.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
+            .apply {
+                if (np.canSkip) addAction(R.drawable.ic_left, "Back 10 seconds", action(ActionReceiver.SKIP_BACK))
+                addAction(R.drawable.ic_play_pause, if (np.paused) "Play" else "Pause", action(ActionReceiver.PLAY_PAUSE))
+                if (np.canSkip) addAction(R.drawable.ic_right, "Forward 10 seconds", action(ActionReceiver.SKIP_FWD))
+            }
+            .setStyle(
+                androidx.media.app.NotificationCompat.MediaStyle().setMediaSession(session.sessionToken)
+                    .setShowActionsInCompactView(*(if (np.canSkip) intArrayOf(0, 1, 2) else intArrayOf(0))),
+            )
             .setContentIntent(RemoteService.fullRemoteIntent(service))
             .setOnlyAlertOnce(true)
             .setSilent(true)

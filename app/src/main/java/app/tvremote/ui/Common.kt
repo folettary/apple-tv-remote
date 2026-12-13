@@ -109,27 +109,6 @@ fun RemoteButtonContent(
     }
 }
 
-@Composable
-fun StatusDot(label: String, status: LinkStatus) {
-    val color = when (status) {
-        LinkStatus.CONNECTED -> Color(0xFF4CD964)
-        LinkStatus.CONNECTING -> Color(0xFFFFCC00)
-        LinkStatus.OFFLINE -> Color(0xFFFF6B6B)
-        LinkStatus.NOT_SET_UP -> Color(0xFF6B7280)
-    }
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-        Spacer(Modifier.width(6.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium)
-    }
-}
-
 /**
  * Swipe down to refresh, the one way to ask for fresh data anywhere in the app (no refresh
  * buttons, no hint text). The spinner stays at least a moment, so a quick answer still reads as

@@ -124,7 +124,7 @@ private fun StageIcon(stage: Stage?, assist: SearchAssist.Stage?) {
     Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
         when {
             done -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
-            busy -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Palette.Accent)
+            busy -> BusyDot()
         }
     }
 }

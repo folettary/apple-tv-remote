@@ -155,7 +155,7 @@ internal fun Working(text: String) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CircularProgressIndicator(Modifier.size(22.dp), color = Palette.Text, strokeWidth = 2.dp)
+        BusyDot(11.dp)
         Spacer(Modifier.width(14.dp))
         Text(text)
     }
