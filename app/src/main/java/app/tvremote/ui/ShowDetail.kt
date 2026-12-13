@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
@@ -159,6 +160,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         mutableIntStateOf(known?.let { d -> hub.library.status(savedTitle, d).let { st -> (st.nextUp ?: st.latest ?: st.upcoming)?.season } ?: d.episodes.lastOrNull()?.season } ?: -1)
     }
     var askCaughtUp by remember { mutableStateOf(false) }
+    // After ticking an episode with earlier ones unticked: (that episode, the earlier ones) to offer.
+    var markEarlier by remember(ref.id) { mutableStateOf<Pair<String, List<EpisodeItem>>?>(null) }
+    LaunchedEffect(markEarlier) { if (markEarlier != null) { kotlinx.coroutines.delay(10_000); markEarlier = null } }
     val scope = rememberCoroutineScope()
 
     // A movie's last known answer (My List keeps one for saved movies), so its card draws at once.
@@ -241,7 +245,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         Prefetch.images(context, list.filter { it.season == shownSeason - 1 || it.season == shownSeason + 1 }.map { it.still })
     }
 
-    PullRefresh(refreshing, { if (!refreshing) { refreshing = true; refreshTick++ } }, Modifier.fillMaxSize().background(Palette.Background)) {
+    // Pull down, or Try again on an error: check again now.
+    fun retry() { if (!refreshing) { refreshing = true; error = null; refreshTick++ } }
+    PullRefresh(refreshing, { retry() }, Modifier.fillMaxSize().background(Palette.Background)) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -261,7 +267,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 Column(Modifier.weight(1f)) {
                     Text(ref.title, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(
-                        listOfNotNull(ref.year?.toString(), if (ref.isSeries) "Series" else "Movie", loaded?.outlet).joinToString(" · "),
+                        listOfNotNull(ref.year?.toString(), if (ref.isSeries) "Show" else "Movie", loaded?.outlet).joinToString(" · "),
                         color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                     )
                     Spacer(Modifier.height(12.dp))
@@ -282,9 +288,11 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     if (note.isNotEmpty()) Text(note, color = Palette.Accent, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
                     SaveButton(saved = savedTitle != null) {
-                        if (savedTitle != null) hub.library.remove(ref.id)
-                        // Only ask "caught up?" when there's something out to be caught up on.
-                        else if (ref.isSeries && (status?.airedCount ?: 0) > 0) askCaughtUp = true
+                        if (savedTitle != null) hub.library.removeWithUndo(ref.id)
+                        // Only ask "caught up?" when there's something out to be caught up on, and
+                        // not for a show removed lately: it comes back with its watched episodes.
+                        else if (ref.isSeries && (status?.airedCount ?: 0) > 0 &&
+                            !hub.library.wasRemoved(ref.id, ref.imdbId, ref.title, ref.isSeries, ref.year)) askCaughtUp = true
                         else hub.library.add(asShow(ref, show))
                     }
                     // Movies track "watched" like episodes do.
@@ -292,7 +300,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                         val seen = MOVIE_KEY in savedTitle.watched
                         Spacer(Modifier.height(8.dp))
                         Row(
-                            Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh).clickable { hub.library.setWatched(ref.id, listOf(MOVIE_KEY), !seen) }
+                            Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh).clickable { Haptics.tick(); hub.library.setWatched(ref.id, listOf(MOVIE_KEY), !seen) }
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -337,7 +345,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         }
 
         if (!ref.isSeries) {
-            err?.let { e -> item { Text(e, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) } }
+            err?.let { e -> item { ErrorCard("Couldn't check where to watch", e, Modifier.padding(horizontal = 20.dp)) { retry() } } }
             val coming = upcoming
             item {
                 Box(Modifier.padding(horizontal = 20.dp)) {
@@ -347,7 +355,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             youTubeTvItem()
         } else {
             if (err != null) {
-                item { Text(err, color = Palette.Red, modifier = Modifier.padding(horizontal = 20.dp)) }
+                item { ErrorCard("Couldn't load the episodes", err, Modifier.padding(horizontal = 20.dp)) { retry() } }
             } else if (eps == null || status == null) {
                 // Placeholders shaped like what's coming (the episode card and rows), not a spinner.
                 item { Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(150.dp).clip(RoundedCornerShape(22.dp)).background(Palette.Surface)) }
@@ -380,7 +388,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                                     color = if (active) Palette.Background else Palette.Text,
                                     style = MaterialTheme.typography.labelLarge,
                                     modifier = Modifier.clip(RoundedCornerShape(50)).background(if (active) Palette.Text else Palette.SurfaceHigh)
-                                        .clickable { season = s }.padding(horizontal = 16.dp, vertical = 9.dp),
+                                        .clickable { Haptics.tick(); season = s }.padding(horizontal = 16.dp, vertical = 9.dp),
                                 )
                             }
                         }
@@ -396,11 +404,25 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             startExpanded = ep.key == hero?.key,
                             // Nothing to mark for an episode that isn't out yet.
                             watched = if (ep.aired) savedTitle?.watched?.contains(ep.key) else null,
-                            onToggleWatched = { hub.library.setWatched(ref.id, listOf(ep.key), it) },
+                            onToggleWatched = { on ->
+                                hub.library.setWatched(ref.id, listOf(ep.key), on)
+                                // Ticked with earlier episodes still unticked: offer (never do) those too.
+                                val seen = savedTitle?.watched.orEmpty()
+                                val before = eps.filter {
+                                    it.aired && it.season > 0 && it.key !in seen &&
+                                        (it.season < ep.season || (it.season == ep.season && it.number < ep.number))
+                                }.distinctBy { it.key }
+                                markEarlier = if (on && before.isNotEmpty()) ep.key to before else null
+                            },
                             onPlay = { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, ep, opt) } },
                             hub = hub,
                             title = ref.title,
                         )
+                        val offer = markEarlier
+                        if (offer != null && offer.first == ep.key) MarkEarlierBar(offer.second, onDismiss = { markEarlier = null }) {
+                            hub.library.setWatched(ref.id, offer.second.map { it.key }, true)
+                            markEarlier = null
+                        }
                     }
                 }
             }
@@ -480,7 +502,7 @@ fun playChoices(ep: EpisodeItem): List<WatchOption> {
 }
 
 @Composable
-private fun PlayChoiceDialog(ep: EpisodeItem, onDismiss: () -> Unit, onPick: (WatchOption) -> Unit) {
+internal fun PlayChoiceDialog(ep: EpisodeItem, onDismiss: () -> Unit, onPick: (WatchOption) -> Unit) {
     val (a, b) = playChoices(ep).takeIf { it.size == 2 } ?: return
     fun name(o: WatchOption) = if (o.viaHulu) "Disney+" else o.serviceName
     AppDialog(
@@ -609,13 +631,18 @@ private fun EpisodeRow(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (watched != null) {
-                Icon(
-                    if (watched) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                    if (watched) "Watched" else "Not watched",
-                    tint = if (watched) Palette.Green else Palette.TextDim,
-                    modifier = Modifier.size(22.dp).clip(CircleShape).clickable { onToggleWatched(!watched) },
-                )
-                Spacer(Modifier.width(10.dp))
+                // A 44 dp-tall target that runs from the circle to the title, so it's easy to hit.
+                Box(
+                    Modifier.size(width = 38.dp, height = 44.dp).clip(RoundedCornerShape(12.dp)).clickable { Haptics.tick(); onToggleWatched(!watched) },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Icon(
+                        if (watched) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        if (watched) "Watched" else "Not watched",
+                        tint = if (watched) Palette.Green else Palette.TextDim,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
             val canExpand = ep.summary != null || ep.still != null || (ep.aired && ep.options.size > 1)
             Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = canExpand) { expanded = !expanded }) {
@@ -864,4 +891,27 @@ private fun StreamTimeDialog(hub: DeviceHub, saved: SavedTitle, st: SeriesStatus
         dismissButton = { AppButton("Cancel") { onDismiss() } },
         confirmButton = { AppButton("Save") { hub.library.setStreamMinutes(saved.id, pick); onDismiss() } },
     )
+}
+
+/** "Mark E1–E3 watched too?" under an episode you just ticked, with Mark and a close button. */
+@Composable
+private fun MarkEarlierBar(earlier: List<EpisodeItem>, onDismiss: () -> Unit, onMark: () -> Unit) {
+    val seasons = earlier.map { it.season }.distinct()
+    val what = when {
+        earlier.size == 1 -> "Mark ${if (seasons.size == 1) "E${earlier[0].number}" else earlier[0].code} watched too?"
+        seasons.size == 1 -> "Mark E${earlier.minOf { it.number }}–E${earlier.maxOf { it.number }} watched too?"
+        else -> "Mark the ${earlier.size} earlier episodes watched too?"
+    }
+    Row(
+        Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .background(Palette.Accent.copy(alpha = 0.16f)).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(what, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        AppButton(
+            onClick = { Haptics.click(); onMark() }, small = true,
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Palette.Accent, contentColor = androidx.compose.ui.graphics.Color.White),
+        ) { Text("Mark") }
+        IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Not now", tint = Palette.TextDim) }
+    }
 }

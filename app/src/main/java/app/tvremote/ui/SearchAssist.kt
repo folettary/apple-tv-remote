@@ -74,7 +74,7 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (s.stage) {
-                    Stage.NAVIGATING, Stage.OPENING, Stage.PRESSED -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Palette.Accent)
+                    Stage.NAVIGATING, Stage.OPENING, Stage.PRESSED -> BusyDot()
                     Stage.TYPED, Stage.RESULT -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
                     else -> Icon(Icons.Rounded.Search, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
                 }

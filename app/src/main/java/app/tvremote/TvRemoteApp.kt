@@ -56,7 +56,13 @@ open class TvRemoteApp : Application(), coil.ImageLoaderFactory {
 
         // Errors from notification buttons and tiles show as a toast, since no screen is open.
         CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+            // The same message again within a few seconds isn't shown twice.
+            var lastMsg = ""
+            var lastAt = 0L
             hub.messages.collect { msg ->
+                val now = System.currentTimeMillis()
+                if (msg == lastMsg && now - lastAt < 5000) return@collect
+                lastMsg = msg; lastAt = now
                 if (!inForeground) Toast.makeText(this@TvRemoteApp, msg, Toast.LENGTH_SHORT).show()
             }
         }

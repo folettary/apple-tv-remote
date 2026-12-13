@@ -194,6 +194,8 @@ data class SeriesData(
     val recordChannel: String? = null,
     /** The app it streams on for you ("Peacock"), for the streaming line next to YouTube TV. */
     val streamApp: String? = null,
+    /** TMDB says it streams on none of your apps (only to rent or buy, or nowhere), like a movie in "Not on your apps". */
+    val notOnYourApps: Boolean = false,
     /**
      * [episodes] as they'd be if you didn't record it, so turning recording on or off re-dates
      * them at once, with no fetching. Not saved in snapshots (null there: use [episodes]).
@@ -387,14 +389,82 @@ class Library(context: Context, private val hub: DeviceHub) {
 
     fun add(show: Show, caughtUpTo: Set<String> = emptySet()) {
         if (find(show) != null) return
-        save(
-            listOf(
-                SavedTitle(show.id, show.title, show.imdbId, show.poster, show.isSeries, show.year, watched = caughtUpTo, numbering = NUMBERING_TMDB),
-            ) + _items.value,
-        )
+        // Removed in the last 30 days: it comes back as it was, watched episodes and all.
+        val before = takeRemoved(show.id, show.imdbId, show.title, show.isSeries, show.year)
+        val entry = before?.copy(watched = before.watched + caughtUpTo, addedAt = System.currentTimeMillis())
+            ?: SavedTitle(show.id, show.title, show.imdbId, show.poster, show.isSeries, show.year, watched = caughtUpTo, numbering = NUMBERING_TMDB)
+        save(listOf(entry) + _items.value)
     }
 
-    fun remove(id: String) { val real = byId(id)?.id ?: id; save(_items.value.filterNot { it.id == real }); dropSnap(real) }
+    /**
+     * Takes a title out of My List. It's kept aside for 30 days with its watched episodes, so
+     * Undo (or adding it again) brings it back exactly as it was. Returns what was removed.
+     */
+    fun remove(id: String): SavedTitle? {
+        val t = byId(id) ?: return null
+        save(_items.value.filterNot { it.id == t.id })
+        dropSnap(t.id)
+        saveRemoved(listOf(RemovedTitle(t, System.currentTimeMillis())) + loadRemoved().filterNot { it.title.id == t.id })
+        return t
+    }
+
+    /** Undo for [remove]: puts the title back where it was in the list. */
+    fun undoRemove(t: SavedTitle, index: Int = 0) {
+        if (byId(t.id) != null) return
+        saveRemoved(loadRemoved().filterNot { it.title.id == t.id })
+        val list = _items.value.toMutableList()
+        list.add(index.coerceIn(0, list.size), t)
+        save(list)
+    }
+
+    /** [remove] with an Undo message, for every Remove button in the app. */
+    fun removeWithUndo(id: String) {
+        val i = indexOf(id)
+        val t = remove(id) ?: return
+        hub.offer(DeviceHub.Offer("Removed ${t.title} from My List", "Undo") { undoRemove(t, i) })
+    }
+
+    /** Whether adding this title would bring back one removed in the last 30 days (no need to ask "caught up?"). */
+    fun wasRemoved(id: String, imdbId: String?, title: String, isSeries: Boolean, year: Int?): Boolean {
+        val n = norm(title)
+        return loadRemoved().any {
+            it.title.id == id || id in it.title.aliases || (!imdbId.isNullOrBlank() && it.title.imdbId == imdbId) ||
+                (n.isNotEmpty() && it.title.isSeries == isSeries && norm(it.title.title) == n &&
+                    (it.title.year == null || year == null || kotlin.math.abs(it.title.year - year) <= 1))
+        }
+    }
+
+    /** Where a title sits in My List (for Undo to put it back in the same place). */
+    fun indexOf(id: String): Int = _items.value.indexOfFirst { it.id == id || id in it.aliases }
+
+    /** One removal, kept 30 days. */
+    @Serializable
+    private data class RemovedTitle(val title: SavedTitle, val at: Long)
+
+    private fun loadRemoved(): List<RemovedTitle> {
+        val cutoff = System.currentTimeMillis() - 30L * 24 * 3600_000
+        return runCatching { json.decodeFromString<List<RemovedTitle>>(sp.getString("removed", "[]")!!) }
+            .getOrDefault(emptyList()).filter { it.at > cutoff }
+    }
+
+    private fun saveRemoved(list: List<RemovedTitle>) {
+        sp.edit().putString("removed", json.encodeToString(list.take(50))).apply()
+    }
+
+    /** A title removed in the last 30 days that matches (same id, IMDb id, or title and year): taken off the shelf. */
+    private fun takeRemoved(id: String, imdbId: String?, title: String, isSeries: Boolean, year: Int?): SavedTitle? {
+        val all = loadRemoved()
+        val n = norm(title)
+        val hit = all.firstOrNull { it.title.id == id || id in it.title.aliases }
+            ?: all.firstOrNull { !imdbId.isNullOrBlank() && it.title.imdbId == imdbId }
+            ?: all.firstOrNull {
+                n.isNotEmpty() && it.title.isSeries == isSeries && norm(it.title.title) == n &&
+                    (it.title.year == null || year == null || kotlin.math.abs(it.title.year - year) <= 1)
+            }
+            ?: return null
+        saveRemoved(all - hit)
+        return hit.title
+    }
 
     fun setWatched(alias: String, keys: Collection<String>, watched: Boolean) {
         val id = byId(alias)?.id ?: alias
@@ -812,6 +882,8 @@ class Library(context: Context, private val hub: DeviceHub) {
                 outlet = series?.networks?.lastOrNull()?.let { if (it.equals("Hulu", true)) "Disney+" else it },
                 recordChannel = channel,
                 streamApp = preferred?.takeIf { it.serviceId != "youtubetv" }?.let { if (it.viaHulu) "Disney+" else it.serviceName },
+                notOnYourApps = avail == DeviceHub.Availability.Unavailable ||
+                    (avail is DeviceHub.Availability.Streaming && avail.options.none { it.included }),
                 unrecorded = plain,
             )
             updatePoster(showId, poster)
@@ -1114,6 +1186,7 @@ private data class SeriesSnap(
     val outlet: String? = null,
     val recordChannel: String? = null,
     val streamApp: String? = null,
+    val notOnYourApps: Boolean = false,
 ) {
     fun toData(): SeriesData {
         fun date(s: String?) = s?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -1127,7 +1200,7 @@ private data class SeriesSnap(
                     outAt = it.outAt?.let(java.time.Instant::ofEpochSecond),
                 )
             },
-            tvStatus, date(premiere), poster, outlet, recordChannel, streamApp,
+            tvStatus, date(premiere), poster, outlet, recordChannel, streamApp, notOnYourApps = notOnYourApps,
         )
     }
     companion object {
@@ -1140,7 +1213,7 @@ private data class SeriesSnap(
                     e.tvAt?.epochSecond, e.streamAt?.epochSecond, e.outAt?.epochSecond,
                 )
             },
-            d.tvStatus, d.premiere?.toString(), d.poster, d.outlet, d.recordChannel, d.streamApp,
+            d.tvStatus, d.premiere?.toString(), d.poster, d.outlet, d.recordChannel, d.streamApp, d.notOnYourApps,
         )
     }
 }

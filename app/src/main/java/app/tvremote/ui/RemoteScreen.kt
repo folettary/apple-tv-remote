@@ -167,20 +167,36 @@ private fun NowPlayingStrip(hub: DeviceHub) {
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                 }
-                if (pos != null) RepeatButton(Icons.Rounded.Replay10, "Back", Modifier.size(40.dp)) { hub.skip(-10) }
+                val skips = pos != null && n.canSkip
+                if (skips) RepeatButton(Icons.Rounded.Replay10, "Back", Modifier.size(40.dp)) { hub.skip(-10) }
                 androidx.compose.material3.IconButton(onClick = { Haptics.click(); hub.playPause() }) {
                     Icon(if (n.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (n.paused) "Play" else "Pause", tint = Palette.Text)
                 }
-                if (pos != null) RepeatButton(Icons.Rounded.Forward10, "Forward", Modifier.size(40.dp)) { hub.skip(10) }
+                if (skips) RepeatButton(Icons.Rounded.Forward10, "Forward", Modifier.size(40.dp)) { hub.skip(10) }
             }
             val dur = n.durationMs
-            if (pos != null && dur != null && dur > 0) SeekBar(pos, dur, n.canSeek) { hub.seekTo(it) }
+            // A live channel reports its clock, not a place in a show: say "Live TV" instead of a bar.
+            if (n.live) LiveTag()
+            else if (pos != null && dur != null && dur > 0) SeekBar(pos, dur, n.canSeek) { hub.seekTo(it) }
             val ap by hub.airplay.status.collectAsState()
             if (n.device == "Apple TV" && n.title == null && ap == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING) Text(
                 "For the title and drag-to-seek, pair Now Playing once in Settings > Rooms > ${hub.activeName}.",
                 style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
             )
         }
+    }
+}
+
+/** "● LIVE TV" in place of the seek bar, for a live channel. */
+@Composable
+private fun LiveTag() {
+    Row(
+        Modifier.clip(RoundedCornerShape(6.dp)).background(Palette.Red.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(6.dp).clip(CircleShape).background(Palette.Red))
+        Spacer(Modifier.width(5.dp))
+        Text("LIVE TV", color = Palette.Red, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.4.sp)
     }
 }
 
@@ -478,35 +494,39 @@ private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, sma
             )
             Icon(androidx.compose.material.icons.Icons.Rounded.ExpandMore, if (playTarget) "Play on another TV" else "Switch TV", tint = Palette.TextDim, modifier = if (small) Modifier.size(18.dp) else Modifier)
         }
-        androidx.compose.material3.DropdownMenu(open, onDismissRequest = { open = false }, containerColor = Palette.SurfaceHigh, shape = RoundedCornerShape(18.dp)) {
-            if (playTarget) Text("PLAY IN", style = SectionLabel, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        // The rooms as an app-style sheet: each room a card with the device it plays on, the
+        // current one outlined and checked. Grouped by house when there's more than one.
+        if (open) AppSheet(if (playTarget) "Play in" else "Rooms", onDismiss = { open = false }) {
             groups.forEach { (house, rooms) ->
-            if (house != null) Text(house.uppercase(), style = SectionLabel, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp))
-            rooms.forEach { (room, away) ->
-                val (id, label) = room
-                androidx.compose.material3.DropdownMenuItem(
-                    text = {
-                        Column {
-                            Text(label, fontWeight = if (id == activeId) FontWeight.Bold else FontWeight.Normal, color = if (away) Palette.TextDim else Palette.Text)
-                            if (playTarget) Text(roomPlayerName(hub, id) ?: "Nothing set up", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-                            if (away) Text("Not on this Wi-Fi", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-                        }
-                    },
-                    leadingIcon = {
-                        Icon(
-                            if (id == activeId) Icons.Rounded.CheckCircle else Icons.Rounded.Tv, null,
-                            tint = if (id == activeId) Palette.Green else Palette.TextDim,
-                        )
-                    },
-                    onClick = { open = false; if (id != activeId) { Haptics.click(); hub.switchTo(id) } },
-                )
+                if (house != null) SheetLabel(house)
+                rooms.forEach { (room, away) ->
+                    val (id, label) = room
+                    val player = roomPlayerName(hub, id) ?: "Nothing set up"
+                    val current = id == activeId
+                    val (state, dot) = when {
+                        away -> "Not on this Wi-Fi" to Palette.Red
+                        current && on == true -> "On" to Palette.Green
+                        current && on == false -> "Off" to Palette.TextDim
+                        else -> null to null
+                    }
+                    SheetRow(
+                        title = label,
+                        subtitle = listOfNotNull(player, state).joinToString(" · "),
+                        subtitleDot = dot,
+                        selected = current,
+                        icon = Icons.Rounded.Tv,
+                        dim = away,
+                    ) { open = false; if (!current) { Haptics.click(); hub.switchTo(id) } }
+                }
             }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { open = false; AddTv.open(hub) }.padding(horizontal = 4.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Add, null, tint = Palette.Accent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Add a room", color = Palette.Accent, fontWeight = FontWeight.SemiBold)
             }
-            androidx.compose.material3.DropdownMenuItem(
-                text = { Text("Add a room") },
-                leadingIcon = { Icon(Icons.Rounded.Add, null, tint = Palette.Accent) },
-                onClick = { open = false; AddTv.open(hub) },
-            )
         }
     }
 }
@@ -707,7 +727,7 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        // Quiet hints only: four edge dots and a center ring. The whole surface is live.
+        // Quiet hints only: four edge dots and a center ring, no help text. The whole surface is live.
         val hint = Color.White.copy(alpha = 0.18f)
         listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
             Box(Modifier.align(a).padding(18.dp).size(5.dp).clip(CircleShape).background(hint))
@@ -715,12 +735,6 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
         Box(
             Modifier.size(76.dp).clip(CircleShape)
                 .border(1.5.dp, Color.White.copy(alpha = 0.08f + 0.10f * glow), CircleShape),
-        )
-        Text(
-            "Swipe to move · tap to select",
-            color = Color.White.copy(alpha = 0.22f),
-            fontSize = 11.sp,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp),
         )
     }
 }
@@ -731,14 +745,15 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
 private fun Controls(hub: DeviceHub, size: Dp) {
     val sonosMuted by hub.sonos.muted.collectAsState()
     val activeId by hub.activeTvId.collectAsState()
-    val muted = sonosMuted && activeId == app.tvremote.data.LIVING_ROOM
+    // Any room with a Sonos shows its mute state (hub.sonos is the active room's).
+    val muted = sonosMuted && hub.dp.sonosIp != null && activeId.isNotEmpty()
     val gap = 14.dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             RemoteButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", size = size, onLongClick = { hub.press(AtvButton.HOME) }) {
                 hub.press(AtvButton.MENU)
             }
-            PlayPauseButton(size) { hub.playPause() }
+            PlayPauseButton(size, hub) { hub.playPause() }
         }
         Spacer(Modifier.width(gap + 6.dp))
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -758,12 +773,19 @@ private fun Controls(hub: DeviceHub, size: Dp) {
 }
 
 @Composable
-private fun PlayPauseButton(size: Dp, onClick: () -> Unit) {
-    // The Apple TV doesn't report play state over this protocol, so show both glyphs, like the remote.
-    RemoteButtonContent("Play/Pause", size, onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
-            Icon(Icons.Rounded.Pause, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
+private fun PlayPauseButton(size: Dp, hub: DeviceHub, onClick: () -> Unit) {
+    // Pause while something plays, Play while it's paused (from Now Playing). Both glyphs only
+    // when the state isn't known, like the Siri remote's button.
+    val now by hub.nowPlaying.collectAsState()
+    val paused = now?.paused
+    RemoteButtonContent(if (paused == false) "Pause" else if (paused == true) "Play" else "Play/Pause", size, onClick = onClick) {
+        when (paused) {
+            false -> Icon(Icons.Rounded.Pause, null, tint = Palette.Text, modifier = Modifier.size(24.dp))
+            true -> Icon(Icons.Rounded.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(26.dp))
+            null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.Pause, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -879,14 +901,25 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
                     value = runCatching { hub.installedApps(refresh = true) }.getOrDefault(emptyMap())
                 }
                 val list = apps
-                if (list == null) androidx.compose.material3.CircularProgressIndicator(color = Palette.TextDim, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                else Column {
+                // Loading: a few placeholder rows shaped like the list, not a spinner.
+                if (list == null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(4) { Placeholder(Modifier.fillMaxWidth().height(56.dp), radius = 16.dp) }
+                }
+                else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     list.entries.sortedBy { it.value.lowercase() }.forEach { (bundle, name) ->
-                        Text(
-                            name, color = Palette.Text, style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .clickable { onClose(); Guard.check(hub, "Open $name") { hub.launchBundle(bundle) } }.padding(vertical = 12.dp),
-                        )
+                        // One of the known streaming apps gets its real icon; anything else its first letter.
+                        val svc = app.tvremote.core.search.Services.all.firstOrNull { s ->
+                            bundle in s.bundleIds || bundle == "gtv:${s.apiId}" || s.displayName.equals(name, ignoreCase = true)
+                        }
+                        SheetRow(
+                            name,
+                            leading = {
+                                if (svc != null) AppIconImage(svc, RoundedCornerShape(10.dp), Modifier.size(34.dp), fallbackText = 14.sp)
+                                else Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+                                    Text(name.take(1).uppercase(), fontWeight = FontWeight.Bold, color = Palette.Text)
+                                }
+                            },
+                        ) { onClose(); Guard.check(hub, "Open $name") { hub.launchBundle(bundle) } }
                     }
                 }
             }

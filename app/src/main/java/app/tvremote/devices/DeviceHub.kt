@@ -90,6 +90,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     class Offer(val text: String, val actionLabel: String, val action: () -> Unit)
     private val _offers = MutableSharedFlow<Offer>(extraBufferCapacity = 4)
     val offers: SharedFlow<Offer> = _offers
+    fun offer(o: Offer) { _offers.tryEmit(o) }
 
     private val errors = CoroutineExceptionHandler { _, e -> report(e) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errors)
@@ -232,9 +233,24 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         /** True when the position can be set directly (drag to seek). */
         val canSeek: Boolean = false,
     ) {
+        /**
+         * A live channel (YouTube TV): the position it reports is the channel's clock (13:38:55),
+         * not a place in a show, so there's no real length and nothing to seek along.
+         */
+        val live: Boolean get() {
+            val p = positionMs ?: return false
+            val d = durationMs
+            if (d != null && p > d + 60_000) return true
+            if (p > 6 * 3600_000L || (d == null && p > 4 * 3600_000L)) return true
+            return app?.contains("YouTube TV", ignoreCase = true) == true && d == null
+        }
+
+        /** Whether ±10 s can work: anything but an Apple TV, or an Apple TV whose position we know (we jump to a time). */
+        val canSkip: Boolean get() = device != "Apple TV" || (canSeek && positionMs != null)
+
         fun positionNow(now: Long = System.currentTimeMillis()): Long? = positionMs?.let { p ->
             val moved = if (paused) 0L else now - positionAtMs
-            (p + moved).let { v -> durationMs?.let { minOf(v, it) } ?: v }
+            (p + moved).let { v -> durationMs?.takeUnless { live }?.let { minOf(v, it) } ?: v }
         }
 
         override fun equals(other: Any?) = other is NowPlaying && device == other.device && paused == other.paused &&
@@ -728,11 +744,17 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
+    /** Messages that came from a failure (they show with a red dot). */
+    private val errorTexts = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    fun isError(msg: String) = msg in errorTexts
+
     fun report(e: Throwable) {
         val msg = when (e) {
             is IOException -> e.message ?: "Couldn't reach the device"
             else -> "Something went wrong: ${e.message ?: e::class.simpleName}"
         }
+        if (errorTexts.size > 200) errorTexts.clear()
+        errorTexts += msg
         _messages.tryEmit(msg)
     }
 
@@ -846,7 +868,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val pos = np?.positionNow()
         if (!isSmart && np != null && np.canSeek && pos != null) {
             // Apple TV: jump to an exact time, which works in every app (the skip commands don't).
-            val target = (pos + seconds * 1000L).coerceIn(0L, np.durationMs ?: Long.MAX_VALUE)
+            val target = (pos + seconds * 1000L).coerceIn(0L, np.durationMs?.takeUnless { np.live } ?: Long.MAX_VALUE)
             pending = Pending(paused = null, positionMs = target)
             act { airplay.seek(target / 1000.0) }
             return

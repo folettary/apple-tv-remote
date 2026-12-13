@@ -163,7 +163,8 @@ fun TvRemoteScreen(hub: DeviceHub) {
                     RemoteButton(Icons.Rounded.FastForward, "Fast forward", size = 44.dp) { hub.tvKey("KEY_FF") }
                 }
             }
-            Rocker("CH", { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") })
+            // A Fire TV has no channels (the keys do nothing there), so no channel rocker.
+            if (!hub.tvIsFire) Rocker("CH", { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") })
         }
     }
 }

@@ -10,7 +10,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import app.tvremote.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -51,13 +54,34 @@ private val Colors = darkColorScheme(
     error = Palette.Red,
 )
 
+/** Inter (bundled, SIL Open Font License): close to Apple's San Francisco, less "Android" than Roboto. */
+val Inter = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+    Font(R.font.inter_extrabold, FontWeight.ExtraBold),
+)
+
+private fun TextStyle.inter() = copy(fontFamily = Inter)
+
 private val Type = Typography().run {
     copy(
-        displaySmall = displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
-        headlineMedium = headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
-        titleLarge = titleLarge.copy(fontWeight = FontWeight.SemiBold),
-        titleMedium = titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        labelLarge = labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        displayLarge = displayLarge.inter(),
+        displayMedium = displayMedium.inter(),
+        displaySmall = displaySmall.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+        headlineLarge = headlineLarge.inter(),
+        headlineMedium = headlineMedium.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+        headlineSmall = headlineSmall.inter(),
+        titleLarge = titleLarge.inter().copy(fontWeight = FontWeight.SemiBold),
+        titleMedium = titleMedium.inter().copy(fontWeight = FontWeight.SemiBold),
+        titleSmall = titleSmall.inter(),
+        bodyLarge = bodyLarge.inter(),
+        bodyMedium = bodyMedium.inter(),
+        bodySmall = bodySmall.inter(),
+        labelLarge = labelLarge.inter().copy(fontWeight = FontWeight.SemiBold),
+        labelMedium = labelMedium.inter(),
+        labelSmall = labelSmall.inter(),
     )
 }
 

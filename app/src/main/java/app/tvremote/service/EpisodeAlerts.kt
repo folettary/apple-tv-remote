@@ -87,7 +87,7 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
         val id = t.id.hashCode()
         val open = PendingIntent.getActivity(
             app, id,
-            Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MY_SHOWS)
+            Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MY_SHOWS).putExtra(MainActivity.EXTRA_TITLE, t.id)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -124,7 +124,7 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
         val id = t.id.hashCode()
         val open = PendingIntent.getActivity(
             app, id,
-            Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MY_SHOWS)
+            Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MY_SHOWS).putExtra(MainActivity.EXTRA_TITLE, t.id)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
