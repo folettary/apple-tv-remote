@@ -461,7 +461,7 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = SectionLabel, modifier = Modifier.weight(1f))
-            if (left > 0) Badge("$left LEFT") else if (ep.isNew) Badge("NEW")
+            if (left > 0) Badge("$left TO WATCH") else if (ep.isNew) Badge("NEW")
         }
         Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (progress != null && progress.airedCount > 0) {

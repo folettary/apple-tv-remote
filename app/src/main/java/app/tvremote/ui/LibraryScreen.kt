@@ -295,10 +295,11 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             // One short line that always fits: the strip has the count or date,
                             // the title page has the rest.
                             line1 = ep.code,
-                            // The strip keeps the next episode's date while the season is still airing.
-                            badge = date?.let { dateBadge(it) } ?: "$n TO WATCH",
+                            // You're behind, so the backlog wins: the strip has the count, and the
+                            // next airing is a small second line. The countdown is for caught-up shows.
+                            line2 = date?.let { newOn(it) },
+                            badge = "$n TO WATCH",
                             progress = seasonProgress(s, ep),
-                            badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
                             onClick = { onOpen(t.toRef()) },
                         )
                     }
@@ -348,9 +349,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         PosterCard(
                             t.poster, t.title, modifier = m, tag = tagFor(t),
                             line1 = ep.code,
-                            // The strip keeps the next episode's date while the season is still airing.
-                            badge = date?.let { dateBadge(it) } ?: "$n TO WATCH",
-                            badgeColor = if (date == null || ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7) Palette.Accent else Palette.SurfaceHighest,
+                            // Same as Continue watching: the count on the strip, the next airing below.
+                            line2 = date?.let { newOn(it) },
+                            badge = "$n TO WATCH",
                             onClick = { onOpen(t.toRef()) },
                         )
                     }
@@ -417,6 +418,18 @@ private fun nextCaption(s: SeriesStatus, next: app.tvremote.devices.EpisodeItem?
     next != null && next.number == 1 -> "S${next.season} premiere"
     next != null -> next.code
     else -> "New episodes"
+}
+
+/** The small line under a show you're behind on: when its next episode comes out ("New Tue"). */
+private fun newOn(d: LocalDate): String {
+    val days = ChronoUnit.DAYS.between(LocalDate.now(), d)
+    return when {
+        days <= 0L -> "New today"
+        days == 1L -> "New tomorrow"
+        days in 2..6 -> "New ${d.format(badgeDow)}"
+        d.year != LocalDate.now().year && days > 180 -> "New ${d.format(badgeYear)}"
+        else -> "New ${d.format(badgeMonth)}"
+    }
 }
 
 /** How far into [ep]'s season you are, for the thin bar on the poster; null at the very start. */
