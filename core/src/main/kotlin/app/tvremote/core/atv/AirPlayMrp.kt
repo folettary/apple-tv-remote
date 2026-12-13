@@ -659,9 +659,12 @@ class AirPlayMrp(
         // The Apple TV doesn't always move "now playing" to a new app (YouTube TV): the last app's
         // paused show stays current while another app's player plays. Playing beats paused.
         // Likewise a show paused in that other app after the current app's item last changed.
-        val others = players.values.filter { it.titled() && it.bundle != inApp?.bundle }
-        val elsewhere = others.filter { it.state == 1 }.maxByOrNull { it.updatedAt }
-            ?: others.filter { it.state == 2 && it.stateAt > (inApp?.stateAt ?: 0L) + 2000 }.maxByOrNull { it.stateAt }
+        // A playing player counts even before it has a title (Netflix sends the title later, if
+        // at all): its app is right, and the old app's title would be wrong.
+        val others = players.values.filter { it.bundle != inApp?.bundle }
+        val elsewhere = others.filter { it.state == 1 }
+            .sortedWith(compareByDescending<Player> { it.titled() }.thenByDescending { it.updatedAt }).firstOrNull()
+            ?: others.filter { it.titled() && it.state == 2 && it.stateAt > (inApp?.stateAt ?: 0L) + 2000 }.maxByOrNull { it.stateAt }
         return elsewhere ?: inApp
     }
 
