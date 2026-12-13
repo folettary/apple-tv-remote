@@ -1,4 +1,11 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="@android:color/white" android:pathData="M7.41,15.41L12,10.83l4.59,4.58L18,14l-6,-6 -6,6z" />
+    <!-- The app's line icon style (Lucide paths), matching the in-app icons. -->
+    <path
+        android:pathData="m18 15-6-6-6 6"
+        android:fillColor="#00000000"
+        android:strokeColor="#00000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>

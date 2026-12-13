@@ -16,21 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -82,9 +71,7 @@ fun StartingCard(hub: DeviceHub, modifier: Modifier = Modifier) {
                     )
                 }
                 StageIcon(l?.stage, a?.stage)
-                IconButton(onClick = { hub.launches.dismiss(); hub.assistDismiss() }) {
-                    Icon(Icons.Rounded.Close, "Close", tint = Palette.TextDim)
-                }
+                AppIconButton(AppIcons.Close, "Close", size = 36.dp, iconSize = 18.dp, tint = Palette.TextDim) { hub.launches.dismiss(); hub.assistDismiss() }
             }
 
             val text = when {
@@ -98,15 +85,15 @@ fun StartingCard(hub: DeviceHub, modifier: Modifier = Modifier) {
                 l?.stage == Stage.PLAYING -> Unit
                 a != null -> AssistActions(hub, a)
                 l == null -> Unit
-                l.stage == Stage.AUTO_PLAY -> SecondaryButton("Don't press Play", Icons.Rounded.Close) { hub.launches.cancelAuto() }
+                l.stage == Stage.AUTO_PLAY -> SecondaryButton("Don't press Play", AppIcons.Close) { hub.launches.cancelAuto() }
                 l.stage == Stage.TITLE_PAGE -> {
-                    PrimaryButton("Press Play", Icons.Rounded.PlayArrow) { Haptics.click(); hub.launches.pressPlay() }
+                    PrimaryButton("Press Play", AppIcons.PlayArrow) { Haptics.click(); hub.launches.pressPlay() }
                     if (l.canOpenAgain || l.canSearch) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (l.canOpenAgain) SmallTextButton("Open again") { hub.launches.openAgain() }
                         if (l.canSearch) SmallTextButton("Search in ${l.service}") { hub.launches.startSearch() }
                     }
                 }
-                l.stage == Stage.NOT_OPENED && l.canOpenAgain -> PrimaryButton("Try again", Icons.Rounded.Refresh) { hub.launches.openAgain() }
+                l.stage == Stage.NOT_OPENED && l.canOpenAgain -> PrimaryButton("Try again", AppIcons.Refresh) { hub.launches.openAgain() }
                 else -> Unit
             }
         }
@@ -123,7 +110,7 @@ private fun StageIcon(stage: Stage?, assist: SearchAssist.Stage?) {
     val done = stage == Stage.PLAYING || assist == SearchAssist.Stage.TYPED || assist == SearchAssist.Stage.RESULT
     Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
         when {
-            done -> Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
+            done -> Icon(AppIcons.CheckCircle, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
             busy -> BusyDot()
         }
     }
@@ -146,14 +133,14 @@ private fun assistText(s: SearchAssist): String = when (s.stage) {
 private fun AssistActions(hub: DeviceHub, s: SearchAssist) {
     when {
         s.stage == SearchAssist.Stage.RESULT -> {
-            PrimaryButton("Press Play", Icons.Rounded.PlayArrow) { Haptics.click(); hub.assistPlayResult() }
+            PrimaryButton("Press Play", AppIcons.PlayArrow) { Haptics.click(); hub.assistPlayResult() }
             SmallTextButton("Wrong title? Back to results") { hub.assistBackToResults() }
         }
-        s.stage == SearchAssist.Stage.WRONG -> PrimaryButton("Back to results", Icons.AutoMirrored.Rounded.ArrowBack) { hub.assistBackToResults() }
+        s.stage == SearchAssist.Stage.WRONG -> PrimaryButton("Back to results", AppIcons.ArrowBack) { hub.assistBackToResults() }
         s.stage == SearchAssist.Stage.OPENING || s.stage == SearchAssist.Stage.PRESSED -> Unit
-        s.stage == SearchAssist.Stage.TYPED -> SecondaryButton("Done", Icons.Rounded.CheckCircle) { hub.assistDismiss() }
-        s.typeOnTap -> PrimaryButton("Type it", Icons.Rounded.Search, enabled = s.stage != SearchAssist.Stage.NAVIGATING) { hub.assistTypeNow() }
-        s.canNavigate -> PrimaryButton("Search for me", Icons.Rounded.Search, enabled = s.stage != SearchAssist.Stage.NAVIGATING) { hub.assistGoToSearch() }
+        s.stage == SearchAssist.Stage.TYPED -> SecondaryButton("Done", AppIcons.CheckCircle) { hub.assistDismiss() }
+        s.typeOnTap -> PrimaryButton("Type it", AppIcons.Search, enabled = s.stage != SearchAssist.Stage.NAVIGATING) { hub.assistTypeNow() }
+        s.canNavigate -> PrimaryButton("Search for me", AppIcons.Search, enabled = s.stage != SearchAssist.Stage.NAVIGATING) { hub.assistGoToSearch() }
     }
 }
 

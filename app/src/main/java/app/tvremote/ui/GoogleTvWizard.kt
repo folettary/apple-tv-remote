@@ -20,10 +20,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -73,13 +71,8 @@ fun GoogleTvWizard(hub: DeviceHub, roomId: String, onFinished: (added: Boolean) 
 
     Column(Modifier.fillMaxSize().background(Palette.Background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            AppButton(style = ButtonStyle.Quiet, small = true, onClick = { back() }) { Text(if (step == GtvStep.FIND) "Cancel" else "Back") }
-            LinearProgressIndicator(
-                progress = { step.ordinal / (GtvStep.entries.size - 1f) },
-                modifier = Modifier.weight(1f).padding(horizontal = 12.dp).clip(CircleShape),
-                color = Palette.Text,
-                trackColor = Palette.SurfaceHigh,
-            )
+            if (step == GtvStep.FIND) AppIconButton(AppIcons.Close, "Cancel") { back() } else BackButton { back() }
+            StepBar(step.ordinal / (GtvStep.entries.size - 1f), GtvStep.entries.size - 1, Modifier.weight(1f).padding(horizontal = 12.dp))
         }
         AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "gtv", modifier = Modifier.weight(1f)) { s ->
             Column(

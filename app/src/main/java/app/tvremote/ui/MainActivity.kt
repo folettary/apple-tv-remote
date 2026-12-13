@@ -15,15 +15,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.key
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SettingsRemote
-import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import kotlinx.coroutines.launch
@@ -138,10 +133,10 @@ class MainActivity : ComponentActivity() {
                     bottomBar = {
                         TabBar(
                             listOf(
-                                TabItem("Remote", Icons.Filled.SettingsRemote, 0),
-                                TabItem("Discover", Icons.Filled.Movie, 1),
-                                TabItem("My List", Icons.Filled.VideoLibrary, 4),
-                                TabItem("Settings", Icons.Filled.Settings, 3),
+                                TabItem("Remote", AppIcons.SettingsRemote, 0),
+                                TabItem("Discover", AppIcons.Movie, 1),
+                                TabItem("My List", AppIcons.VideoLibrary, 4),
+                                TabItem("Settings", AppIcons.Settings, 3),
                             ),
                             selected = tab,
                         ) { index -> tab = index; detail = null; returnTo = null }
@@ -155,17 +150,38 @@ class MainActivity : ComponentActivity() {
                     ) {
                         // The tab stays underneath a show page, so going back lands exactly where you were
                         // (same search results, same scroll position).
-                        tabStates.SaveableStateProvider(tab) {
-                            when (tab) {
-                                0 -> RemotePager(hub)
-                                1 -> WatchScreen(hub) { detail = it }
-                                4 -> LibraryScreen(hub) { detail = it }
-                                else -> SettingsScreen(hub)
+                        // Tabs cross-fade quickly instead of cutting.
+                        androidx.compose.animation.AnimatedContent(
+                            tab,
+                            transitionSpec = {
+                                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180, delayMillis = 40)) togetherWith
+                                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                            },
+                            label = "tabs",
+                        ) { t ->
+                            tabStates.SaveableStateProvider(t) {
+                                when (t) {
+                                    0 -> RemotePager(hub)
+                                    1 -> WatchScreen(hub) { detail = it }
+                                    4 -> LibraryScreen(hub) { detail = it }
+                                    else -> SettingsScreen(hub)
+                                }
                             }
                         }
-                        val d = detail
-                        if (d != null) {
-                            Box(
+                        // A title page grows up out of the list (and shrinks back on Back) instead of cutting in.
+                        var shownDetail by remember { mutableStateOf(detail) }
+                        if (detail != null) shownDetail = detail
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = detail != null,
+                            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
+                                androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = 0.92f) +
+                                androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 14 },
+                            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(170)) +
+                                androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(200), targetScale = 0.94f) +
+                                androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(200)) { it / 18 },
+                        ) {
+                            val d = shownDetail
+                            if (d != null) Box(
                                 Modifier.fillMaxSize().background(Palette.Background)
                                     // Taps on the page must never reach the list underneath.
                                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },

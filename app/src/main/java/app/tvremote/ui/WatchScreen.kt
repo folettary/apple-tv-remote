@@ -35,21 +35,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BookmarkAdd
-import androidx.compose.material.icons.rounded.BookmarkAdded
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -370,23 +357,15 @@ private fun PosterTile(hit: SearchHit, modifier: Modifier, onClick: () -> Unit) 
         // Coming soon: when it arrives, in the same strip style as My List.
         hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }?.let { d ->
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp).background(Palette.Accent).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
-                Text(dateBadge(d), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.4.sp, maxLines = 1, softWrap = false)
+                Text(dateBadge(d), style = TagText, color = Color.White, maxLines = 1, softWrap = false)
             }
         }
     }
 }
 
 @Composable
-private fun Chip(label: String, on: Boolean, compact: Boolean = false, onClick: () -> Unit) {
-    Text(
-        label,
-        color = if (on) Palette.Background else Palette.Text,
-        style = MaterialTheme.typography.labelLarge,
-        maxLines = 1,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Palette.Text else Palette.SurfaceHigh)
-            .clickable { Haptics.tick(); onClick() }.padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp),
-    )
-}
+private fun Chip(label: String, on: Boolean, compact: Boolean = false, onClick: () -> Unit) =
+    AppChip(label, on, compact = compact, onClick = onClick)
 
 @Composable
 private fun SearchField(value: String, loading: Boolean, onChange: (String) -> Unit, onSearch: () -> Unit, onClear: () -> Unit, onVoice: () -> Unit) {
@@ -394,7 +373,7 @@ private fun SearchField(value: String, loading: Boolean, onChange: (String) -> U
         Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Search, null, tint = Palette.TextDim)
+        Icon(AppIcons.Search, null, tint = Palette.TextDim)
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) Text("Shows, movies…", color = Palette.TextDim, style = MaterialTheme.typography.bodyLarge)
@@ -410,8 +389,9 @@ private fun SearchField(value: String, loading: Boolean, onChange: (String) -> U
             )
         }
         if (loading) BusyDot(8.dp)
-        if (value.isNotEmpty()) IconButton(onClick = onClear) { Icon(Icons.Rounded.Clear, "Clear", tint = Palette.TextDim) }
-        else IconButton(onClick = onVoice) { Icon(Icons.Rounded.Mic, "Voice search", tint = Palette.Text) }
+        Spacer(Modifier.width(8.dp))
+        if (value.isNotEmpty()) AppIconButton(AppIcons.Clear, "Clear", size = 34.dp, iconSize = 17.dp, tint = Palette.TextDim, background = Palette.SurfaceHighest, onClick = onClear)
+        else AppIconButton(AppIcons.Mic, "Voice search", size = 36.dp, iconSize = 19.dp, background = Palette.SurfaceHighest, onClick = onVoice)
     }
 }
 
@@ -465,15 +445,16 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
                 }
             }
             // One tap adds (or removes) without leaving search.
-            IconButton(onClick = {
-                Haptics.click()
+            // Same + / check as the title page's My List button.
+            Spacer(Modifier.width(8.dp))
+            AppIconButton(
+                if (isSaved) AppIcons.Check else AppIcons.Add,
+                if (isSaved) "Remove from My List" else "Add to My List",
+                size = 36.dp, iconSize = 18.dp,
+                tint = if (isSaved) Palette.Accent else Palette.Text,
+                background = if (isSaved) Palette.Accent.copy(alpha = 0.16f) else Palette.SurfaceHigh,
+            ) {
                 if (savedEntry != null) hub.library.removeWithUndo(savedEntry.id) else hub.library.add(show)
-            }) {
-                Icon(
-                    if (isSaved) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
-                    if (isSaved) "Remove from My List" else "Add to My List",
-                    tint = if (isSaved) Palette.Accent else Palette.TextDim,
-                )
             }
         }
         // A show in My List plays your next episode, the same as its page and My List (and asks
@@ -527,7 +508,7 @@ private fun SortMenu(sort: String, soonOnly: Boolean, onSort: (String) -> Unit) 
             Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = !soonOnly) { Haptics.tick(); open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.AutoMirrored.Rounded.Sort, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
+            Icon(AppIcons.Sort, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(4.dp))
             Text(if (soonOnly) "Soonest" else labels.first { it.first == sort }.second, style = MaterialTheme.typography.labelLarge, color = Palette.Text)
         }
@@ -549,7 +530,7 @@ private val sortHints = mapOf(
 @Composable
 private fun FilterButton(active: Int, onClick: () -> Unit) {
     Box(Modifier.size(36.dp).clip(CircleShape).background(if (active > 0) Palette.Text else Palette.Surface).clickable { Haptics.tick(); onClick() }, contentAlignment = Alignment.Center) {
-        Icon(Icons.Rounded.Tune, "Filters", tint = if (active > 0) Palette.Background else Palette.Text, modifier = Modifier.size(18.dp))
+        Icon(AppIcons.Tune, "Filters", tint = if (active > 0) Palette.Background else Palette.Text, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -560,23 +541,19 @@ private fun FiltersSheet(
     trendType: String, soonOnly: Boolean, genreLabel: String?,
     onSoon: (Boolean) -> Unit, onGenre: (String?) -> Unit, onClear: () -> Unit, onClose: () -> Unit,
 ) {
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onClose, containerColor = Palette.Surface) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Filters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                if (soonOnly || genreLabel != null) AppButton("Clear", style = ButtonStyle.Secondary, small = true, onClick = onClear)
-            }
-            Text("GENRE", style = SectionLabel)
+    AppSheet(
+        "Filters", onDismiss = onClose,
+        action = { if (soonOnly || genreLabel != null) AppButton("Clear", style = ButtonStyle.Secondary, small = true, onClick = onClear) },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            SheetLabel("Genre")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip("Any", genreLabel == null) { onGenre(null) }
                 app.tvremote.core.search.Tmdb.genres
                     .filter { g -> trendType == "all" || (if (trendType == "tv") g.tv else g.movie).isNotEmpty() }
                     .forEach { g -> Chip(g.label, genreLabel == g.label) { onGenre(g.label) } }
             }
-            Box(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Text).clickable(onClick = onClose).padding(vertical = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text("Show results", color = Palette.Background, fontWeight = FontWeight.SemiBold) }
+            AppButton("Show results", Modifier.fillMaxWidth(), onClick = onClose)
         }
     }
 }

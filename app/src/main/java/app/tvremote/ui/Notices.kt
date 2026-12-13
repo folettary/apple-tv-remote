@@ -130,8 +130,8 @@ fun NoticeHost(hub: DeviceHub, modifier: Modifier = Modifier) {
 class TabItem(val label: String, val icon: ImageVector, val index: Int)
 
 /**
- * The bottom tabs, in the app's own style: a hairline on top, the selected tab lit in the accent
- * color, no pill behind it, and shorter than Android's stock bar.
+ * The bottom tabs, in the app's own style: a hairline on top, the app's line icons, the selected
+ * tab lit in the accent color with a soft pill behind its icon, and shorter than Android's stock bar.
  */
 @Composable
 fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
@@ -146,8 +146,18 @@ fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                 ) {
-                    Icon(item.icon, null, tint = if (on) Palette.Accent else Palette.TextDim, modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.height(3.dp))
+                    // The selected tab's icon sits in a soft blue pill that fades in.
+                    val pill by androidx.compose.animation.animateColorAsState(
+                        if (on) Palette.Accent.copy(alpha = 0.16f) else Palette.Accent.copy(alpha = 0f), label = "tabPill",
+                    )
+                    val tint by androidx.compose.animation.animateColorAsState(if (on) Palette.Accent else Palette.TextDim, label = "tabTint")
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).background(pill).padding(horizontal = 16.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(item.icon, null, tint = tint, modifier = Modifier.size(23.dp))
+                    }
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         item.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                         color = if (on) Palette.Text else Palette.TextDim, maxLines = 1,

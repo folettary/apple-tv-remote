@@ -27,12 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,6 +83,8 @@ fun RemoteButtonContent(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.92f else 1f, spring(stiffness = Spring.StiffnessMediumLow), label = "press")
+    // Pressed, the key glows softly blue from its edge inward, like a lit physical button (no ripple).
+    val glow by animateFloatAsState(if (pressed) 1f else 0f, androidx.compose.animation.core.tween(if (pressed) 70 else 260), label = "glow")
     Box(
         modifier
             .size(size)
@@ -93,10 +95,23 @@ fun RemoteButtonContent(
                 else Modifier.background(Brush.verticalGradient(listOf(Color(0xFF2A2A30), Color(0xFF202025))))
                     .border(1.dp, Color.White.copy(alpha = 0.06f), shape),
             )
+            .drawWithContent {
+                drawContent()
+                if (glow > 0f) {
+                    drawRect(
+                        Brush.radialGradient(
+                            0f to Color.White.copy(alpha = 0.05f * glow),
+                            0.6f to Palette.Accent.copy(alpha = 0.08f * glow),
+                            1f to Palette.Accent.copy(alpha = 0.32f * glow),
+                            center = this.center, radius = this.size.maxDimension * 0.62f,
+                        ),
+                    )
+                }
+            }
             .semantics { contentDescription = label }
             .combinedClickable(
                 interactionSource = interaction,
-                indication = ripple(),
+                indication = null,
                 onClick = {
                     if (haptics) Haptics.click()
                     onClick()
