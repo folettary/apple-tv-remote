@@ -90,4 +90,21 @@ class MyAppsTest {
         assertEquals("https://image.tmdb.org/t/p/w154/own.jpg", list[1].logo)
         assertEquals(1, list[1].providerId)
     }
+
+    private fun opt(id: String, included: Boolean = true, recording: Boolean = false, hulu: Boolean = false) =
+        WatchOption(id, id, Services.byApiId(id), "", if (included) "subscription" else "buy", null, included, recording = recording, throughHulu = hulu)
+
+    @Test
+    fun arrangeFollowsYourOrderButLeavesRecordingsWhereTheyAre() {
+        val apps = MyApps(setOf("hbo", "paramount", "youtubetv", "disney"), order = listOf("hbo", "paramount", "disney", "youtubetv"))
+        assertEquals(listOf("hbo", "paramount"), apps.arrange(listOf(opt("paramount"), opt("hbo"))).map { it.serviceId })
+        // A YouTube TV recording put first stays first; the streaming apps after it follow your order.
+        val rec = apps.arrange(listOf(opt("youtubetv", recording = true), opt("paramount"), opt("hbo")))
+        assertEquals(listOf("youtubetv", "hbo", "paramount"), rec.map { it.serviceId })
+        // YouTube TV's own on-demand ranks like any app.
+        assertEquals(listOf("hbo", "youtubetv"), apps.arrange(listOf(opt("youtubetv"), opt("hbo"))).map { it.serviceId })
+        // Hulu-in-Disney+ waits behind a title's own app; paid options stay last.
+        val h = apps.arrange(listOf(opt("apple", included = false), opt("disney", hulu = true), opt("paramount")))
+        assertEquals(listOf("paramount", "disney", "apple"), h.map { it.serviceId })
+    }
 }

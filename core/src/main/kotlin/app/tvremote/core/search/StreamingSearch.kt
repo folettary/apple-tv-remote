@@ -152,6 +152,10 @@ data class WatchOption(
     val showId: String? = null,
     /** A channel sold inside the app (MGM+ in Prime Video). The title still plays in the app itself. */
     val channel: String? = null,
+    /** Your YouTube TV recording of it: placed by the recording rules, never moved by your app order. */
+    val recording: Boolean = false,
+    /** Reached through the Hulu tile in Disney+: comes after a title's own app, whatever your order. */
+    val throughHulu: Boolean = false,
 ) {
     val label: String
         get() = when (kind) {
@@ -340,13 +344,14 @@ class StreamingSearch(
                     viaHulu = huluInDisney,
                     appleTvUrl = appleTvUrl,
                     channel = primeChannel(o),
+                    throughHulu = huluInDisney || disneyHulu(o) || (o.videoLink ?: o.link) in huluAddonUrls,
                 )
             }
             .distinctBy { Triple(it.serviceId, it.kind, it.channel) }
             .sortedWith(
                 compareBy<WatchOption> { if (it.included) 0 else 1 }
                     // A title's own app beats reaching it through Hulu in Disney+.
-                    .thenBy { if (it.viaHulu || it.url in huluAddonUrls) 1 else 0 }
+                    .thenBy { if (it.viaHulu || it.throughHulu) 1 else 0 }
                     // Your apps in your order.
                     .thenBy { if (it.included) apps.rank(it.serviceId) else 0 }
                     // In the same app, the plain app before a channel inside it.
