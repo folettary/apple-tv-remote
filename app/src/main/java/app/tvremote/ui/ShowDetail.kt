@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -364,13 +365,19 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 run {
                     val st = status
                     if (!st.released) item { NotOutCard(st, ref.options.firstOrNull { it.included }) }
-                    // Big "continue" card: next unwatched episode, or the latest one.
+                    // Top card: where you stand. Behind: "Continue watching" with the next one for you.
+                    // Caught up: one "You're caught up" line. Not in My List: the latest episode.
+                    // The card below is always "Coming up".
                     val hero = if (savedTitle != null) st.nextUp ?: st.latest else st.latest
-                    if (hero != null) item {
+                    val behind = savedTitle != null && st.nextUp != null
+                    if (savedTitle != null && !behind && st.latest != null) item {
+                        CaughtUpCard(st.latest, watched = st.latest.key in savedTitle.watched)
+                    } else if (hero != null) item {
                         HeroEpisode(
-                            label = if (savedTitle != null && st.nextUp != null) "UP NEXT" else "LATEST EPISODE",
+                            label = if (behind) "CONTINUE WATCHING" else "LATEST EPISODE",
                             ep = hero,
-                            newCount = if (savedTitle != null) st.unwatched.size else 0,
+                            left = if (behind) st.unwatched.size else 0,
+                            progress = if (behind) st else null,
                         ) { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
                     }
                     youTubeTvItem()
@@ -468,7 +475,7 @@ fun SaveButton(saved: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun HeroEpisode(label: String, ep: EpisodeItem, newCount: Int, onPlay: (WatchOption) -> Unit) {
+fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatus? = null, onPlay: (WatchOption) -> Unit) {
     val best = ep.options.firstOrNull() ?: return
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
@@ -477,15 +484,67 @@ fun HeroEpisode(label: String, ep: EpisodeItem, newCount: Int, onPlay: (WatchOpt
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = SectionLabel, modifier = Modifier.weight(1f))
-            if (newCount > 1) Badge("$newCount TO WATCH") else if (ep.isNew) Badge("NEW")
+            if (left > 0) Badge("$left LEFT") else if (ep.isNew) Badge("NEW")
         }
         Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        // Only a recent date says something; "Released Mar 9" on a backlog episode doesn't.
-        ep.airDate?.takeIf { !it.isBefore(LocalDate.now().minusDays(7)) }?.let { Text(friendlyDate(it), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
+        if (progress != null && progress.airedCount > 0) {
+            // How far behind: a bar and "3 of 15 watched · newest out is S2 E5".
+            val done = (progress.watchedCount.toFloat() / progress.airedCount).coerceIn(0f, 1f)
+            Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)).background(Palette.SurfaceHighest)) {
+                Box(Modifier.fillMaxWidth(done).fillMaxHeight().clip(RoundedCornerShape(50)).background(Palette.Accent))
+            }
+            val newest = progress.latest?.takeIf { it.key != ep.key }?.let { " · newest out is ${it.code}" } ?: " · this is the newest"
+            Text(
+                "${progress.watchedCount.coerceAtMost(progress.airedCount)} of ${progress.airedCount} watched$newest",
+                color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            // Only a recent date says something; "Released Mar 9" on a backlog episode doesn't.
+            ep.airDate?.takeIf { !it.isBefore(LocalDate.now().minusDays(7)) }?.let { Text(friendlyDate(it), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
+        }
         Spacer(Modifier.height(6.dp))
         var choosing by remember(ep.key) { mutableStateOf(false) }
         PlayPill(best) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) }
         if (choosing) PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) }
+    }
+}
+
+/** Saved and nothing left to watch: one line saying so, with the newest episode and its day. */
+@Composable
+private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean) {
+    Row(
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(34.dp).clip(CircleShape).background(Palette.Green.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Check, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("You're caught up", style = MaterialTheme.typography.titleMedium)
+            val day = latest.airDate?.let { " · ${friendlyDate(it)}" }.orEmpty()
+            Text(
+                "${if (watched) "Watched" else "Latest"} ${latest.code} · ${latest.title}$day",
+                color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** "Tonight", "Tomorrow", "in 4 days", "in 3 weeks" until [at] (or [day] when there's no time); null once it's here. */
+internal fun countdown(day: LocalDate?, at: java.time.Instant?): String? {
+    val zone = java.time.ZoneId.systemDefault()
+    if (at != null && !java.time.Instant.now().isBefore(at)) return null
+    val d = at?.atZone(zone)?.toLocalDate() ?: day ?: return null
+    val days = ChronoUnit.DAYS.between(LocalDate.now(), d)
+    return when {
+        days < 0 -> null
+        days == 0L -> if ((at?.atZone(zone)?.hour ?: 0) >= 17) "Tonight" else "Today"
+        days == 1L -> "Tomorrow"
+        days < 14 -> "in $days days"
+        days < 60 -> "in ${days / 7} weeks"
+        else -> null
     }
 }
 
@@ -739,7 +798,19 @@ private fun NextEpisodeCard(
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Text(if (next != null) "NEXT EPISODE" else if (movieTvDate != null) "ON TV" else "ON YOUTUBE TV", style = SectionLabel)
+        // The earliest way to watch it sets the countdown.
+        val soonest = when {
+            next != null -> listOfNotNull(next.streamAt?.takeIf { streams }, next.tvAt?.takeIf { onTv }, next.outAt).minOrNull()
+                .let { at -> countdown(if (at == null) listOfNotNull(next.streamDate?.takeIf { streams }, next.tvDate?.takeIf { onTv }, next.airDate).minOrNull() else null, at) }
+            else -> countdown(movieTvDate, null)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (next != null) "COMING UP" else if (movieTvDate != null) "ON TV" else "ON YOUTUBE TV", style = SectionLabel, modifier = Modifier.weight(1f))
+            if (soonest != null) Text(
+                soonest, style = MaterialTheme.typography.labelMedium, color = Palette.Text,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHighest).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
         if (next != null) Text(
             "${next.code} · ${next.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),

@@ -67,10 +67,16 @@ object AirTimes {
         overrideMinutes: Int? = null, learnedMinutes: Int? = null, local: ZoneId = ZoneId.systemDefault(),
     ): Instant {
         overrideMinutes?.let { return date.atStartOfDay(local).plusMinutes(it.toLong()).toInstant() }
-        learnedMinutes?.let { return date.atStartOfDay(local).plusMinutes(it.toLong()).toInstant() }
-        if (nextDayGuess) return date.atTime(6, 0).atZone(PACIFIC).toInstant()
-        if (tvAt != null) return tvAt
-        return serviceDefault(date, serviceId)
+        val usual = when {
+            nextDayGuess -> date.atTime(6, 0).atZone(PACIFIC).toInstant()
+            tvAt != null -> tvAt
+            else -> serviceDefault(date, serviceId)
+        }
+        // The catalog only sees an episode some time after it's out, so a learned time can only
+        // pull the usual time earlier. Later than usual is the catalog's own check-in time, not the
+        // drop: Peacock's NBC shows came out as "Tue 7:38 AM" (build 245).
+        val learned = learnedMinutes?.let { date.atStartOfDay(local).plusMinutes(it.toLong()).toInstant() }
+        return if (learned != null && learned.isBefore(usual)) learned else usual
     }
 
     /** Each app's usual drop time for an episode it lists on [date]. */
@@ -92,7 +98,8 @@ object AirTimes {
      * added the show). Needs three that agree within two hours; the earliest of them is used. The
      * catalog only notices an episode some time after it's out, so every sighting is at or after
      * the real drop time and the earliest is the closest one (the latest showed Peacock's NBC
-     * shows at 8 AM Pacific, hours late). Minutes from local midnight of the listed day.
+     * shows at 8 AM Pacific, hours late). Minutes from local midnight of the listed day, on the half
+     * hour below; [streamAt] only uses it when it's earlier than the app's usual time.
      */
     fun learn(samples: List<Pair<LocalDate, Instant>>, local: ZoneId = ZoneId.systemDefault()): Int? {
         val offsets = samples.mapNotNull { (day, seen) ->
@@ -107,7 +114,8 @@ object AirTimes {
             val group = recent.drop(i).takeWhile { it - recent[i] <= 120 }
             if (group.size >= 3 && group.size > (best?.size ?: 0)) best = group
         }
-        return best?.first()?.toInt()
+        // On the half hour below: apps drop on the hour or half hour, and "9:05 PM" reads as a glitch.
+        return best?.first()?.let { Math.floorDiv(it, 30L) * 30 }?.toInt()
     }
 
     /** "21:00" or "9:05" to a time; null when blank or unreadable. */
