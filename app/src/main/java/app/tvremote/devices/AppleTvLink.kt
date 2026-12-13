@@ -130,15 +130,22 @@ class AppleTvLink(
             throw NotSetUpException("Apple TV")
         }
         val creds = HapCredentials.parse(credsText)
-        _status.value = LinkStatus.CONNECTING
+        // A link that was just working is usually back within a second or two: keep showing
+        // Connected meanwhile, and say Connecting only if it takes longer than that.
+        val shown = if (_status.value == LinkStatus.CONNECTED || recentlyUp()) null
+            else LinkStatus.CONNECTING.also { _status.value = it }
+        val slow = if (shown == null) scope.launch { delay(QUIET_RECONNECT_MS); if (client == null) _status.value = LinkStatus.CONNECTING } else null
         val c = try {
             tryConnect(prefs.atvHost, prefs.atvPort, creds)
                 ?: rediscover()?.let { tryConnect(it.host, it.port, creds) }
                 ?: throw IOException("Can't reach the Apple TV. Is your phone on home Wi-Fi?")
         } catch (e: IOException) {
+            slow?.cancel()
             _status.value = LinkStatus.OFFLINE
             scheduleReconnect()
             throw e
+        } finally {
+            slow?.cancel()
         }
         client = c
         lastOk = System.currentTimeMillis()
@@ -179,11 +186,17 @@ class AppleTvLink(
             if (client === c) {
                 _mediaFlags.value = null
                 client = null
-                _status.value = LinkStatus.OFFLINE
+                droppedAt = System.currentTimeMillis()
+                // Not "Can't reach" yet when we reconnect right away: that decides (see connectLocked).
+                if (!wanted) _status.value = LinkStatus.OFFLINE
                 scheduleReconnect()
             }
         }
     }
+
+    /** When a working link last went away; a reconnect soon after it shows no Connecting flicker. */
+    @Volatile private var droppedAt = 0L
+    private fun recentlyUp() = System.currentTimeMillis() - droppedAt < 10_000L
 
     private var reconnectJob: Job? = null
     private var backoffMs = 1000L
@@ -221,7 +234,7 @@ class AppleTvLink(
             lastOk = System.currentTimeMillis()
         } else {
             drop(c)
-            _status.value = LinkStatus.CONNECTING
+            droppedAt = System.currentTimeMillis()
             runCatching { ensure() }
         }
     }
@@ -246,3 +259,6 @@ class AppleTvLink(
         if (_status.value != LinkStatus.NOT_SET_UP) _status.value = LinkStatus.OFFLINE
     }
 }
+
+/** How long a quick reconnect of a working link may take before the chip says Connecting. */
+private const val QUIET_RECONNECT_MS = 4_000L

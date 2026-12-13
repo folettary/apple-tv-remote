@@ -58,12 +58,15 @@ class AirPlayLink(
                 m.connect(HapCredentials.parse(credsText))
                 mrp = m
                 _status.value = AirPlayStatus.CONNECTED
-                backoff = 2000L
+                val upAt = System.currentTimeMillis()
                 // Ask for the current item right away instead of waiting for the Apple TV to push one.
                 scope.launch { delay(500); runCatching { m.refresh() } }
                 val relay = scope.launch { m.nowPlaying.collect { _nowPlaying.value = it } }
                 m.closed.await()
                 relay.cancel()
+                // Only a session that lasted resets the wait: one the Apple TV keeps dropping
+                // right away must not be reopened every 2 s, which makes it stop answering.
+                if (System.currentTimeMillis() - upAt > 30_000L) backoff = 2000L
             } catch (e: AirPlayAuthException) {
                 m.close()
                 if (own == null) {
