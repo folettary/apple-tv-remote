@@ -329,7 +329,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             if (yttvChannel != null || next != null) item {
                 Box(Modifier.padding(horizontal = 20.dp)) {
                     NextEpisodeCard(
-                        hub, yttvChannel, savedTitle, status, next, loaded?.streamApp, loaded?.outlet,
+                        hub, ref, yttvChannel, savedTitle, status, next, loaded?.streamApp, loaded?.outlet,
                         movieTvDate = comingNow?.tvDate ?: tvOnly?.second,
                     )
                 }
@@ -702,7 +702,7 @@ private fun dayAndTime(d: LocalDate, at: java.time.Instant?): String =
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NextEpisodeCard(
-    hub: DeviceHub, channel: String?, saved: SavedTitle?, st: SeriesStatus?, next: EpisodeItem?,
+    hub: DeviceHub, ref: TitleRef, channel: String?, saved: SavedTitle?, st: SeriesStatus?, next: EpisodeItem?,
     streamApp: String?, outlet: String?, movieTvDate: LocalDate? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -757,7 +757,38 @@ private fun NextEpisodeCard(
             Way(
                 app.tvremote.core.search.Services.byApiId("youtubetv"), "YouTube TV · $channel",
                 tvDay?.let { dayAndTime(it, next?.tvAt) }, onClick = null,
-            ) { AppButton("Record", small = true, style = ButtonStyle.Secondary) { openYouTubeTvOnPhone(context) } }
+            ) {
+                // You record it: nothing to set up. "Recording" until it airs, then Play opens your
+                // recording in YouTube TV on the TV. Not recorded: Record opens YouTube TV on the phone.
+                val recorded = saved?.recordsOnYttv == true
+                // Play as soon as the airing starts (not when it ends): flips on its own at the start time.
+                val startsAt = next?.tvAt
+                var started by remember(startsAt, tvDay) {
+                    mutableStateOf(startsAt?.let { !java.time.Instant.now().isBefore(it) } ?: tvDay?.let { !it.isAfter(LocalDate.now()) } ?: false)
+                }
+                if (startsAt != null && !started) LaunchedEffect(startsAt) {
+                    kotlinx.coroutines.delay(maxOf(0L, startsAt.toEpochMilli() - System.currentTimeMillis()))
+                    started = true
+                }
+                val aired = started
+                when {
+                    recorded && aired -> AppButton("Play", Modifier.playDim(), small = true, icon = Icons.Rounded.PlayArrow) {
+                        val yttv = hub.library.yttvOption()
+                        Guard.play(hub, "Play ${ref.title}") {
+                            if (next != null) hub.library.play(ref.id, ref.title, next, yttv) else hub.watch(yttv, ref.title, series = ref.isSeries)
+                        }
+                    }
+                    recorded -> Row(
+                        Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh).padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(Palette.Red))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Recording", style = MaterialTheme.typography.labelLarge, color = Palette.Text)
+                    }
+                    else -> AppButton("Record", small = true, style = ButtonStyle.Secondary) { openYouTubeTvOnPhone(context) }
+                }
+            }
         }
         // Neither: just when it's on (a show only on TV, or one that streams the moment it airs).
         if (next != null && !streams && !onTv) {
