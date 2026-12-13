@@ -480,12 +480,15 @@ class Library(context: Context, private val hub: DeviceHub) {
      * Puts [preferred]'s app first. An episode the saved links only list on another of your apps
      * (or with no link yet) gets the preferred app too; its link is looked up on play.
      */
-    private fun preferApp(options: List<WatchOption>, preferred: WatchOption): List<WatchOption> {
+    private fun preferApp(options: List<WatchOption>, preferred: WatchOption, recent: Boolean = false): List<WatchOption> {
         if (options.isEmpty() || options.first().serviceId == preferred.serviceId) return options
         val same = options.filter { it.serviceId == preferred.serviceId }
         if (same.isNotEmpty()) return same + (options - same.toSet())
-        // Only swap in the preferred app when the episode was playable on one of your apps anyway.
-        if (!options.first().included) return options
+        // Only swap in the preferred app when the episode was playable on one of your apps anyway,
+        // or it's a recent episode only listed as an add-on or purchase so far: the show's own app
+        // gets it too (Dexter: Resurrection's newest showed "Play on Prime Video · Add-on" while
+        // the show streams on your Paramount+).
+        if (!options.first().included && !(recent && preferred.included)) return options
         return listOf(preferred.copy(url = "")) + options
     }
 
@@ -870,7 +873,14 @@ class Library(context: Context, private val hub: DeviceHub) {
             val preferred = (avail as? DeviceHub.Availability.Streaming)?.options?.filter { it.included }
                 ?.let { l -> l.firstOrNull { it.serviceId == partner } ?: l.firstOrNull { it.serviceId != "youtubetv" } ?: l.firstOrNull() }
             val plain = withPending.distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
-                .map { e -> if (preferred == null) e else e.copy(options = preferApp(e.options, preferred)) }
+                .map { e ->
+                    if (preferred == null) e
+                    else {
+                        val opts = preferApp(e.options, preferred, recent = (e.streamDate ?: e.airDate)?.let { !it.isBefore(today.minusDays(30)) } == true)
+                        // A swapped-in app has no episode link yet: Play looks it up first.
+                        e.copy(options = opts, pendingLink = e.pendingLink || (opts.firstOrNull()?.url?.isBlank() == true && e.options.firstOrNull()?.url?.isNotBlank() == true))
+                    }
+                }
             val all = withRecordings(plain, channel, byId(showId), today)
             val poster = posterAsync.await() ?: series?.poster ?: show.poster
             val data = SeriesData(
@@ -1129,7 +1139,9 @@ class Library(context: Context, private val hub: DeviceHub) {
                 val saved = byId(showId)
                 val fresh = episodes(showId, saved?.imdbId, title, refresh = true, linkMaxAgeMs = 6 * 3600_000L)
                 // Still no episode link: open the show in its app (link, Apple TV app or search).
-                val opt = fresh.episodes.firstOrNull { it.key == episode.key }?.options?.firstOrNull { it.url.isNotBlank() }
+                // Only a link on the same app: never trade your app for an add-on the episode also lists.
+                val opt = fresh.episodes.firstOrNull { it.key == episode.key }?.options
+                    ?.firstOrNull { it.url.isNotBlank() && (option.serviceId.isBlank() || it.serviceId == option.serviceId) }
                     ?: option
                 hub.watch(opt, title, series = true, episode = opt !== option, ep = episode.season to episode.number)
             }
