@@ -66,7 +66,7 @@ class AirTimesTest {
         val days = (0 until 4).map { LocalDate.of(2026, 11, 13).plusWeeks(it.toLong()) }
         // Seen 9:05-9:40 PM Pacific the night before each listed Friday.
         val seen = listOf(5, 20, 40, 12).mapIndexed { i, m -> days[i] to at(days[i].minusDays(1), 21, m, la) }
-        assertEquals(-180 + 5, AirTimes.learn(seen, la))
+        assertEquals(-180, AirTimes.learn(seen, la))
     }
 
     @Test fun ignoresOldCatalogSightingsAndScatter() {
@@ -74,6 +74,20 @@ class AirTimesTest {
         // Seen months later (catalog added the show) and scattered times: nothing to learn.
         val seen = listOf(d to at(d.plusMonths(2), 9, 0, la), d.plusWeeks(1) to at(d.plusWeeks(1), 1, 0, la), d.plusWeeks(2) to at(d.plusWeeks(2), 9, 0, la))
         assertNull(AirTimes.learn(seen, la))
+    }
+
+    @Test fun learnedTimeOnlyEverMovesItEarlier() {
+        val tue = LocalDate.of(2026, 12, 15)
+        // Peacock's NBC shows: the catalog's 7:38 AM check-in is not the drop time.
+        assertEquals(at(tue, 6, 0, la), AirTimes.streamAt(tue, "peacock", nextDayGuess = true, learnedMinutes = 7 * 60 + 38, local = la))
+        // Learned earlier than the usual 6 AM: used.
+        assertEquals(at(tue, 3, 0, la), AirTimes.streamAt(tue, "peacock", nextDayGuess = true, learnedMinutes = 180, local = la))
+    }
+
+    @Test fun learnedTimeIsOnTheHalfHour() {
+        val days = (0 until 3).map { LocalDate.of(2026, 11, 17).plusWeeks(it.toLong()) }
+        val seen = listOf(38, 50, 45).mapIndexed { i, m -> days[i] to at(days[i], 3, m, la) }
+        assertEquals(3 * 60 + 30, AirTimes.learn(seen, la))
     }
 
     @Test fun labels() {
