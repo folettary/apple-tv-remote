@@ -1258,6 +1258,8 @@ private fun AppSwitch(on: Boolean, onClick: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun YouTubeTvChannelsPage(hub: DeviceHub, onBack: () -> Unit) {
+    // Read here so this page redraws when a setting is saved (the screen above can skip redrawing it).
+    hub.prefs.changes.collectAsState().value
     val prefs = hub.prefs
     val mine = prefs.yttvChannels
     val all = (app.tvremote.core.search.TvAirings.baseChannels + mine).distinctBy { it.lowercase() }.sortedBy { it.lowercase().removePrefix("the ") }
@@ -1332,6 +1334,8 @@ private fun saveApps(hub: DeviceHub, services: Set<String>, order: List<String>)
  */
 @Composable
 private fun MyAppsPage(hub: DeviceHub, onOpen: (String) -> Unit, onBack: () -> Unit) {
+    // Read here so this page redraws when a setting is saved (the screen above can skip redrawing it).
+    hub.prefs.changes.collectAsState().value
     val prefs = hub.prefs
     val ranked = hub.myApps.ranked
     val others = Services.all.filter { it.apiId != "hulu" && it.apiId !in ranked }
@@ -1449,6 +1453,8 @@ private fun RankedApps(hub: DeviceHub, order: List<String>, onOrder: (List<Strin
  */
 @Composable
 private fun AppPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
+    // Read here so this page redraws when a setting is saved (the screen above can skip redrawing it).
+    hub.prefs.changes.collectAsState().value
     val prefs = hub.prefs
     val svc = Services.byApiId(id) ?: run { onBack(); return }
     val ranked = hub.myApps.ranked
@@ -1503,6 +1509,8 @@ private fun AppPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
 /** Channels you pay for inside Prime Video (MGM+): ticked ones count as yours and play in Prime Video. */
 @Composable
 private fun PrimeChannelsSection(hub: DeviceHub, enabled: Boolean) {
+    // Read here so this page redraws when a setting is saved (the screen above can skip redrawing it).
+    hub.prefs.changes.collectAsState().value
     val prefs = hub.prefs
     var channels by remember { mutableStateOf<List<app.tvremote.core.search.PrimeChannel>?>(null) }
     var showAll by rememberSaveable { mutableStateOf(false) }
