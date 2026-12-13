@@ -190,12 +190,13 @@ class RemoteService : Service() {
         val npText = np?.let { (if (it.paused) "Paused" else "Playing") + " · " + (it.app ?: it.device) }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            // Status bar icon: TV when it's on; otherwise a house when you're at one (connected to
-            // the house, TV not on), a crossed-out house when you're at none. Old icon before the first check.
+            // Status bar icon: what the TV is doing, at a glance. A TV whose screen shows play or
+            // pause while something is playing or paused, an empty TV when it's on, crossed out when
+            // off. (The remote only shows on a house's Wi-Fi, so a house icon said nothing new.)
             .setSmallIcon(when {
+                np != null && !np.paused -> R.drawable.ic_tv_play
+                np != null -> R.drawable.ic_tv_pause
                 status.tvOn -> R.drawable.ic_tv_on
-                place?.house != null -> R.drawable.ic_house
-                place?.ready == false -> R.drawable.ic_house_off
                 else -> R.drawable.ic_tv_off
             })
             .setContentTitle("TV Remote")

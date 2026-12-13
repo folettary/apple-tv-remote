@@ -58,10 +58,20 @@ fun RemotePager(hub: DeviceHub) {
     key(activeId, pages) {
         val pager = rememberPagerState { pages.size.coerceAtLeast(1) } // saveable, so the tab comes back on the same page
         Column(Modifier.fillMaxSize()) {
+            // Which room these remotes control, in small grey caps over the titles. Tap it to pick
+            // another room (the same picker as the TV button).
+            val pickRoom = remember { androidx.compose.runtime.mutableStateOf(false) }
+            if (pages.isNotEmpty()) Text(
+                hub.activeName.uppercase(), style = SectionLabel, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 16.dp, top = 6.dp, end = 80.dp)
+                    .clip(RoundedCornerShape(8.dp)).clickable { Haptics.tick(); pickRoom.value = true }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
             // Same big sliding titles as Discover and My List, and the same TV button (house under it) on the right.
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = if (pages.isNotEmpty()) 0.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PageTabs(labels.ifEmpty { listOf(hub.activeName) }, pager, Modifier.weight(1f))
-                RoomPicker(hub)
+                RoomPicker(hub, pickRoom)
             }
             if (pages.isEmpty()) {
                 EmptyRoom(hub)

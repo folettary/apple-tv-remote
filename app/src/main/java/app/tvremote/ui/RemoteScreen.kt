@@ -314,7 +314,8 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
 
 /** The room, small, at the top right of the Remote tab: tap to pick another TV or add one. */
 @Composable
-internal fun RoomPicker(hub: DeviceHub) = TvSwitcher(hub, compact = true, modifier = Modifier, small = true, iconOnly = true)
+internal fun RoomPicker(hub: DeviceHub, openRequest: androidx.compose.runtime.MutableState<Boolean>? = null) =
+    TvSwitcher(hub, compact = true, modifier = Modifier, small = true, iconOnly = true, openRequest = openRequest)
 
 /**
  * The house pill's look: the house whose Wi-Fi you're on (green), or grey "No house". It says
@@ -413,10 +414,17 @@ internal fun roomPlayerName(hub: DeviceHub, roomId: String): String? {
  * Everything (remote, Apps, Play, notification) follows the TV picked here.
  */
 @Composable
-private fun TvSwitcher(hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false, bare: Boolean = false, iconOnly: Boolean = false) {
+private fun TvSwitcher(
+    hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false, bare: Boolean = false, iconOnly: Boolean = false,
+    /** Set to true from elsewhere (the Remote tab's room line) to open this picker. */
+    openRequest: androidx.compose.runtime.MutableState<Boolean>? = null,
+) {
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     var open by remember { mutableStateOf(false) }
+    if (openRequest != null) androidx.compose.runtime.LaunchedEffect(openRequest.value) {
+        if (openRequest.value) { open = true; openRequest.value = false }
+    }
     val tvs = remember(changes, activeId) { hub.allTvs() }
     val here by hub.hereHouse.collectAsState()
     // With more than one house: rooms grouped under their house, the house you're at first.
