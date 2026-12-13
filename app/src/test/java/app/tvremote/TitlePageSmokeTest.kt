@@ -164,8 +164,10 @@ class TitlePageSmokeTest {
                 // At once, from what was loaded: no waiting for the rebuild.
                 val on = lib.cached("tv/1667")!!.episodes
                 assertEquals(next.tvDate, on.first { it.key == next.key }.airDate)
-                // Aired before today (before recording started): streaming only, no YouTube TV.
-                val older = on.filter { it.tvDate != null && it.tvDate!!.isBefore(java.time.LocalDate.now()) && it.playable }
+                // Aired before recording started: streaming only, no YouTube TV. An airing counts by its
+                // moment, so last night's late show (11:30 PM ET) can fall on today's date in UTC: only
+                // listed days before yesterday are surely before the switch was flipped.
+                val older = on.filter { it.tvDate != null && it.tvDate!!.isBefore(java.time.LocalDate.now().minusDays(1)) && it.playable }
                 println("Older aired episodes: ${older.size}; with YouTube TV: ${older.count { e -> e.options.any { it.serviceId == "youtubetv" } }}")
                 assertTrue(older.isNotEmpty())
                 assertTrue(older.none { e -> e.options.any { it.serviceId == "youtubetv" } })
