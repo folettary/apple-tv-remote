@@ -264,8 +264,8 @@ class Library(context: Context, private val hub: DeviceHub) {
         for (f in files) {
             val snap = runCatching { json.decodeFromString<TitleSnap>(f.readText()) }.getOrNull() ?: continue
             snap.mazeId?.let { mazeIds.putIfAbsent(snap.id, it) }
-            snap.series?.toData()?.let { seriesSnaps.putIfAbsent(snap.id, it) }
-            snap.movie?.toAvailability()?.let { movieSnaps.putIfAbsent(snap.id, it) }
+            snap.series?.toData()?.let { seriesSnaps.putIfAbsent(snap.id, arranged(it)) }
+            snap.movie?.toAvailability()?.let { movieSnaps.putIfAbsent(snap.id, arranged(it)) }
         }
     }
 
@@ -480,10 +480,13 @@ class Library(context: Context, private val hub: DeviceHub) {
      * Puts [preferred]'s app first. An episode the saved links only list on another of your apps
      * (or with no link yet) gets the preferred app too; its link is looked up on play.
      */
-    private fun preferApp(options: List<WatchOption>, preferred: WatchOption, recent: Boolean = false): List<WatchOption> {
-        if (options.isEmpty() || options.first().serviceId == preferred.serviceId) return options
-        val same = options.filter { it.serviceId == preferred.serviceId }
-        if (same.isNotEmpty()) return same + (options - same.toSet())
+    private fun preferApp(options: List<WatchOption>, preferred: WatchOption, recent: Boolean = false, partner: Boolean = false): List<WatchOption> {
+        // Listed on the preferred app: your app order (MyApps.arrange) decides among the apps listed.
+        if (options.isEmpty() || options.any { it.serviceId == preferred.serviceId }) return options
+        // Listed on another of your apps: that one has this episode (a newer season can be on only
+        // one of them, like South Park's on Paramount+ and not HBO Max). Only a network show's
+        // next-day partner (Peacock for NBC) still goes first, since it gets episodes first.
+        if (!partner && options.any { it.included && !it.recording }) return options
         // Only swap in the preferred app when the episode was playable on one of your apps anyway,
         // or it's a recent episode only listed as an add-on or purchase so far: the show's own app
         // gets it too (Dexter: Resurrection's newest showed "Play on Prime Video · Add-on" while
@@ -638,10 +641,21 @@ class Library(context: Context, private val hub: DeviceHub) {
         }
     }
 
+    /** A saved list with every episode's apps in your order. */
+    private fun arranged(d: SeriesData): SeriesData {
+        val apps = hub.myApps
+        fun fix(l: List<EpisodeItem>) = l.map { e -> e.copy(options = apps.arrange(e.options)) }
+        return d.copy(episodes = fix(d.episodes), unrecorded = d.unrecorded?.let(::fix))
+    }
+
+    /** A saved movie's answer with its apps in your order. */
+    private fun arranged(a: DeviceHub.Availability): DeviceHub.Availability =
+        if (a is DeviceHub.Availability.Streaming) a.copy(options = hub.myApps.arrange(a.options)) else a
+
     /** Opens YouTube TV: there's no link to a recording, so you pick it from your Library there. */
     fun yttvOption() = WatchOption(
         serviceId = "youtubetv", serviceName = "YouTube TV", service = app.tvremote.core.search.Services.byApiId("youtubetv"),
-        url = "", kind = "subscription", price = null, included = true,
+        url = "", kind = "subscription", price = null, included = true, recording = true,
     )
 
     /** Marks a show (or movie) as one you record on YouTube TV, and reloads its dates. */
@@ -674,6 +688,9 @@ class Library(context: Context, private val hub: DeviceHub) {
     fun reloadAll() {
         editGen.incrementAndGet()
         cache.clear()
+        // What My List shows before each title is rebuilt follows your app order right away.
+        for (k in seriesSnaps.keys.toList()) seriesSnaps[k]?.let { seriesSnaps[k] = arranged(it) }
+        for (k in movieSnaps.keys.toList()) movieSnaps[k]?.let { movieSnaps[k] = arranged(it) }
         hub.forgetAvailability(null)
         _reloaded.tryEmit(Unit)
     }
@@ -873,13 +890,17 @@ class Library(context: Context, private val hub: DeviceHub) {
             // A streaming app over YouTube TV's own on-demand, which can only open YouTube TV.
             // A network show's next-day partner (Peacock for NBC) first, when you have it.
             val partner = TvAirings.partnerApp(networks, streamApps)
+            // Your top-ranked app that has it (YouTube TV's on-demand ranks like any app; recordings are separate).
             val preferred = (avail as? DeviceHub.Availability.Streaming)?.options?.filter { it.included }
-                ?.let { l -> l.firstOrNull { it.serviceId == partner } ?: l.firstOrNull { it.serviceId != "youtubetv" } ?: l.firstOrNull() }
+                ?.let { l -> l.firstOrNull { it.serviceId == partner } ?: l.firstOrNull() }
+            val apps = hub.myApps
             val plain = withPending.distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
                 .map { e ->
                     if (preferred == null) e
                     else {
-                        val opts = preferApp(e.options, preferred, recent = (e.streamDate ?: e.airDate)?.let { !it.isBefore(today.minusDays(30)) } == true)
+                        val opts = apps.arrange(
+                            preferApp(e.options, preferred, recent = (e.streamDate ?: e.airDate)?.let { !it.isBefore(today.minusDays(30)) } == true, partner = preferred.serviceId == partner),
+                        )
                         // A swapped-in app has no episode link yet: Play looks it up first.
                         e.copy(options = opts, pendingLink = e.pendingLink || (opts.firstOrNull()?.url?.isBlank() == true && e.options.firstOrNull()?.url?.isNotBlank() == true))
                     }
@@ -1168,10 +1189,11 @@ internal data class SnapOption(
     val serviceId: String, val serviceName: String, val url: String, val kind: String,
     val price: String? = null, val included: Boolean, val viaHulu: Boolean = false,
     val appleTvUrl: String? = null, val showId: String? = null, val channel: String? = null,
+    val recording: Boolean = false, val throughHulu: Boolean = false,
 ) {
-    fun toOption() = WatchOption(serviceId, serviceName, app.tvremote.core.search.Services.byApiId(serviceId), url, kind, price, included, viaHulu, appleTvUrl, showId, channel)
+    fun toOption() = WatchOption(serviceId, serviceName, app.tvremote.core.search.Services.byApiId(serviceId), url, kind, price, included, viaHulu, appleTvUrl, showId, channel, recording, throughHulu)
     companion object {
-        fun of(o: WatchOption) = SnapOption(o.serviceId, o.serviceName, o.url, o.kind, o.price, o.included, o.viaHulu, o.appleTvUrl, o.showId, o.channel)
+        fun of(o: WatchOption) = SnapOption(o.serviceId, o.serviceName, o.url, o.kind, o.price, o.included, o.viaHulu, o.appleTvUrl, o.showId, o.channel, o.recording, o.throughHulu)
     }
 }
 

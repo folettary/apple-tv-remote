@@ -16,6 +16,21 @@ data class MyApps(
     /** Where an app sits in your order: 0 is your first app; apps you don't have come last. */
     fun rank(serviceId: String): Int = ranked.indexOf(serviceId).let { if (it < 0) 99 else it }
 
+    /**
+     * [options] in your order: your apps by rank (Hulu-in-Disney+ after a title's own app), then
+     * the rest as they were (add-ons, rent, buy). A YouTube TV recording keeps its place: the
+     * recording rules put it there, not your order.
+     */
+    fun arrange(options: List<WatchOption>): List<WatchOption> {
+        if (options.size < 2) return options
+        val sorted = options.filterNot { it.recording }.sortedWith(
+            compareBy<WatchOption> { if (it.included) 0 else 1 }
+                .thenBy { if (it.included && (it.viaHulu || it.throughHulu)) 1 else 0 }
+                .thenBy { if (it.included) rank(it.serviceId) else 0 },
+        ).iterator()
+        return options.map { if (it.recording) it else sorted.next() }
+    }
+
     private val channelKeys: Set<String> by lazy { primeChannels.map(::channelKey).toSet() }
 
     /** True when [channel] (any spelling: "MGM+", "MGM Plus", "mgmplus") is one you get through Prime Video. */
