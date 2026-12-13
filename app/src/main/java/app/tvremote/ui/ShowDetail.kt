@@ -495,7 +495,7 @@ private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(34.dp).clip(CircleShape).background(Palette.Green.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Check, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
+            Icon(AppIcons.Check, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
