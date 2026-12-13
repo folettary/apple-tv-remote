@@ -333,6 +333,10 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
     var startVolume: Int?
         get() = global.getInt(prefix + "start_vol", -1).takeIf { it in 0..100 }
         set(v) = global.putInt(prefix + "start_vol", v ?: -1)
+    /** What happened the last time the app set the start volume (shown in Settings). */
+    var startVolumeLog: String?
+        get() = str("start_vol_log")
+        set(v) = put("start_vol_log", v)
 
     /** Cached Apple TV app list as "bundle\tname" lines. */
     var cachedApps: Map<String, String>
@@ -343,7 +347,7 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
     /** Forgets every device of this room (removing a room). */
     fun clear() {
         listOf("atv_name", "atv_host", "atv_service", "atv_creds", "atv_airplay_creds", "tv_ip", "tv_name", "tv_mac",
-            "tv_ws_token", "tv_ipc_token", "atv_input", "input_method", "sonos_ip", "sonos_name", "apps").forEach { put(it, null) }
+            "tv_ws_token", "tv_ipc_token", "atv_input", "input_method", "sonos_ip", "sonos_name", "apps", "start_vol_log").forEach { put(it, null) }
         startVolume = null
     }
 }

@@ -58,7 +58,12 @@ class SonosLink(
         }
     }
 
+    /** When a volume change last came from you in the app (buttons or slider). */
+    @Volatile var userChangedAt = 0L
+        private set
+
     suspend fun change(steps: Int) {
+        userChangedAt = System.currentTimeMillis()
         val delta = steps * prefs.volumeStep
         _volume.value = ((_volume.value ?: 20) + delta).coerceIn(0, 100)
         sendLock.withLock {
@@ -77,6 +82,9 @@ class SonosLink(
     /** The Sonos's level right now, asked of the speaker itself; null when it can't be reached. */
     suspend fun levelNow(): Int? = runCatching { call { it.volume() } }.getOrNull()?.also { _volume.value = it }
 
+    /** Whether the Sonos is muted right now, asked of the speaker; null when it can't be reached. */
+    suspend fun mutedNow(): Boolean? = runCatching { call { it.isMuted() } }.getOrNull()?.also { _muted.value = it }
+
     /** Sets an exact level and waits for it (unlike [set], which is for the slider). */
     suspend fun setNow(level: Int) {
         _volume.value = level
@@ -85,6 +93,7 @@ class SonosLink(
 
     /** For the slider: shows the new value immediately and sends only the latest one. */
     fun set(level: Int) {
+        userChangedAt = System.currentTimeMillis()
         _volume.value = level
         pendingSet?.cancel()
         pendingSet = scope.launch {
