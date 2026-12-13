@@ -168,6 +168,12 @@ internal val EPISODE_LINE = Regex("""^\s*S(\d+)\s*[:,]?\s*E(\d+)\s*[:\-–·]?\s
 /** The player id an app uses when it names none (pyatv: MediaRemote-DefaultPlayer). */
 internal const val DEFAULT_PLAYER = "MediaRemote-DefaultPlayer"
 
+/** How long the Apple TV gets to answer a refresh before the session counts as dead. */
+private const val REFRESH_ANSWER_MS = 4000L
+
+/** Last time a silent session was closed, across sessions: at most one such reconnect a minute. */
+@Volatile private var silentCloseAt = 0L
+
 /** Names for apps that don't send their own display name. */
 internal val APP_NAMES = mapOf(
     "com.disney.disneyplus" to "Disney+",
@@ -439,6 +445,7 @@ class AirPlayMrp(
                     val seq = ByteBuffer.wrap(header, 20, 8).long
                     val payload = d.readExactly((size - 32).coerceAtLeast(0))
                     framesIn++
+                    lastFrameAt = System.currentTimeMillis()
                     if (type == "sync") syncIn++
                     if (payload.isNotEmpty()) runCatching { handlePayload(payload) }.onFailure { lastError = "${it::class.simpleName}: ${it.message}" }
                     if (type == "sync") d.write(frame("rply", null, seq, ByteArray(0)))
@@ -522,8 +529,23 @@ class AirPlayMrp(
      * the Apple TV didn't push an update for this player.
      */
     suspend fun refresh() = withContext(Dispatchers.IO) {
+        val askedAt = System.currentTimeMillis()
         send(message(32, 37, PbWriter().int(1, 0).int(2, 1).bool(3, true).double(4, -1.0).double(5, 400.0).bool(13, true)))
+        // The Apple TV can stop sending on a session that still looks open (Dec 13: nothing for
+        // 10 minutes while Netflix started, so the card kept the old show). It always answers this
+        // request, so silence means the session is dead: close it and let the link reconnect, which
+        // brings a fresh snapshot. At most once a minute, so a quiet Apple TV isn't hammered.
+        if (askedAt - silentCloseAt > 60_000L) scope.launch(Dispatchers.IO) {
+            delay(REFRESH_ANSWER_MS)
+            if (!closed.isCompleted && lastFrameAt < askedAt) {
+                silentCloseAt = askedAt
+                lastError = "no answer to a refresh; reconnecting"
+                close()
+            }
+        }
     }
+
+    @Volatile private var lastFrameAt = 0L
 
     private fun handlePayload(payload: ByteArray) {
         val root = BPlist.read(payload) as? Map<*, *> ?: run { lastError = "payload not a dictionary"; return }
@@ -635,6 +657,11 @@ class AirPlayMrp(
             46 -> m.msg(50)?.msg(1)?.let { c -> // SET_NOW_PLAYING_CLIENT
                 c.str(2)?.let { b -> activeBundle = b; c.str(7)?.let { n -> appNames[b] = n; players.values.filter { it.bundle == b }.forEach { it.app = n } } }
             }
+            38 -> m.msg(42)?.int(1)?.let { st -> // SET_CONNECTION_STATE from the Apple TV
+                // Anything past Connected (Disconnected) means it stopped sending to this session.
+                if (st > 2) { lastError = "Apple TV ended the session (state $st); reconnecting"; close() }
+                return
+            }
             47 -> m.msg(51)?.msg(1)?.let { path -> // SET_NOW_PLAYING_PLAYER
                 val b = path.msg(2)?.str(2) ?: return@let
                 activeBundle = b
@@ -659,9 +686,12 @@ class AirPlayMrp(
         // The Apple TV doesn't always move "now playing" to a new app (YouTube TV): the last app's
         // paused show stays current while another app's player plays. Playing beats paused.
         // Likewise a show paused in that other app after the current app's item last changed.
-        val others = players.values.filter { it.titled() && it.bundle != inApp?.bundle }
-        val elsewhere = others.filter { it.state == 1 }.maxByOrNull { it.updatedAt }
-            ?: others.filter { it.state == 2 && it.stateAt > (inApp?.stateAt ?: 0L) + 2000 }.maxByOrNull { it.stateAt }
+        // A playing player counts even before it has a title (Netflix sends the title later, if
+        // at all): its app is right, and the old app's title would be wrong.
+        val others = players.values.filter { it.bundle != inApp?.bundle }
+        val elsewhere = others.filter { it.state == 1 }
+            .sortedWith(compareByDescending<Player> { it.titled() }.thenByDescending { it.updatedAt }).firstOrNull()
+            ?: others.filter { it.titled() && it.state == 2 && it.stateAt > (inApp?.stateAt ?: 0L) + 2000 }.maxByOrNull { it.stateAt }
         return elsewhere ?: inApp
     }
 

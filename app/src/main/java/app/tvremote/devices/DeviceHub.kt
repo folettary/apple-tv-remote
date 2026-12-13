@@ -326,6 +326,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
             val playing = if (flagsPlaying == null || flagsPlaying == a.playing) a.playing
                 else if (flagsChangedAt > a.stateAtMs) flagsPlaying else a.playing
+            // Companion says something is playing, AirPlay still says this item is paused, and
+            // asking AirPlay again (done on every flags change) didn't change that: what's playing
+            // is something else that AirPlay isn't telling about (Netflix started with the Siri
+            // remote). Its title would be wrong, so say only that the Apple TV is playing.
+            if (playing && !a.playing && flagsChangedAt > a.stateAtMs &&
+                System.currentTimeMillis() - flagsChangedAt > OTHER_APP_GRACE_MS
+            ) return NowPlaying("Apple TV", paused = false, positionAtMs = 0)
             // A paused item can be left over: the Apple TV keeps reporting the last app's paused
             // show while another app (YouTube TV) plays without telling it. Hide it when it's been
             // paused a long time, or when you've since opened another app or gone Home from here.
@@ -2426,3 +2433,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
 /** A show paused this long, with nothing new from it, is treated as left over (see playingNow). */
 private const val STALE_PAUSE_MS = 20 * 60_000L
+
+/** How long AirPlay gets to confirm a resume Companion reported before its paused item is set aside. */
+private const val OTHER_APP_GRACE_MS = 3_000L
