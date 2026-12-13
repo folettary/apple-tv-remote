@@ -38,6 +38,14 @@ object AppIcons {
     val ChevronRight: ImageVector by lazy { icon("ChevronRight", false, "m9 18 6-6-6-6") }
     val Clear: ImageVector by lazy { icon("Clear", false, "M18 6 6 18", "m6 6 12 12") }
     val Close: ImageVector by lazy { icon("Close", false, "M18 6 6 18", "m6 6 12 12") }
+    /** Lucide grip-vertical: the handle you drag a row by. */
+    val DragHandle: ImageVector by lazy {
+        icon(
+            "DragHandle", true,
+            "M9 5m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M9 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M9 19m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+            "M15 5m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M15 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M15 19m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+        )
+    }
     val Delete: ImageVector by lazy { icon("Delete", false, "M10 11v6", "M14 11v6", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M3 6h18", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2") }
     val Edit: ImageVector by lazy { icon("Edit", false, "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z", "m15 5 4 4") }
     val ExpandLess: ImageVector by lazy { icon("ExpandLess", false, "m18 15-6-6-6 6") }

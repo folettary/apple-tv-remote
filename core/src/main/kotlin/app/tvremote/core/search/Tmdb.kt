@@ -59,6 +59,9 @@ data class TmdbItem(
 @Serializable
 internal data class TmdbPage(val results: List<TmdbItem> = emptyList())
 
+/** A channel sold inside Prime Video: its name ("MGM+"), TMDB's provider id for it, and its logo. */
+data class PrimeChannel(val name: String, val providerId: Int, val logo: String?)
+
 @Serializable
 data class TmdbProvider(
     @SerialName("provider_id") val id: Int,
@@ -349,6 +352,15 @@ class Tmdb(
             }
     }
 
+    /**
+     * The channels sold inside Prime Video ("MGM Plus Amazon Channel" is MGM+), most watched first,
+     * each with its logo: the channel's own entry when TMDB has one (MGM+), else the Prime channel's.
+     */
+    suspend fun primeChannels(): List<PrimeChannel> = withContext(Dispatchers.IO) {
+        val all = listOf("tv", "movie").flatMap { runCatching { allProviders(it) }.getOrDefault(emptyList()) }.distinctBy { it.id }
+        primeChannelsOf(all)
+    }
+
     /** Where a title streams in the country: (provider, kind) with kind subscription, free, rent or buy. */
     suspend fun providers(showId: String): List<Pair<TmdbProvider, String>> = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbProviders>(get("$showId/watch/providers")).results[country] ?: return@withContext emptyList()
@@ -405,6 +417,19 @@ class Tmdb(
     }
 
     companion object {
+        /** [primeChannels] from TMDB's provider list. */
+        fun primeChannelsOf(all: List<TmdbProvider>): List<PrimeChannel> {
+            val own = all.filter { MyApps.primeChannelName(it.name) == null && !it.logoPath.isNullOrBlank() }
+                .groupBy { MyApps.channelKey(it.name) }
+            return all.mapNotNull { p -> MyApps.primeChannelName(p.name)?.let { it to p } }
+                .distinctBy { MyApps.channelKey(it.first) }
+                .sortedBy { it.second.displayPriority }
+                .map { (name, p) ->
+                    val logo = own[MyApps.channelKey(name)]?.minByOrNull { it.displayPriority }?.logoPath ?: p.logoPath
+                    PrimeChannel(name, p.id, logo?.let { "https://image.tmdb.org/t/p/w154$it" })
+                }
+        }
+
         /** TMDB's name for each service's main entry, best first. */
         val mainProviderNames = mapOf(
             "netflix" to listOf("Netflix"), "hbo" to listOf("HBO Max", "Max"), "apple" to listOf("Apple TV", "Apple TV Plus", "Apple TV+"),

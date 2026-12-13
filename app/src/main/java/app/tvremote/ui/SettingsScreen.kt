@@ -43,6 +43,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -113,6 +117,18 @@ fun SettingsScreen(hub: DeviceHub) {
         if (changes >= 0) HousePage(hub, hid, onOpenRoom = { openRoom = it }) { openHouse = null }
         return
     }
+    var openApps by rememberSaveable { mutableStateOf(false) }
+    var openApp by rememberSaveable { mutableStateOf<String?>(null) }
+    openApp?.let { id ->
+        androidx.activity.compose.BackHandler { openApp = null }
+        if (changes >= 0) AppPage(hub, id) { openApp = null }
+        return
+    }
+    if (openApps) {
+        androidx.activity.compose.BackHandler { openApps = false }
+        if (changes >= 0) MyAppsPage(hub, onOpen = { openApp = it }) { openApps = false }
+        return
+    }
     var openChannels by rememberSaveable { mutableStateOf(false) }
     if (openChannels) {
         androidx.activity.compose.BackHandler { openChannels = false }
@@ -161,17 +177,12 @@ fun SettingsScreen(hub: DeviceHub) {
             }
 
             Label("MY APPS")
-            Group(padded = true) {
-                Text(
-                    "The apps you have. They decide what's watchable in Discover and My List, and where Play goes.",
-                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Services.all.filter { it.apiId != "hulu" }.forEach { svc ->
-                        val on = svc.apiId in prefs.myServices
-                        Pill(svc.displayName, on) { prefs.myServices = if (on) prefs.myServices - svc.apiId else prefs.myServices + svc.apiId }
-                    }
-                }
+            Group {
+                val ranked = hub.myApps.ranked.mapNotNull { Services.byApiId(it)?.displayName }
+                NavRow(
+                    "My apps",
+                    if (ranked.isEmpty()) "None yet" else ranked.take(3).joinToString(", ") + if (ranked.size > 3) " and ${ranked.size - 3} more" else "",
+                ) { openApps = true }
             }
 
             if (prefs.hasYttv) {
@@ -1290,3 +1301,265 @@ private fun YouTubeTvChannelsPage(hub: DeviceHub, onBack: () -> Unit) {
         Spacer(Modifier.height(28.dp))
     }
 }
+
+
+/** "1st", "2nd", "3rd", "4th"… */
+private fun ordinal(n: Int): String = n.toString() + when {
+    n % 100 in 11..13 -> "th"
+    n % 10 == 1 -> "st"
+    n % 10 == 2 -> "nd"
+    n % 10 == 3 -> "rd"
+    else -> "th"
+}
+
+/** The grey line under an app in your list: what else it covers. */
+private fun appNote(hub: DeviceHub, id: String): String? = when (id) {
+    "prime" -> hub.prefs.primeChannels.sorted().takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "+ ")
+    "disney" -> "Hulu titles open here"
+    else -> null
+}
+
+/** Saves your apps and their order, then has every screen work out where titles play again. */
+private fun saveApps(hub: DeviceHub, services: Set<String>, order: List<String>) {
+    hub.prefs.myServices = services
+    hub.prefs.appOrder = order.filter { it in services }
+    hub.myAppsChanged()
+}
+
+/**
+ * My apps: yours in your order (drag the handle to move one; the top one is used when a title is
+ * on more than one), then the apps you don't have. Tap an app for its page.
+ */
+@Composable
+private fun MyAppsPage(hub: DeviceHub, onOpen: (String) -> Unit, onBack: () -> Unit) {
+    val prefs = hub.prefs
+    val ranked = hub.myApps.ranked
+    val others = Services.all.filter { it.apiId != "hulu" && it.apiId !in ranked }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.padding(top = 10.dp)) {
+            AppButton("Settings", style = ButtonStyle.Quiet, small = true, icon = AppIcons.ArrowBack, onClick = onBack)
+        }
+        Text("My apps", style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp)
+        Text(
+            "Drag to rank. When a title is on more than one of your apps, the higher one is used for its logo and Play.",
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        )
+        Label(
+            "YOUR APPS, IN ORDER",
+            info = "Your apps decide what's watchable in Discover and My List, and where Play goes. When a title is on several of them, your highest one gets the logo on its card, the Play button, alerts and the notification's Play. The others are still listed on the title's page. Hulu titles open in Disney+ only when none of your other apps has them.",
+        )
+        Group {
+            if (ranked.isEmpty()) Text("No apps yet. Add one below.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+            else RankedApps(hub, ranked, onOrder = { saveApps(hub, prefs.myServices, it) }, onOpen = onOpen)
+        }
+        if (others.isNotEmpty()) {
+            Label("OTHER APPS")
+            Group {
+                others.forEach { svc ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { saveApps(hub, prefs.myServices + svc.apiId, ranked + svc.apiId) }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Spacer(Modifier.width(26.dp))
+                        AppIconImage(svc, RoundedCornerShape(9.dp), Modifier.size(36.dp), fallbackText = 9.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Text(svc.displayName, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        Icon(AppIcons.Add, "Add ${svc.displayName}", tint = Palette.Accent, modifier = Modifier.size(22.dp))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+private val RankRowHeight = 60.dp
+
+/** Your apps as rows you reorder by dragging the handle on the right. */
+@Composable
+private fun RankedApps(hub: DeviceHub, order: List<String>, onOrder: (List<String>) -> Unit, onOpen: (String) -> Unit) {
+    var list by remember(order) { mutableStateOf(order) }
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var dragY by remember { mutableStateOf(0f) }
+    val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { RankRowHeight.toPx() }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Column {
+        list.forEachIndexed { i, id ->
+            val svc = Services.byApiId(id) ?: return@forEachIndexed
+            androidx.compose.runtime.key(id) {
+                val lifted = dragging == id
+                val lift by animateFloatAsState(if (lifted) 1f else 0f, label = "lift")
+                Row(
+                    Modifier.fillMaxWidth().height(RankRowHeight)
+                        .zIndex(if (lifted) 1f else 0f)
+                        .graphicsLayer {
+                            translationY = if (lifted) dragY else 0f
+                            scaleX = 1f + 0.02f * lift; scaleY = 1f + 0.02f * lift
+                            shadowElevation = 10f * lift
+                        }
+                        .padding(horizontal = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Palette.SurfaceHigh.copy(alpha = lift))
+                        .clickable { onOpen(id) }
+                        .padding(start = 10.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("${i + 1}", Modifier.width(22.dp), color = Palette.TextDim, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Spacer(Modifier.width(8.dp))
+                    AppIconImage(svc, RoundedCornerShape(9.dp), Modifier.size(36.dp), fallbackText = 9.sp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(svc.displayName, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                        appNote(hub, id)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1) }
+                    }
+                    Box(
+                        Modifier.size(48.dp).pointerInputDrag(
+                            key = id,
+                            onStart = { dragging = id; dragY = 0f; haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress) },
+                            onDrag = { dy ->
+                                dragY += dy
+                                val cur = list.indexOf(id)
+                                if (dragY > rowPx / 2 && cur in 0 until list.lastIndex) {
+                                    list = list.toMutableList().apply { add(cur + 1, removeAt(cur)) }; dragY -= rowPx
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                } else if (dragY < -rowPx / 2 && cur > 0) {
+                                    list = list.toMutableList().apply { add(cur - 1, removeAt(cur)) }; dragY += rowPx
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                }
+                            },
+                            onEnd = { dragging = null; dragY = 0f; if (list != order) onOrder(list) },
+                        ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(AppIcons.DragHandle, "Drag to move ${svc.displayName}", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One app's page: where it sits in your order (with Move up / Move down), the channels you get
+ * inside it (Prime Video), and Remove or Add.
+ */
+@Composable
+private fun AppPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
+    val prefs = hub.prefs
+    val svc = Services.byApiId(id) ?: run { onBack(); return }
+    val ranked = hub.myApps.ranked
+    val at = ranked.indexOf(id)
+    fun move(by: Int) {
+        val to = (at + by).coerceIn(0, ranked.lastIndex)
+        if (at < 0 || to == at) return
+        saveApps(hub, prefs.myServices, ranked.toMutableList().apply { add(to, removeAt(at)) })
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.padding(top = 10.dp)) {
+            AppButton("My apps", style = ButtonStyle.Quiet, small = true, icon = AppIcons.ArrowBack, onClick = onBack)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AppIconImage(svc, RoundedCornerShape(12.dp), Modifier.size(48.dp), fallbackText = 11.sp)
+            Spacer(Modifier.width(14.dp))
+            Text(svc.displayName, style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp)
+        }
+        if (at >= 0) {
+            Label("RANK")
+            Group(padded = true) {
+                Text("${ordinal(at + 1)} of ${ranked.size}", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "When a title is on ${svc.displayName} and another of your apps, the higher one is used.",
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppButton("Move up", small = true, style = ButtonStyle.Secondary, enabled = at > 0) { move(-1) }
+                    AppButton("Move down", small = true, style = ButtonStyle.Secondary, enabled = at < ranked.lastIndex) { move(1) }
+                }
+            }
+        }
+        if (id == "prime") PrimeChannelsSection(hub, enabled = at >= 0)
+        if (at >= 0) {
+            Spacer(Modifier.height(6.dp))
+            AppButton("Remove ${svc.displayName}", Modifier.fillMaxWidth(), style = ButtonStyle.Danger, icon = AppIcons.Remove) {
+                saveApps(hub, prefs.myServices - id, ranked - id)
+                onBack()
+            }
+        } else {
+            AppButton("Add ${svc.displayName}", Modifier.fillMaxWidth(), icon = AppIcons.Add) {
+                saveApps(hub, prefs.myServices + id, ranked + id)
+            }
+        }
+        Spacer(Modifier.height(28.dp))
+    }
+}
+
+/** Channels you pay for inside Prime Video (MGM+): ticked ones count as yours and play in Prime Video. */
+@Composable
+private fun PrimeChannelsSection(hub: DeviceHub, enabled: Boolean) {
+    val prefs = hub.prefs
+    var channels by remember { mutableStateOf<List<app.tvremote.core.search.PrimeChannel>?>(null) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { channels = hub.primeChannels() }
+    val mine = prefs.primeChannels
+    fun has(name: String) = mine.any { app.tvremote.core.search.MyApps.channelKey(it) == app.tvremote.core.search.MyApps.channelKey(name) }
+    fun toggle(name: String) {
+        prefs.primeChannels = if (has(name)) mine.filterNot { app.tvremote.core.search.MyApps.channelKey(it) == app.tvremote.core.search.MyApps.channelKey(name) }.toSet() else mine + name
+        hub.myAppsChanged()
+    }
+    Label(
+        "CHANNELS IN PRIME VIDEO",
+        info = "Channels like MGM+ or Starz that you pay for inside Prime Video. Their shows and movies then count as yours everywhere (My List, alerts, Discover) and play in the Prime Video app.",
+    )
+    Group {
+        val list = channels
+        when {
+            !enabled -> Text("Add Prime Video to pick its channels.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+            list == null -> Text("Loading channels…", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+            else -> {
+                // Yours first, then the most watched; a few until you ask for all of them.
+                val all = (mine.filter { m -> list.none { app.tvremote.core.search.MyApps.channelKey(it.name) == app.tvremote.core.search.MyApps.channelKey(m) } }
+                    .map { app.tvremote.core.search.PrimeChannel(it, 0, null) } + list)
+                    .sortedBy { if (has(it.name)) 0 else 1 }
+                val shown = if (showAll) all else all.take(maxOf(10, all.count { has(it.name) }))
+                shown.forEach { ch ->
+                    val on = has(ch.name)
+                    Row(
+                        Modifier.fillMaxWidth().clickable { toggle(ch.name) }.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ChannelIconImage(ch.name, ch.logo, RoundedCornerShape(8.dp), Modifier.size(32.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(ch.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                        Box(
+                            Modifier.size(24.dp).clip(CircleShape).background(if (on) Palette.Accent else Palette.SurfaceHighest),
+                            contentAlignment = Alignment.Center,
+                        ) { if (on) Icon(AppIcons.Check, null, tint = Color.White, modifier = Modifier.size(15.dp)) }
+                    }
+                }
+                if (all.size > shown.size) Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    AppButton("Show all ${all.size} channels", style = ButtonStyle.Quiet, small = true) { showAll = true }
+                }
+            }
+        }
+    }
+}
+
+/** Drag by this element: [onDrag] gets each vertical move in pixels. */
+private fun Modifier.pointerInputDrag(key: Any, onStart: () -> Unit, onDrag: (Float) -> Unit, onEnd: () -> Unit): Modifier =
+    this.then(
+        Modifier.pointerInput(key) {
+            detectDragGestures(
+                onDragStart = { onStart() },
+                onDragEnd = { onEnd() },
+                onDragCancel = { onEnd() },
+                onDrag = { change, amount -> change.consume(); onDrag(amount.y) },
+            )
+        },
+    )

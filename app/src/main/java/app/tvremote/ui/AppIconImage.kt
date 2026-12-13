@@ -51,3 +51,23 @@ fun AppIconImage(service: StreamingService, shape: Shape, modifier: Modifier = M
         )
     }
 }
+
+/** A channel's logo (MGM+), from TMDB like the apps' logos; its first letter on a tile until it loads. */
+@Composable
+fun ChannelIconImage(name: String, logo: String?, shape: Shape, modifier: Modifier = Modifier, fallbackText: TextUnit = 13.sp) {
+    val prefs = TvRemoteApp.instance.prefs
+    val key = TvRemoteApp.instance.hub.channelIconKey(name)
+    val url = logo ?: prefs.iconUrl(key)
+    Box(modifier.clip(shape).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+        val fallback = @Composable { Text(name.take(3), color = Color.White, fontWeight = FontWeight.Bold, fontSize = fallbackText, maxLines = 1) }
+        if (url == null) fallback()
+        else SubcomposeAsyncImage(
+            model = url,
+            contentDescription = name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+            loading = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { fallback() } },
+            error = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { fallback() } },
+        )
+    }
+}
