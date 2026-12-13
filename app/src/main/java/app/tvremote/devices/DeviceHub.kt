@@ -9,6 +9,8 @@ import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
 import app.tvremote.core.atv.SearchPick
 import app.tvremote.core.search.AirTimes
+import app.tvremote.core.search.MyApps
+import app.tvremote.core.search.PrimeChannel
 import app.tvremote.core.search.Ranking
 import app.tvremote.core.search.SearchHit
 import app.tvremote.ui.Prefetch
@@ -1933,7 +1935,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private suspend fun tmdbOptions(showId: String): List<WatchOption> {
         val t = tmdb ?: return emptyList()
         providerCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
-        val mine = prefs.myServices
+        val apps = myApps
+        val mine = apps.services
         val rank = mapOf("subscription" to 0, "free" to 0, "rent" to 3, "buy" to 4)
         // TMDB allows bursts of about 40 a second; back off and retry instead of treating a
         // throttled answer as "not streaming anywhere".
@@ -1946,6 +1949,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val fetched = raw ?: return emptyList()
         val list = fetched
             .mapNotNull { (p, kind) ->
+                // A channel inside Prime Video (MGM+): yours when you ticked it, and it plays in Prime Video.
+                val channel = MyApps.primeChannelName(p.name)
+                if (channel != null) {
+                    if (kind != "subscription" || !apps.hasPrimeChannel(channel)) return@mapNotNull null
+                    return@mapNotNull WatchOption(
+                        serviceId = "prime", serviceName = Services.byApiId("prime")!!.displayName, service = Services.byApiId("prime"),
+                        url = "", kind = "subscription", price = null, included = true, showId = showId, channel = channel,
+                    )
+                }
                 val sid = Tmdb.serviceId(p.name) ?: return@mapNotNull null
                 // Hulu titles are always opened in Disney+.
                 val huluInDisney = sid == "hulu"
@@ -1957,8 +1969,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     viaHulu = huluInDisney, showId = showId,
                 )
             }
+            // The plain app before a channel inside it, then one of each.
+            .sortedBy { if (it.channel != null) 1 else 0 }
             .distinctBy { it.serviceId to it.kind }
-            .sortedWith(compareBy<WatchOption> { if (it.included) 0 else 1 }.thenBy { rank[it.kind] ?: 9 })
+            .sortedWith(
+                compareBy<WatchOption> { if (it.included) 0 else 1 }
+                    // Your apps in your order; Hulu-in-Disney+ only after a title's own app.
+                    .thenBy { if (it.viaHulu) 1 else 0 }
+                    .thenBy { if (it.included) apps.rank(it.serviceId) else 0 }
+                    .thenBy { rank[it.kind] ?: 9 },
+            )
         providerCache[showId] = System.currentTimeMillis() to list
         return list
     }
@@ -2033,18 +2053,23 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return runCatching { t.imdbId(showId) }.getOrNull()
     }
 
-    private var providerIdsFor: Pair<Set<String>, Map<String, List<Int>>>? = null
+    private var providerIdsFor: Pair<MyApps, Map<String, List<Int>>>? = null
 
     /** TMDB's provider ids for each of your services (Hulu counts when you watch it inside Disney+). */
     private suspend fun myProviderIds(t: Tmdb): Map<String, List<Int>> {
-        val mine = prefs.myServices
-        providerIdsFor?.takeIf { it.first == mine }?.let { return it.second }
+        val apps = myApps
+        val mine = apps.services
+        providerIdsFor?.takeIf { it.first == apps }?.let { return it.second }
         val all = coroutineScope { listOf("tv", "movie").map { async { runCatching { t.allProviders(it) }.getOrDefault(emptyList()) } }.awaitAll() }
             .flatten().distinctBy { it.id }
-        val ids = all.mapNotNull { p -> Tmdb.serviceId(p.name)?.let { it to p.id } }
+        val ids = all.mapNotNull { p ->
+            // Your Prime Video channels (MGM+) are found with Prime Video.
+            MyApps.primeChannelName(p.name)?.let { ch -> return@mapNotNull if (apps.hasPrimeChannel(ch)) "prime" to p.id else null }
+            Tmdb.serviceId(p.name)?.let { it to p.id }
+        }
             .filter { (sid, _) -> sid in mine || (sid == "hulu" && ("disney" in mine || "hulu" in mine)) }
             .groupBy({ it.first }, { it.second })
-        if (ids.isNotEmpty()) providerIdsFor = mine to ids
+        if (ids.isNotEmpty()) providerIdsFor = apps to ids
         return ids
     }
 
@@ -2223,7 +2248,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                         // Anything watchable anywhere, or with an episode out, isn't "soon",
                         // whatever its listed premiere date says. Unknown also stays out.
                         val coming = availability("tv/${item.id}") as? Availability.Coming ?: return@async null
-                        SearchHit(item.toShow(), opts, coming.date.toString())
+                        SearchHit(item.toShow(), opts.sortedBy { myApps.rank(it.serviceId) }, coming.date.toString())
                     }
                 }.awaitAll().filterNotNull()
             }
@@ -2231,7 +2256,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
         val hits = merged.values
             .sortedByDescending { (item, _) -> if (mode == "new") (item.firstAirDate ?: item.releaseDate ?: "") else "%012.3f".format(item.popularity) }
-            .map { (item, opts) -> SearchHit(item.toShow(), opts) }
+            .map { (item, opts) -> SearchHit(item.toShow(), opts.sortedBy { myApps.rank(it.serviceId) }) }
         return raw to hits
     }
 
@@ -2326,7 +2351,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     if (t != null) {
                         Tmdb.rank(query, t.search(query)).take(12)
                             .map { item -> async { item.toShow().let { s -> SearchHit(s, tmdbOptions(s.id)) } } }.awaitAll()
-                    } else searchClient().searchTitle(query, prefs.myServices)
+                    } else searchClient().searchTitle(query, myApps)
                 }
             }
             api.await().getOrThrow()
@@ -2366,7 +2391,37 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Sorts saved options for your apps. No network, so it never needs the search key. */
     fun watchOptions(byCountry: Map<String, List<app.tvremote.core.search.StreamingOption>>) =
-        StreamingSearch(prefs.searchApiKey.orEmpty()).options(byCountry, prefs.myServices)
+        StreamingSearch(prefs.searchApiKey.orEmpty()).options(byCountry, myApps)
+
+    /** Your apps, your order for them, and the channels you get inside Prime Video. */
+    val myApps: MyApps
+        get() = MyApps(prefs.myServices, prefs.appOrder, prefs.primeChannels)
+
+    /**
+     * Your apps, their order or your Prime channels changed: every answer about where titles play
+     * is worked out again (title pages, My List, Discover, alerts).
+     */
+    fun myAppsChanged() {
+        providerCache.clear()
+        providerIdsFor = null
+        browseLists.clear()
+        library.reloadAll()
+    }
+
+    private var primeChannelList: List<PrimeChannel>? = null
+
+    /** The channels sold inside Prime Video, most watched first, with their logos (looked up once). */
+    suspend fun primeChannels(): List<PrimeChannel> {
+        primeChannelList?.let { return it }
+        val t = tmdb ?: return emptyList()
+        return tmdbCall { t.primeChannels().takeIf { it.isNotEmpty() } }?.also { list ->
+            primeChannelList = list
+            list.forEach { c -> c.logo?.let { prefs.setIconUrl(channelIconKey(c.name), it) } }
+        }.orEmpty()
+    }
+
+    /** The key a channel's logo is kept under, beside the apps' logos. */
+    fun channelIconKey(channel: String) = "channel_" + MyApps.channelKey(channel)
 }
 
 /** A show paused this long, with nothing new from it, is treated as left over (see playingNow). */

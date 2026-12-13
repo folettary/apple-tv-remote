@@ -103,6 +103,14 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("my_services", null)
             ?: setOf("hbo", "netflix", "apple", "disney", "paramount", "peacock", "youtubetv", "prime")
         set(v) = edit { putStringSet("my_services", v) }
+    /** Your apps, best first (service ids). Apps it doesn't name come after, in the usual order. */
+    var appOrder: List<String>
+        get() = str("app_order")?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+        set(v) = edit { putString("app_order", v.joinToString(",")) }
+    /** Channels you pay for inside Prime Video, by name ("MGM+"). Their titles count as yours and play in Prime Video. */
+    var primeChannels: Set<String>
+        get() = sp.getStringSet("prime_channels", null) ?: emptySet()
+        set(v) = edit { putStringSet("prime_channels", v) }
     /**
      * Your YouTube TV channels (network names as TMDB gives them). YouTube TV doesn't share your
      * plan, so it starts as the base plan and you edit it. Shows on these can be recorded.

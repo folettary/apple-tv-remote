@@ -551,7 +551,8 @@ class Library(context: Context, private val hub: DeviceHub) {
 
     private fun streamingListOf(s: app.tvremote.core.search.TvMazeSeries): List<EpisodeMatch.Ep>? {
         val web = s.show.webChannel?.name ?: return null
-        val sid = Tmdb.serviceId(web) ?: return null
+        // A channel you get inside Prime Video (MGM+) counts as one of your apps.
+        val sid = Tmdb.serviceId(web) ?: "prime".takeIf { hub.myApps.hasPrimeChannel(web) } ?: return null
         val mine = hub.prefs.myServices
         if (sid !in mine && !(sid == "hulu" && "disney" in mine)) return null
         return s.episodes.filter { it.number != null && it.season > 0 }.map {
@@ -784,7 +785,9 @@ class Library(context: Context, private val hub: DeviceHub) {
             val avail = availAsync.await()
             // Where it streams on your apps (YouTube TV's own on-demand aside), for the next-day rule.
             val streamApps = (avail as? DeviceHub.Availability.Streaming)?.options.orEmpty()
-                .filter { it.included && it.serviceId != "youtubetv" }.map { it.serviceId }
+                .filter { it.included && it.serviceId != "youtubetv" }
+                // A channel inside Prime Video (MGM+) keeps the channel's schedule, not Prime's own.
+                .map { if (it.channel != null) "${it.serviceId}:${it.channel}" else it.serviceId }
             val networks = series?.networks.orEmpty()
             val nextDay = streamApps.isNotEmpty() && StreamingDates.worthChecking(networks) && TvAirings.streamsNextDay(networks, streamApps)
             val channel = if (hub.prefs.hasYttv) TvAirings.channelFor(networks, hub.prefs.yttvChannels) else null
@@ -808,7 +811,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 val sa = linkFor["S${e.season}E${e.number}"] ?: return@mapNotNull null
                 // The day it was listed to stream, as the episodes below date it (the day after for a next-day partner).
                 val listed = streamDay["S${e.season}E${e.number}"] ?: date(e.airDate)?.let { if (nextDay) it.plusDays(1) else it } ?: return@mapNotNull null
-                val seen = sa.streamingOptions.values.flatten().filter { it.service.id == streamService }.mapNotNull { it.availableSince }.minOrNull()
+                val seen = sa.streamingOptions.values.flatten().filter { it.service.id == streamService?.substringBefore(':') }.mapNotNull { it.availableSince }.minOrNull()
                     ?: return@mapNotNull null
                 listed to java.time.Instant.ofEpochSecond(seen)
             })
@@ -1164,11 +1167,11 @@ private data class TitleSnap(
 internal data class SnapOption(
     val serviceId: String, val serviceName: String, val url: String, val kind: String,
     val price: String? = null, val included: Boolean, val viaHulu: Boolean = false,
-    val appleTvUrl: String? = null, val showId: String? = null,
+    val appleTvUrl: String? = null, val showId: String? = null, val channel: String? = null,
 ) {
-    fun toOption() = WatchOption(serviceId, serviceName, app.tvremote.core.search.Services.byApiId(serviceId), url, kind, price, included, viaHulu, appleTvUrl, showId)
+    fun toOption() = WatchOption(serviceId, serviceName, app.tvremote.core.search.Services.byApiId(serviceId), url, kind, price, included, viaHulu, appleTvUrl, showId, channel)
     companion object {
-        fun of(o: WatchOption) = SnapOption(o.serviceId, o.serviceName, o.url, o.kind, o.price, o.included, o.viaHulu, o.appleTvUrl, o.showId)
+        fun of(o: WatchOption) = SnapOption(o.serviceId, o.serviceName, o.url, o.kind, o.price, o.included, o.viaHulu, o.appleTvUrl, o.showId, o.channel)
     }
 }
 

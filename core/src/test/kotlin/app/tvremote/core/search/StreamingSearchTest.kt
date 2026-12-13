@@ -59,7 +59,7 @@ class StreamingSearchTest {
             show("3", "The Office", 2005, 89),
         )
         val popular = listOf(show("3", "The Office", 2005, 89), show("4", "The Office (Australia)", 2024, 70))
-        val ids = search.rank("the office", byTitle, popular, emptySet()).map { it.show.id }
+        val ids = search.rank("the office", byTitle, popular, MyApps(emptySet())).map { it.show.id }
         assertEquals("3", ids.first())
         assertEquals(true, "4" in ids)
         assertEquals("1", ids.last())

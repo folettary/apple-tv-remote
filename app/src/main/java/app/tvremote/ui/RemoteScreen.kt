@@ -838,7 +838,8 @@ private fun AppsButton(hub: DeviceHub) {
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
-    val mine = app.tvremote.core.search.Services.all.filter { it.apiId in hub.prefs.myServices }
+    // Your apps in your order.
+    val mine = hub.myApps.ranked.mapNotNull { app.tvremote.core.search.Services.byApiId(it) }
     var showAll by remember { mutableStateOf(false) }
     AppSheet("Open on ${hub.activeName}", onDismiss = onClose) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {

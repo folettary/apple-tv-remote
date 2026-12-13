@@ -593,7 +593,7 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
         val fg = if (opt.included) Palette.Background else Palette.Text
         Column(Modifier.weight(1f)) {
             Text("Play on ${opt.serviceName}", color = fg, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            if (!opt.included || opt.viaHulu) Text(opt.label, color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
+            if (!opt.included || opt.viaHulu || opt.channel != null) Text(opt.label, color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
         }
         Icon(AppIcons.PlayArrow, null, tint = fg)
     }
@@ -616,7 +616,7 @@ fun WatchOptions(hub: DeviceHub, options: List<WatchOption>, title: String, onPl
                     ) {
                         ServiceBadge(opt, 26)
                         Spacer(Modifier.width(10.dp))
-                        Text(opt.serviceName, Modifier.weight(1f), maxLines = 1)
+                        Text(opt.channel?.let { "${opt.serviceName} · $it" } ?: opt.serviceName, Modifier.weight(1f), maxLines = 1)
                         Text(
                             when (opt.kind) {
                                 "rent" -> "Rent"

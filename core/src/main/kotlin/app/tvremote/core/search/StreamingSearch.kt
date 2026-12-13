@@ -150,15 +150,18 @@ data class WatchOption(
     val appleTvUrl: String? = null,
     /** Set when [url] is still unknown (where-to-watch came from TMDB): the title to look the link up for. */
     val showId: String? = null,
+    /** A channel sold inside the app (MGM+ in Prime Video). The title still plays in the app itself. */
+    val channel: String? = null,
 ) {
     val label: String
         get() = when (kind) {
             "rent" -> "Rent${price?.let { " $it" } ?: ""}"
             "buy" -> "Buy${price?.let { " $it" } ?: ""}"
-            "addon" -> "Add-on"
+            "addon" -> if (channel != null) "$channel add-on" else "Add-on"
             "free" -> "Free"
             else -> when {
                 viaHulu -> "Hulu in Disney+"
+                channel != null -> "$channel channel"
                 included -> "Included"
                 else -> "Subscription"
             }
@@ -191,7 +194,7 @@ class StreamingSearch(
      * it's on your services. Popularity comes from a second, parallel query; if that one
      * fails the search still works on the other signals.
      */
-    suspend fun search(title: String, myServices: Set<String>): List<SearchHit> = withContext(Dispatchers.IO) {
+    suspend fun search(title: String, myServices: MyApps): List<SearchHit> = withContext(Dispatchers.IO) {
         coroutineScope {
             val byTitle = async {
                 val url = "$base/shows/search/title".toHttpUrl().newBuilder()
@@ -237,10 +240,12 @@ class StreamingSearch(
             }
     }
 
-    internal fun parse(body: String, myServices: Set<String>, query: String = ""): List<SearchHit> =
+    internal fun parse(body: String, myServices: Set<String>, query: String = ""): List<SearchHit> = parse(body, MyApps(myServices), query)
+
+    internal fun parse(body: String, myServices: MyApps, query: String = ""): List<SearchHit> =
         rank(query, json.decodeFromString<List<Show>>(body), emptyList(), myServices)
 
-    internal fun rank(query: String, byTitle: List<Show>, popular: List<Show>, myServices: Set<String>): List<SearchHit> {
+    internal fun rank(query: String, byTitle: List<Show>, popular: List<Show>, myServices: MyApps): List<SearchHit> {
         val popRank = popular.withIndex().associate { (i, s) -> s.id to i }
         // Popular titles whose name matches but that the title search missed.
         val extra = popular.filter { p -> byTitle.none { it.id == p.id } && Ranking.match(query, p.title) >= 40 }
@@ -282,7 +287,7 @@ class StreamingSearch(
     fun parseShow(body: String): Show = json.decodeFromString<Show>(body)
 
     /** Title search only (one request), for when there's no TMDB key. */
-    suspend fun searchTitle(title: String, myServices: Set<String>): List<SearchHit> = withContext(Dispatchers.IO) {
+    suspend fun searchTitle(title: String, myServices: MyApps): List<SearchHit> = withContext(Dispatchers.IO) {
         val url = "$base/shows/search/title".toHttpUrl().newBuilder()
             .addQueryParameter("title", title)
             .addQueryParameter("country", country)
@@ -293,7 +298,15 @@ class StreamingSearch(
     }
 
     /** Every way to watch, sorted: included with your services first, then add-ons, rent, buy (cheapest first). */
-    fun options(byCountry: Map<String, List<StreamingOption>>, myServices: Set<String>): List<WatchOption> {
+    fun options(byCountry: Map<String, List<StreamingOption>>, myServices: Set<String>): List<WatchOption> =
+        options(byCountry, MyApps(myServices))
+
+    /**
+     * Every way to watch, sorted: your apps first in your order, then add-ons, rent, buy (cheapest
+     * first). A Prime Video channel you get ([MyApps.primeChannels], like MGM+) counts as yours.
+     */
+    fun options(byCountry: Map<String, List<StreamingOption>>, apps: MyApps): List<WatchOption> {
+        val myServices = apps.services
         val rank = mapOf("subscription" to 0, "free" to 0, "addon" to 2, "rent" to 3, "buy" to 4)
         val raw = byCountry[country].orEmpty()
         // Hulu titles inside Disney+ are listed as a Disney+ "add-on" (the Hulu tile). With Disney+
@@ -302,6 +315,9 @@ class StreamingSearch(
         // are separate paid subscriptions and must not be treated as Disney+ titles.
         fun isHuluAddon(a: Addon?) = a == null || listOfNotNull(a.id, a.name).any { "hulu" in it.lowercase() }
         fun disneyHulu(o: StreamingOption) = o.service.id == "disney" && o.type == "addon" && isHuluAddon(o.addon) && ("disney" in myServices || "hulu" in myServices)
+        // A channel inside Prime Video (MGM+): its name, and whether it's one you get.
+        fun primeChannel(o: StreamingOption) = if (o.service.id == "prime" && o.type == "addon") (o.addon?.name ?: o.addon?.id)?.let(MyApps::displayName) else null
+        fun yourChannel(o: StreamingOption) = primeChannel(o)?.let { apps.hasPrimeChannel(it) || o.addon?.id?.let(apps::hasPrimeChannel) == true } == true
         val hasDisney = raw.any { it.service.id == "disney" && (it.type == "subscription" || disneyHulu(it)) }
         val huluAddonUrls = raw.filter { disneyHulu(it) }.map { it.videoLink ?: it.link }.toSet()
         val appleTvUrl = raw.firstOrNull { it.service.id == "apple" && it.link.contains("tv.apple.com") }?.link
@@ -311,24 +327,30 @@ class StreamingSearch(
                 val huluInDisney = o.service.id == "hulu" && o.type in setOf("subscription", "free", "addon") && ("disney" in myServices || "hulu" in myServices)
                 if (huluInDisney && hasDisney) return@mapNotNull null // Disney+ already lists it directly
                 val serviceId = if (huluInDisney) "disney" else o.service.id
-                val included = o.type == "free" || (o.type == "subscription" && serviceId in myServices) || disneyHulu(o) || huluInDisney
+                val channelMine = yourChannel(o)
+                val included = o.type == "free" || (o.type == "subscription" && serviceId in myServices) || disneyHulu(o) || huluInDisney || channelMine
                 WatchOption(
                     serviceId = serviceId,
                     serviceName = Services.byApiId(serviceId)?.displayName ?: o.service.name,
                     service = Services.byApiId(serviceId),
                     url = o.videoLink ?: o.link,
-                    kind = if (disneyHulu(o) || huluInDisney) "subscription" else o.type,
+                    kind = if (disneyHulu(o) || huluInDisney || channelMine) "subscription" else o.type,
                     price = o.price?.formatted,
                     included = included,
                     viaHulu = huluInDisney,
                     appleTvUrl = appleTvUrl,
+                    channel = primeChannel(o),
                 )
             }
-            .distinctBy { it.serviceId to it.kind }
+            .distinctBy { Triple(it.serviceId, it.kind, it.channel) }
             .sortedWith(
                 compareBy<WatchOption> { if (it.included) 0 else 1 }
                     // A title's own app beats reaching it through Hulu in Disney+.
                     .thenBy { if (it.viaHulu || it.url in huluAddonUrls) 1 else 0 }
+                    // Your apps in your order.
+                    .thenBy { if (it.included) apps.rank(it.serviceId) else 0 }
+                    // In the same app, the plain app before a channel inside it.
+                    .thenBy { if (it.channel != null) 1 else 0 }
                     .thenBy { rank[it.kind] ?: 9 }
                     .thenBy { it.price?.filter { c -> c.isDigit() || c == '.' }?.toDoubleOrNull() ?: 0.0 },
             )
