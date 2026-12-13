@@ -21,10 +21,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -263,13 +261,8 @@ fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = fal
 
     Column(Modifier.fillMaxSize().background(Palette.Background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            AppButton(style = ButtonStyle.Quiet, small = true, onClick = { back() }) { Text(if (step == AddStep.KIND) "Cancel" else "Back") }
-            LinearProgressIndicator(
-                progress = { step.ordinal / (steps.size - 1f) },
-                modifier = Modifier.weight(1f).padding(horizontal = 12.dp).clip(CircleShape),
-                color = Palette.Text,
-                trackColor = Palette.SurfaceHigh,
-            )
+            if (step == AddStep.KIND) AppIconButton(AppIcons.Close, "Cancel") { back() } else BackButton { back() }
+            StepBar(step.ordinal / (steps.size - 1f), steps.size - 1, Modifier.weight(1f).padding(horizontal = 12.dp))
         }
         AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "addtv", modifier = Modifier.weight(1f)) { s ->
             Column(

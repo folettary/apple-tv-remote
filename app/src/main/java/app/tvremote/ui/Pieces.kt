@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -26,9 +27,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,7 +69,7 @@ fun ErrorCard(title: String, reason: String?, modifier: Modifier = Modifier, onR
         if (!reason.isNullOrBlank()) Text(reason, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (onRetry != null) {
             Spacer(Modifier.height(8.dp))
-            AppButton("Try again", style = ButtonStyle.Secondary, small = true, icon = Icons.Rounded.Refresh) { Haptics.click(); onRetry() }
+            AppButton("Try again", style = ButtonStyle.Secondary, small = true, icon = AppIcons.Refresh) { Haptics.click(); onRetry() }
         }
     }
 }
@@ -153,7 +151,13 @@ fun PinField(value: String, onChange: (String) -> Unit, length: Int = 4, onDone:
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppSheet(title: String?, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun AppSheet(
+    title: String?,
+    onDismiss: () -> Unit,
+    /** Something small at the title's right, like Clear. */
+    action: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = Palette.Surface,
@@ -167,7 +171,10 @@ fun AppSheet(title: String?, onDismiss: () -> Unit, content: @Composable ColumnS
                 .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (title != null) Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 4.dp))
+            if (title != null) Row(Modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                action?.invoke()
+            }
             content()
         }
     }
@@ -216,7 +223,7 @@ fun SheetRow(
                 Text(subtitle, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (selected) Icon(Icons.Rounded.Check, "Selected", tint = Palette.Accent, modifier = Modifier.size(20.dp))
+        if (selected) Icon(AppIcons.Check, "Selected", tint = Palette.Accent, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -236,4 +243,39 @@ fun BusyDot(size: Dp = 10.dp) {
     Box(Modifier.size(size * 1.8f), contentAlignment = Alignment.Center) {
         Box(Modifier.size(size * scale).clip(RoundedCornerShape(50)).background(Palette.Accent.copy(alpha = 0.5f + 0.5f * scale)))
     }
+}
+
+/**
+ * Setup progress as step segments: done steps blue, the current one filling, the rest grey.
+ * Replaces Material's progress bar (its gap and end dot read as stock Android).
+ */
+@Composable
+fun StepBar(progress: Float, segments: Int, modifier: Modifier = Modifier) {
+    val p by androidx.compose.animation.core.animateFloatAsState(progress.coerceIn(0f, 1f) * segments, label = "steps")
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        repeat(segments.coerceAtLeast(1)) { i ->
+            val fill = (p - i).coerceIn(0f, 1f)
+            Box(Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(50)).background(Palette.SurfaceHighest)) {
+                if (fill > 0f) Box(Modifier.fillMaxWidth(fill).fillMaxHeight().clip(RoundedCornerShape(50)).background(Palette.Accent))
+            }
+        }
+    }
+}
+
+/**
+ * The one choice chip (filters, genres, seasons, houses): white when picked, grey otherwise,
+ * with the app's press feel. Every picker of this kind uses it, so they all match.
+ */
+@Composable
+fun AppChip(label: String, on: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, onClick: () -> Unit) {
+    val bg by androidx.compose.animation.animateColorAsState(if (on) Palette.Text else Palette.SurfaceHigh, label = "chip")
+    val fg by androidx.compose.animation.animateColorAsState(if (on) Palette.Background else Palette.Text, label = "chipText")
+    Text(
+        label,
+        color = fg,
+        style = MaterialTheme.typography.labelLarge,
+        maxLines = 1,
+        modifier = modifier.tactile(RoundedCornerShape(50)) { Haptics.tick(); onClick() }.background(bg)
+            .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp),
+    )
 }

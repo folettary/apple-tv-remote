@@ -85,6 +85,7 @@ private val Type = Typography().run {
     )
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun TvRemoteTheme(content: @Composable () -> Unit) {
     MaterialTheme(
@@ -98,9 +99,22 @@ fun TvRemoteTheme(content: @Composable () -> Unit) {
     ) {
         // Default text/icon color for every screen, including ones not inside a Scaffold
         // (setup wizard, quick remote); without this, plain Text falls back to black.
-        CompositionLocalProvider(LocalContentColor provides Palette.Text, content = content)
+        // No ripple anywhere: Material's ripple is switched off and every plain clickable gets the
+        // app's own soft press wash instead (see PressIndication).
+        CompositionLocalProvider(
+            LocalContentColor provides Palette.Text,
+            androidx.compose.material3.LocalRippleConfiguration provides null,
+            androidx.compose.foundation.LocalIndication provides PressIndication,
+            content = content,
+        )
     }
 }
+
+/**
+ * The one style for small tags and strips: NEW, 3 TO WATCH, dates on posters, LIVE TV. Never
+ * smaller than this, so a tag is always readable at a glance.
+ */
+val TagText = TextStyle(fontFamily = Inter, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
 
 val SectionLabel: TextStyle
     @Composable get() = MaterialTheme.typography.labelMedium.copy(color = Palette.TextDim, letterSpacing = 0.8.sp)

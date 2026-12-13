@@ -27,12 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -259,7 +254,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (items.isNotEmpty() && ((filter == "tv" && series.isEmpty()) || (filter == "movie" && allMovies.isEmpty()))) item {
                     Text(
-                        if (filter == "tv") "No shows saved yet. Tap the bookmark on a show in Discover." else "No movies saved yet. Tap the bookmark on a movie in Discover.",
+                        if (filter == "tv") "No shows saved yet. Tap + on a show in Discover." else "No movies saved yet. Tap + on a movie in Discover.",
                         color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp),
                     )
                 }
@@ -270,7 +265,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     ) {
                         Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Search in Discover and tap the bookmark on a show or movie. New episodes and air dates will show up here.",
+                            "Search in Discover and tap + on a show or movie. New episodes and air dates will show up here.",
                             color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -555,14 +550,14 @@ private fun PosterCard(
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
                 PosterArt(poster, title, Modifier.fillMaxSize(), alpha = if (dim) 0.75f else 1f)
                 if (tag != null) Text(
-                    tag, fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.9f), letterSpacing = 0.6.sp,
+                    tag, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.White,
                     maxLines = 1, softWrap = false,
                     modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                        .clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.55f))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                        .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
                 )
                 if (corner != null) Text(
-                    corner, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black, letterSpacing = 0.4.sp,
+                    corner, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.Black,
                     maxLines = 1, softWrap = false,
                     modifier = Modifier.align(Alignment.TopEnd)
                         .clip(RoundedCornerShape(bottomStart = 8.dp)).background(Palette.Amber)
@@ -580,8 +575,8 @@ private fun PosterCard(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    badge, fontSize = if (compact) 9.sp else 11.sp, fontWeight = FontWeight.ExtraBold, color = Color.White,
-                    letterSpacing = 0.4.sp, maxLines = 1, softWrap = false,
+                    badge, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.White,
+                    maxLines = 1, softWrap = false,
                 )
             }
         }

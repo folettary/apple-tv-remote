@@ -29,17 +29,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,13 +92,8 @@ fun SetupWizard(hub: DeviceHub, onCancel: (() -> Unit)? = null, onFinished: () -
     Column(Modifier.fillMaxSize().background(Palette.Background).statusBarsPadding().navigationBarsPadding()) {
         if (step != Step.WELCOME && step != Step.DONE) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                AppButton(style = ButtonStyle.Quiet, small = true, onClick = { back() }) { Text("Back") }
-                LinearProgressIndicator(
-                    progress = { step.ordinal / (steps.size - 1f) },
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp).clip(CircleShape),
-                    color = Palette.Text,
-                    trackColor = Palette.SurfaceHigh,
-                )
+                BackButton { back() }
+                StepBar(step.ordinal / (steps.size - 1f), steps.size - 1, Modifier.weight(1f).padding(horizontal = 12.dp))
                 Text("${step.ordinal}/${steps.size - 2}", color = Palette.TextDim, style = MaterialTheme.typography.labelMedium)
                 // Leave setup at any point; whatever was finished is kept, the rest is in Settings.
                 AppButton(style = ButtonStyle.Quiet, small = true, onClick = onFinished) { Text("Skip setup") }
@@ -167,7 +155,7 @@ internal fun Success(text: String) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Green.copy(alpha = 0.12f)).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Green)
+        Icon(AppIcons.CheckCircle, null, tint = Palette.Green)
         Spacer(Modifier.width(12.dp))
         Text(text)
     }
@@ -232,7 +220,7 @@ internal fun TextInput(value: String, onChange: (String) -> Unit, placeholder: S
 private fun Welcome(onSkip: () -> Unit, onStart: () -> Unit) {
     Spacer(Modifier.height(48.dp))
     Box(Modifier.size(72.dp).clip(RoundedCornerShape(20.dp)).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
-        Icon(Icons.Rounded.Tv, null, tint = Palette.Text, modifier = Modifier.size(36.dp))
+        Icon(AppIcons.Tv, null, tint = Palette.Text, modifier = Modifier.size(36.dp))
     }
     Title("Let's set up your remote", "Takes about two minutes. The app finds everything for you; you'll just confirm a couple of things on the TV.")
     Numbered(
@@ -584,7 +572,7 @@ private fun Done(hub: DeviceHub, onFinished: () -> Unit) {
         "Search" to (prefs.searchApiKey != null),
     ).forEach { (label, done) ->
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.CheckCircle, null, tint = if (done) Palette.Green else Palette.SurfaceHighest)
+            Icon(AppIcons.CheckCircle, null, tint = if (done) Palette.Green else Palette.SurfaceHighest)
             Spacer(Modifier.width(12.dp))
             Text(label + if (!done) " (skipped, finish anytime in Settings)" else "", color = if (done) Palette.Text else Palette.TextDim)
         }

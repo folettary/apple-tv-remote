@@ -21,12 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
@@ -113,7 +107,7 @@ fun GuardDialog(hub: DeviceHub) {
     }.orEmpty()
     ActionSheet(
         onDismiss = { Guard.pending.value = null },
-        icon = if (n.paused) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+        icon = if (n.paused) AppIcons.Pause else AppIcons.PlayArrow,
         iconTint = Palette.Accent,
         title = if (n.paused) "Leave what's paused?" else "Interrupt what's playing?",
         message = "$what is ${if (n.paused) "paused" else "playing"} on ${n.device}$at.",
@@ -141,12 +135,12 @@ private fun OffSheet(hub: DeviceHub, p: Guard.PendingOff) {
     val what = p.action.removePrefix("Play ").trim()
     ActionSheet(
         onDismiss = { Guard.pendingOff.value = null },
-        icon = Icons.Rounded.PowerSettingsNew,
+        icon = AppIcons.PowerSettingsNew,
         iconTint = if (on == false) Palette.TextDim else Palette.Green,
         title = when (on) { false -> "$room TV is off"; true -> "$room is on"; null -> "Play in $room?" },
         message = if (on == false) "It'll turn on and start $what." else "$what will start here.",
         primary = if (on == false) "Turn on & play" else "Play",
-        primaryIcon = if (on == false) Icons.Rounded.PowerSettingsNew else Icons.Rounded.PlayArrow,
+        primaryIcon = if (on == false) AppIcons.PowerSettingsNew else AppIcons.PlayArrow,
         onPrimary = { Guard.pendingOff.value = null; p.run() },
         secondary = "Cancel",
     ) {
@@ -169,14 +163,14 @@ private fun RoomOption(name: String, player: String?, picked: Boolean, onClick: 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(36.dp).clip(CircleShape).background(if (picked) Palette.Accent else Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Tv, null, tint = if (picked) Palette.Background else Palette.TextDim, modifier = Modifier.size(20.dp))
+            Icon(AppIcons.Tv, null, tint = if (picked) Palette.Background else Palette.TextDim, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Palette.Text)
             Text(player ?: "Nothing set up", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
         }
-        if (picked) Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Accent, modifier = Modifier.size(22.dp))
+        if (picked) Icon(AppIcons.CheckCircle, null, tint = Palette.Accent, modifier = Modifier.size(22.dp))
     }
 }
 

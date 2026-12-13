@@ -27,15 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -158,14 +149,14 @@ fun SettingsScreen(hub: DeviceHub) {
                         )
                         NavRow(title = house.name, subtitle = notes.joinToString(" · ")) { openHouse = house.id }
                     }
-                    ActionRow("Add a house", Palette.Accent, Icons.Rounded.Add) { addingHouse = true }
+                    ActionRow("Add a house", Palette.Accent, AppIcons.Add) { addingHouse = true }
                 }
             } else {
                 Label("ROOMS")
                 Group {
                     RoomRows(hub, hub.allTvs(), activeId) { openRoom = it }
-                    ActionRow("Add a room", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub) }
-                    ActionRow("Add a house", Palette.Accent, Icons.Rounded.Add) { addingHouse = true }
+                    ActionRow("Add a room", Palette.Accent, AppIcons.Add) { AddTv.open(hub) }
+                    ActionRow("Add a house", Palette.Accent, AppIcons.Add) { addingHouse = true }
                 }
             }
 
@@ -299,16 +290,12 @@ private fun HousePage(hub: DeviceHub, id: String, onOpenRoom: (String) -> Unit, 
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.padding(end = 4.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
-            }
+            BackButton(Modifier.padding(end = 12.dp), onClick = onBack)
             Text(
                 house.name, style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, maxLines = 1,
                 modifier = Modifier.weight(1f).clickable { renaming = true },
             )
-            androidx.compose.material3.IconButton(onClick = { renaming = true }) {
-                Icon(Icons.Rounded.Edit, "Rename house", tint = Palette.TextDim)
-            }
+            AppIconButton(AppIcons.Edit, "Rename house", size = 36.dp, iconSize = 17.dp, tint = Palette.TextDim) { renaming = true }
         }
         if (here == id) Text("You're here: the remote picks this house's rooms on this Wi-Fi.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 4.dp))
 
@@ -316,7 +303,7 @@ private fun HousePage(hub: DeviceHub, id: String, onOpenRoom: (String) -> Unit, 
         Group {
             if (rooms.isEmpty()) Text("No rooms yet", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
             RoomRows(hub, rooms, activeId, onOpenRoom)
-            ActionRow("Add a room", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub, house = id) }
+            ActionRow("Add a room", Palette.Accent, AppIcons.Add) { AddTv.open(hub, house = id) }
         }
 
         Spacer(Modifier.height(8.dp))
@@ -380,16 +367,12 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.IconButton(onClick = onBack, modifier = Modifier.padding(end = 4.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
-            }
+            BackButton(Modifier.padding(end = 12.dp), onClick = onBack)
             Text(
                 name, style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, maxLines = 1,
                 modifier = Modifier.weight(1f).clickable { renamingRoom = true },
             )
-            androidx.compose.material3.IconButton(onClick = { renamingRoom = true }) {
-                Icon(Icons.Rounded.Edit, "Rename room", tint = Palette.TextDim)
-            }
+            AppIconButton(AppIcons.Edit, "Rename room", size = 36.dp, iconSize = 17.dp, tint = Palette.TextDim) { renamingRoom = true }
         }
         if (!active) AppButton("Use this room's remote", style = ButtonStyle.Secondary, small = true) { hub.switchTo(id) }
 
@@ -435,12 +418,12 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         if ("sonos" in devices) SonosCard(hub, id, active)
 
         Group {
-            ActionRow("Add a device", Palette.Accent, Icons.Rounded.Add) { AddTv.open(hub, id) }
+            ActionRow("Add a device", Palette.Accent, AppIcons.Add) { AddTv.open(hub, id) }
             if (!living) devices.forEach { d ->
-                ActionRow("Remove ${deviceName(d)}", Palette.Red, Icons.Rounded.Delete) { removingDevice = d }
+                ActionRow("Remove ${deviceName(d)}", Palette.Red, AppIcons.Delete) { removingDevice = d }
             }
-            if (living) ActionRow("Run the guided setup again", Palette.Accent, Icons.Rounded.Refresh) { hub.switchTo(id); prefs.setupDone = false }
-            else ActionRow("Remove this room", Palette.Red, Icons.Rounded.Delete) { removing = true }
+            if (living) ActionRow("Run the guided setup again", Palette.Accent, AppIcons.Refresh) { hub.switchTo(id); prefs.setupDone = false }
+            else ActionRow("Remove this room", Palette.Red, AppIcons.Delete) { removing = true }
         }
 
         if (devices.isNotEmpty()) {
@@ -515,10 +498,25 @@ private fun statusWords(status: LinkStatus?, active: Boolean): Pair<String, Colo
 
 /** A device card: its name, a status dot and words, then whatever it needs (usually one button). */
 @Composable
-private fun DeviceCard(title: String, status: Pair<String, Color>, info: String? = null, content: @Composable () -> Unit = {}) {
+private fun DeviceCard(
+    title: String,
+    status: Pair<String, Color>,
+    /** What kind of device this is ("Apple TV", "Sonos speaker"), shown under the name you gave it. */
+    type: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    info: String? = null,
+    content: @Composable () -> Unit = {},
+) {
     Group(padded = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (!type.equals(title, ignoreCase = true)) Text(type, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+            }
             if (info != null) InfoButton(title, info)
             Spacer(Modifier.weight(1f))
             Box(Modifier.size(8.dp).clip(CircleShape).background(status.second))
@@ -559,7 +557,7 @@ private fun AppleTvCard(hub: DeviceHub, roomId: String, active: Boolean) {
     val airplay by hub.links(roomId).airplay.status.collectAsState()
     val pair = rememberAppleTvPairing(hub, roomId)
     DeviceCard(
-        prefs.atvName ?: "Apple TV", statusWords(status, active),
+        prefs.atvName ?: "Apple TV", statusWords(status, active), "Apple TV", AppIcons.StreamBox,
         info = "If the remote stops working after the Apple TV was reset or replaced, tap Pair again: a code shows on the TV and you type it here.",
     ) {
         if (active && airplay == AirPlayStatus.NEEDS_PAIRING) {
@@ -791,7 +789,7 @@ private fun SamsungCard(hub: DeviceHub, roomId: String, active: Boolean) {
     var msg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     DeviceCard(
-        prefs.tvName ?: "Samsung TV", statusWords(status, active),
+        prefs.tvName ?: "Samsung TV", statusWords(status, active), "Samsung TV", AppIcons.Tv,
         info = "If the TV can't be reached, make sure it's on and on the same Wi-Fi, then tap Find TV again. The TV may ask you to Allow the app.",
     ) {
         if (active && status == LinkStatus.OFFLINE || found != null || searching) {
@@ -868,7 +866,7 @@ private fun SamsungAdvanced(hub: DeviceHub, roomId: String) {
 private fun RokuCard(hub: DeviceHub, roomId: String, roku: TvEntry, active: Boolean) {
     val status by hub.roku.status.collectAsState()
     val player = roku.isTv == false
-    DeviceCard(if (player) "Roku player" else "Roku TV", statusWords(status, active)) {
+    DeviceCard(if (player) "Roku player" else "Roku TV", statusWords(status, active), if (player) "Roku player" else "Roku TV", if (player) AppIcons.StreamBox else AppIcons.Tv) {
         if (active && status == LinkStatus.OFFLINE) Note(
             "If buttons don't work, the Roku may be blocking apps: Settings > System > Advanced system settings > Control by mobile apps > Network access > Enabled.",
         )
@@ -900,7 +898,7 @@ private fun RokuAdvanced(hub: DeviceHub, roomId: String, roku: TvEntry) {
 private fun GoogleTvCard(hub: DeviceHub, roomId: String, tv: TvEntry, active: Boolean) {
     val status by hub.googleTv.status.collectAsState()
     DeviceCard(
-        tv.serial ?: "Google TV", statusWords(status, active),
+        tv.serial ?: "Google TV", statusWords(status, active), "Google TV", AppIcons.Tv,
         info = "If the remote stops working (for example after the TV was reset), tap Pair again: a code shows on the TV and you type it here.",
     ) {
         if (active && status == LinkStatus.OFFLINE) hub.googleTv.lastError?.let { Note("Last problem: $it") }
@@ -923,6 +921,7 @@ private fun FireTvCard(hub: DeviceHub, roomId: String, entry: TvEntry, active: B
     DeviceCard(
         fireTvModel(entry.model),
         if (blocked) "Needs approving again" to Palette.Amber else statusWords(status, active),
+        "Fire TV", AppIcons.Stick,
     ) {
         Note(
             when (entry.cecVolume) {
@@ -1004,7 +1003,7 @@ private fun SonosCard(hub: DeviceHub, roomId: String, active: Boolean) {
     var searching by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf<List<FoundSonos>?>(null) }
     DeviceCard(
-        prefs.sonosName ?: "Sonos", statusWords(status, active),
+        prefs.sonosName ?: "Sonos", statusWords(status, active), "Sonos speaker", AppIcons.Speaker,
         info = "With a Sonos, the app sets its volume exactly, on any TV input. If you moved or replaced the speaker, tap Pick a different Sonos.",
     ) {
         StartVolume(hub, roomId)
@@ -1116,7 +1115,7 @@ internal fun InfoButton(title: String, text: String, modifier: Modifier = Modifi
         modifier.padding(start = 4.dp).size(28.dp).clip(CircleShape).clickable { open = true },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Outlined.Info, "What's this?", tint = Palette.TextDim, modifier = Modifier.size(16.dp))
+        Icon(AppIcons.Info, "What's this?", tint = Palette.TextDim, modifier = Modifier.size(16.dp))
     }
     if (open) AppDialog(
         onDismissRequest = { open = false },
@@ -1149,7 +1148,7 @@ private fun Disclosure(title: String, subtitle: String, open: Boolean, onClick: 
             Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
         }
-        Icon(Icons.Rounded.KeyboardArrowDown, null, tint = Palette.TextDim, modifier = Modifier.rotate(turn))
+        Icon(AppIcons.KeyboardArrowDown, null, tint = Palette.TextDim, modifier = Modifier.rotate(turn))
     }
 }
 
@@ -1168,7 +1167,7 @@ private fun NavRow(title: String, subtitle: String? = null, trailing: String? = 
             trailing, style = MaterialTheme.typography.labelLarge, color = Palette.Text,
             modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh).padding(horizontal = 12.dp, vertical = 6.dp),
         )
-        else Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextDim)
+        else Icon(AppIcons.KeyboardArrowRight, null, tint = Palette.TextDim)
     }
 }
 
@@ -1186,16 +1185,7 @@ private fun ActionRow(title: String, color: Color, icon: androidx.compose.ui.gra
 
 /** The app's pill switch: solid when on. */
 @Composable
-private fun Pill(label: String, on: Boolean, onClick: () -> Unit) {
-    Text(
-        label,
-        color = if (on) Palette.Background else Palette.Text,
-        style = MaterialTheme.typography.labelLarge,
-        maxLines = 1,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Palette.Text else Palette.SurfaceHigh)
-            .clickable { Haptics.tick(); onClick() }.padding(horizontal = 14.dp, vertical = 8.dp),
-    )
-}
+private fun Pill(label: String, on: Boolean, onClick: () -> Unit) = AppChip(label, on, onClick = onClick)
 
 /** Something found on the Wi-Fi to pick: a raised tile in the app's style. */
 @Composable
@@ -1209,7 +1199,7 @@ private fun SettingsChoice(title: String, subtitle: String, onClick: () -> Unit)
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
         }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Palette.TextDim)
+        Icon(AppIcons.KeyboardArrowRight, null, tint = Palette.TextDim)
     }
 }
 
@@ -1263,7 +1253,7 @@ private fun YouTubeTvChannelsPage(hub: DeviceHub, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(Modifier.padding(top = 10.dp)) {
-            AppButton("Settings", style = ButtonStyle.Quiet, small = true, icon = Icons.AutoMirrored.Rounded.ArrowBack, onClick = onBack)
+            AppButton("Settings", style = ButtonStyle.Quiet, small = true, icon = AppIcons.ArrowBack, onClick = onBack)
         }
         Text("My YouTube TV channels", style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp)
         Text(

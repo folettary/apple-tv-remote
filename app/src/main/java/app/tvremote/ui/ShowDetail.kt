@@ -26,26 +26,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -251,8 +234,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     PullRefresh(refreshing, { retry() }, Modifier.fillMaxSize().background(Palette.Background)) {
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BackButton(overArt = true, onClick = onClose)
                 Spacer(Modifier.weight(1f))
                 // Where Play goes, and the switch to send it to another room.
                 PlayTargetButton(hub)
@@ -305,7 +288,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                                 .padding(horizontal = 14.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(if (seen) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, tint = if (seen) Palette.Green else Palette.TextDim, modifier = Modifier.size(20.dp))
+                            Icon(if (seen) AppIcons.CheckCircle else AppIcons.RadioButtonUnchecked, null, tint = if (seen) Palette.Green else Palette.TextDim, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (seen) "Watched" else "Mark as watched", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
                         }
@@ -390,19 +373,13 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             seasons.forEach { s ->
                                 val active = s == shownSeason
                                 val out = eps.any { it.season == s && it.aired }
-                                Text(
-                                    if (out) "Season $s" else "Season $s · Soon",
-                                    color = if (active) Palette.Background else Palette.Text,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (active) Palette.Text else Palette.SurfaceHigh)
-                                        .clickable { Haptics.tick(); season = s }.padding(horizontal = 16.dp, vertical = 9.dp),
-                                )
+                                AppChip(if (out) "Season $s" else "Season $s · Soon", active) { season = s }
                             }
                         }
                     }
                     val inSeason = eps.filter { it.season == shownSeason && it.aired }.map { it.key }
                     if (savedTitle != null && inSeason.isNotEmpty()) item {
-                        AppButton("Mark season $shownSeason watched", Modifier.padding(horizontal = 20.dp), style = ButtonStyle.Secondary, small = true, icon = Icons.Rounded.Check) { hub.library.setWatched(ref.id, inSeason, true) }
+                        AppButton("Mark season $shownSeason watched", Modifier.padding(horizontal = 20.dp), style = ButtonStyle.Secondary, small = true, icon = AppIcons.Check) { hub.library.setWatched(ref.id, inSeason, true) }
                     }
                     items(eps.filter { it.season == shownSeason }.distinctBy { it.key }, key = { it.key }) { ep ->
                         EpisodeRow(
@@ -468,7 +445,7 @@ fun SaveButton(saved: Boolean, onClick: () -> Unit) {
         Modifier.tactile(RoundedCornerShape(50), onClick = onClick).background(if (saved) Palette.SurfaceHigh else Palette.Text).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (saved) Icons.Rounded.Check else Icons.Rounded.Add, null, tint = if (saved) Palette.Text else Palette.Background, modifier = Modifier.size(18.dp))
+        Icon(if (saved) AppIcons.Check else AppIcons.Add, null, tint = if (saved) Palette.Text else Palette.Background, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(if (saved) "In My List" else "My List", color = if (saved) Palette.Text else Palette.Background, style = MaterialTheme.typography.labelLarge)
     }
@@ -518,7 +495,7 @@ private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(34.dp).clip(CircleShape).background(Palette.Green.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Check, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
+            Icon(AppIcons.Check, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -596,8 +573,8 @@ private fun NotOutCard(st: SeriesStatus, app: WatchOption?) {
 @Composable
 fun Badge(text: String) {
     Text(
-        text, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Palette.Background,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(Palette.Accent.copy(alpha = 0.9f)).padding(horizontal = 7.dp, vertical = 3.dp),
+        text, style = TagText, color = androidx.compose.ui.graphics.Color.White,
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.Accent).padding(horizontal = 8.dp, vertical = 3.dp),
     )
 }
 
@@ -618,7 +595,7 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
             Text("Play on ${opt.serviceName}", color = fg, fontWeight = FontWeight.SemiBold, maxLines = 1)
             if (!opt.included || opt.viaHulu) Text(opt.label, color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
         }
-        Icon(Icons.Rounded.PlayArrow, null, tint = fg)
+        Icon(AppIcons.PlayArrow, null, tint = fg)
     }
 }
 
@@ -696,7 +673,7 @@ private fun EpisodeRow(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Icon(
-                        if (watched) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                        if (watched) AppIcons.CheckCircle else AppIcons.RadioButtonUnchecked,
                         if (watched) "Watched" else "Not watched",
                         tint = if (watched) Palette.Green else Palette.TextDim,
                         modifier = Modifier.size(22.dp),
@@ -719,8 +696,12 @@ private fun EpisodeRow(
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                 )
             }
-            if (canExpand) IconButton(onClick = { expanded = !expanded }) {
-                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, if (expanded) "Less" else "More", tint = Palette.TextDim)
+            if (canExpand) {
+                AppIconButton(
+                    if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore, if (expanded) "Less" else "More",
+                    size = 32.dp, iconSize = 18.dp, tint = Palette.TextDim,
+                ) { expanded = !expanded }
+                Spacer(Modifier.width(8.dp))
             }
             if (best != null) {
                 val p = rememberPress()
@@ -728,7 +709,7 @@ private fun EpisodeRow(
                     Modifier.playDim().press(p).size(42.dp).clip(CircleShape).background(if (best.included) Palette.Text else Palette.SurfaceHighest)
                         .pressClick(p) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.PlayArrow, "Play", tint = if (best.included) Palette.Background else Palette.Text) }
+                ) { Icon(AppIcons.PlayArrow, "Play", tint = if (best.included) Palette.Background else Palette.Text) }
                 if (choosing) PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) }
             }
         }
@@ -793,6 +774,7 @@ private fun NextEpisodeCard(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var picking by remember { mutableStateOf(false) }
+    var recordSheet by remember { mutableStateOf(false) }
     val streams = next?.streamDate != null && streamApp != null
     val onTv = channel != null
     Column(
@@ -828,7 +810,7 @@ private fun NextEpisodeCard(
             ) {
                 if (service != null) AppIconImage(service, RoundedCornerShape(8.dp), Modifier.size(32.dp), fallbackText = 9.sp)
                 else Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Tv, null, tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.Tv, null, tint = Palette.TextDim, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -845,8 +827,8 @@ private fun NextEpisodeCard(
                 onClick = if (saved != null && st != null && next.streamAt != null) ({ picking = true }) else null,
             ) {
                 if (saved != null && next.streamAt != null) {
-                    Icon(Icons.Rounded.Schedule, "Change when it streams", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
-                    Icon(Icons.Rounded.ChevronRight, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                    Icon(AppIcons.Schedule, "Change when it streams", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.ChevronRight, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -854,7 +836,7 @@ private fun NextEpisodeCard(
             val tvDay = next?.tvDate ?: movieTvDate
             Way(
                 app.tvremote.core.search.Services.byApiId("youtubetv"), "YouTube TV · $channel",
-                tvDay?.let { dayAndTime(it, next?.tvAt) }, onClick = null,
+                tvDay?.let { dayAndTime(it, next?.tvAt) }, onClick = if (saved != null) ({ recordSheet = true }) else null,
             ) {
                 // You record it: nothing to set up. "Recording" until it airs, then Play opens your
                 // recording in YouTube TV on the TV. Not recorded: Record opens YouTube TV on the phone.
@@ -870,21 +852,23 @@ private fun NextEpisodeCard(
                 }
                 val aired = started
                 when {
-                    recorded && aired -> AppButton("Play", Modifier.playDim(), small = true, icon = Icons.Rounded.PlayArrow) {
+                    recorded && aired -> AppButton("Play", Modifier.playDim(), small = true, icon = AppIcons.PlayArrow) {
                         val yttv = hub.library.yttvOption()
                         Guard.play(hub, "Play ${ref.title}") {
                             if (next != null) hub.library.play(ref.id, ref.title, next, yttv) else hub.watch(yttv, ref.title, series = ref.isSeries)
                         }
                     }
                     recorded -> Row(
-                        Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh).padding(horizontal = 12.dp, vertical = 7.dp),
+                        Modifier.tactile(RoundedCornerShape(50)) { recordSheet = true }.background(Palette.SurfaceHigh).padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(Palette.Red))
                         Spacer(Modifier.width(7.dp))
                         Text("Recording", style = MaterialTheme.typography.labelLarge, color = Palette.Text)
                     }
-                    else -> AppButton("Record", small = true, style = ButtonStyle.Secondary) { openYouTubeTvOnPhone(context) }
+                    else -> AppButton("Record", small = true, style = ButtonStyle.Secondary) {
+                        if (saved != null) recordSheet = true else openYouTubeTvOnPhone(context)
+                    }
                 }
             }
         }
@@ -892,12 +876,24 @@ private fun NextEpisodeCard(
         if (next != null && !streams && !onTv) {
             next.airDate?.let { d -> Way(null, outlet ?: "On TV", dayAndTime(d, next.outAt), onClick = null) {} }
         }
-        if (saved != null && channel != null) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Outline))
-            Toggle(
-                "I record this", saved.recordsOnYttv, inset = false,
-                info = "YouTube TV doesn't share your recordings with other apps, so mark it here. On: episodes that air from the day you turn this on count as out the day they air on TV, and Play opens YouTube TV (pick the recording from your Library), or asks once it's streaming too. Older episodes play on the streaming app. Off: the app waits for the streaming day.",
-            ) { hub.library.setRecorded(saved.id, it) }
+    }
+    // Record (or the Recording pill) opens this: tell the app you record it, or go set it up in
+    // YouTube TV. Replaces the old "I record this" switch under the card.
+    if (recordSheet && saved != null) AppSheet("Record on YouTube TV", onDismiss = { recordSheet = false }) {
+        Text(
+            "YouTube TV doesn't share your recordings with other apps, so tell the app here.",
+            style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.padding(bottom = 4.dp),
+        )
+        SheetRow(
+            "I record this", "Episodes count as out the day they air on TV, and Play opens your recording",
+            selected = saved.recordsOnYttv, icon = AppIcons.Check,
+        ) { hub.library.setRecorded(saved.id, true); recordSheet = false }
+        SheetRow(
+            "I don't record it", "Wait for the streaming day, and play there",
+            selected = !saved.recordsOnYttv, icon = AppIcons.Close,
+        ) { hub.library.setRecorded(saved.id, false); recordSheet = false }
+        AppButton("Set up recording in YouTube TV", Modifier.fillMaxWidth().padding(top = 4.dp), style = ButtonStyle.Secondary) {
+            recordSheet = false; openYouTubeTvOnPhone(context)
         }
     }
     if (picking && saved != null && st != null && streamApp != null) StreamTimeDialog(hub, saved, st, streamApp) { picking = false }
@@ -983,6 +979,7 @@ private fun MarkEarlierBar(earlier: List<EpisodeItem>, onDismiss: () -> Unit, on
             onClick = { Haptics.click(); onMark() }, small = true,
             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Palette.Accent, contentColor = androidx.compose.ui.graphics.Color.White),
         ) { Text("Mark") }
-        IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Not now", tint = Palette.TextDim) }
+        Spacer(Modifier.width(8.dp))
+        AppIconButton(AppIcons.Close, "Not now", size = 36.dp, iconSize = 18.dp, tint = Palette.TextDim, onClick = onDismiss)
     }
 }
