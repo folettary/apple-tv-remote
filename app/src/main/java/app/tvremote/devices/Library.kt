@@ -878,7 +878,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                     else {
                         val opts = preferApp(e.options, preferred, recent = (e.streamDate ?: e.airDate)?.let { !it.isBefore(today.minusDays(30)) } == true)
                         // A swapped-in app has no episode link yet: Play looks it up first.
-                        e.copy(options = opts, pendingLink = e.pendingLink || (opts.first().url.isBlank() && e.options.first().url.isNotBlank()))
+                        e.copy(options = opts, pendingLink = e.pendingLink || (opts.firstOrNull()?.url?.isBlank() == true && e.options.firstOrNull()?.url?.isNotBlank() == true))
                     }
                 }
             val all = withRecordings(plain, channel, byId(showId), today)
