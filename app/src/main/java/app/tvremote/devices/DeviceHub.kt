@@ -992,6 +992,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         saveStartLog(l.dp, log)
     }
 
+    private val START_GUARD_MS = 45_000L
+
     private fun clock() = java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US).format(java.util.Date())
     private fun saveStartLog(dp: DevicePrefs, log: CharSequence) { dp.startVolumeLog = log.toString().trimEnd() }
 
