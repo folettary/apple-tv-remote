@@ -43,7 +43,7 @@ class RemoteService : Service() {
         super.onCreate()
         createChannel(this)
         ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, build(Status(false, "TV …", false, "Apple TV connecting", null), null),
+            this, NOTIFICATION_ID, build(Status(false, "TV …", false, "Apple TV connecting", null, connecting = true), null),
             if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0,
         )
         hub.keepAlive = true
@@ -74,7 +74,7 @@ class RemoteService : Service() {
                         hub.tvIsRoku && hub.roku.isPlayer -> "$name ready"
                         else -> "$name …"
                     }
-                    return@combine Status(tvOn == true, part, false, null, null)
+                    return@combine Status(tvOn == true, part, false, null, null, connecting = rokuStatus == LinkStatus.CONNECTING)
                 }
                 val tvPart = if (!hub.hasTv) null else when (tvOn) { true -> "TV on"; false -> "TV off"; null -> "TV …" }
                 val atvPart = when {
@@ -90,10 +90,11 @@ class RemoteService : Service() {
                     vol != null -> "Vol $vol"
                     else -> null
                 }
-                Status(tvOn == true, tvPart ?: hub.activeName, atvAwake == true && atv == LinkStatus.CONNECTED, atvPart, volPart)
+                Status(tvOn == true, tvPart ?: hub.activeName, atvAwake == true && atv == LinkStatus.CONNECTED, atvPart, volPart,
+                    connecting = atv == LinkStatus.CONNECTING || (hub.hasTv && tvOn == null && atv != LinkStatus.CONNECTED))
             }
             }.combine(hub.nowPlaying) { st, np -> st to np }
-                .combine(combine(hub.hereHouse, hub.playReady, hub.prefs.changes) { h, r, _ -> Place(hub.houseName(h), r, hub.activeName) }) { (st, np), place -> Triple(st, np, place) }
+                .combine(combine(hub.hereHouse, hub.playReady, hub.prefs.changes) { h, r, _ -> Place(hub.houseName(h), r, hub.activeName, StatusIcon.badge(hub.activeName, h?.let { hub.roomsIn(it) }?.map { it.second }?.takeIf { it.isNotEmpty() } ?: hub.allTvs().map { it.second })) }) { (st, np), place -> Triple(st, np, place) }
                 .distinctUntilChanged().debounce(250).collect { (st, np, place) ->
                     getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(st, np, place))
                 }
@@ -121,7 +122,7 @@ class RemoteService : Service() {
     }
 
     /** What the notification shows about each device. */
-    private data class Status(val tvOn: Boolean, val tv: String, val atvOn: Boolean, val atv: String?, val volume: String?) {
+    private data class Status(val tvOn: Boolean, val tv: String, val atvOn: Boolean, val atv: String?, val volume: String?, val connecting: Boolean = false) {
         val plain: String get() = listOfNotNull(tv, atv, volume).joinToString(" · ")
 
         /** "● TV on   ● Apple TV asleep   Vol 23", dots green when on and gray when off. */
@@ -142,7 +143,7 @@ class RemoteService : Service() {
     }
 
     /** Which house the phone is at (null: none or not known yet), whether it was checked, and the room. */
-    private data class Place(val house: String?, val ready: Boolean?, val room: String) {
+    private data class Place(val house: String?, val ready: Boolean?, val room: String, val badge: String? = null) {
         /**
          * The notification header, collapsed and expanded: "Dad's House · Living Room", "No house",
          * or nothing before the first check. Android cuts the header line off cleanly if it's long.
@@ -190,15 +191,10 @@ class RemoteService : Service() {
         val npText = np?.let { (if (it.paused) "Paused" else "Playing") + " · " + (it.app ?: it.device) }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            // Status bar icon: what the TV is doing, at a glance. A TV whose screen shows play or
-            // pause while something is playing or paused, an empty TV when it's on, crossed out when
-            // off. (The remote only shows on a house's Wi-Fi, so a house icon said nothing new.)
-            .setSmallIcon(when {
-                np != null && !np.paused -> R.drawable.ic_tv_play
-                np != null -> R.drawable.ic_tv_pause
-                status.tvOn -> R.drawable.ic_tv_on
-                else -> R.drawable.ic_tv_off
-            })
+            // Status bar icon, at a glance: a house while nothing's on (x: no device answers, dots:
+            // connecting, check: ready), a TV while one is on (empty, play or pause). While a TV is
+            // on, the room's letter sits in a corner badge when the house has more than one room.
+            .setSmallIcon(StatusIcon.icon(this, iconState(status, np, place), place?.badge))
             .setContentTitle("TV Remote")
             .setContentText(npText ?: status.plain)
             // The header line, shown collapsed and expanded: which house you're connected to.
@@ -219,6 +215,15 @@ class RemoteService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
+    }
+
+    private fun iconState(status: Status, np: app.tvremote.devices.DeviceHub.NowPlaying?, place: Place?): StatusIcon.State = when {
+        np != null && !np.paused -> StatusIcon.State.PLAYING
+        np != null -> StatusIcon.State.PAUSED
+        status.tvOn -> StatusIcon.State.TV_ON
+        place?.ready == false -> StatusIcon.State.CANT_REACH
+        status.connecting || place?.ready == null -> StatusIcon.State.CONNECTING
+        else -> StatusIcon.State.READY
     }
 
     private fun clock(ms: Long): String {

@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <!-- At a house, still connecting. Line icon style (Lucide house). -->
+    <path
+        android:pathData="M3 10a2 2 0 0 1 .709 -1.528l7 -5.999a2 2 0 0 1 2.582 0l7 5.999a2 2 0 0 1 .709 1.528v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2Z"
+        android:fillColor="#00000000"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M8.5 14.5m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0M12 14.5m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0M15.5 14.5m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"
+        android:fillColor="@android:color/white"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="0.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
