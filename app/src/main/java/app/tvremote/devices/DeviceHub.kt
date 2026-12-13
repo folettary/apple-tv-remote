@@ -308,6 +308,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
             val playing = if (flagsPlaying == null || flagsPlaying == a.playing) a.playing
                 else if (flagsChangedAt > a.stateAtMs) flagsPlaying else a.playing
+            // A paused item can be left over: the Apple TV keeps reporting the last app's paused
+            // show while another app (YouTube TV) plays without telling it. Hide it when it's been
+            // paused a long time, or when you've since opened another app or gone Home from here.
+            if (!playing) {
+                // The Apple TV's own stamp for the position: unlike our receive times, it survives reconnects.
+                val pausedSince = a.elapsedAtMs
+                val leftSince = appleTv.leftAt > pausedSince + 2000 && (appleTv.leftFor == null || appleTv.leftFor != a.bundleId)
+                if (leftSince || System.currentTimeMillis() - pausedSince > STALE_PAUSE_MS) return null
+            }
             return NowPlaying(
                 device = "Apple TV",
                 paused = !playing,
@@ -799,6 +808,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun press(button: AtvButton, fromLaunch: Boolean = false) {
         if (!fromLaunch) launches.onPress(button)
+        if (button == AtvButton.HOME && !isSmart) appleTv.noteLeft(null)
         act { val st = smart; if (isSmart && st != null) st.press(button) else appleTv.withClient { it.press(button) } }
     }
     fun longPress(button: AtvButton) = act { val st = smart; if (isSmart && st != null) st.longPress(button) else appleTv.withClient { it.longPress(button) } }
@@ -1059,7 +1069,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val bundle = Services.resolveBundle(service, installedApps())
             ?: Services.resolveBundle(service, installedApps(refresh = true))
             ?: throw IOException("${service.displayName} isn't installed on the Apple TV")
-        appleTv.withClient { it.launchApp(bundle) }
+        appleTv.launchApp(bundle)
     }
 
     fun launchBundle(bundleId: String) = act {
@@ -1071,7 +1081,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             return@act
         }
         ensureWatching()
-        appleTv.withClient { it.launchApp(bundleId) }
+        appleTv.launchApp(bundleId)
     }
 
     /**
@@ -1124,7 +1134,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 val bundle = Services.resolveBundle(service, installedApps())
                     ?: Services.resolveBundle(service, installedApps(refresh = true))
                     ?: throw IOException("YouTube TV isn't installed on the Apple TV")
-                appleTv.withClient { it.launchApp(bundle) }
+                appleTv.launchApp(bundle)
                 Launches.Target()
             }
         }
@@ -1146,16 +1156,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val route = routeFor(option)
         // 1. Direct link, for apps known to honor it.
         val t0 = System.currentTimeMillis()
-        if (route == Route.DIRECT && option.url.isNotBlank() && runCatching { appleTv.withClient { it.openUrl(option.url) } }.isSuccess) {
+        if (route == Route.DIRECT && option.url.isNotBlank() && runCatching { appleTv.openUrl(option.url) }.isSuccess) {
             // Apps can drop a link while starting up (profile picker); sending it again goes straight there.
-            launches.sent(id, Launches.Landing.TITLE, again = { appleTv.withClient { it.openUrl(option.url) } }, sentAtMs = t0)
+            launches.sent(id, Launches.Landing.TITLE, again = { appleTv.openUrl(option.url) }, sentAtMs = t0)
             return
         }
 
         // 2. The Apple TV app's page for it, which hands off to the service at the right title.
         val t1 = System.currentTimeMillis()
         if (route != Route.SEARCH && option.serviceId != "apple" && appleUrl != null &&
-            runCatching { appleTv.withClient { it.openUrl(appleUrl) } }.isSuccess
+            runCatching { appleTv.openUrl(appleUrl) }.isSuccess
         ) {
             // The Apple TV app's page: its Play button hands off to the service. Learned apart from
             // the service's own links, since it's a different screen.
@@ -1166,7 +1176,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // 3. Open the app. Searching in it is the plan only for apps that can't take links
         // (Netflix, Hulu inside Disney+); for the rest, say why the link didn't work.
         bundle ?: throw IOException("${option.serviceName} isn't installed on the Apple TV")
-        appleTv.withClient { it.launchApp(bundle) }
+        appleTv.launchApp(bundle)
         // Search is for apps that aren't in the Apple TV app (Netflix), or when the Apple TV app
         // route was the plan but there was no page for it.
         if ((route == Route.SEARCH || route == Route.APPLE_TV_APP) && title != null) {
@@ -2296,3 +2306,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun watchOptions(byCountry: Map<String, List<app.tvremote.core.search.StreamingOption>>) =
         StreamingSearch(prefs.searchApiKey.orEmpty()).options(byCountry, prefs.myServices)
 }
+
+/** A show paused this long, with nothing new from it, is treated as left over (see playingNow). */
+private const val STALE_PAUSE_MS = 20 * 60_000L

@@ -57,6 +57,21 @@ class AppleTvLink(
     val mediaFlags: StateFlow<Long?> = _mediaFlags
     private var flagsWatcher: Job? = null
 
+    /**
+     * Last time this app took the Apple TV somewhere else (opened an app or a link, pressed TV),
+     * and the app it opened (null: a link, or Home). A paused item older than this is left over.
+     */
+    @Volatile var leftAt = 0L; private set
+    @Volatile var leftFor: String? = null; private set
+
+    fun noteLeft(bundle: String?) { leftFor = bundle; leftAt = System.currentTimeMillis() }
+
+    /** Opens [bundle] and notes it (see [leftAt]). */
+    suspend fun launchApp(bundle: String) { withClient { it.launchApp(bundle) }; noteLeft(bundle) }
+
+    /** Opens [url] and notes it (see [leftAt]). */
+    suspend fun openUrl(url: String) { withClient { it.openUrl(url) }; noteLeft(null) }
+
     /** Asks the Apple TV whether it's awake; keeps the last answer if it can't be reached. */
     suspend fun refreshAwake() {
         if (prefs.atvCredentials == null) return

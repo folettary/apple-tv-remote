@@ -654,6 +654,18 @@ class AirPlayMrp(
      * app, whatever played last.
      */
     private fun pick(): Player? {
+        val inApp = pickInActiveApp()
+        if (inApp?.state == 1) return inApp
+        // The Apple TV doesn't always move "now playing" to a new app (YouTube TV): the last app's
+        // paused show stays current while another app's player plays. Playing beats paused.
+        // Likewise a show paused in that other app after the current app's item last changed.
+        val others = players.values.filter { it.titled() && it.bundle != inApp?.bundle }
+        val elsewhere = others.filter { it.state == 1 }.maxByOrNull { it.updatedAt }
+            ?: others.filter { it.state == 2 && it.stateAt > (inApp?.stateAt ?: 0L) + 2000 }.maxByOrNull { it.stateAt }
+        return elsewhere ?: inApp
+    }
+
+    private fun pickInActiveApp(): Player? {
         val b = activeBundle ?: return players.values.filter { it.state == 1 }.maxByOrNull { it.updatedAt }
         val mine = players.values.filter { it.bundle == b }
         val current = mine.firstOrNull { it.id == (activePlayer[b] ?: DEFAULT_PLAYER) } ?: mine.maxByOrNull { it.updatedAt }
