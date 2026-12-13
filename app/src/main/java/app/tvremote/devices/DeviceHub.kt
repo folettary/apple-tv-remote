@@ -947,19 +947,53 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * there's sound without having to press volume first, then the Sonos goes to the room's
      * start volume (Settings), or back to the level it had. Only rooms with a Sonos; the HDMI
      * press only with an Apple TV.
+     *
+     * Setting the level once wasn't enough (Ryan, Dec 13: it only sometimes held). While the TV
+     * and Sonos finish their HDMI handshake, which can take many seconds after the picture is
+     * up, the Sonos can be set to another level or muted over HDMI. So after setting it, the
+     * Sonos is watched for [START_GUARD_MS] and the level is put back if it drops below the
+     * start volume or mutes, unless you change the volume yourself in that time. Each run is
+     * logged under the setting in Settings, so a miss shows what happened.
      */
     private suspend fun wakeSoundbarOverHdmi() {
-        if (dp.sonosIp == null) return
-        val start = dp.startVolume
-        val before = if (start == null) sonos.levelNow() else null
-        if (hasAppleTv) {
+        val l = _activeLinks.value
+        if (l.dp.sonosIp == null) return
+        val begun = System.currentTimeMillis()
+        val start = l.dp.startVolume
+        val before = if (start == null) l.sonos.levelNow() else null
+        val log = StringBuilder()
+        fun note(s: String) { log.append(clock()).append(' ').append(s).append('\n'); saveStartLog(l.dp, log) }
+        note(if (start != null) "Start volume $start" else "Restore volume ${before ?: "?"}")
+        if (l.dp.atvCredentials != null) {
             delay(2500) // let the Apple TV's HDMI announcement settle first
-            if (runCatching { appleTvVolume(1) }.isFailure && start == null) return
+            val woke = runCatching { l.appleTv.withClient { it.press(AtvButton.VOLUME_UP) } }
+            note(if (woke.isSuccess) "HDMI volume press sent" else "HDMI volume press failed: ${woke.exceptionOrNull()?.message}")
+            if (woke.isFailure && start == null) { saveStartLog(l.dp, log); return }
             delay(1500)
         }
         val target = start ?: before?.takeIf { it > 0 }
-        if (target != null) runCatching { sonos.setNow(target) } else sonos.refresh()
+        if (target == null) { l.sonos.refresh(); note("Nothing to set"); saveStartLog(l.dp, log); return }
+
+        suspend fun apply(why: String) {
+            val r = runCatching { l.sonos.setNow(target); if (l.sonos.mutedNow() == true) l.sonos.setMuted(false) }
+            note(if (r.isSuccess) "Set $target ($why)" else "Set $target failed ($why): ${r.exceptionOrNull()?.message}")
+        }
+        apply("first")
+        // Watch for the TV's own volume sync overriding it; stop as soon as you touch the volume.
+        var fixes = 0
+        while (System.currentTimeMillis() - begun < START_GUARD_MS && fixes < 4) {
+            delay(2000)
+            if (volumePulse.value.first > begun || l.sonos.userChangedAt > begun) { note("You changed the volume, stopped watching"); break }
+            val now = l.sonos.levelNow() ?: continue
+            val muted = l.sonos.mutedNow() == true
+            if (now < target - 1 || muted) { fixes++; apply("Sonos went to $now${if (muted) ", muted" else ""}") }
+        }
+        note("Done, Sonos at ${l.sonos.levelNow() ?: "?"}")
+        saveStartLog(l.dp, log)
     }
+
+    private fun clock() = java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US).format(java.util.Date())
+    private fun saveStartLog(dp: DevicePrefs, log: CharSequence) { dp.startVolumeLog = log.toString().trimEnd() }
 
     fun toggleMute() = act {
         when {
@@ -1005,7 +1039,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // A TV the network couldn't turn on still comes on over HDMI when the Apple TV wakes.
         if (atv.isFailure) tvResult.getOrThrow()
         atv.getOrThrow()
-        scope.launch { if (!wasOn) wakeSoundbarOverHdmi(); sonos.refresh() }
+        scope.launch {
+            if (!wasOn) wakeSoundbarOverHdmi()
+            else if (dp.sonosIp != null) saveStartLog(dp, "${clock()} Skipped: the TV already looked on")
+            sonos.refresh()
+        }
     }
 
     fun allOff() = act {

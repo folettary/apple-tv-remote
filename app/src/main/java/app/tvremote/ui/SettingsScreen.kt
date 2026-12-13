@@ -1087,6 +1087,10 @@ private fun StartVolume(hub: DeviceHub, roomId: String) {
             Spacer(Modifier.weight(1f))
             Pill("Use current", false) { scope.launch { hub.links(roomId).sonos.levelNow()?.let { save(it) } } }
         }
+        prefs.startVolumeLog?.let { log ->
+            Text("Last time", style = MaterialTheme.typography.labelMedium, color = Palette.TextDim, modifier = Modifier.padding(top = 6.dp))
+            Text(log, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+        }
     }
 }
 
