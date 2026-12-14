@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.core.search.Show
 import app.tvremote.ui.LibraryScreen
+import app.tvremote.ui.MayShorten
 import app.tvremote.ui.PersonPage
 import app.tvremote.ui.RemoteScreen
 import app.tvremote.ui.SettingsScreen
@@ -110,7 +111,7 @@ class ClipGuardTest {
                 ?: "#${n.id}"
         fun walk(n: SemanticsNode, allowed: Boolean) {
             val c = n.config
-            val ok = allowed || c.getOrNull(app.tvremote.ui.MayShorten) == true
+            val ok = allowed || c.getOrNull(MayShorten) == true
             if (c.contains(SemanticsActions.GetTextLayoutResult)) {
                 val results = mutableListOf<TextLayoutResult>()
                 c[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
