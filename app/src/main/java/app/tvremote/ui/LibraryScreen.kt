@@ -583,10 +583,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
 ) {
     item(key = "$section-strip") {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-            items(titles, key = { it.id }) { t -> card(t, Modifier.width(96.dp)) }
+            // Every card in a row takes the same height (badge strip and both caption lines, even
+            // when empty), so the row never changes height as taller cards swipe out of view.
+            items(titles, key = { it.id }) { t ->
+                androidx.compose.runtime.CompositionLocalProvider(LocalSameHeight provides true) { card(t, Modifier.width(96.dp)) }
+            }
         }
     }
 }
+
+/** Inside a swipe row: cards keep room for everything they could show (see [posterStrip]). */
+private val LocalSameHeight = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /** Caught up and movies: small posters in one swipeable strip, out of the way. */
 @Composable
@@ -680,6 +687,13 @@ private fun PosterCard(
             }
         }
         if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (LocalSameHeight.current) {
+            // Empty lines and a missing badge still take their room, at the bottom, so captions
+            // stay right under the poster and every card in the row is the same height.
+            if (line1 == null) Text(" ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (line2 == null) Text(" ", fontSize = 12.sp, maxLines = 1)
+            if (badge == null) Spacer(Modifier.height(22.dp))
+        }
     }
 }
 
