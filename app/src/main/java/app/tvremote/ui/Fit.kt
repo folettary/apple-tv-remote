@@ -33,9 +33,9 @@ fun Modifier.mayShorten(): Modifier = semantics { this[MayShorten] = true }
 
 /**
  * One line that never gets cut off, for strips, flags and tags whose box can't grow sideways.
- * When it doesn't fit it first steps its size down, as far as a little under its normal-text-size
- * size (so with large text it can always get back to what fits at normal size), then tries
- * [shorter] ("FRI · 3 DAYS" to "FRI"). Only if even that can't fit does it end in "…".
+ * When it doesn't fit it steps its size down a little, then tries [shorter] ("FRI · 3 DAYS" to
+ * "FRI"), then shrinks as far as a little under its normal-text-size size (so with large text it
+ * can always get back to what fits at normal size). Only if even that can't fit does it end in "…".
  */
 @Composable
 fun FitText(
@@ -55,14 +55,17 @@ fun FitText(
             if (!constraints.hasBoundedWidth) return@remember text to base
             val floor = base.value * 0.85f / density.fontScale.coerceAtLeast(1f)
             fun fits(t: String, s: Float) = measurer.measure(t, style.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width <= max - 1
-            fun largest(t: String): Float? {
+            fun largest(t: String, lowest: Float): Float? {
                 var s = base.value
-                while (s >= floor) { if (fits(t, s)) return s; s -= 0.5f }
+                while (s >= lowest) { if (fits(t, s)) return s; s -= 0.5f }
                 return null
             }
-            largest(text)?.let { return@remember text to it.sp }
+            // A little smaller first; then the short form at full size ("98 LEFT" reads better
+            // than a tiny "98 TO WATCH"); only then either one as small as the floor.
             val short = shorter?.takeIf { it != text }
-            short?.let { t -> largest(t)?.let { return@remember t to it.sp } }
+            largest(text, maxOf(floor, base.value * 0.9f))?.let { return@remember text to it.sp }
+            short?.let { t -> largest(t, floor)?.let { return@remember t to it.sp } }
+            largest(text, floor)?.let { return@remember text to it.sp }
             (short ?: text) to floor.sp
         }
         Text(shown, style = style.copy(fontSize = size), color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
