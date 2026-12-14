@@ -33,24 +33,32 @@ import coil.compose.AsyncImage
  */
 @Composable
 fun PosterArt(url: String?, title: String, modifier: Modifier = Modifier, alpha: Float = 1f) {
+    FadeImage(url, title, modifier, alpha) { PosterFallback(title, Modifier.fillMaxSize().alpha(alpha)) }
+}
+
+/**
+ * A picture that never pops: the shared loading shimmer holds its spot, then it fades in. Art
+ * already in memory shows at once. [fallback] draws when there's no address or it fails.
+ */
+@Composable
+fun FadeImage(url: String?, description: String?, modifier: Modifier = Modifier, alpha: Float = 1f, fallback: @Composable () -> Unit) {
     var failed by remember(url) { mutableStateOf(url.isNullOrBlank()) }
-    // 0 while loading (a dark shimmer holds the spot), 1 once the art is in. Art straight from the
-    // memory cache shows at once; art from disk or the network fades in, instead of popping.
+    // 0 while loading, 1 once the art is in. Art from disk or the network fades in.
     val shown = remember(url) { androidx.compose.animation.core.Animatable(0f) }
     var loaded by remember(url) { mutableStateOf<Boolean?>(null) }
     androidx.compose.runtime.LaunchedEffect(url, loaded) {
         when (loaded) {
-            true -> shown.animateTo(1f, androidx.compose.animation.core.tween(180))
+            true -> shown.animateTo(1f, androidx.compose.animation.core.tween(220))
             false -> shown.snapTo(1f)
             null -> Unit
         }
     }
     Box(modifier) {
-        if (failed) PosterFallback(title, Modifier.fillMaxSize().alpha(alpha))
+        if (failed) fallback()
         else {
             if (shown.value < 1f) Shimmer(Modifier.fillMaxSize())
             AsyncImage(
-                model = url, contentDescription = title, contentScale = ContentScale.Crop,
+                model = url, contentDescription = description, contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha * shown.value },
                 onSuccess = { s -> loaded = s.result.dataSource != coil.decode.DataSource.MEMORY_CACHE },
                 onError = { failed = true },
@@ -59,28 +67,10 @@ fun PosterArt(url: String?, title: String, modifier: Modifier = Modifier, alpha:
     }
 }
 
-/** A dark sweep across an empty spot while its picture loads. */
+/** The loading shimmer over a picture's spot; sweeps in step with every other skeleton on screen. */
 @Composable
 fun Shimmer(modifier: Modifier) {
-    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "shimmer")
-    val x by t.animateFloat(
-        -1f, 2f,
-        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1300, easing = androidx.compose.animation.core.LinearEasing)),
-        label = "x",
-    )
-    Box(
-        modifier.drawBehind {
-            val w = size.width
-            drawRect(Color(0xFF1A1A1E))
-            drawRect(
-                Brush.linearGradient(
-                    listOf(Color(0x001A1A1E), Color(0xFF26262C), Color(0x001A1A1E)),
-                    start = androidx.compose.ui.geometry.Offset(w * x - w * 0.5f, 0f),
-                    end = androidx.compose.ui.geometry.Offset(w * x + w * 0.5f, size.height * 0.4f),
-                ),
-            )
-        },
-    )
+    Box(modifier.skeleton(androidx.compose.ui.graphics.RectangleShape))
 }
 
 @Composable

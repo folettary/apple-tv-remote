@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -58,12 +59,13 @@ sealed interface Page {
 @Composable
 fun Headshot(person: Person, size: Dp) {
     Box(Modifier.size(size).clip(CircleShape).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
-        val initials = person.name.split(' ').filter { it.isNotBlank() }.let { w -> (w.firstOrNull()?.take(1).orEmpty() + (if (w.size > 1) w.last().take(1) else "")) }.uppercase()
-        Text(initials, color = Palette.TextDim, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.32f).sp)
-        if (person.photo != null) AsyncImage(
-            model = person.photo, contentDescription = person.name,
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-        )
+        // The photo fades in over the shimmer; initials only when there's no photo (or it fails).
+        FadeImage(person.photo, person.name, Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val initials = person.name.split(' ').filter { it.isNotBlank() }.let { w -> (w.firstOrNull()?.take(1).orEmpty() + (if (w.size > 1) w.last().take(1) else "")) }.uppercase()
+                Text(initials, color = Palette.TextDim, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.32f).sp)
+            }
+        }
     }
 }
 
@@ -117,6 +119,30 @@ fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
     }
 }
 
+/** [CastRow]'s skeleton: the same card, five headshots and two lines each for name and part. */
+@Composable
+fun CastRowSkeleton() {
+    Column(
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(vertical = 14.dp),
+    ) {
+        SkeletonLines(SectionLabel, Modifier.padding(horizontal = 16.dp).width(44.dp))
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val wide = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
+            repeat(5) {
+                Column(Modifier.width(82.dp * wide).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(64.dp).skeleton(CircleShape))
+                    Spacer(Modifier.height(6.dp))
+                    // The card is as tall as its longest entry: names take two lines at this width
+                    // ("Millie Bobby / Brown"), the longest parts three ("Eleven / Jane / Hopper").
+                    SkeletonLines(MaterialTheme.typography.labelMedium, lines = 2, width = 0.9f, lastWidth = 0.6f)
+                    SkeletonLines(MaterialTheme.typography.bodySmall, lines = 3, width = 0.8f, lastWidth = 0.5f)
+                }
+            }
+        }
+    }
+}
+
 /** An actor's page: their shows and movies, newest first, each opening its title page. */
 @Composable
 fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClose: () -> Unit) {
@@ -133,7 +159,17 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
     val saved by hub.library.items.collectAsState()
     val f = film
     val credits = f?.credits.orEmpty().filter { kind == "all" || it.item.mediaType == kind }
-    LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Loading: tile-shaped skeletons until the list and its first posters are in (at most
+    // about 0.6s), then one reveal, row by row. Opened before: shown at once.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var postersDone by remember(person.id) { mutableStateOf(false) }
+    LaunchedEffect(person.id, f != null) {
+        if (f == null || postersDone) return@LaunchedEffect
+        Prefetch.warm(context, f.credits.take(9).map { it.item.toShow().poster })
+        postersDone = true
+    }
+    val reveal = rememberReveal(person.id, ready = (f != null && postersDone) || error, instant = f != null, stage = f != null)
+    LazyColumn(Modifier.fillMaxSize().background(Palette.Background).testTag(if (reveal.open) "reveal:open" else "reveal:hold"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(onClick = onClose)
@@ -143,14 +179,16 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
         }
         item {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Headshot(f?.person?.takeIf { it.photo != null } ?: person, 88.dp)
+                // The photo it opened with stays (no swap to a second copy of the same face).
+                Headshot(person.takeIf { it.photo != null } ?: f?.person ?: person, 88.dp)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(person.name, style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        if (f == null) "Actor" else "Actor · ${f.credits.size} ${if (f.credits.size == 1) "title" else "titles"}",
-                        color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
-                    )
+                    // The count joins "Actor" with the reveal, in a soft cross-fade.
+                    val line = if (f == null || !reveal.open) "Actor" else "Actor · ${f.credits.size} ${if (f.credits.size == 1) "title" else "titles"}"
+                    androidx.compose.animation.Crossfade(line, animationSpec = androidx.compose.animation.core.tween(220), label = "count") { t ->
+                        Text(t, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
         }
@@ -160,12 +198,14 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
             }
         }
         when {
-            f == null && error -> item {
-                ErrorCard("Couldn't load their shows and movies", "TMDB didn't answer.", Modifier.padding(horizontal = 20.dp)) { error = false; tries++ }
+            f == null && error && reveal.open -> item(key = "error") {
+                Revealed(reveal, order = 2) {
+                    ErrorCard("Couldn't load their shows and movies", "TMDB didn't answer.", Modifier.padding(horizontal = 20.dp)) { error = false; tries++ }
+                }
             }
-            f == null -> items(3) {
-                Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    repeat(3) { Placeholder(Modifier.weight(1f).aspectRatio(2f / 3f)) }
+            f == null || !reveal.open -> items(3, key = { "skeleton-$it" }) { i ->
+                Row(Modifier.padding(horizontal = 20.dp).then(if (i == 0) Modifier.testTag("section:credits") else Modifier), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(3) { CreditTileSkeleton(Modifier.weight(1f)) }
                 }
             }
             credits.isEmpty() -> item {
@@ -177,6 +217,7 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
             else -> {
                 val rows = credits.chunked(3)
                 items(rows.size, key = { "credits-$kind-$it" }) { i ->
+                  Revealed(reveal, order = 2 + i, modifier = if (i == 0) Modifier.testTag("section:credits") else Modifier) {
                     Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         rows[i].forEach { c ->
                             val show = remember(c) { c.item.toShow() }
@@ -189,6 +230,7 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
                         }
                         repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                     }
+                  }
                 }
             }
         }
@@ -216,9 +258,22 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
         if (c.character.isNotBlank()) Text(
             "as ${c.character}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
-        Text(
+        // A series' end year comes a moment later: it cross-fades in ("2017–" to "2017–2022").
+        androidx.compose.animation.Crossfade(
             (if (show.isSeries) runYears ?: show.year?.let { "$it–" } else show.year?.toString()) ?: "Coming",
-            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
-        )
+            animationSpec = androidx.compose.animation.core.tween(220), label = "years",
+        ) { years -> Text(years, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+    }
+}
+
+/** [CreditTile]'s skeleton: poster, title, part and years. */
+@Composable
+private fun CreditTileSkeleton(modifier: Modifier) {
+    Column(modifier) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(RoundedCornerShape(14.dp)))
+        Spacer(Modifier.height(5.dp))
+        SkeletonLines(MaterialTheme.typography.labelMedium, width = 0.9f)
+        SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.65f)
+        SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.35f)
     }
 }

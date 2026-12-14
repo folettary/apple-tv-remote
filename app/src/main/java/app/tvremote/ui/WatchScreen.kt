@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -222,20 +224,22 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
             Spacer(Modifier.height(12.dp))
         }
         val hits = results
+        // Results fade in one after another, each new answer too (a card already showing stays put).
+        val reveal = rememberReveal("search", ready = hits != null, stage = hits)
         if (hits != null || loading || error != null) {
             // Searching: results take over the page, across both Discover and Coming soon.
             LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 // Searching: placeholder cards shaped like results, not a spinner.
-                if (loading && hits == null) items(3) { Placeholder(Modifier.fillMaxWidth().height(150.dp), radius = 22.dp) }
+                if (loading && hits == null) items(3, key = { "skeleton-$it" }) { ResultCardSkeleton() }
                 error?.let { msg -> item { ErrorCard("Search didn't work", msg) { retryTick++ } } }
                 if (hits != null) {
                     if (people.isNotEmpty()) {
                         item(key = "people-label") { Text("PEOPLE", style = SectionLabel) }
-                        items(people, key = { "person-${it.id}" }) { p -> PersonResult(p) { onPerson(p) } }
+                        itemsIndexed(people, key = { _, it -> "person-${it.id}" }) { i, p -> Revealed(reveal, order = i) { PersonResult(p) { onPerson(p) } } }
                         if (hits.isNotEmpty()) item(key = "titles-label") { Text("SHOWS AND MOVIES", style = SectionLabel, modifier = Modifier.padding(top = 4.dp)) }
                     }
                     if (hits.isEmpty() && people.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
-                    items(hits.distinctBy { it.show.id }, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
+                    itemsIndexed(hits.distinctBy { it.show.id }, key = { _, it -> it.show.id }) { i, hit -> Revealed(reveal, order = people.size + i) { ResultCard(hub, hit, onOpen) } }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
@@ -280,6 +284,8 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
     // Posters a little below the screen, fetched ahead so they're there when you scroll to them.
     LaunchedEffect(browse) { browse?.let { l -> Prefetch.images(context, l.take(36).map { it.show.poster }) } }
     val gridAlpha by androidx.compose.animation.core.animateFloatAsState(if (switching) 0.35f else 1f, label = "grid")
+    // First load: tile skeletons, then the grid fades in row by row (at once when it was kept from last time).
+    val reveal = rememberReveal(mode, ready = browse != null, instant = browse != null, stage = browse?.size)
     fun loadMore() {
         if (loadingMore || !live || browse == null || !hub.browseHasMore(mode, trendType, genre)) return
         val forKey = filterKey
@@ -314,13 +320,16 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
         }.collect { nearEnd -> if (nearEnd) loadMore() }
     }
     PullRefresh(refreshing, { refresh() }, Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag(if (reveal.open && browse != null) "reveal:open" else "reveal:hold"),
+        state = listState, verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         val list = browse
         if (list == null) {
-            // First load: quiet placeholder posters in the same grid, not a spinner.
-            items(4, key = { "skeleton-$it" }) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    repeat(3) { Box(Modifier.weight(1f).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.Surface)) }
+            // First load: tile-shaped skeletons in the same grid (with the date strip on Coming soon), not a spinner.
+            items(4, key = { "skeleton-$it" }) { i ->
+                Row(if (i == 0) Modifier.testTag("section:grid") else Modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(3) { PosterTileSkeleton(withStrip = mode == "soon", Modifier.weight(1f)) }
                 }
             }
         } else if (list.isEmpty()) item {
@@ -332,15 +341,17 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
         } else {
             val rows = list.chunked(3)
             items(rows.size, key = { "browse-$mode-$trendType-$genreLabel-$it" }) { i ->
-                Row(Modifier.graphicsLayer { alpha = gridAlpha }.animateItem(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Revealed(reveal, order = i, modifier = Modifier.animateItem().then(if (i == 0) Modifier.testTag("section:grid") else Modifier)) {
+                Row(Modifier.graphicsLayer { alpha = gridAlpha }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     rows[i].forEach { hit -> PosterTile(hub, hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
                     repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                 }
+                }
             }
-            // The next batch on its way: a row of placeholder posters where it will land.
-            if (loadingMore) item {
+            // The next batch on its way: a row of tile skeletons where it will land.
+            if (loadingMore) item(key = "more") {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    repeat(3) { Placeholder(Modifier.weight(1f).aspectRatio(2f / 3f)) }
+                    repeat(3) { PosterTileSkeleton(withStrip = mode == "soon", Modifier.weight(1f)) }
                 }
             }
         }
@@ -388,6 +399,15 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
         if (date != null) Box(Modifier.fillMaxWidth().heightIn(min = 22.dp).background(Palette.Accent).padding(horizontal = 8.dp, vertical = 2.dp), contentAlignment = Alignment.CenterStart) {
             dateBadge(date).let { t -> FitText(t, style = TagText, color = Color.White, shorter = shorterTag(t)) }
         }
+    }
+}
+
+/** [PosterTile]'s skeleton: the poster, and Coming soon's date strip under it. */
+@Composable
+private fun PosterTileSkeleton(withStrip: Boolean, modifier: Modifier) {
+    Column(modifier.clip(RoundedCornerShape(14.dp))) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
+        if (withStrip) Box(Modifier.fillMaxWidth().height(maxOf(22.dp, lineHeightOf(TagText) + 4.dp)).background(Palette.SurfaceHigh))
     }
 }
 
@@ -440,9 +460,14 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val poster by produceState(show.poster, show.id) { value = runCatching { hub.posterFor(show) }.getOrNull() ?: show.poster }
+            // TMDB titles keep the poster they came with. Another catalog's poster can be wrong, so
+            // its spot shimmers until TMDB's is checked: one poster, never one then another.
+            val tmdbTitle = show.id.startsWith("tv/") || show.id.startsWith("movie/")
+            val poster by produceState<String?>(if (tmdbTitle && show.poster != null) show.poster else PosterPending, show.id) {
+                if (value == PosterPending) value = runCatching { hub.posterFor(show) }.getOrNull() ?: show.poster
+            }
             Box(Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh)) {
-                PosterArt(poster, show.title, Modifier.fillMaxSize())
+                if (poster == PosterPending) Shimmer(Modifier.fillMaxSize()) else PosterArt(poster, show.title, Modifier.fillMaxSize())
                 PaidStampFor(
                     hub, show.id, show.imdbId, known = if (hit.included.isNotEmpty()) false else if (hit.options.isNotEmpty()) true else null,
                     compact = true, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
@@ -466,15 +491,23 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
                         Text("+${hit.other.size} paid", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                     }
                     if (hit.options.isEmpty()) {
-                        // Not out yet? Say when and where instead of "Not streaming".
-                        val up by produceState<DeviceHub.Availability.Coming?>(null, show.id) {
-                            value = runCatching { hub.availability(show.id, show.imdbId) }.getOrNull() as? DeviceHub.Availability.Coming
+                        // Not out yet? Say when and where instead of "Not streaming". Until that's
+                        // known, a short skeleton line; then the answer fades in (no text swap).
+                        val known = remember(show.id) { hub.knownAvailability(show.id) }
+                        val up by produceState<Pair<Boolean, DeviceHub.Availability.Coming?>>(
+                            if (known != null) true to (known as? DeviceHub.Availability.Coming) else false to null, show.id,
+                        ) {
+                            if (!value.first) value = true to (runCatching { hub.availability(show.id, show.imdbId) }.getOrNull() as? DeviceHub.Availability.Coming)
                         }
-                        val u = up
-                        if (u != null) {
-                            u.option?.let { ServiceBadge(it, 22) }
-                            Text((u.option?.let { "${it.serviceName} · " } ?: if (u.paidOnly) "Rent or buy · " else "Coming ") + dateBadge(u.date).lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }, style = MaterialTheme.typography.bodySmall, color = Palette.Accent)
-                        } else Text(if (TvMazeIds.of(show.id) != null) "Coming soon" else "Not streaming", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                        androidx.compose.animation.Crossfade(up, animationSpec = androidx.compose.animation.core.tween(220), label = "coming") { (answered, u) ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (!answered) SkeletonLines(MaterialTheme.typography.bodySmall, Modifier.width(110.dp))
+                                else if (u != null) {
+                                    u.option?.let { ServiceBadge(it, 22) }
+                                    Text((u.option?.let { "${it.serviceName} · " } ?: if (u.paidOnly) "Rent or buy · " else "Coming ") + dateBadge(u.date).lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }, style = MaterialTheme.typography.bodySmall, color = Palette.Accent)
+                                } else Text(if (TvMazeIds.of(show.id) != null) "Coming soon" else "Not streaming", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                            }
+                        }
                     }
                 }
             }
@@ -521,6 +554,32 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
         }
     }
 }
+
+/** [ResultCard]'s skeleton: poster, title and year, app icons, the + button and the action row. */
+@Composable
+private fun ResultCardSkeleton() {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).skeleton(RoundedCornerShape(10.dp)))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                SkeletonLines(MaterialTheme.typography.titleMedium, width = 0.75f)
+                SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.35f)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(2) { Box(Modifier.size(22.dp).skeleton(RoundedCornerShape(6.dp))) } }
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(36.dp).skeleton(CircleShape))
+        }
+        Box(Modifier.fillMaxWidth().height(44.dp).skeleton(RoundedCornerShape(14.dp)))
+    }
+}
+
+/** A poster address still being checked (see [ResultCard]). */
+private const val PosterPending = "\u0000pending"
 
 @Composable
 private fun SmallAction(text: String, modifier: Modifier, filled: Boolean = false, onClick: () -> Unit) {

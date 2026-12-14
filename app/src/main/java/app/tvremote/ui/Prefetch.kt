@@ -3,6 +3,8 @@ package app.tvremote.ui
 import android.content.Context
 import coil.imageLoader
 import coil.request.ImageRequest
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 
 /**
  * Fetches pictures before they're shown, so a row that opens or a page you swipe to has its
@@ -21,5 +23,26 @@ object Prefetch {
             if (!toMemory) req.memoryCachePolicy(coil.request.CachePolicy.DISABLED)
             loader.enqueue(req.build())
         }
+    }
+
+    /**
+     * Loads pictures into memory and waits for them (at most [timeoutMs]), so a page can hold its
+     * skeleton until they're ready and then show them all at once. Returns the ones that failed.
+     */
+    suspend fun warm(context: Context, urls: List<String?>, timeoutMs: Long = 2500): Set<String> {
+        val loader = context.imageLoader
+        val list = urls.filterNotNull().filter { it.isNotBlank() }.distinct()
+        val failed = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            kotlinx.coroutines.coroutineScope {
+                list.map { u ->
+                    async {
+                        val r = runCatching { loader.execute(ImageRequest.Builder(context).data(u).build()) }.getOrNull()
+                        if (r !is coil.request.SuccessResult) failed += u
+                    }
+                }.awaitAll()
+            }
+        }
+        return failed
     }
 }

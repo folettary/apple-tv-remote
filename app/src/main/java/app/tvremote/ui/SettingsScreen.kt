@@ -1533,7 +1533,17 @@ private fun PrimeChannelsSection(hub: DeviceHub, enabled: Boolean) {
         val list = channels
         when {
             !enabled -> Text("Add Prime Video to pick its channels.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-            list == null -> Text("Loading channels…", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+            // Loading: rows shaped like the channel rows (logo, name, check), not a line of text.
+            list == null -> Column {
+                repeat(5) { i ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(32.dp).skeleton(RoundedCornerShape(8.dp)))
+                        Spacer(Modifier.width(12.dp))
+                        SkeletonLines(MaterialTheme.typography.bodyLarge, Modifier.weight(1f), width = listOf(0.5f, 0.35f, 0.6f, 0.4f, 0.45f)[i])
+                        Box(Modifier.size(24.dp).skeleton(CircleShape))
+                    }
+                }
+            }
             else -> {
                 // Yours first, then the most watched; a few until you ask for all of them.
                 val all = (mine.filter { m -> list.none { app.tvremote.core.search.MyApps.channelKey(it.name) == app.tvremote.core.search.MyApps.channelKey(m) } }
