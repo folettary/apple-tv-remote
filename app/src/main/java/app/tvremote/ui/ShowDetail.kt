@@ -619,7 +619,11 @@ fun WatchOptions(
     onPick: ((WatchOption) -> Unit)? = null,
 ) {
     hub.prefs.changes.collectAsState().value
-    val shown = shownOptions(options, hub.prefs.hidePaidWhenMine)
+    // TMDB's where-to-watch has no prices: look them up once the paid list is showing.
+    var priced by remember(options) { mutableStateOf(options) }
+    val shown = shownOptions(priced, hub.prefs.hidePaidWhenMine)
+    val needPrices = shown.any { !it.included && it.price == null && it.url.isBlank() && it.showId != null }
+    LaunchedEffect(options, needPrices) { if (needPrices) priced = runCatching { hub.withPrices(options) }.getOrDefault(options) }
     val included = shown.filter { it.included }
     val paid = shown.filterNot { it.included }
     fun pick(opt: WatchOption) {

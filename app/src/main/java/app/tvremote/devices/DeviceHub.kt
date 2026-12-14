@@ -2363,6 +2363,28 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
+    /**
+     * Rent, buy and add-on prices for options from TMDB's where-to-watch list, which has none.
+     * Looked up in Streaming Availability (the same saved title details Play uses for links), and
+     * only when a paid list is actually on screen. Options it has no price for stay as they were.
+     */
+    suspend fun withPrices(options: List<WatchOption>): List<WatchOption> {
+        val need = options.filter { !it.included && it.price == null && it.url.isBlank() && it.showId != null }
+        if (need.isEmpty() || prefs.searchApiKey.isNullOrBlank()) return options
+        val id = need.first().showId!!
+        val details = try {
+            seriesDetails(id, maxAgeMs = 7L * 24 * 3600_000)
+        } catch (e: IOException) {
+            val imdb = runCatching { tmdbImdb(id) }.getOrNull() ?: return options
+            runCatching { seriesDetails(imdb, maxAgeMs = 7L * 24 * 3600_000) }.getOrNull() ?: return options
+        }
+        val sa = watchOptions(details.streamingOptions).filter { it.price != null }
+        return options.map { o ->
+            if (o !in need) o
+            else sa.firstOrNull { it.serviceId == o.serviceId && it.kind == o.kind }?.let { o.copy(price = it.price) } ?: o
+        }
+    }
+
     /** Fills in the link of an option that came from TMDB's where-to-watch list. */
     private suspend fun resolve(option: WatchOption): WatchOption {
         if (option.url.isNotBlank()) return option
