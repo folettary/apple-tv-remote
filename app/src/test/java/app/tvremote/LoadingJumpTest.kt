@@ -8,7 +8,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
+import app.tvremote.ui.LibraryScreen
 import app.tvremote.ui.LocalRevealCapMs
+import app.tvremote.ui.WatchScreen
 import app.tvremote.ui.PersonPage
 import app.tvremote.ui.ShowDetail
 import app.tvremote.ui.TitleRef
@@ -48,11 +50,11 @@ class LoadingJumpTest {
 
     /** My List from a cold start (nothing saved from last time): sections stay put once it shows. */
     @Test @Config(application = ClipGuardApp::class) fun myList() {
-        check("mylist") { app.tvremote.ui.LibraryScreen(app.hub) {} }
+        check("mylist") { LibraryScreen(app.hub) {} }
     }
 
     /** Discover's first grid: lands where its skeleton was and doesn't move after. */
-    @Test fun discover() = check("discover") { app.tvremote.ui.WatchScreen(app.hub) {} }
+    @Test fun discover() = check("discover") { WatchScreen(app.hub) {} }
 
     private fun checkTitle(name: String, ref: TitleRef) = check(name) { ShowDetail(app.hub, ref) {} }
 
