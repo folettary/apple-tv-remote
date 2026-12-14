@@ -605,22 +605,30 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
 
 /** Included options as play buttons; paid options in a tidy price list. */
 @Composable
-fun WatchOptions(hub: DeviceHub, options: List<WatchOption>, title: String, onPlayed: (WatchOption) -> Unit = {}) {
+fun WatchOptions(
+    hub: DeviceHub, options: List<WatchOption>, title: String, onPlayed: (WatchOption) -> Unit = {},
+    /** Plays a pick instead of opening it directly (an episode: its own link, marked watched). */
+    onPick: ((WatchOption) -> Unit)? = null,
+) {
     val included = options.filter { it.included }
     val paid = options.filterNot { it.included }
+    fun pick(opt: WatchOption) {
+        if (onPick != null) onPick(opt) else Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (options.isEmpty()) Text("Not available to stream right now", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
-        included.forEach { opt -> PlayPill(opt) { Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } } }
+        included.forEach { opt -> PlayPill(opt) { pick(opt) } }
         if (paid.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface)) {
                 paid.forEachIndexed { i, opt ->
                     Row(
-                        Modifier.fillMaxWidth().playDim().clickable { Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) } }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        Modifier.fillMaxWidth().playDim().clickable { pick(opt) }.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ServiceBadge(opt, 26)
                         Spacer(Modifier.width(10.dp))
-                        Text(opt.channel?.let { "${opt.serviceName} · $it" } ?: opt.serviceName, Modifier.weight(1f), maxLines = 1)
+                        // One line, cut with "…" ("The Roku Channel" was clipped to "The Roku").
+                        Text(opt.channel?.let { "${opt.serviceName} · $it" } ?: opt.serviceName, Modifier.weight(1f), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         Text(
                             when (opt.kind) {
                                 "rent" -> "Rent"
@@ -696,7 +704,8 @@ private fun EpisodeRow(
                 Text(
                     buildString {
                         append(ep.airDate?.let { if (ep.aired) friendlyDate(it) else "Airs ${friendlyWhen(it, ep.outAt)}" } ?: "")
-                        if (best != null) { if (isNotEmpty()) append(" · "); append(best.serviceName); if (!best.included) append(" · ${best.label}") }
+                        // A channel says so: "Prime Video · MGM+", not just "Prime Video".
+                        if (best != null) { if (isNotEmpty()) append(" · "); append(best.serviceName); if (!best.included) append(" · ${best.label}") else best.channel?.let { append(" · $it") } }
                     },
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                 )
@@ -722,7 +731,9 @@ private fun EpisodeRow(
             Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 ep.still?.let { EpisodeStill(it, ep.title) }
                 ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
-                if (ep.aired && ep.options.size > 1) WatchOptions(hub, ep.options.drop(1), title)
+                // Every way to watch, the play button's app first: with it left out, an episode on
+                // Netflix and MGM+ showed only "Play on Prime Video" here and looked like it had no Netflix.
+                if (ep.aired && ep.options.size > 1) WatchOptions(hub, ep.options, title, onPick = onPlay)
             }
         }
     }

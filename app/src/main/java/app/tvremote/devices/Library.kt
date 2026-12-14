@@ -907,8 +907,13 @@ class Library(context: Context, private val hub: DeviceHub) {
                 val d = e.streamDate ?: e.airDate
                 val out = (e.streamAt ?: e.outAt)?.let { !java.time.Instant.now().isBefore(it) } ?: (d != null && !d.isAfter(today))
                 val recent = d != null && !d.isBefore(today.minusDays(30))
-                if (template != null && e.options.isEmpty() && out && mazeId == null && (apiShow == null || streams || recent))
-                    e.copy(options = listOf(template), pendingLink = true)
+                if (template != null && e.options.isEmpty() && out && mazeId == null && (apiShow == null || streams || recent)) {
+                    // Never a stand-in app that doesn't have this season (Netflix for From's season 4):
+                    // your top app that TMDB says has it instead.
+                    val has = seasonApps[e.season].orEmpty()
+                    val stand = if (has.isEmpty() || has.any { it.serviceId == template.serviceId }) template else has.first().copy(url = "")
+                    e.copy(options = listOf(stand), pendingLink = true)
+                }
                 else e
             }
             // A streaming app over YouTube TV's own on-demand, which can only open YouTube TV.
