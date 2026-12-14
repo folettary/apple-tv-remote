@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.verticalScroll
@@ -216,6 +218,13 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     // Movies have their own sections: coming (by date), ready on your apps, and the rest.
     val allMovies = items.filter { !it.isSeries }
     val moviesComing = allMovies.filter { coming(it) != null }.sortedBy { coming(it)?.date }
+    // Only to rent or buy (or coming only that way): a $ on its poster. Not a movie that's paid now
+    // but on its way to one of your apps; that one is coming to you.
+    fun paidOnly(t: SavedTitle): Boolean = if (t.isSeries) showNotOnApps(t) && data[t.id]?.paidOnly == true else when (val a = movieState[t.id]) {
+        is DeviceHub.Availability.Streaming -> a.options.isNotEmpty() && a.options.none { it.included }
+        is DeviceHub.Availability.Coming -> a.paidOnly && a.option == null
+        else -> false
+    }
     fun playable(t: SavedTitle) = (movieState[t.id] as? DeviceHub.Availability.Streaming)?.options?.firstOrNull { it.included }
     fun watchedMovie(t: SavedTitle) = MOVIE_KEY in t.watched
     val moviesReady = allMovies.filter { playable(it) != null && !watchedMovie(it) && it !in moviesComing }.sortedByDescending { it.addedAt }
@@ -367,6 +376,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                                 line1 = c.tvChannel ?: c.option?.serviceName ?: "Rent or buy".takeIf { c.paidOnly }, dot = c.tvChannel != null,
                                 badge = dateBadge(c.date),
                                 badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
+                                paid = paidOnly(t),
                                 onClick = { onOpen(t.toRef()) },
                             )
                             return@posterRows
@@ -401,7 +411,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 val offApps = (if (showShows) showsOff else emptyList()) + (if (showMovies) movies else emptyList())
                 if (offApps.isNotEmpty()) {
                     item { Header("NOT ON YOUR APPS") }
-                    item { SmallPosterStrip(offApps) { onOpen(it.toRef()) } }
+                    item { SmallPosterStrip(offApps, paid = ::paidOnly) { onOpen(it.toRef()) } }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
@@ -524,11 +534,25 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
 
 /** Caught up and movies: small posters in one swipeable strip, out of the way. */
 @Composable
-private fun SmallPosterStrip(titles: List<SavedTitle>, onOpen: (SavedTitle) -> Unit) {
+private fun SmallPosterStrip(titles: List<SavedTitle>, paid: (SavedTitle) -> Boolean = { false }, onOpen: (SavedTitle) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(titles, key = { it.id }) { t ->
-            PosterCard(t.poster, t.title, compact = true, dim = true, modifier = Modifier.width(76.dp)) { onOpen(t) }
+            PosterCard(t.poster, t.title, compact = true, dim = true, paid = paid(t), modifier = Modifier.width(76.dp)) { onOpen(t) }
         }
+    }
+}
+
+/** A gold "$" coin on dark glass: only to rent or buy. Readable on any poster art. */
+@Composable
+private fun PaidStamp(compact: Boolean, modifier: Modifier = Modifier) {
+    val size = if (compact) 18.dp else 24.dp
+    Box(
+        modifier.size(size).clip(CircleShape).background(Color.Black.copy(alpha = 0.62f))
+            .border(1.dp, Palette.Amber.copy(alpha = 0.85f), CircleShape)
+            .semantics { contentDescription = "Rent or buy only" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("$", color = Palette.Amber, fontWeight = FontWeight.Bold, fontSize = if (compact) 11.sp else 14.sp, lineHeight = if (compact) 11.sp else 14.sp)
     }
 }
 
@@ -553,6 +577,8 @@ private fun PosterCard(
     progress: Float? = null,
     dim: Boolean = false,
     compact: Boolean = false,
+    /** Only to rent or buy: a small gold $ coin in the poster's top corner. */
+    paid: Boolean = false,
     modifier: Modifier = Modifier.width(124.dp),
     onClick: () -> Unit,
 ) {
@@ -576,6 +602,7 @@ private fun PosterCard(
                         .clip(RoundedCornerShape(bottomStart = 8.dp)).background(Palette.Amber)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
+                if (paid) PaidStamp(compact, Modifier.align(Alignment.TopEnd).padding(if (compact) 4.dp else 6.dp))
                 if (progress != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.5f))) {
                     Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Palette.Accent))
                 }
