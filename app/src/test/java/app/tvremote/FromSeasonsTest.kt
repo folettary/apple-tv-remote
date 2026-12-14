@@ -31,11 +31,16 @@ class FromSeasonsTest {
             kotlinx.coroutines.withTimeout(90_000) { hub.library.episodes("tv/124364", null, "From") }
         }
         println("FROM streamApp=${d.streamApp} outlet=${d.outlet} channel=${d.recordChannel} notOnYourApps=${d.notOnYourApps}")
+        val s1 = d.episodes.first { it.season == 1 && it.aired }
+        val s4 = d.episodes.firstOrNull { it.season == 4 && it.aired }
         d.episodes.groupBy { it.season }.forEach { (s, eps) ->
             eps.take(2).plus(eps.takeLast(1)).distinct().forEach { e ->
                 println("FROM S${s}E${e.number} aired=${e.aired} out=${e.outAt} pending=${e.pendingLink} options=" +
                     e.options.joinToString { "${it.serviceId}${it.channel?.let { c -> "($c)" } ?: ""}[${it.kind},inc=${it.included},url=${it.url.isNotBlank()}]" })
             }
         }
+        // Seasons 1-3 on Netflix (your top app) and MGM+ in Prime Video; season 4 only on MGM+.
+        org.junit.Assert.assertEquals(listOf("netflix", "prime"), s1.options.filter { it.included }.map { it.serviceId })
+        if (s4 != null) org.junit.Assert.assertEquals(listOf("prime"), s4.options.filter { it.included }.map { it.serviceId })
     }
 }
