@@ -133,9 +133,10 @@ fun CastRowSkeleton() {
                 Column(Modifier.width(82.dp * wide).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(64.dp).skeleton(CircleShape))
                     Spacer(Modifier.height(6.dp))
-                    // Most names and parts take two lines at this width ("Millie Bobby / Brown").
+                    // The card is as tall as its longest entry: names take two lines at this width
+                    // ("Millie Bobby / Brown"), the longest parts three ("Eleven / Jane / Hopper").
                     SkeletonLines(MaterialTheme.typography.labelMedium, lines = 2, width = 0.9f, lastWidth = 0.6f)
-                    SkeletonLines(MaterialTheme.typography.bodySmall, lines = 2, width = 0.8f, lastWidth = 0.5f)
+                    SkeletonLines(MaterialTheme.typography.bodySmall, lines = 3, width = 0.8f, lastWidth = 0.5f)
                 }
             }
         }

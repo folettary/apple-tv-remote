@@ -295,7 +295,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     }
                 }
                 Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
+                // At least as tall as the poster, with the buttons at its foot: tags that come in
+                // with the reveal (or don't) never move My List.
+                Column(Modifier.weight(1f).heightIn(min = 165.dp)) {
                     // A long title ("The Lord of the Rings: The Fellowship of the Ring") is set smaller and wraps; it's never cut.
                     Text(ref.title, style = if (ref.title.length > 32) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium)
                     // Year and kind at once; where it airs joins them with the reveal, in a soft cross-fade.
@@ -330,14 +332,15 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    SaveButton(saved = savedTitle != null) {
+                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.testTag("section:mylist")) { SaveButton(saved = savedTitle != null) {
                         if (savedTitle != null) hub.library.removeWithUndo(ref.id)
                         // Only ask "caught up?" when there's something out to be caught up on, and
                         // not for a show removed lately: it comes back with its watched episodes.
                         else if (ref.isSeries && (status?.airedCount ?: 0) > 0 &&
                             !hub.library.wasRemoved(ref.id, ref.imdbId, ref.title, ref.isSeries, ref.year)) askCaughtUp = true
                         else hub.library.add(asShow(ref, show))
-                    }
+                    } }
                     // Movies track "watched" like episodes do.
                     if (!ref.isSeries && savedTitle != null) {
                         val seen = MOVIE_KEY in savedTitle.watched
@@ -610,9 +613,7 @@ private fun HeroEpisodeSkeleton(withProgress: Boolean) {
             .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(Modifier.height(maxOf(lineHeightOf(SectionLabel), lineHeightOf(TagText) + 6.dp)), contentAlignment = Alignment.CenterStart) {
-            SkeletonLines(SectionLabel, Modifier.width(120.dp))
-        }
+        SkeletonLines(SectionLabel, Modifier.width(120.dp))
         SkeletonLines(MaterialTheme.typography.titleMedium, width = 0.75f)
         if (withProgress) {
             Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).skeleton(RoundedCornerShape(50)))
