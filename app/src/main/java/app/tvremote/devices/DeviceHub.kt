@@ -282,11 +282,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (isRoku) {
             if (roku.isOn.value == false) return null
             val p = kotlinx.coroutines.withTimeoutOrNull(1500) { roku.player() } ?: return null
+            noteRokuApp(p.app, p.appId, p.playing || p.paused)
             if (!p.playing && !p.paused) return null
             // A Roku player pauses by itself when the TV turns off, and keeps saying so: a pause
             // with no playback seen lately (or after we turned it off) isn't news.
             if (p.paused && roku.isPlayer && (roku.isOn.value == false || System.currentTimeMillis() - roku.playingSeenAt > RokuLink.PLAYER_ON_MS)) return null
-            return NowPlaying(activeName, p.paused, p.app, p.positionMs, p.durationMs, title = p.app)
+            // Roku never says the title (ECP has no field for it). If Play opened something in this
+            // app in this room lately, and no other app has played here since, that's what's on.
+            val sent = rokuRecent(p.app, p.appId)
+            val title = sent?.title
+            return NowPlaying(
+                activeName, p.paused, p.app, p.positionMs, p.durationMs,
+                title = title ?: p.app,
+                artwork = if (title == null) p.appId?.let { roku.iconNow(it) } else null,
+                artworkUrl = title?.let { sent?.poster ?: posterForPlaying(it) },
+            )
         }
         if (dp.atvCredentials == null) return null
         if (hasTv && activeOn.value == false) { atvOffAt = System.currentTimeMillis(); return null }
@@ -410,6 +420,36 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val playingPosters = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** A poster for what's playing when the Apple TV sends no artwork: looked up once by title (TMDB, free). */
+    /** Play's last launch (by its time) once its app was seen on the Roku, and once another app played after that. */
+    @Volatile private var rokuRecentSeenAt = 0L
+    @Volatile private var rokuRecentBrokenAt = 0L
+
+    private fun sameRokuApp(r: Launches.Recent, app: String?, appId: String?): Boolean {
+        fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val a = app?.let(::norm).orEmpty()
+        val b = norm(r.service)
+        return (appId != null && r.appId == appId) ||
+            (a.isNotEmpty() && b.isNotEmpty() && (a == b || a.startsWith(b) || b.startsWith(a)))
+    }
+
+    /**
+     * Called on every Roku poll. Once the launched app has shown up, another app playing here means
+     * the launch is over and its title no longer applies. (The old app can still report playing for a
+     * moment while the new one opens, so nothing counts before the launched app is seen.)
+     */
+    private fun noteRokuApp(app: String?, appId: String?, active: Boolean) {
+        val r = launches.recent ?: return
+        if (r.room != _activeTvId.value || !active || (app == null && appId == null)) return
+        if (sameRokuApp(r, app, appId)) rokuRecentSeenAt = r.at
+        else if (rokuRecentSeenAt == r.at) rokuRecentBrokenAt = r.at
+    }
+
+    /** What Play last opened in this Roku app in this room, within 6 h, if no other app has played since. */
+    private fun rokuRecent(app: String?, appId: String?): Launches.Recent? = launches.recent?.takeIf {
+        it.room == _activeTvId.value && System.currentTimeMillis() - it.at < 6 * 3600_000L &&
+            rokuRecentBrokenAt != it.at && sameRokuApp(it, app, appId)
+    }
+
     private fun posterForPlaying(title: String): String? {
         playingPosters[title]?.let { return it.ifBlank { null } }
         if (!hasFreeSearch) return null

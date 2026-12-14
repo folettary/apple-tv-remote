@@ -94,7 +94,11 @@ class Launches(private val hub: DeviceHub) {
     private val current: Long get() = _launch.value?.id ?: -1
 
     /** The last thing Play sent, and where: Now Playing's stand-in for apps that name nothing. */
-    data class Recent(val title: String, val service: String, val room: String, val at: Long, val poster: String?)
+    data class Recent(
+        val title: String, val service: String, val room: String, val at: Long, val poster: String?,
+        /** The app's id on the device it went to (Roku channel id), once the link is sent. */
+        val appId: String? = null,
+    )
 
     @Volatile var recent: Recent? = null
         private set
@@ -137,6 +141,7 @@ class Launches(private val hub: DeviceHub) {
         coldStart: Boolean = false,
     ) {
         if (current != id) return
+        target.appId?.let { app -> recent = recent?.copy(appId = app) }
         this.coldStart = coldStart && again != null && landing == Landing.TITLE
         this.target = target; this.again = again; this.search = search; sentAt = sentAtMs; firstSentAt = sentAtMs
         serviceId = serviceKey

@@ -160,6 +160,10 @@ private fun NowPlayingStrip(hub: DeviceHub) {
             // A live channel reports its clock, not a place in a show: say "Live TV" instead of a bar.
             if (n.live) LiveTag()
             else if (pos != null && dur != null && dur > 0) SeekBar(pos, dur, n.canSeek) { hub.seekTo(it) }
+            // No length to draw a bar against (Netflix on a Roku sends only the position): say how far in.
+            else if (pos != null && n.device != "Apple TV") Text(
+                "${clockText(pos)} in", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+            )
             val ap by hub.airplay.status.collectAsState()
             if (n.device == "Apple TV" && n.title == null && ap == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING) Text(
                 "For the title and drag-to-seek, pair Now Playing once in Settings > Rooms > ${hub.activeName}.",
