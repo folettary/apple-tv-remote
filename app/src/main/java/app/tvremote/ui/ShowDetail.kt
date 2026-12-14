@@ -467,7 +467,7 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
             Text(label, style = SectionLabel, modifier = Modifier.weight(1f))
             if (left > 0) Badge("$left TO WATCH") else if (ep.isNew) Badge("NEW")
         }
-        Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium)
         if (progress != null && progress.airedCount > 0) {
             // How far behind: a bar and "3 of 15 watched · newest out is S2 E5".
             val done = (progress.watchedCount.toFloat() / progress.airedCount).coerceIn(0f, 1f)
@@ -507,7 +507,7 @@ private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean) {
             val day = latest.airDate?.let { " · ${friendlyDate(it)}" }.orEmpty()
             Text(
                 "${if (watched) "Watched" else "Latest"} ${latest.code} · ${latest.title}$day",
-                color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
             )
         }
     }
@@ -686,10 +686,11 @@ private fun EpisodeRow(
             }
             val canExpand = ep.summary != null || ep.still != null || (ep.aired && ep.options.size > 1)
             Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = canExpand) { expanded = !expanded }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("E${ep.number}", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
+                // Long titles wrap onto more lines instead of ending in "…"; the number and badge stay on the first line.
+                Row(verticalAlignment = Alignment.Top) {
+                    Text("E${ep.number}", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 2.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(ep.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text(ep.title, modifier = Modifier.weight(1f, fill = false))
                     if (ep.isNew && watched != true) { Spacer(Modifier.width(8.dp)); Badge("NEW") }
                 }
                 Text(
@@ -798,7 +799,7 @@ private fun NextEpisodeCard(
             )
         }
         if (next != null) Text(
-            "${next.code} · ${next.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            "${next.code} · ${next.title}", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
         )
         var first = true
