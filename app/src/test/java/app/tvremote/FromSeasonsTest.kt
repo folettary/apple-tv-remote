@@ -17,7 +17,7 @@ class FromSeasonsTest {
     private val app get() = ApplicationProvider.getApplicationContext<TvRemoteApp>()
 
     @Test fun fromEpisodesBySeason() {
-        if (app.tvremote.BuildConfig.TMDB_TOKEN.isBlank()) return
+        if (BuildConfig.TMDB_TOKEN.isBlank()) return
         org.robolectric.shadows.ShadowLog.stream = System.out
         val hub = app.hub
         hub.prefs.myServices = setOf("netflix", "prime", "youtubetv", "hbo", "apple", "disney", "paramount", "peacock")
