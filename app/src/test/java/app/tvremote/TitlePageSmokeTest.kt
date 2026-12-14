@@ -108,6 +108,8 @@ class TitlePageSmokeTest {
         println("${f.person.name}: ${f.credits.size} titles, newest ${f.credits.take(5).map { it.item.title ?: it.item.name }}")
         assertTrue(f.credits.any { it.item.title == "The Matrix" })
         assertTrue(f.credits.none { it.character.contains("Himself") })
+        // Ended shows say when they ended (Ozark ran 2017 to 2022).
+        assertEquals("2017–2022", kotlinx.coroutines.runBlocking { hub.runYears("tv/69740") })
         compose.setContent { PersonPage(hub, f.person, onOpen = {}, onClose = {}) }
         compose.waitUntil(30_000) { compose.onAllNodesWithText("The Matrix").fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithText("titles", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithText("Shows").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }

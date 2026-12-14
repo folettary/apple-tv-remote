@@ -26,8 +26,26 @@ data class TmdbItem(
     @SerialName("vote_average") val voteAverage: Double = 0.0,
     @SerialName("vote_count") val voteCount: Int = 0,
     @SerialName("genre_ids") val genreIds: List<Int> = emptyList(),
+    /** Series details only: "Ended", "Canceled", "Returning Series"... */
+    val status: String? = null,
+    @SerialName("last_air_date") val lastAirDate: String? = null,
 ) {
     fun isSeries(fallbackType: String? = null) = (mediaType ?: fallbackType) == "tv"
+
+    /**
+     * A series' run from its details: "2017–2022" once it has ended, "2023–" while it runs,
+     * "2009" for one that ended the year it began. Null without a first air date.
+     */
+    fun runYears(): String? {
+        val from = firstAirDate?.take(4)?.toIntOrNull() ?: return null
+        val ended = status == "Ended" || status == "Canceled"
+        val to = lastAirDate?.take(4)?.toIntOrNull()
+        return when {
+            !ended || to == null -> "$from–"
+            to <= from -> "$from"
+            else -> "$from–$to"
+        }
+    }
 
     /**
      * As a catalog [Show]. Its id is TMDB's ("tv/1399", "movie/603"), which the Streaming
