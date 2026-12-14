@@ -210,6 +210,8 @@ data class SeriesData(
     val streamApp: String? = null,
     /** TMDB says it streams on none of your apps (only to rent or buy, or nowhere), like a movie in "Not on your apps". */
     val notOnYourApps: Boolean = false,
+    /** Only to rent or buy: TMDB lists paid ways but none on your apps (the $ on its poster). */
+    val paidOnly: Boolean = false,
     /**
      * [episodes] as they'd be if you didn't record it, so turning recording on or off re-dates
      * them at once, with no fetching. Not saved in snapshots (null there: use [episodes]).
@@ -956,6 +958,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 streamApp = (latestSeason?.let(::preferredFor) ?: preferred)?.takeIf { it.serviceId != "youtubetv" }?.let { if (it.viaHulu) "Disney+" else it.serviceName },
                 notOnYourApps = avail == DeviceHub.Availability.Unavailable ||
                     (avail is DeviceHub.Availability.Streaming && avail.options.none { it.included }),
+                paidOnly = avail is DeviceHub.Availability.Streaming && avail.options.isNotEmpty() && avail.options.none { it.included },
                 unrecorded = plain,
             )
             updatePoster(showId, poster)
@@ -1262,6 +1265,7 @@ private data class SeriesSnap(
     val recordChannel: String? = null,
     val streamApp: String? = null,
     val notOnYourApps: Boolean = false,
+    val paidOnly: Boolean = false,
 ) {
     fun toData(): SeriesData {
         fun date(s: String?) = s?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -1275,7 +1279,7 @@ private data class SeriesSnap(
                     outAt = it.outAt?.let(java.time.Instant::ofEpochSecond),
                 )
             },
-            tvStatus, date(premiere), poster, outlet, recordChannel, streamApp, notOnYourApps = notOnYourApps,
+            tvStatus, date(premiere), poster, outlet, recordChannel, streamApp, notOnYourApps = notOnYourApps, paidOnly = paidOnly,
         )
     }
     companion object {
@@ -1288,7 +1292,7 @@ private data class SeriesSnap(
                     e.tvAt?.epochSecond, e.streamAt?.epochSecond, e.outAt?.epochSecond,
                 )
             },
-            d.tvStatus, d.premiere?.toString(), d.poster, d.outlet, d.recordChannel, d.streamApp, d.notOnYourApps,
+            d.tvStatus, d.premiere?.toString(), d.poster, d.outlet, d.recordChannel, d.streamApp, d.notOnYourApps, d.paidOnly,
         )
     }
 }
@@ -1301,18 +1305,21 @@ private data class MovieSnap(
     val date: String? = null,
     val tvChannel: String? = null,
     val tvDate: String? = null,
+    /** A coming movie: rent/buy ways out now ([DeviceHub.Availability.Coming.paidNow]). */
+    val paid: List<SnapOption> = emptyList(),
+    val paidOnly: Boolean = false,
 ) {
     fun toAvailability(): DeviceHub.Availability? = when (kind) {
         "streaming" -> DeviceHub.Availability.Streaming(options.map(SnapOption::toOption))
         "coming" -> date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            ?.let { DeviceHub.Availability.Coming(it, options.firstOrNull()?.toOption(), tvChannel, tvDate?.let { d -> runCatching { LocalDate.parse(d) }.getOrNull() }) }
+            ?.let { DeviceHub.Availability.Coming(it, options.firstOrNull()?.toOption(), tvChannel, tvDate?.let { d -> runCatching { LocalDate.parse(d) }.getOrNull() }, paid.map(SnapOption::toOption), paidOnly) }
         "unavailable" -> DeviceHub.Availability.Unavailable
         else -> null
     }
     companion object {
         fun of(a: DeviceHub.Availability) = when (a) {
             is DeviceHub.Availability.Streaming -> MovieSnap("streaming", a.options.map(SnapOption::of))
-            is DeviceHub.Availability.Coming -> MovieSnap("coming", listOfNotNull(a.option?.let(SnapOption::of)), a.date.toString(), a.tvChannel, a.tvDate?.toString())
+            is DeviceHub.Availability.Coming -> MovieSnap("coming", listOfNotNull(a.option?.let(SnapOption::of)), a.date.toString(), a.tvChannel, a.tvDate?.toString(), a.paidNow.map(SnapOption::of), a.paidOnly)
             DeviceHub.Availability.Unavailable -> MovieSnap("unavailable")
         }
     }

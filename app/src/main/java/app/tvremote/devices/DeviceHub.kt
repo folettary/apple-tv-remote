@@ -1818,6 +1818,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         data class Coming(
             val date: java.time.LocalDate, val option: WatchOption?,
             val tvChannel: String? = null, val tvDate: java.time.LocalDate? = null,
+            /** Out now only to rent or buy; [option] is one of your apps it streams on from [date]. */
+            val paidNow: List<WatchOption> = emptyList(),
+            /** A movie coming out to rent or buy (after theaters), not to any app. */
+            val paidOnly: Boolean = false,
         ) : Availability
         data object Unavailable : Availability
     }
@@ -1837,6 +1841,18 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             System.currentTimeMillis() - it.first < 6 * 3600_000L && availabilityUntil[showId]?.let { u -> java.time.Instant.now().isBefore(u) } != false
         }?.second
 
+    companion object {
+        /**
+         * Paying is a way to watch it: out to rent or buy with none of your apps, out to rent or
+         * buy while it's on its way to one of yours, or coming only to rent or buy. The $ stamp.
+         */
+        fun isPaid(a: Availability): Boolean = when (a) {
+            is Availability.Streaming -> a.options.isNotEmpty() && a.options.none { it.included }
+            is Availability.Coming -> a.paidOnly || a.paidNow.isNotEmpty()
+            Availability.Unavailable -> false
+        }
+    }
+
     /** Drops the saved availability answer for a title, so the next ask is fresh. */
     fun forgetAvailability(id: String?) { if (id == null) availabilityCache.clear() else availabilityCache.remove(id) }
 
@@ -1853,7 +1869,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val num = tmdbId.substringAfter('/').toIntOrNull() ?: return null
         val a: Availability = run {
             val opts = tmdbOptions(tmdbId)
-            if (opts.isNotEmpty()) return@run Availability.Streaming(opts)
+            if (opts.isNotEmpty()) {
+                // Only to rent or buy today, but on its way to one of your apps (a theatrical movie
+                // landing on Peacock): it's coming, on that day, and the paid ways show until then.
+                if (type == "movie" && opts.none { it.included }) {
+                    val later = tmdbCall { t.streamingLater(num) }.orEmpty()
+                        .firstNotNullOfOrNull { r -> serviceFromNote(r.note, tmdbId)?.takeIf { it.included }?.let { r.date to it } }
+                    if (later != null) return@run Availability.Coming(later.first, later.second, paidNow = opts)
+                }
+                return@run Availability.Streaming(opts)
+            }
             // Nothing the remote can open. Coming only if it's watchable nowhere at all and has a date.
             val rel = tmdbCall { listOfNotNull(t.upcoming(TmdbItem(id = num, mediaType = type))) } ?: return null
             val r = rel.firstOrNull()
@@ -1879,7 +1904,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 // Not in My List: the streaming day when the show streams before its TV broadcast.
                 val date = episodeDate ?: if (type == "tv" && StreamingDates.worthChecking(r.networks))
                     runCatching { library.streamingDate(tmdbId, imdbId, r.date) }.getOrDefault(r.date) else r.date
-                Availability.Coming(date, serviceFromNote(r.note, tmdbId))
+                Availability.Coming(date, serviceFromNote(r.note, tmdbId), paidOnly = type == "movie" && r.theatrical)
             }
         }
         val final = when {
@@ -1932,6 +1957,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (recorded) tv.date else coming?.date ?: tv.date,
             if (recorded || coming == null) library.yttvOption() else coming.option,
             tvChannel = channel, tvDate = tv.date,
+            paidNow = coming?.paidNow.orEmpty(), paidOnly = !recorded && coming?.paidOnly == true,
         )
     }
 
@@ -2360,6 +2386,28 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             show
         } catch (e: IOException) {
             cachedDetails(showId) ?: throw e
+        }
+    }
+
+    /**
+     * Rent, buy and add-on prices for options from TMDB's where-to-watch list, which has none.
+     * Looked up in Streaming Availability (the same saved title details Play uses for links), and
+     * only when a paid list is actually on screen. Options it has no price for stay as they were.
+     */
+    suspend fun withPrices(options: List<WatchOption>): List<WatchOption> {
+        val need = options.filter { !it.included && it.price == null && it.url.isBlank() && it.showId != null }
+        if (need.isEmpty() || prefs.searchApiKey.isNullOrBlank()) return options
+        val id = need.first().showId!!
+        val details = try {
+            seriesDetails(id, maxAgeMs = 7L * 24 * 3600_000)
+        } catch (e: IOException) {
+            val imdb = runCatching { tmdbImdb(id) }.getOrNull() ?: return options
+            runCatching { seriesDetails(imdb, maxAgeMs = 7L * 24 * 3600_000) }.getOrNull() ?: return options
+        }
+        val sa = watchOptions(details.streamingOptions).filter { it.price != null }
+        return options.map { o ->
+            if (o !in need) o
+            else sa.firstOrNull { it.serviceId == o.serviceId && it.kind == o.kind }?.let { o.copy(price = it.price) } ?: o
         }
     }
 

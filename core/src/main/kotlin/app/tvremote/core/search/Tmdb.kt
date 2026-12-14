@@ -195,7 +195,11 @@ data class TmdbSeries(
 
 /** A coming release: the date, and the app when TMDB's note names one (movies only). */
 /** [networks]: for a series, where TMDB says it airs (its date is that network's). */
-data class DigitalRelease(val date: java.time.LocalDate, val note: String?, val networks: List<String> = emptyList())
+/**
+ * [theatrical]: a movie that opened in theaters and whose digital release names no app, so it
+ * comes out to rent or buy (premium on demand), not on a streaming app.
+ */
+data class DigitalRelease(val date: java.time.LocalDate, val note: String?, val networks: List<String> = emptyList(), val theatrical: Boolean = false)
 
 @Serializable
 internal data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
@@ -363,6 +367,12 @@ class Tmdb(
         Tmdb.nextTv(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
     }
 
+    /** See [laterOnApps]. */
+    suspend fun streamingLater(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): List<DigitalRelease> = withContext(Dispatchers.IO) {
+        val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
+        Tmdb.laterOnApps(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
+    }
+
     /** A movie's digital release in the last two weeks (TMDB's where-to-watch can lag behind it), or null. */
     suspend fun justReleased(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): DigitalRelease? = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
@@ -515,8 +525,21 @@ class Tmdb(
                 d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { it to d.note }
             }
             if (digital.any { !it.first.isAfter(today) }) return null
-            return digital.minByOrNull { it.first }?.let { DigitalRelease(it.first, it.second?.takeIf { n -> n.isNotBlank() }) }
+            val inTheaters = dates.any { it.type == 2 || it.type == 3 }
+            return digital.minByOrNull { it.first }?.let {
+                val note = it.second?.takeIf { n -> n.isNotBlank() }
+                DigitalRelease(it.first, note, theatrical = note == null && inTheaters)
+            }
         }
+
+        /**
+         * A movie's coming digital releases (after [today]) whose note names an app the remote
+         * opens ("Peacock"): out to rent or buy now, streaming on that app later. Soonest first.
+         */
+        internal fun laterOnApps(dates: List<TmdbReleaseDate>, today: java.time.LocalDate): List<DigitalRelease> =
+            dates.filter { it.type == 4 && !it.note.isNullOrBlank() && serviceId(it.note) != null }.mapNotNull { d ->
+                d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { DigitalRelease(it, d.note!!.trim()) }
+            }.filter { it.date.isAfter(today) }.sortedBy { it.date }
 
         /** The earliest TV (type 6) release from three days before [today] on that names its channel. */
         internal fun nextTv(dates: List<TmdbReleaseDate>, today: java.time.LocalDate): DigitalRelease? =

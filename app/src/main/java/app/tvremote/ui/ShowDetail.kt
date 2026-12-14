@@ -153,7 +153,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val knownMovie = remember(ref.id) { if (ref.isSeries) null else hub.knownAvailability(ref.id) ?: hub.library.cachedMovie(ref.id) }
     var movieOptions by remember(ref.id) {
         mutableStateOf(when {
-            knownMovie is DeviceHub.Availability.Coming -> emptyList()
+            knownMovie is DeviceHub.Availability.Coming -> knownMovie.paidNow
             knownMovie is DeviceHub.Availability.Streaming && ref.options.isEmpty() -> knownMovie.options
             else -> ref.options
         })
@@ -180,7 +180,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             // Not out yet: no Play buttons, just when and where (the app it's coming to, if known).
             if (a is DeviceHub.Availability.Coming) {
                 upcoming = a.copy(option = a.option ?: ref.options.firstOrNull { it.included })
-                movieOptions = emptyList()
+                // Out to rent or buy until it reaches your app: those still show under the card.
+                movieOptions = a.paidNow
             }
             // Only if TMDB couldn't answer: the paid catalog (saved for a month).
             if (ref.options.isEmpty() && a == null) runCatching { hub.seriesDetails(ref.id) }
@@ -245,10 +246,13 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         }
         item {
             Row(Modifier.padding(horizontal = 20.dp)) {
-                PosterArt(
-                    info?.poster ?: loaded?.poster ?: ref.poster, ref.title,
-                    Modifier.width(110.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh),
-                )
+                Box(Modifier.width(110.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh)) {
+                    PosterArt(info?.poster ?: loaded?.poster ?: ref.poster, ref.title, Modifier.fillMaxSize())
+                    // Paying is a way to watch it: the same $ as My List, Discover and search.
+                    val paidHere = if (!ref.isSeries) upcoming?.let(DeviceHub::isPaid) ?: (movieOptions.isNotEmpty() && movieOptions.none { it.included })
+                        else loaded?.let { it.paidOnly }
+                    PaidStampFor(hub, ref.id, ref.imdbId, known = paidHere, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
+                }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(ref.title, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -335,7 +339,14 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             val coming = upcoming
             item {
                 Box(Modifier.padding(horizontal = 20.dp)) {
-                    if (coming != null) ComingCard(coming) else WatchOptions(hub, movieOptions, ref.title)
+                    if (coming == null) WatchOptions(hub, movieOptions, ref.title)
+                    else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ComingCard(coming)
+                        if (movieOptions.isNotEmpty()) {
+                            Text("Until then, to rent or buy", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+                            WatchOptions(hub, movieOptions, ref.title)
+                        }
+                    }
                 }
             }
             youTubeTvItem()
@@ -603,6 +614,14 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
     }
 }
 
+/**
+ * The options a title page lists. With "Only my apps when I have it" on (the default), paid ways
+ * (rent, buy, add-ons, apps you don't have) are left out once one of your apps has it; they still
+ * show when none does. Works the same for movies, shows and each episode.
+ */
+fun shownOptions(options: List<WatchOption>, hidePaid: Boolean): List<WatchOption> =
+    if (hidePaid && options.any { it.included }) options.filter { it.included } else options
+
 /** Included options as play buttons; paid options in a tidy price list. */
 @Composable
 fun WatchOptions(
@@ -610,8 +629,14 @@ fun WatchOptions(
     /** Plays a pick instead of opening it directly (an episode: its own link, marked watched). */
     onPick: ((WatchOption) -> Unit)? = null,
 ) {
-    val included = options.filter { it.included }
-    val paid = options.filterNot { it.included }
+    hub.prefs.changes.collectAsState().value
+    // TMDB's where-to-watch has no prices: look them up once the paid list is showing.
+    var priced by remember(options) { mutableStateOf(options) }
+    val shown = shownOptions(priced, hub.prefs.hidePaidWhenMine)
+    val needPrices = shown.any { !it.included && it.price == null && it.url.isBlank() && it.showId != null }
+    LaunchedEffect(options, needPrices) { if (needPrices) priced = runCatching { hub.withPrices(options) }.getOrDefault(options) }
+    val included = shown.filter { it.included }
+    val paid = shown.filterNot { it.included }
     fun pick(opt: WatchOption) {
         if (onPick != null) onPick(opt) else Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) }
     }
@@ -674,6 +699,9 @@ private fun EpisodeRow(
     var expanded by remember(ep.key, startExpanded) { mutableStateOf(startExpanded) }
     var choosing by remember(ep.key) { mutableStateOf(false) }
     val best = if (ep.aired) ep.options.firstOrNull() else null
+    hub.prefs.changes.collectAsState().value
+    // More than one way to watch after paid ones are hidden: worth listing under the row.
+    val listable = ep.aired && shownOptions(ep.options, hub.prefs.hidePaidWhenMine).size > 1
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(12.dp),
     ) {
@@ -692,7 +720,7 @@ private fun EpisodeRow(
                     )
                 }
             }
-            val canExpand = ep.summary != null || ep.still != null || (ep.aired && ep.options.size > 1)
+            val canExpand = ep.summary != null || ep.still != null || listable
             Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = canExpand) { expanded = !expanded }) {
                 // Long titles wrap onto more lines instead of ending in "…"; the number and badge stay on the first line.
                 Row(verticalAlignment = Alignment.Top) {
@@ -733,7 +761,7 @@ private fun EpisodeRow(
                 ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
                 // Every way to watch, the play button's app first: with it left out, an episode on
                 // Netflix and MGM+ showed only "Play on Prime Video" here and looked like it had no Netflix.
-                if (ep.aired && ep.options.size > 1) WatchOptions(hub, ep.options, title, onPick = onPlay)
+                if (listable) WatchOptions(hub, ep.options, title, onPick = onPlay)
             }
         }
     }
@@ -762,8 +790,22 @@ fun ComingCard(up: DeviceHub.Availability.Coming) {
     ) {
         up.option?.let { ServiceBadge(it, 30); Spacer(Modifier.width(12.dp)) }
         Column(Modifier.weight(1f)) {
-            Text(up.option?.let { "Coming to ${it.serviceName}" } ?: "Coming soon", fontWeight = FontWeight.SemiBold)
+            val opt = up.option
+            Text(
+                when {
+                    opt != null -> "Coming to ${opt.serviceName}"
+                    up.paidOnly -> "Coming to rent or buy"
+                    else -> "Coming soon"
+                },
+                fontWeight = FontWeight.SemiBold,
+            )
             Text(friendlyDate(up.date), color = Palette.Accent, style = MaterialTheme.typography.bodySmall)
+            // Coming, but not somewhere you can watch it without paying.
+            when {
+                opt != null && !opt.included -> "Not one of your apps"
+                opt == null && up.paidOnly -> "Not coming to your apps yet"
+                else -> null
+            }?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
             if (up.tvChannel != null && up.tvDate != null && up.tvDate != up.date) {
                 Text("Airs ${friendlyDate(up.tvDate)} on ${up.tvChannel} · YouTube TV", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
             }

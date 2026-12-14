@@ -182,7 +182,7 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
                             val years by androidx.compose.runtime.produceState(hub.knownRunYears(show.id), show.id) {
                                 if (value == null && show.isSeries) value = runCatching { hub.runYears(show.id) }.getOrNull()
                             }
-                            CreditTile(c, show, years, inList, Modifier.weight(1f)) { onOpen(show.toRef(emptyList())) }
+                            CreditTile(hub, c, show, years, inList, Modifier.weight(1f)) { onOpen(show.toRef(emptyList())) }
                         }
                         repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                     }
@@ -194,7 +194,7 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
 }
 
 @Composable
-private fun CreditTile(c: Credit, show: app.tvremote.core.search.Show, runYears: String?, inList: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app.tvremote.core.search.Show, runYears: String?, inList: Boolean, modifier: Modifier, onClick: () -> Unit) {
     // Only the poster's corners are rounded: a rounded clip on the whole tile cut off the first
     // letter of the caption's last line.
     Column(modifier.tactile(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp), onClick = onClick)) {
@@ -204,6 +204,8 @@ private fun CreditTile(c: Credit, show: app.tvremote.core.search.Show, runYears:
                 Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).clip(CircleShape).background(Palette.Green),
                 contentAlignment = Alignment.Center,
             ) { Icon(AppIcons.Check, "In My List", tint = Color.Black, modifier = Modifier.size(15.dp)) }
+            // Same $ as everywhere else; beside the My List check when both show.
+            PaidStampFor(hub, show.id, show.imdbId, compact = false, modifier = Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = if (inList) 32.dp else 6.dp))
         }
         Spacer(Modifier.height(5.dp))
         Text(show.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -216,6 +216,10 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     // Movies have their own sections: coming (by date), ready on your apps, and the rest.
     val allMovies = items.filter { !it.isSeries }
     val moviesComing = allMovies.filter { coming(it) != null }.sortedBy { coming(it)?.date }
+    // Paying is a way to watch it (now, or the only way it's coming): the $ on its poster, the
+    // same rule as Discover, search and title pages.
+    fun paidOnly(t: SavedTitle): Boolean = if (t.isSeries) showNotOnApps(t) && data[t.id]?.paidOnly == true
+        else movieState[t.id]?.let(DeviceHub::isPaid) == true
     fun playable(t: SavedTitle) = (movieState[t.id] as? DeviceHub.Availability.Streaming)?.options?.firstOrNull { it.included }
     fun watchedMovie(t: SavedTitle) = MOVIE_KEY in t.watched
     val moviesReady = allMovies.filter { playable(it) != null && !watchedMovie(it) && it !in moviesComing }.sortedByDescending { it.addedAt }
@@ -313,8 +317,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             val c = coming(t)
                             PosterCard(
                                 t.poster, t.title, modifier = m, tag = tagFor(t),
-                                line1 = c?.tvChannel ?: c?.option?.serviceName, dot = c?.tvChannel != null,
-                                badge = dateBadge(date), badgeColor = Palette.Accent,
+                                line1 = c?.tvChannel ?: c?.option?.serviceName ?: "Rent or buy".takeIf { c?.paidOnly == true }, dot = c?.tvChannel != null,
+                                badge = dateBadge(date), badgeColor = Palette.Accent, paid = paidOnly(t),
                                 onClick = { onOpen(t.toRef()) },
                             )
                             return@posterRows
@@ -364,9 +368,10 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             val c = coming(t) ?: return@posterRows
                             PosterCard(
                                 t.poster, t.title, modifier = m, tag = tagFor(t),
-                                line1 = c.tvChannel ?: c.option?.serviceName, dot = c.tvChannel != null,
+                                line1 = c.tvChannel ?: c.option?.serviceName ?: "Rent or buy".takeIf { c.paidOnly }, dot = c.tvChannel != null,
                                 badge = dateBadge(c.date),
                                 badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
+                                paid = paidOnly(t),
                                 onClick = { onOpen(t.toRef()) },
                             )
                             return@posterRows
@@ -390,6 +395,19 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         PosterCard(t.poster, t.title, modifier = m, tag = tagFor(t), line1 = "Date TBA", corner = "NEW SHOW", onClick = { onOpen(t.toRef()) })
                     }
                 }
+                val offApps = (if (showShows) showsOff else emptyList()) + (if (showMovies) movies else emptyList())
+                // Out now, but only to rent or buy: worth paying for sometimes, so it gets its own
+                // row. Once one of your apps has a date it moves to Coming soon (with its $).
+                val rentBuy = offApps.filter(::paidOnly)
+                if (rentBuy.isNotEmpty()) {
+                    item { Header("RENT OR BUY") }
+                    posterRows("rentBuy", rentBuy) { t, m ->
+                        PosterCard(
+                            t.poster, t.title, modifier = m, tag = tagFor(t), line1 = "Rent or buy", line1Color = Palette.TextDim,
+                            paid = true, onClick = { onOpen(t.toRef()) },
+                        )
+                    }
+                }
                 if (doneAll.isNotEmpty()) {
                     item { Header(when (filter) { "movie" -> "WATCHED"; "tv" -> "CAUGHT UP"; else -> "CAUGHT UP & WATCHED" }) }
                     item { SmallPosterStrip(doneAll) { onOpen(it.toRef()) } }
@@ -398,10 +416,11 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     item { Header("COULDN'T CHECK") }
                     item { SmallPosterStrip(unchecked) { onOpen(it.toRef()) } }
                 }
-                val offApps = (if (showShows) showsOff else emptyList()) + (if (showMovies) movies else emptyList())
-                if (offApps.isNotEmpty()) {
+                // Can't be watched anywhere yet (paid ones are in Rent or buy above).
+                val nowhere = offApps.filterNot(::paidOnly)
+                if (nowhere.isNotEmpty()) {
                     item { Header("NOT ON YOUR APPS") }
-                    item { SmallPosterStrip(offApps) { onOpen(it.toRef()) } }
+                    item { SmallPosterStrip(nowhere) { onOpen(it.toRef()) } }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
@@ -524,10 +543,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
 
 /** Caught up and movies: small posters in one swipeable strip, out of the way. */
 @Composable
-private fun SmallPosterStrip(titles: List<SavedTitle>, onOpen: (SavedTitle) -> Unit) {
+private fun SmallPosterStrip(titles: List<SavedTitle>, paid: (SavedTitle) -> Boolean = { false }, onOpen: (SavedTitle) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(titles, key = { it.id }) { t ->
-            PosterCard(t.poster, t.title, compact = true, dim = true, modifier = Modifier.width(76.dp)) { onOpen(t) }
+            PosterCard(t.poster, t.title, compact = true, dim = true, paid = paid(t), modifier = Modifier.width(76.dp)) { onOpen(t) }
         }
     }
 }
@@ -553,6 +572,8 @@ private fun PosterCard(
     progress: Float? = null,
     dim: Boolean = false,
     compact: Boolean = false,
+    /** Only to rent or buy: a small gold $ coin in the poster's top corner. */
+    paid: Boolean = false,
     modifier: Modifier = Modifier.width(124.dp),
     onClick: () -> Unit,
 ) {
@@ -576,6 +597,7 @@ private fun PosterCard(
                         .clip(RoundedCornerShape(bottomStart = 8.dp)).background(Palette.Amber)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
+                if (paid) PaidStamp(compact, Modifier.align(Alignment.TopEnd).padding(if (compact) 4.dp else 6.dp))
                 if (progress != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.5f))) {
                     Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Palette.Accent))
                 }

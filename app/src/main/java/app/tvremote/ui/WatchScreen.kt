@@ -317,7 +317,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
             val rows = list.chunked(3)
             items(rows.size, key = { "browse-$mode-$trendType-$genreLabel-$it" }) { i ->
                 Row(Modifier.graphicsLayer { alpha = gridAlpha }.animateItem(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    rows[i].forEach { hit -> PosterTile(hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
+                    rows[i].forEach { hit -> PosterTile(hub, hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
                     repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                 }
             }
@@ -355,13 +355,17 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
 
 /** Just the poster, with a small badge for the app it's on. The poster carries the title. */
 @Composable
-private fun PosterTile(hit: SearchHit, modifier: Modifier, onClick: () -> Unit) {
+private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onClick: () -> Unit) {
     val app = hit.included.firstOrNull()
     Box(
         modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).clickable(onClick = onClick),
     ) {
         PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
         if (app != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { ServiceBadge(app, 22) }
+        // Paying is a way to watch it (or the only way it's coming): the same $ as My List. A
+        // Coming soon movie headed to your app but out to rent now gets it beside the app's icon.
+        val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else if (app != null && hit.releaseDate == null) false else null
+        PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = if (app != null) 32.dp else 6.dp))
         // Coming soon: when it arrives, in the same strip style as My List.
         hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }?.let { d ->
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp).background(Palette.Accent).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
@@ -421,7 +425,13 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val poster by produceState(show.poster, show.id) { value = runCatching { hub.posterFor(show) }.getOrNull() ?: show.poster }
-            PosterArt(poster, show.title, Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh))
+            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh)) {
+                PosterArt(poster, show.title, Modifier.fillMaxSize())
+                PaidStampFor(
+                    hub, show.id, show.imdbId, known = if (hit.included.isNotEmpty()) false else if (hit.options.isNotEmpty()) true else null,
+                    compact = true, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                )
+            }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(show.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -447,7 +457,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
                         val u = up
                         if (u != null) {
                             u.option?.let { ServiceBadge(it, 22) }
-                            Text((u.option?.let { "${it.serviceName} · " } ?: "Coming ") + dateBadge(u.date).lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }, style = MaterialTheme.typography.bodySmall, color = Palette.Accent)
+                            Text((u.option?.let { "${it.serviceName} · " } ?: if (u.paidOnly) "Rent or buy · " else "Coming ") + dateBadge(u.date).lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }, style = MaterialTheme.typography.bodySmall, color = Palette.Accent)
                         } else Text(if (TvMazeIds.of(show.id) != null) "Coming soon" else "Not streaming", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                     }
                 }

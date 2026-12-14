@@ -183,6 +183,10 @@ fun SettingsScreen(hub: DeviceHub) {
                     "My apps",
                     if (ranked.isEmpty()) "None yet" else ranked.take(3).joinToString(", ") + if (ranked.size > 3) " and ${ranked.size - 3} more" else "",
                 ) { openApps = true }
+                Toggle(
+                    "Hide rent and buy when my apps have it", prefs.hidePaidWhenMine, "On show, movie and episode pages",
+                    info = "When one of your apps has a movie, show or episode, its page lists just your apps. Rent, buy, add-ons and apps you don't have only show up when none of yours has it. Off: every way to watch is listed.",
+                ) { prefs.hidePaidWhenMine = it }
             }
 
             if (prefs.hasYttv) {
