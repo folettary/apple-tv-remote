@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.tvremote.core.search.Show
 import app.tvremote.devices.SavedTitle
 import app.tvremote.ui.ShowDetail
+import app.tvremote.ui.PersonPage
 import app.tvremote.ui.playChoices
 import app.tvremote.devices.EpisodeItem
 import app.tvremote.core.search.WatchOption
@@ -107,7 +108,7 @@ class TitlePageSmokeTest {
         println("${f.person.name}: ${f.credits.size} titles, newest ${f.credits.take(5).map { it.item.title ?: it.item.name }}")
         assertTrue(f.credits.any { it.item.title == "The Matrix" })
         assertTrue(f.credits.none { it.character.contains("Himself") })
-        compose.setContent { app.tvremote.ui.PersonPage(hub, f.person, onOpen = {}, onClose = {}) }
+        compose.setContent { PersonPage(hub, f.person, onOpen = {}, onClose = {}) }
         compose.waitUntil(30_000) { compose.onAllNodesWithText("The Matrix").fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithText("titles", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithText("Shows").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
         compose.waitForIdle()
