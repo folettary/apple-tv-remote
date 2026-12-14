@@ -447,7 +447,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
                         val u = up
                         if (u != null) {
                             u.option?.let { ServiceBadge(it, 22) }
-                            Text((u.option?.let { "${it.serviceName} · " } ?: "Coming ") + dateBadge(u.date).lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }, style = MaterialTheme.typography.bodySmall, color = Palette.Accent)
+                            Text((u.option?.let { "${it.serviceName} · " } ?: if (u.paidOnly) "Rent or buy · " else "Coming ") + dateBadge(u.date).lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }, style = MaterialTheme.typography.bodySmall, color = Palette.Accent)
                         } else Text(if (TvMazeIds.of(show.id) != null) "Coming soon" else "Not streaming", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                     }
                 }

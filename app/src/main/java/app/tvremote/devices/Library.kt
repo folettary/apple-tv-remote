@@ -1301,18 +1301,21 @@ private data class MovieSnap(
     val date: String? = null,
     val tvChannel: String? = null,
     val tvDate: String? = null,
+    /** A coming movie: rent/buy ways out now ([DeviceHub.Availability.Coming.paidNow]). */
+    val paid: List<SnapOption> = emptyList(),
+    val paidOnly: Boolean = false,
 ) {
     fun toAvailability(): DeviceHub.Availability? = when (kind) {
         "streaming" -> DeviceHub.Availability.Streaming(options.map(SnapOption::toOption))
         "coming" -> date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            ?.let { DeviceHub.Availability.Coming(it, options.firstOrNull()?.toOption(), tvChannel, tvDate?.let { d -> runCatching { LocalDate.parse(d) }.getOrNull() }) }
+            ?.let { DeviceHub.Availability.Coming(it, options.firstOrNull()?.toOption(), tvChannel, tvDate?.let { d -> runCatching { LocalDate.parse(d) }.getOrNull() }, paid.map(SnapOption::toOption), paidOnly) }
         "unavailable" -> DeviceHub.Availability.Unavailable
         else -> null
     }
     companion object {
         fun of(a: DeviceHub.Availability) = when (a) {
             is DeviceHub.Availability.Streaming -> MovieSnap("streaming", a.options.map(SnapOption::of))
-            is DeviceHub.Availability.Coming -> MovieSnap("coming", listOfNotNull(a.option?.let(SnapOption::of)), a.date.toString(), a.tvChannel, a.tvDate?.toString())
+            is DeviceHub.Availability.Coming -> MovieSnap("coming", listOfNotNull(a.option?.let(SnapOption::of)), a.date.toString(), a.tvChannel, a.tvDate?.toString(), a.paidNow.map(SnapOption::of), a.paidOnly)
             DeviceHub.Availability.Unavailable -> MovieSnap("unavailable")
         }
     }

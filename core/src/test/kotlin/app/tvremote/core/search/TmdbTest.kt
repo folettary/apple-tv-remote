@@ -54,6 +54,27 @@ class TmdbTest {
     }
 
     @Test
+    fun theatricalMovieWithNoAppComesToRentOrBuy() {
+        val today = java.time.LocalDate.parse("2026-12-14")
+        val digger = listOf(TmdbReleaseDate(3, "2026-10-02T00:00:00.000Z"), TmdbReleaseDate(4, "2026-12-29T00:00:00.000Z"))
+        assertEquals(true, Tmdb.nextDigital(digger, today)?.theatrical)
+        val original = listOf(TmdbReleaseDate(4, "2026-12-29T00:00:00.000Z"))
+        assertEquals(false, Tmdb.nextDigital(original, today)?.theatrical)
+    }
+
+    @Test
+    fun paidNowStreamingLaterOnAnApp() {
+        val today = java.time.LocalDate.parse("2026-12-14")
+        val dates = listOf(
+            TmdbReleaseDate(3, "2026-10-02T00:00:00.000Z"),
+            TmdbReleaseDate(4, "2026-11-20T00:00:00.000Z"),
+            TmdbReleaseDate(4, "2027-01-16T00:00:00.000Z", "Peacock"),
+            TmdbReleaseDate(4, "2027-01-10T00:00:00.000Z", "Some Store"),
+        )
+        assertEquals(listOf(DigitalRelease(java.time.LocalDate.parse("2027-01-16"), "Peacock")), Tmdb.laterOnApps(dates, today))
+    }
+
+    @Test
     fun releaseDayCountsAsJustReleased() {
         val today = java.time.LocalDate.parse("2026-12-18")
         val dates = listOf(TmdbReleaseDate(4, "2026-12-18T00:00:00.000Z", "Netflix"))

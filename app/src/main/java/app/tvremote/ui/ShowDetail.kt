@@ -153,7 +153,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val knownMovie = remember(ref.id) { if (ref.isSeries) null else hub.knownAvailability(ref.id) ?: hub.library.cachedMovie(ref.id) }
     var movieOptions by remember(ref.id) {
         mutableStateOf(when {
-            knownMovie is DeviceHub.Availability.Coming -> emptyList()
+            knownMovie is DeviceHub.Availability.Coming -> knownMovie.paidNow
             knownMovie is DeviceHub.Availability.Streaming && ref.options.isEmpty() -> knownMovie.options
             else -> ref.options
         })
@@ -180,7 +180,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             // Not out yet: no Play buttons, just when and where (the app it's coming to, if known).
             if (a is DeviceHub.Availability.Coming) {
                 upcoming = a.copy(option = a.option ?: ref.options.firstOrNull { it.included })
-                movieOptions = emptyList()
+                // Out to rent or buy until it reaches your app: those still show under the card.
+                movieOptions = a.paidNow
             }
             // Only if TMDB couldn't answer: the paid catalog (saved for a month).
             if (ref.options.isEmpty() && a == null) runCatching { hub.seriesDetails(ref.id) }
@@ -335,7 +336,14 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             val coming = upcoming
             item {
                 Box(Modifier.padding(horizontal = 20.dp)) {
-                    if (coming != null) ComingCard(coming) else WatchOptions(hub, movieOptions, ref.title)
+                    if (coming == null) WatchOptions(hub, movieOptions, ref.title)
+                    else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ComingCard(coming)
+                        if (movieOptions.isNotEmpty()) {
+                            Text("Until then, to rent or buy", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+                            WatchOptions(hub, movieOptions, ref.title)
+                        }
+                    }
                 }
             }
             youTubeTvItem()
@@ -750,7 +758,7 @@ private fun EpisodeRow(
                 ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
                 // Every way to watch, the play button's app first: with it left out, an episode on
                 // Netflix and MGM+ showed only "Play on Prime Video" here and looked like it had no Netflix.
-                if listable WatchOptions(hub, ep.options, title, onPick = onPlay)
+                if (listable) WatchOptions(hub, ep.options, title, onPick = onPlay)
             }
         }
     }
@@ -779,8 +787,22 @@ fun ComingCard(up: DeviceHub.Availability.Coming) {
     ) {
         up.option?.let { ServiceBadge(it, 30); Spacer(Modifier.width(12.dp)) }
         Column(Modifier.weight(1f)) {
-            Text(up.option?.let { "Coming to ${it.serviceName}" } ?: "Coming soon", fontWeight = FontWeight.SemiBold)
+            val opt = up.option
+            Text(
+                when {
+                    opt != null -> "Coming to ${opt.serviceName}"
+                    up.paidOnly -> "Coming to rent or buy"
+                    else -> "Coming soon"
+                },
+                fontWeight = FontWeight.SemiBold,
+            )
             Text(friendlyDate(up.date), color = Palette.Accent, style = MaterialTheme.typography.bodySmall)
+            // Coming, but not somewhere you can watch it without paying.
+            when {
+                opt != null && !opt.included -> "Not one of your apps"
+                opt == null && up.paidOnly -> "Not coming to your apps yet"
+                else -> null
+            }?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
             if (up.tvChannel != null && up.tvDate != null && up.tvDate != up.date) {
                 Text("Airs ${friendlyDate(up.tvDate)} on ${up.tvChannel} · YouTube TV", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
             }

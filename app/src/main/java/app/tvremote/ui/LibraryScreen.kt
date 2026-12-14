@@ -364,7 +364,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             val c = coming(t) ?: return@posterRows
                             PosterCard(
                                 t.poster, t.title, modifier = m, tag = tagFor(t),
-                                line1 = c.tvChannel ?: c.option?.serviceName, dot = c.tvChannel != null,
+                                line1 = c.tvChannel ?: c.option?.serviceName ?: "Rent or buy".takeIf { c.paidOnly }, dot = c.tvChannel != null,
                                 badge = dateBadge(c.date),
                                 badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
                                 onClick = { onOpen(t.toRef()) },
