@@ -749,7 +749,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // position and state are fresh even if the Apple TV didn't push an update.
         scope.launch {
             _activeLinks.flatMapLatest { it.appleTv.mediaFlags }
-                .collect { flagsChangedAt = System.currentTimeMillis(); if (it != null) { airplay.refresh(); delay(1500); airplay.refresh() } }
+                .collect {
+                    val at = System.currentTimeMillis()
+                    flagsChangedAt = at
+                    if (it != null) {
+                        // Play/pause changed: if the AirPlay session stays silent (it often stops
+                        // sending after its first snapshot), reopen it for a fresh one.
+                        scope.launch { delay(4500); if (flagsChangedAt == at) airplay.restartIfQuietSince(at) }
+                        airplay.refresh(); delay(1500); airplay.refresh()
+                    }
+                }
         }
     }
 
@@ -780,6 +789,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         smart?.let { st -> scope.launch { runCatching { st.refreshState() } } }
         if (isSmart) return
         airplay.ensure()
+        // Opening the app: a session that has said nothing for 5 minutes may be showing old news.
+        airplay.restartIfQuietSince(System.currentTimeMillis() - 5 * 60_000L)
         appleTv.nudge()
         tv.warmUp()
         scope.launch { sonos.refresh() }
