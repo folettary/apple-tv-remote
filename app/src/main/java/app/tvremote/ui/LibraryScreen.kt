@@ -475,15 +475,18 @@ private fun nextCaption(s: SeriesStatus, next: app.tvremote.devices.EpisodeItem?
     else -> "New episodes"
 }
 
-/** The small line under a show you're behind on: when its next episode comes out ("New Tue"). */
+/**
+ * The flag on a show you're behind on: when its next episode comes out ("Tue", "Tomorrow"). The
+ * flag's clock icon says "next episode", so the words stay short enough to always fit the poster.
+ */
 private fun newOn(d: LocalDate): String {
     val days = ChronoUnit.DAYS.between(LocalDate.now(), d)
     return when {
-        days <= 0L -> "New today"
-        days == 1L -> "New tomorrow"
-        days in 2..6 -> "New ${d.format(badgeDow)}"
-        d.year != LocalDate.now().year && days > 180 -> "New ${d.format(badgeYear)}"
-        else -> "New ${d.format(badgeMonth)}"
+        days <= 0L -> "Today"
+        days == 1L -> "Tomorrow"
+        days in 2..6 -> d.format(badgeDow)
+        d.year != LocalDate.now().year && days > 180 -> d.format(badgeYear)
+        else -> d.format(badgeMonth)
     }
 }
 
@@ -663,14 +666,18 @@ private fun PosterCard(
         Column(Modifier.fillMaxWidth().clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
                 PosterArt(poster, title, Modifier.fillMaxSize(), alpha = if (dim) 0.75f else 1f)
-                if (flag != null) Text(
-                    flag.uppercase(), style = TagText, fontSize = 10.sp, color = Palette.Text,
-                    maxLines = 1, softWrap = false,
-                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+                // Next episode: a clock and the day, in a small glass pill that fits its text.
+                if (flag != null) Row(
+                    Modifier.align(Alignment.TopStart).padding(6.dp)
                         .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f))
                         .border(1.dp, Palette.Accent.copy(alpha = 0.7f), RoundedCornerShape(50))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                )
+                        .padding(start = 5.dp, end = 7.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(AppIcons.Schedule, "Next episode", Modifier.size(11.dp), tint = Palette.Accent)
+                    Spacer(Modifier.width(4.dp))
+                    Text(flag.uppercase(), style = TagText, fontSize = 10.sp, color = Palette.Text, maxLines = 1, softWrap = false)
+                }
                 if (corner != null) Text(
                     corner, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.Black,
                     maxLines = 1, softWrap = false,
