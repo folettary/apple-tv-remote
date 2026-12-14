@@ -784,11 +784,12 @@ private fun LibrarySkeleton(hub: DeviceHub) {
         }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             // Card sizes as in [posterStrip] and the grid.
-            val gridCard = (maxWidth - 20.dp) / 3
-            val stripCard = minOf(gridCard, (maxWidth + 20.dp - 30.dp) / 3.35f)
+            val w = maxWidth
+            val gridCard = (w - 20.dp) / 3
+            val stripCard = minOf(gridCard, (w + 20.dp - 30.dp) / 3.35f)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 HeaderSkeleton(130.dp)
-                Row(Modifier.requiredWidth(maxWidth + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
                 HeaderSkeleton(90.dp)
@@ -796,7 +797,7 @@ private fun LibrarySkeleton(hub: DeviceHub) {
                     repeat(3) { CardSkeleton(Modifier.weight(1f)) }
                 }
                 HeaderSkeleton(120.dp)
-                Row(Modifier.requiredWidth(maxWidth + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
             }
