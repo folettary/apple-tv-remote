@@ -120,6 +120,20 @@ data class EpisodeItem(
     val outDay: LocalDate? get() = outAt?.atZone(java.time.ZoneId.systemDefault())?.toLocalDate() ?: airDate
     val code: String get() = "S$season E$number"
 
+    /**
+     * Adds the apps of yours that TMDB says have this episode's season ([has]) but its saved links
+     * don't list (the streaming catalog can miss an app that has only some seasons, like From's
+     * first three on Netflix). Added with no link: Play looks the link up first. Only an episode
+     * that's out and already playable somewhere, so a coming episode never gets an app early.
+     * YouTube TV is left to the recording rules.
+     */
+    fun withSeasonApps(has: List<WatchOption>?): EpisodeItem {
+        if (has.isNullOrEmpty() || options.isEmpty() || !aired) return this
+        val missing = has.filter { a -> a.included && a.serviceId != "youtubetv" && options.none { it.included && !it.recording && it.serviceId == a.serviceId } }
+        if (missing.isEmpty()) return this
+        return copy(options = options + missing.map { it.copy(url = "") })
+    }
+
     companion object {
         fun key(season: Int, number: Int) = "S${season}E$number"
     }
@@ -805,6 +819,14 @@ class Library(context: Context, private val hub: DeviceHub) {
                 .filter { it.included && it.serviceId != "youtubetv" }
                 // A channel inside Prime Video (MGM+) keeps the channel's schedule, not Prime's own.
                 .map { if (it.channel != null) "${it.serviceId}:${it.channel}" else it.serviceId }
+            // Which of your apps has each season (TMDB by season): a show can be on an app for only
+            // some seasons (From's first three on Netflix, its newest only on MGM+ in Prime Video).
+            // Only asked for a show with more than one season on at least one of your apps.
+            val tmSeasons = tm.map { it.season }.filter { it > 0 }.distinct()
+            val seasonApps: Map<Int, List<WatchOption>> =
+                if (tid != null && streamApps.isNotEmpty() && tmSeasons.size > 1) runCatching { hub.seasonApps(tid, tmSeasons) }.getOrDefault(emptyMap())
+                else emptyMap()
+            val latestSeason = tmSeasons.maxOrNull()
             val networks = series?.networks.orEmpty()
             val nextDay = streamApps.isNotEmpty() && StreamingDates.worthChecking(networks) && TvAirings.streamsNextDay(networks, streamApps)
             val channel = if (hub.prefs.hasYttv) TvAirings.channelFor(networks, hub.prefs.yttvChannels) else null
@@ -823,7 +845,9 @@ class Library(context: Context, private val hub: DeviceHub) {
             }
             // The streaming app's drop time: yours for the show, else learned from when the catalog
             // first saw recent episodes, else the app's usual time.
-            val streamService = partnerOrFirst(networks, streamApps)
+            // The newest season's app first: its episodes are the ones still coming (From's on MGM+, not Netflix).
+            val newestApps = latestSeason?.let { seasonApps[it] }.orEmpty().map { if (it.channel != null) "${it.serviceId}:${it.channel}" else it.serviceId }
+            val streamService = partnerOrFirst(networks, streamApps.sortedBy { if (it in newestApps) 0 else 1 })
             val learned = AirTimes.learn(tm.mapNotNull { e ->
                 val sa = linkFor["S${e.season}E${e.number}"] ?: return@mapNotNull null
                 // The day it was listed to stream, as the episodes below date it (the day after for a next-day partner).
@@ -891,15 +915,24 @@ class Library(context: Context, private val hub: DeviceHub) {
             // A network show's next-day partner (Peacock for NBC) first, when you have it.
             val partner = TvAirings.partnerApp(networks, streamApps)
             // Your top-ranked app that has it (YouTube TV's on-demand ranks like any app; recordings are separate).
-            val preferred = (avail as? DeviceHub.Availability.Streaming)?.options?.filter { it.included }
-                ?.let { l -> l.firstOrNull { it.serviceId == partner } ?: l.firstOrNull() }
+            val showApps = (avail as? DeviceHub.Availability.Streaming)?.options?.filter { it.included }.orEmpty()
+            val preferred = showApps.let { l -> l.firstOrNull { it.serviceId == partner } ?: l.firstOrNull() }
+            // A season's own top app, when TMDB says which of your apps have that season: never an
+            // app that doesn't have it (Netflix for From's newest season).
+            fun preferredFor(season: Int): WatchOption? {
+                val has = seasonApps[season]?.takeIf { it.isNotEmpty() } ?: return preferred
+                val l = showApps.filter { o -> has.any { it.serviceId == o.serviceId } }.ifEmpty { has }
+                return l.firstOrNull { it.serviceId == partner } ?: l.firstOrNull()
+            }
             val apps = hub.myApps
             val plain = withPending.distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number }))
+                .map { e -> e.withSeasonApps(seasonApps[e.season]) }
                 .map { e ->
-                    if (preferred == null) e
+                    val pref = preferredFor(e.season)
+                    if (pref == null) e
                     else {
                         val opts = apps.arrange(
-                            preferApp(e.options, preferred, recent = (e.streamDate ?: e.airDate)?.let { !it.isBefore(today.minusDays(30)) } == true, partner = preferred.serviceId == partner),
+                            preferApp(e.options, pref, recent = (e.streamDate ?: e.airDate)?.let { !it.isBefore(today.minusDays(30)) } == true, partner = pref.serviceId == partner),
                         )
                         // A swapped-in app has no episode link yet: Play looks it up first.
                         e.copy(options = opts, pendingLink = e.pendingLink || (opts.firstOrNull()?.url?.isBlank() == true && e.options.firstOrNull()?.url?.isNotBlank() == true))
@@ -915,7 +948,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 poster = poster,
                 outlet = series?.networks?.lastOrNull()?.let { if (it.equals("Hulu", true)) "Disney+" else it },
                 recordChannel = channel,
-                streamApp = preferred?.takeIf { it.serviceId != "youtubetv" }?.let { if (it.viaHulu) "Disney+" else it.serviceName },
+                streamApp = (latestSeason?.let(::preferredFor) ?: preferred)?.takeIf { it.serviceId != "youtubetv" }?.let { if (it.viaHulu) "Disney+" else it.serviceName },
                 notOnYourApps = avail == DeviceHub.Availability.Unavailable ||
                     (avail is DeviceHub.Availability.Streaming && avail.options.none { it.included }),
                 unrecorded = plain,
