@@ -238,8 +238,6 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             val filter = filters[page]
             val showShows = filter != "movie"
             val showMovies = filter != "tv"
-            // On All, shows and movies share sections; a small tag on the poster says which is which.
-            fun tagFor(t: SavedTitle) = if (filter != "all") null else if (t.isSeries) "SHOW" else "MOVIE"
             // Continue = shows you've started. Start = shows you saved but haven't begun, and movies ready to play.
             fun started(t: SavedTitle) = t.watched.any { it != MOVIE_KEY }
             val readyNow = if (showShows) ready.filter { started(it) } else emptyList()
@@ -284,7 +282,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         if (!t.isSeries) {
                             val opt = playable(t) ?: return@posterRows
                             PosterCard(
-                                t.poster, t.title, modifier = m, tag = tagFor(t),
+                                t.poster, t.title, modifier = m,
                                 line1 = opt.serviceName,
                                 onClick = { onOpen(t.toRef()) },
                             )
@@ -295,7 +293,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         val date = s.nextDate?.takeIf { stillAiring(s) }
                         val n = s.unwatched.size
                         PosterCard(
-                            t.poster, t.title, modifier = m, tag = tagFor(t),
+                            t.poster, t.title, modifier = m,
                             // One short line that always fits: the strip has the count or date,
                             // the title page has the rest.
                             line1 = ep.code,
@@ -316,7 +314,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         if (!t.isSeries) {
                             val c = coming(t)
                             PosterCard(
-                                t.poster, t.title, modifier = m, tag = tagFor(t),
+                                t.poster, t.title, modifier = m,
                                 line1 = c?.tvChannel ?: c?.option?.serviceName ?: "Rent or buy".takeIf { c?.paidOnly == true }, dot = c?.tvChannel != null,
                                 badge = dateBadge(date), badgeColor = Palette.Accent, paid = paidOnly(t),
                                 onClick = { onOpen(t.toRef()) },
@@ -326,7 +324,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         val s = st(t) ?: return@posterRows
                         val next = s.upcoming
                         PosterCard(
-                            t.poster, t.title, modifier = m, tag = tagFor(t),
+                            t.poster, t.title, modifier = m,
                             line1 = nextCaption(s, next), dot = next?.tvChannel != null,
                             badge = dateBadge(date), badgeColor = Palette.Accent,
                             corner = if (!s.released) "NEW SHOW" else null,
@@ -340,7 +338,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         if (!t.isSeries) {
                             val opt = playable(t) ?: return@posterRows
                             PosterCard(
-                                t.poster, t.title, modifier = m, tag = tagFor(t),
+                                t.poster, t.title, modifier = m,
                                 line1 = opt.serviceName,
                                 onClick = { onOpen(t.toRef()) },
                             )
@@ -351,7 +349,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         val date = s.nextDate?.takeIf { stillAiring(s) }
                         val n = s.unwatched.size
                         PosterCard(
-                            t.poster, t.title, modifier = m, tag = tagFor(t),
+                            t.poster, t.title, modifier = m,
                             line1 = ep.code,
                             // Same as Continue watching: the count on the strip, the next airing below.
                             line2 = date?.let { newOn(it) },
@@ -360,28 +358,38 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         )
                     }
                 }
-                // Coming up: show premieres and movies on their way, in one row by date.
-                if (comingAll.isNotEmpty()) {
-                    item { Header(if (filter == "movie") "COMING SOON" else "COMING UP") }
-                    posterRows("comingAll", comingAll) { t, m ->
-                        if (!t.isSeries) {
-                            val c = coming(t) ?: return@posterRows
+                // Coming up: show premieres and movies on their way, in one swipeable row by date.
+                // Nothing here can be played yet, so it doesn't get a grid that pushes the page down.
+                // New shows with no date at all wait at the end of the same row.
+                val noDate = if (showShows) notOut else emptyList()
+                if (comingAll.isNotEmpty() || noDate.isNotEmpty()) {
+                    item { Header("COMING UP") }
+                    posterStrip("comingAll", comingAll + noDate) { t, m ->
+                        if (t in noDate) {
                             PosterCard(
-                                t.poster, t.title, modifier = m, tag = tagFor(t),
+                                t.poster, t.title, modifier = m, line1 = "Series premiere", corner = "NEW SHOW",
+                                badge = "DATE TBA", badgeColor = Palette.SurfaceHighest, onClick = { onOpen(t.toRef()) },
+                            )
+                            return@posterStrip
+                        }
+                        if (!t.isSeries) {
+                            val c = coming(t) ?: return@posterStrip
+                            PosterCard(
+                                t.poster, t.title, modifier = m,
                                 line1 = c.tvChannel ?: c.option?.serviceName ?: "Rent or buy".takeIf { c.paidOnly }, dot = c.tvChannel != null,
                                 badge = dateBadge(c.date),
                                 badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
                                 paid = paidOnly(t),
                                 onClick = { onOpen(t.toRef()) },
                             )
-                            return@posterRows
+                            return@posterStrip
                         }
-                        val s = st(t) ?: return@posterRows
+                        val s = st(t) ?: return@posterStrip
                         val date = s.nextDate
                         val next = s.upcoming
                         val soon = date != null && ChronoUnit.DAYS.between(LocalDate.now(), date) <= 7
                         PosterCard(
-                            t.poster, t.title, modifier = m, tag = tagFor(t),
+                            t.poster, t.title, modifier = m,
                             line1 = nextCaption(s, next), dot = next?.tvChannel != null,
                             badge = date?.let { dateBadge(it) }, badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
                             corner = if (!s.released) "NEW SHOW" else null,
@@ -389,37 +397,31 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         )
                     }
                 }
-                if (showShows && notOut.isNotEmpty()) {
-                    item { Header("NO DATE YET") }
-                    posterRows("notOut", notOut) { t, m ->
-                        PosterCard(t.poster, t.title, modifier = m, tag = tagFor(t), line1 = "Date TBA", corner = "NEW SHOW", onClick = { onOpen(t.toRef()) })
-                    }
-                }
                 val offApps = (if (showShows) showsOff else emptyList()) + (if (showMovies) movies else emptyList())
                 // Out now, but only to rent or buy: worth paying for sometimes, so it gets its own
-                // row. Once one of your apps has a date it moves to Coming soon (with its $).
+                // row. Once one of your apps has a date it moves to Coming up (with its $).
                 val rentBuy = offApps.filter(::paidOnly)
                 if (rentBuy.isNotEmpty()) {
                     item { Header("RENT OR BUY") }
-                    posterRows("rentBuy", rentBuy) { t, m ->
+                    posterStrip("rentBuy", rentBuy) { t, m ->
                         PosterCard(
-                            t.poster, t.title, modifier = m, tag = tagFor(t), line1 = "Rent or buy", line1Color = Palette.TextDim,
+                            t.poster, t.title, modifier = m, line1 = "Rent or buy", line1Color = Palette.TextDim,
                             paid = true, onClick = { onOpen(t.toRef()) },
                         )
                     }
                 }
-                if (doneAll.isNotEmpty()) {
-                    item { Header(when (filter) { "movie" -> "WATCHED"; "tv" -> "CAUGHT UP"; else -> "CAUGHT UP & WATCHED" }) }
-                    item { SmallPosterStrip(doneAll) { onOpen(it.toRef()) } }
-                }
-                if (showShows && unchecked.isNotEmpty()) {
-                    item { Header("COULDN'T CHECK") }
-                    item { SmallPosterStrip(unchecked) { onOpen(it.toRef()) } }
+                // The quiet end of the page: smaller titles, small dim posters. A show that couldn't be
+                // checked isn't a section of its own; it waits here with a small retry mark (pull down
+                // to try again, or open it).
+                val retry = if (showShows) unchecked else emptyList()
+                if (doneAll.isNotEmpty() || retry.isNotEmpty()) {
+                    item { Header(when (filter) { "movie" -> "WATCHED"; "tv" -> "CAUGHT UP"; else -> "CAUGHT UP & WATCHED" }, quiet = true) }
+                    item { SmallPosterStrip(doneAll + retry, retry = { it in retry }) { onOpen(it.toRef()) } }
                 }
                 // Can't be watched anywhere yet (paid ones are in Rent or buy above).
                 val nowhere = offApps.filterNot(::paidOnly)
                 if (nowhere.isNotEmpty()) {
-                    item { Header("NOT ON YOUR APPS") }
+                    item { Header("NOT ON YOUR APPS", quiet = true) }
                     item { SmallPosterStrip(nowhere) { onOpen(it.toRef()) } }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
@@ -460,14 +462,17 @@ private fun seasonProgress(s: SeriesStatus, ep: app.tvremote.devices.EpisodeItem
 
 
 @Composable
-private fun Header(text: String) {
+private fun Header(text: String, quiet: Boolean = false) {
     // A section title you can't scroll past: an accent bar and a bold sentence-case title, with
     // room above so each section reads as its own block. No counts: the posters say it.
+    // Quiet ones (the end of the page: watched, not on your apps) are smaller and dim.
     val title = text.lowercase().replaceFirstChar { it.uppercase() }
-    Row(Modifier.padding(top = 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 4.dp, height = 20.dp).clip(RoundedCornerShape(2.dp)).background(Palette.Accent))
+    Row(Modifier.padding(top = if (quiet) 14.dp else 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 4.dp, height = if (quiet) 14.dp else 20.dp).clip(RoundedCornerShape(2.dp))
+            .background(if (quiet) Palette.SurfaceHighest else Palette.Accent))
         Spacer(Modifier.width(10.dp))
-        Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.Text, letterSpacing = (-0.2).sp)
+        if (quiet) Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim)
+        else Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.Text, letterSpacing = (-0.2).sp)
     }
 }
 
@@ -541,12 +546,31 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
     }
 }
 
+/**
+ * Sections you can't play from yet (Coming up, Rent or buy): full cards in one row you swipe
+ * sideways, so a long list never pushes the rest of the page down.
+ */
+private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
+    section: String, titles: List<SavedTitle>, card: @Composable (SavedTitle, Modifier) -> Unit,
+) {
+    item(key = "$section-strip") {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+            items(titles, key = { it.id }) { t -> card(t, Modifier.width(96.dp)) }
+        }
+    }
+}
+
 /** Caught up and movies: small posters in one swipeable strip, out of the way. */
 @Composable
-private fun SmallPosterStrip(titles: List<SavedTitle>, paid: (SavedTitle) -> Boolean = { false }, onOpen: (SavedTitle) -> Unit) {
+private fun SmallPosterStrip(
+    titles: List<SavedTitle>,
+    paid: (SavedTitle) -> Boolean = { false },
+    retry: (SavedTitle) -> Boolean = { false },
+    onOpen: (SavedTitle) -> Unit,
+) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(titles, key = { it.id }) { t ->
-            PosterCard(t.poster, t.title, compact = true, dim = true, paid = paid(t), modifier = Modifier.width(76.dp)) { onOpen(t) }
+            PosterCard(t.poster, t.title, compact = true, dim = true, paid = paid(t), retry = retry(t), modifier = Modifier.width(76.dp)) { onOpen(t) }
         }
     }
 }
@@ -568,12 +592,13 @@ private fun PosterCard(
     badge: String? = null,
     badgeColor: Color = Palette.Accent,
     corner: String? = null,
-    tag: String? = null,
     progress: Float? = null,
     dim: Boolean = false,
     compact: Boolean = false,
     /** Only to rent or buy: a small gold $ coin in the poster's top corner. */
     paid: Boolean = false,
+    /** Couldn't be checked: a small dim retry mark in the corner. */
+    retry: Boolean = false,
     modifier: Modifier = Modifier.width(124.dp),
     onClick: () -> Unit,
 ) {
@@ -583,13 +608,6 @@ private fun PosterCard(
         Column(Modifier.fillMaxWidth().clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
                 PosterArt(poster, title, Modifier.fillMaxSize(), alpha = if (dim) 0.75f else 1f)
-                if (tag != null) Text(
-                    tag, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.White,
-                    maxLines = 1, softWrap = false,
-                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                        .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                )
                 if (corner != null) Text(
                     corner, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.Black,
                     maxLines = 1, softWrap = false,
@@ -598,6 +616,11 @@ private fun PosterCard(
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
                 if (paid) PaidStamp(compact, Modifier.align(Alignment.TopEnd).padding(if (compact) 4.dp else 6.dp))
+                if (retry) Box(
+                    Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp).clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(AppIcons.Refresh, "Couldn't check", Modifier.size(11.dp), tint = Palette.TextDim) }
                 if (progress != null) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.5f))) {
                     Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Palette.Accent))
                 }
