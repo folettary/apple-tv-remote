@@ -131,13 +131,14 @@ class RemoteService : Service() {
             fun part(on: Boolean, text: String) {
                 if (sb.isNotEmpty()) sb.append("     ")
                 val start = sb.length
-                sb.append("● ")
+                // No-break spaces inside a part, so a long line wraps between parts, never mid-part.
+                sb.append("●\u00A0")
                 sb.setSpan(android.text.style.ForegroundColorSpan(if (on) 0xFF30D158.toInt() else 0xFF8E8E93.toInt()), start, start + 1, 0)
-                sb.append(text)
+                sb.append(text.replace(' ', '\u00A0'))
             }
             part(tvOn, tv)
             atv?.let { part(atvOn, it) }
-            volume?.let { sb.append("     ").append(it) }
+            volume?.let { sb.append("     ").append(it.replace(' ', '\u00A0')) }
             return sb
         }
     }

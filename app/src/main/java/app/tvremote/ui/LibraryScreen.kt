@@ -666,25 +666,16 @@ private fun PosterCard(
         Column(Modifier.fillMaxWidth().clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
                 PosterArt(poster, title, Modifier.fillMaxSize(), alpha = if (dim) 0.75f else 1f)
-                // Next episode: a clock and the day, in a small glass pill that fits its text.
-                if (flag != null) Row(
-                    Modifier.align(Alignment.TopStart).padding(6.dp)
-                        .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f))
-                        .border(1.dp, Palette.Accent.copy(alpha = 0.7f), RoundedCornerShape(50))
-                        .padding(start = 5.dp, end = 7.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(AppIcons.Schedule, "Next episode", Modifier.size(11.dp), tint = Palette.Accent)
-                    Spacer(Modifier.width(4.dp))
-                    Text(flag.uppercase(), style = TagText, fontSize = 10.sp, color = Palette.Text, maxLines = 1, softWrap = false)
+                // Next episode: a clock and the day, in a small glass pill that fits its text. On a
+                // small poster or with large text the clock steps aside so the day stays whole.
+                if (flag != null) PosterFlag(flag.uppercase(), Modifier.align(Alignment.TopStart).padding(6.dp))
+                if (corner != null) Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.8f), contentAlignment = Alignment.TopEnd) {
+                    FitText(
+                        corner, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.Black,
+                        modifier = Modifier.clip(RoundedCornerShape(bottomStart = 8.dp)).background(Palette.Amber)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
                 }
-                if (corner != null) Text(
-                    corner, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.Black,
-                    maxLines = 1, softWrap = false,
-                    modifier = Modifier.align(Alignment.TopEnd)
-                        .clip(RoundedCornerShape(bottomStart = 8.dp)).background(Palette.Amber)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
                 if (paid) PaidStamp(compact, Modifier.align(Alignment.TopEnd).padding(if (compact) 4.dp else 6.dp))
                 if (retry) Box(
                     Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp).clip(CircleShape)
@@ -695,38 +686,68 @@ private fun PosterCard(
                     Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Palette.Accent))
                 }
             }
-            // The date strip is always the same height and the text never shares its width,
-            // so every card in a row lines up and a date is never cut short.
-            if (badge != null) Box(
-                Modifier.fillMaxWidth().height(if (compact) 18.dp else 22.dp).background(badgeColor)
-                    .padding(horizontal = if (compact) 5.dp else 8.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(
-                    badge, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.White,
-                    maxLines = 1, softWrap = false,
-                )
-            }
+            // The date strip: the same height on every card in a row (it grows with the text size)
+            // and the text never shares its width, so a date is never cut short.
+            if (badge != null) PosterStrip(badge, badgeColor, compact)
         }
         Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
         // The poster already shows the title; only the small strips repeat it as text.
         if (compact) {
-            Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
             return@Column
         }
         if (line1 != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(line1, color = line1Color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Text(line1, color = line1Color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).mayShorten())
             if (dot) {
                 Spacer(Modifier.width(6.dp))
                 Box(Modifier.size(6.dp).clip(CircleShape).background(Palette.Red))
             }
         }
-        if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
         if (LocalSameHeight.current) {
             // Cards in a row are all poster + strip + one line (extras go on the poster as a flag).
             // Should one lack its line or strip, the room is still kept, at the bottom.
             if (line1 == null) Text(" ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            if (badge == null) Spacer(Modifier.height(22.dp))
+            if (badge == null) PosterStrip(" ", Color.Transparent, compact)
+        }
+    }
+}
+
+/**
+ * The solid strip under a poster ("TOMORROW", "3 TO WATCH", "PRIME VIDEO"). At least 22dp tall
+ * and taller with large text, so the text is never cut top or bottom; a long one shrinks to fit.
+ */
+@Composable
+private fun PosterStrip(text: String, color: Color, compact: Boolean) {
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = if (compact) 18.dp else 22.dp).background(color)
+            .padding(horizontal = if (compact) 5.dp else 8.dp, vertical = 2.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        FitText(text, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.White, shorter = shorterTag(text))
+    }
+}
+
+@Composable
+private fun PosterFlag(text: String, modifier: Modifier) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val clock = with(density) {
+            val textW = measurer.measure(text, TagText.copy(fontSize = 10.sp), softWrap = false, maxLines = 1).size.width.toDp()
+            textW + 5.dp + 7.dp + 11.dp + 4.dp <= maxWidth
+        }
+        Row(
+            Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f))
+                .border(1.dp, Palette.Accent.copy(alpha = 0.7f), RoundedCornerShape(50))
+                .padding(start = if (clock) 5.dp else 7.dp, end = 7.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (clock) {
+                Icon(AppIcons.Schedule, "Next episode", Modifier.size(11.dp), tint = Palette.Accent)
+                Spacer(Modifier.width(4.dp))
+            }
+            FitText(text, Modifier.weight(1f, fill = false), style = TagText, fontSize = 10.sp, color = Palette.Text)
         }
     }
 }

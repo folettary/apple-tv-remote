@@ -54,7 +54,7 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("FIND IN ${s.service.uppercase()}", color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                    Text(s.text, color = Palette.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(s.text, color = Palette.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
                 AppIconButton(AppIcons.Close, "Close", size = 36.dp, iconSize = 18.dp, tint = Palette.TextDim) { hub.assistDismiss() }
             }

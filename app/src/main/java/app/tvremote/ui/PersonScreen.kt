@@ -77,10 +77,11 @@ fun PersonResult(person: Person, onClick: () -> Unit) {
         Headshot(person, 56.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(person.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(person.name, style = MaterialTheme.typography.titleMedium)
             Text(
                 if (person.knownFor.isEmpty()) "Actor" else "Actor · " + person.knownFor.joinToString(", "),
-                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.mayShorten(),
             )
         }
         Icon(AppIcons.ChevronRight, null, tint = Palette.TextDim)
@@ -96,17 +97,19 @@ fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
         Text("CAST", style = SectionLabel, modifier = Modifier.padding(horizontal = 16.dp))
         Spacer(Modifier.height(10.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Names and parts wrap in full ("President Josiah Bartlet", never "Josiah…"); with
+            // large text the cards widen so a word isn't broken across lines.
+            val wide = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
             cast.forEach { p ->
                 Column(
-                    Modifier.width(82.dp).tactile(RoundedCornerShape(10.dp)) { onPerson(p) }.padding(6.dp),
+                    Modifier.width(82.dp * wide).tactile(RoundedCornerShape(10.dp)) { onPerson(p) }.padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Headshot(p, 64.dp)
                     Spacer(Modifier.height(6.dp))
-                    Text(p.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    Text(p.name, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                     if (p.character.isNotBlank()) Text(
-                        p.character, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                        p.character, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, textAlign = TextAlign.Center,
                     )
                 }
             }
@@ -143,7 +146,7 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
                 Headshot(f?.person?.takeIf { it.photo != null } ?: person, 88.dp)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(person.name, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(person.name, style = MaterialTheme.typography.headlineMedium)
                     Text(
                         if (f == null) "Actor" else "Actor · ${f.credits.size} ${if (f.credits.size == 1) "title" else "titles"}",
                         color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
@@ -208,15 +211,14 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
             PaidStampFor(hub, show.id, show.imdbId, compact = false, modifier = Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = if (inList) 32.dp else 6.dp))
         }
         Spacer(Modifier.height(5.dp))
-        Text(show.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        // Part and year on their own lines, each cut short with "…" rather than wrapping.
+        // Title, part and year each wrap in full; the row's tiles stay top-aligned.
+        Text(show.title, style = MaterialTheme.typography.labelMedium)
         if (c.character.isNotBlank()) Text(
             "as ${c.character}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false,
         )
         Text(
             (if (show.isSeries) runYears ?: show.year?.let { "$it–" } else show.year?.toString()) ?: "Coming",
-            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1,
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
     }
 }

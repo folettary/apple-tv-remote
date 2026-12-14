@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -255,7 +257,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(ref.title, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    // A long title ("The Lord of the Rings: The Fellowship of the Ring") is set smaller and wraps; it's never cut.
+                    Text(ref.title, style = if (ref.title.length > 32) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium)
                     Text(
                         listOfNotNull(ref.year?.toString(), if (ref.isSeries) "Show" else "Movie", loaded?.outlet).joinToString(" · "),
                         color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
@@ -312,6 +315,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     overview, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                     maxLines = if (all) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
                     onTextLayout = { if (!all) cut = it.hasVisualOverflow },
+                    modifier = Modifier.mayShorten(),
                 )
                 if (cut || all) Text(if (all) "Less" else "More", color = Palette.Accent, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 2.dp))
             }
@@ -474,10 +478,11 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
             .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = SectionLabel, modifier = Modifier.weight(1f))
-            if (left > 0) Badge("$left TO WATCH") else if (ep.isNew) Badge("NEW")
-        }
+        LabelAndPill(
+            label = { Text(label, style = SectionLabel) },
+            pill = if (left > 0) ({ Badge("$left TO WATCH") }) else if (ep.isNew) ({ Badge("NEW") }) else null,
+            modifier = Modifier.fillMaxWidth(),
+        )
         Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium)
         if (progress != null && progress.airedCount > 0) {
             // How far behind: a bar and "3 of 15 watched · newest out is S2 E5".
@@ -488,7 +493,7 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
             val newest = progress.latest?.takeIf { it.key != ep.key }?.let { " · newest out is ${it.code}" } ?: " · this is the newest"
             Text(
                 "${progress.watchedCount.coerceAtMost(progress.airedCount)} of ${progress.airedCount} watched$newest",
-                color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
             )
         } else {
             // Only a recent date says something; "Released Mar 9" on a backlog episode doesn't.
@@ -598,16 +603,17 @@ fun Badge(text: String) {
 fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
     val p = rememberPress()
     Row(
-        Modifier.playDim().press(p).fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp))
+        // At least 52dp, taller when large text wraps "Play on Paramount+" to a second line.
+        Modifier.playDim().press(p).fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp))
             .background(if (opt.included) Palette.Text else Palette.SurfaceHighest)
-            .pressClick(p, onClick = onClick).padding(horizontal = 10.dp),
+            .pressClick(p, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ServiceBadge(opt, 32)
         Spacer(Modifier.width(10.dp))
         val fg = if (opt.included) Palette.Background else Palette.Text
         Column(Modifier.weight(1f)) {
-            Text("Play on ${opt.serviceName}", color = fg, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text("Play on ${opt.serviceName}", color = fg, fontWeight = FontWeight.SemiBold)
             if (!opt.included || opt.viaHulu || opt.channel != null) Text(opt.label, color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
         }
         Icon(AppIcons.PlayArrow, null, tint = fg)
@@ -652,8 +658,8 @@ fun WatchOptions(
                     ) {
                         ServiceBadge(opt, 26)
                         Spacer(Modifier.width(10.dp))
-                        // One line, cut with "…" ("The Roku Channel" was clipped to "The Roku").
-                        Text(opt.channel?.let { "${opt.serviceName} · $it" } ?: opt.serviceName, Modifier.weight(1f), maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        // Wraps rather than cuts ("The Roku Channel" was once clipped to "The Roku").
+                        Text(opt.channel?.let { "${opt.serviceName} · $it" } ?: opt.serviceName, Modifier.weight(1f))
                         Text(
                             when (opt.kind) {
                                 "rent" -> "Rent"
@@ -664,7 +670,7 @@ fun WatchOptions(
                             color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text(opt.price ?: "—", fontWeight = FontWeight.SemiBold, modifier = Modifier.width(64.dp), maxLines = 1)
+                        Text(opt.price ?: "—", fontWeight = FontWeight.SemiBold, modifier = Modifier.widthIn(min = 64.dp), maxLines = 1, softWrap = false)
                     }
                     if (i < paid.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).padding(horizontal = 12.dp).background(Palette.Outline))
                 }
@@ -846,13 +852,18 @@ private fun NextEpisodeCard(
                 .let { at -> countdown(if (at == null) listOfNotNull(next.streamDate?.takeIf { streams }, next.tvDate?.takeIf { onTv }, next.airDate).minOrNull() else null, at) }
             else -> countdown(movieTvDate, null)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (next != null) "COMING UP" else if (movieTvDate != null) "ON TV" else "ON YOUTUBE TV", style = SectionLabel, modifier = Modifier.weight(1f))
-            if (soonest != null) Text(
-                soonest, style = MaterialTheme.typography.labelMedium, color = Palette.Text,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHighest).padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-        }
+        LabelAndPill(
+            label = { Text(if (next != null) "COMING UP" else if (movieTvDate != null) "ON TV" else "ON YOUTUBE TV", style = SectionLabel) },
+            pill = soonest?.let { t ->
+                {
+                    Text(
+                        t, style = MaterialTheme.typography.labelMedium, color = Palette.Text, maxLines = 1, softWrap = false,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHighest).padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
         if (next != null) Text(
             "${next.code} · ${next.title}", style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
@@ -874,8 +885,9 @@ private fun NextEpisodeCard(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (whenText != null) Text(whenText, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                    // Both wrap: the time must never be cut off ("Sun, Dec 20 ·" lost "4:29 AM").
+                    Text(name, style = MaterialTheme.typography.bodyLarge)
+                    if (whenText != null) Text(whenText, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
                 }
                 trailing()
             }

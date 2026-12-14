@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
@@ -195,11 +197,25 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                         }
                     })
                     // One compact row so the posters get the screen: type, sort, and Filters for the rest.
-                    if (results == null && hub.hasFreeSearch) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) -> Chip(label, trendType == k, compact = true) { trendType = k } }
-                        Spacer(Modifier.weight(1f))
-                        SortMenu(sort, soonOnly) { sort = it }
-                        FilterButton(if (genreLabel != null) 1 else 0) { showFilters = true }
+                    // Sort and Filters always stay whole at the right: on a narrow phone or with large
+                    // text the sort shows just its icon, and if the chips still don't fit they scroll.
+                    if (results == null && hub.hasFreeSearch) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val types = listOf("all" to "All", "tv" to "Shows", "movie" to "Movies")
+                        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                        val chipStyle = MaterialTheme.typography.labelLarge
+                        val sortLabel = if (soonOnly) "Soonest" else sortLabels.first { it.first == sort }.second
+                        val wide = with(LocalDensity.current) {
+                            fun w(t: String) = measurer.measure(t, chipStyle, softWrap = false, maxLines = 1).size.width.toDp()
+                            val chips = types.sumOf { (w(it.second) + 24.dp).value.toDouble() }.dp + 6.dp * types.size
+                            chips + 16.dp + 4.dp + w(sortLabel) + 16.dp + 6.dp + 36.dp <= maxWidth
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                types.forEach { (k, label) -> Chip(label, trendType == k, compact = true) { trendType = k } }
+                            }
+                            SortMenu(sort, soonOnly, iconOnly = !wide) { sort = it }
+                            FilterButton(if (genreLabel != null) 1 else 0) { showFilters = true }
+                        }
                     }
                 }
             }
@@ -369,8 +385,8 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
         }
         // Coming soon: when it arrives, in a strip attached under the art like My List's, so it
         // never covers the poster's own title.
-        if (date != null) Box(Modifier.fillMaxWidth().height(22.dp).background(Palette.Accent).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
-            Text(dateBadge(date), style = TagText, color = Color.White, maxLines = 1, softWrap = false)
+        if (date != null) Box(Modifier.fillMaxWidth().heightIn(min = 22.dp).background(Palette.Accent).padding(horizontal = 8.dp, vertical = 2.dp), contentAlignment = Alignment.CenterStart) {
+            dateBadge(date).let { t -> FitText(t, style = TagText, color = Color.White, shorter = shorterTag(t)) }
         }
     }
 }
@@ -382,13 +398,13 @@ private fun Chip(label: String, on: Boolean, compact: Boolean = false, onClick: 
 @Composable
 private fun SearchField(value: String, loading: Boolean, onChange: (String) -> Unit, onSearch: () -> Unit, onClear: () -> Unit, onVoice: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(horizontal = 14.dp),
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(horizontal = 14.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(AppIcons.Search, null, tint = Palette.TextDim)
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text("Shows, movies, actors…", color = Palette.TextDim, style = MaterialTheme.typography.bodyLarge)
+            if (value.isEmpty()) FitText("Shows, movies, actors…", color = Palette.TextDim, style = MaterialTheme.typography.bodyLarge)
             BasicTextField(
                 value = value,
                 onValueChange = onChange,
@@ -518,17 +534,20 @@ private fun SmallAction(text: String, modifier: Modifier, filled: Boolean = fals
 
 /** Sort for the Watch list: a small text button that opens a menu. Coming soon is always soonest first. */
 @Composable
-private fun SortMenu(sort: String, soonOnly: Boolean, onSort: (String) -> Unit) {
+private fun SortMenu(sort: String, soonOnly: Boolean, iconOnly: Boolean = false, onSort: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val labels = listOf("trending" to "Trending", "popular" to "Popular", "new" to "Newest")
+    val labels = sortLabels
     Box {
         Row(
             Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = !soonOnly) { Haptics.tick(); open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(AppIcons.Sort, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(if (soonOnly) "Soonest" else labels.first { it.first == sort }.second, style = MaterialTheme.typography.labelLarge, color = Palette.Text)
+            val label = if (soonOnly) "Soonest" else labels.first { it.first == sort }.second
+            Icon(AppIcons.Sort, if (iconOnly) "Sort: $label" else null, tint = if (iconOnly) Palette.Text else Palette.TextDim, modifier = Modifier.size(if (iconOnly) 18.dp else 16.dp))
+            if (!iconOnly) {
+                Spacer(Modifier.width(4.dp))
+                Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1, softWrap = false)
+            }
         }
         if (open) AppSheet("Sort", onDismiss = { open = false }) {
             labels.forEach { (k, label) ->
@@ -537,6 +556,8 @@ private fun SortMenu(sort: String, soonOnly: Boolean, onSort: (String) -> Unit) 
         }
     }
 }
+
+private val sortLabels = listOf("trending" to "Trending", "popular" to "Popular", "new" to "Newest")
 
 private val sortHints = mapOf(
     "trending" to "What people are watching this week",

@@ -64,7 +64,7 @@ fun RemotePager(hub: DeviceHub) {
             if (pages.isNotEmpty()) Text(
                 hub.activeName.uppercase(), style = SectionLabel, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 16.dp, top = 6.dp, end = 80.dp)
+                modifier = Modifier.mayShorten().padding(start = 16.dp, top = 6.dp, end = 80.dp)
                     .clip(RoundedCornerShape(8.dp)).clickable { Haptics.tick(); pickRoom.value = true }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )

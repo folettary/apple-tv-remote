@@ -66,7 +66,7 @@ fun ErrorCard(title: String, reason: String?, modifier: Modifier = Modifier, onR
             Spacer(Modifier.width(10.dp))
             Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         }
-        if (!reason.isNullOrBlank()) Text(reason, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (!reason.isNullOrBlank()) Text(reason, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
         if (onRetry != null) {
             Spacer(Modifier.height(8.dp))
             AppButton("Try again", style = ButtonStyle.Secondary, small = true, icon = AppIcons.Refresh) { Haptics.click(); onRetry() }
@@ -214,13 +214,13 @@ fun SheetRow(
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold, color = if (dim) Palette.TextDim else Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontWeight = FontWeight.SemiBold, color = if (dim) Palette.TextDim else Palette.Text)
             if (subtitle != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 if (subtitleDot != null) {
                     Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(subtitleDot))
                     Spacer(Modifier.width(5.dp))
                 }
-                Text(subtitle, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
             }
         }
         if (selected) Icon(AppIcons.Check, "Selected", tint = Palette.Accent, modifier = Modifier.size(20.dp))
