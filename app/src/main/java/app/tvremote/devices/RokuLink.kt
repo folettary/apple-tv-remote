@@ -10,6 +10,7 @@ import app.tvremote.data.Prefs
 import app.tvremote.data.TvEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.IOException
@@ -211,6 +212,17 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     suspend fun activeApp(): RokuApp? = runCatching { call { it.activeApp() } }.getOrNull()
 
     suspend fun icon(appId: String): ByteArray? = runCatching { client().icon(appId) }.getOrNull()
+
+    /** App icons for Now Playing, fetched once per app (an empty array: the Roku had none). */
+    private val icons = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    /** [appId]'s icon if it's been fetched; otherwise starts fetching it and returns null. */
+    fun iconNow(appId: String): ByteArray? {
+        icons[appId]?.let { return it.takeIf { b -> b.isNotEmpty() } }
+        icons[appId] = ByteArray(0)
+        scope.launch { icon(appId)?.takeIf { it.isNotEmpty() }?.let { icons[appId] = it } ?: icons.remove(appId) }
+        return null
+    }
 
     /** True when the TV takes key presses; updates [controlAllowed]. */
     suspend fun checkControl(): Boolean = client().canControl().also { _controlAllowed.value = it; _status.value = LinkStatus.CONNECTED }
