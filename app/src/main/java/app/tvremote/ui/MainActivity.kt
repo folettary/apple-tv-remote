@@ -83,21 +83,25 @@ class MainActivity : ComponentActivity() {
                 val changes by prefs.changes.collectAsState()
                 // Declared before the wizard so re-running setup from Settings returns to Settings.
                 var tab by rememberSaveable { mutableIntStateOf(0) }
-                var detail by remember { mutableStateOf<TitleRef?>(null) }
+                // Pages open over the tabs (title pages and actor pages), newest last; Back pops one.
+                var pages by remember { mutableStateOf<List<Page>>(emptyList()) }
+                val detail = pages.lastOrNull()
+                fun openTitle(ref: TitleRef) { pages = listOf(Page.Title(ref)) }
+                fun push(page: Page) { pages = pages + page }
                 // Where Play was pressed, so Back on the Remote tab goes back there.
-                var returnTo by remember { mutableStateOf<Pair<Int, TitleRef?>?>(null) }
+                var returnTo by remember { mutableStateOf<Pair<Int, List<Page>>?>(null) }
                 // Changing tabs or opening/closing a title puts the keyboard away.
                 val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
                 val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-                LaunchedEffect(tab, detail?.id) { focusManager.clearFocus(true); keyboard?.hide() }
+                LaunchedEffect(tab, detail?.key) { focusManager.clearFocus(true); keyboard?.hide() }
                 val askedTab = pendingTab.intValue
-                LaunchedEffect(askedTab) { if (askedTab >= 0) { tab = askedTab; detail = null; pendingTab.intValue = -1 } }
+                LaunchedEffect(askedTab) { if (askedTab >= 0) { tab = askedTab; pages = emptyList(); pendingTab.intValue = -1 } }
                 // A new-episode notification: straight to that title's page, over My List.
                 val askedTitle = pendingTitle.value
                 LaunchedEffect(askedTitle) {
                     val id = askedTitle ?: return@LaunchedEffect
                     pendingTitle.value = null
-                    hub.library.byId(id)?.let { tab = 4; detail = it.toRef() }
+                    hub.library.byId(id)?.let { tab = 4; openTitle(it.toRef()) }
                 }
                 // Keeps each tab's saved state (search text, scroll position) while you're on another tab.
                 val tabStates = rememberSaveableStateHolder()
@@ -115,15 +119,15 @@ class MainActivity : ComponentActivity() {
                 // (A show page and anything open inside a tab handle back first.)
                 BackHandler(enabled = detail == null && tab != 0) { tab = 0 }
                 BackHandler(enabled = detail == null && tab == 0 && returnTo != null) {
-                    returnTo?.let { (t, d) -> tab = t; detail = d }
+                    returnTo?.let { (t, d) -> tab = t; pages = d }
                     returnTo = null
                 }
                 // After Play, go to the remote: the Starting card there follows the launch.
                 LaunchedEffect(Unit) {
                     hub.launches.started.collect {
                         if (prefs.remoteAfterPlay && (tab != 0 || detail != null)) {
-                            returnTo = tab to detail
-                            tab = 0; detail = null
+                            returnTo = tab to pages
+                            tab = 0; pages = emptyList()
                         }
                     }
                 }
@@ -139,7 +143,7 @@ class MainActivity : ComponentActivity() {
                                 TabItem("Settings", AppIcons.Settings, 3),
                             ),
                             selected = tab,
-                        ) { index -> tab = index; detail = null; returnTo = null }
+                        ) { index -> tab = index; pages = emptyList(); returnTo = null }
                     },
                 ) { padding ->
                     Box(
@@ -162,15 +166,17 @@ class MainActivity : ComponentActivity() {
                             tabStates.SaveableStateProvider(t) {
                                 when (t) {
                                     0 -> RemotePager(hub)
-                                    1 -> WatchScreen(hub) { detail = it }
-                                    4 -> LibraryScreen(hub) { detail = it }
+                                    1 -> WatchScreen(hub, onPerson = { pages = listOf(Page.Actor(it)) }) { openTitle(it) }
+                                    4 -> LibraryScreen(hub) { openTitle(it) }
                                     else -> SettingsScreen(hub)
                                 }
                             }
                         }
                         // A title page grows up out of the list (and shrinks back on Back) instead of cutting in.
-                        var shownDetail by remember { mutableStateOf(detail) }
-                        if (detail != null) shownDetail = detail
+                        var shownPages by remember { mutableStateOf(pages) }
+                        if (pages.isNotEmpty()) shownPages = pages
+                        // Each open page keeps its scroll place while another sits on top of it.
+                        val pageStates = rememberSaveableStateHolder()
                         androidx.compose.animation.AnimatedVisibility(
                             visible = detail != null,
                             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
@@ -180,13 +186,34 @@ class MainActivity : ComponentActivity() {
                                 androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(200), targetScale = 0.94f) +
                                 androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(200)) { it / 18 },
                         ) {
-                            val d = shownDetail
+                            val d = shownPages.lastOrNull()
                             if (d != null) Box(
                                 Modifier.fillMaxSize().background(Palette.Background)
                                     // Taps on the page must never reach the list underneath.
                                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
                             ) {
-                                key(d.id) { ShowDetail(hub, d) { detail = null } }
+                                // A page on top of another (actor from a title, title from an actor) cross-fades in.
+                                val depth = shownPages.size
+                                androidx.compose.animation.AnimatedContent(
+                                    depth to d,
+                                    transitionSpec = {
+                                        androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) togetherWith
+                                            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                                    },
+                                    contentKey = { (n, p) -> "$n:${p.key}" },
+                                    label = "pages",
+                                ) { (n, p) ->
+                                    val pop: () -> Unit = {
+                                        pageStates.removeState("$n:${p.key}")
+                                        pages = pages.dropLast(1)
+                                    }
+                                    pageStates.SaveableStateProvider("$n:${p.key}") {
+                                        when (p) {
+                                            is Page.Title -> ShowDetail(hub, p.ref, onPerson = { push(Page.Actor(it)) }, onClose = pop)
+                                            is Page.Actor -> PersonPage(hub, p.person, onOpen = { push(Page.Title(it)) }, onClose = pop)
+                                        }
+                                    }
+                                }
                             }
                         }
                         VolumeHud(hub, Modifier.align(Alignment.TopCenter))

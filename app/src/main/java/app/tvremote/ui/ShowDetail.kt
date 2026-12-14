@@ -121,18 +121,18 @@ fun friendlyWhen(d: LocalDate, at: java.time.Instant?): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ShowDetail(hub: DeviceHub, ref: TitleRef, onClose: () -> Unit) {
+fun ShowDetail(hub: DeviceHub, ref: TitleRef, onPerson: (app.tvremote.core.search.Person) -> Unit = {}, onClose: () -> Unit) {
     val saved by hub.library.items.collectAsState()
     // A title opened from search may be saved under another catalog's id: use the saved entry's
     // id so the page shows it as saved, with the same watched episodes as My List.
     val match = remember(saved, ref) { hub.library.find(ref.id, ref.imdbId, ref.title, ref.isSeries, ref.year) }
     val page = if (match != null && match.id != ref.id) ref.copy(id = match.id, imdbId = match.imdbId ?: ref.imdbId, poster = ref.poster ?: match.poster) else ref
-    ShowDetailPage(hub, page, match, onClose)
+    ShowDetailPage(hub, page, match, onPerson, onClose)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle?, onClose: () -> Unit) {
+private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle?, onPerson: (app.tvremote.core.search.Person) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     // What My List already has for this show (loaded this session, or saved from last time), so the
     // page draws at once; a fresher answer replaces it when there is one.
@@ -163,6 +163,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     }
     // The shared title record: poster and description for shows and movies alike.
     val info by produceState(hub.knownTitleInfo(ref.id), ref.id) { if (value == null) value = runCatching { hub.titleInfo(ref.id) }.getOrNull() }
+    // The main cast (TMDB titles only), from the last day's answer when there is one.
+    val cast by produceState(hub.knownCast(ref.id).orEmpty(), ref.id) { if (value.isEmpty()) value = runCatching { hub.cast(ref.id) }.getOrDefault(emptyList()) }
     // Swipe down: check again now rather than use the answer from the last few hours.
     var refreshTick by remember(ref.id) { mutableIntStateOf(0) }
     var refreshing by remember(ref.id) { mutableStateOf(false) }
@@ -337,6 +339,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 }
             }
             youTubeTvItem()
+            if (cast.isNotEmpty()) item { CastRow(cast, onPerson) }
         } else {
             if (err != null) {
                 item { ErrorCard("Couldn't load the episodes", err, Modifier.padding(horizontal = 20.dp)) { retry() } }
@@ -364,6 +367,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                         ) { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
                     }
                     youTubeTvItem()
+                    if (cast.isNotEmpty()) item { CastRow(cast, onPerson) }
                     val seasons = eps.map { it.season }.distinct()
                     item {
                         Row(

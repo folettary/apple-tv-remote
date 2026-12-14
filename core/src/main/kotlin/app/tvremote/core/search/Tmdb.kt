@@ -216,6 +216,26 @@ class Tmdb(
         ).results.filter { it.mediaType == "tv" || it.mediaType == "movie" }
     }
 
+    /** Titles that match, plus up to three actors whose name matches: one search for both. */
+    suspend fun searchWithPeople(query: String): Pair<List<TmdbItem>, List<Person>> = withContext(Dispatchers.IO) {
+        val body = get("search/multi", mapOf("query" to query, "include_adult" to "false", "language" to "en-US", "page" to "1"))
+        val titles = json.decodeFromString<TmdbPage>(body).results.filter { it.mediaType == "tv" || it.mediaType == "movie" }
+        titles to People.actors(json.decodeFromString<TmdbPeoplePage>(body).results)
+    }
+
+    /** An actor and their acting roles in shows and movies, newest first. */
+    suspend fun filmography(personId: Int): Filmography = withContext(Dispatchers.IO) {
+        val p = json.decodeFromString<TmdbPersonDetails>(get("person/$personId", mapOf("language" to "en-US", "append_to_response" to "combined_credits")))
+        Filmography(Person(p.id, p.name.orEmpty(), People.photo(p.profilePath)), People.filmography(p.credits.cast))
+    }
+
+    /** A title's main cast ("tv/1399" or "movie/603"); a series counts every season, not just the latest. */
+    suspend fun cast(showId: String, max: Int = 10): List<Person> = withContext(Dispatchers.IO) {
+        val series = showId.startsWith("tv/")
+        val path = if (series) "$showId/aggregate_credits" else "$showId/credits"
+        People.cast(json.decodeFromString<TmdbCast>(get(path, mapOf("language" to "en-US"))).cast, series, max)
+    }
+
     /** What's trending this week: [type] is "all", "tv" or "movie". */
     suspend fun trending(type: String, page: Int = 1): List<TmdbItem> = withContext(Dispatchers.IO) {
         json.decodeFromString<TmdbPage>(get("trending/$type/week", mapOf("language" to "en-US", "page" to "$page")))

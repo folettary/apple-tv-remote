@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.tvremote.core.search.Show
 import app.tvremote.devices.SavedTitle
 import app.tvremote.ui.ShowDetail
+import app.tvremote.ui.PersonPage
 import app.tvremote.ui.playChoices
 import app.tvremote.devices.EpisodeItem
 import app.tvremote.core.search.WatchOption
@@ -90,6 +91,35 @@ class TitlePageSmokeTest {
     @Test fun movie() {
         save("movie/603", "The Matrix", false)
         open(TitleRef("movie/603", "The Matrix", null, null, false, 1999), "Matrix")
+    }
+
+    /** Title pages list the main cast (live TMDB), for movies and for shows across every season. */
+    @Test fun castRowOnMovieAndShow() {
+        open(TitleRef("movie/603", "The Matrix", null, null, false, 1999), "Keanu Reeves")
+        val showCast = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(60_000) { app.hub.cast("tv/66732") } }
+        println("Stranger Things cast: ${showCast.map { "${it.name} as ${it.character}" }}")
+        assertTrue(showCast.any { it.name == "Millie Bobby Brown" })
+    }
+
+    /** An actor's page opens with their shows and movies (live TMDB), and the tabs filter them. */
+    @Test fun actorPage() {
+        val hub = app.hub
+        val f = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(60_000) { hub.filmography(6384) } }!!
+        println("${f.person.name}: ${f.credits.size} titles, newest ${f.credits.take(5).map { it.item.title ?: it.item.name }}")
+        assertTrue(f.credits.any { it.item.title == "The Matrix" })
+        assertTrue(f.credits.none { it.character.contains("Himself") })
+        compose.setContent { PersonPage(hub, f.person, onOpen = {}, onClose = {}) }
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("The Matrix").fetchSemanticsNodes().isNotEmpty() || compose.onAllNodesWithText("titles", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText("Shows").fetchSemanticsNodes().let { assertTrue(it.isNotEmpty()) }
+        compose.waitForIdle()
+    }
+
+    /** Searching a name lists the actor above the titles, from the same search. */
+    @Test fun searchFindsActors() {
+        val hits = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(60_000) { app.hub.search("keanu reeves") } }
+        val people = app.hub.searchPeople("keanu reeves")
+        println("People: ${people.map { it.name + " " + it.knownFor }}; titles: ${hits.map { it.show.title }}")
+        assertEquals("Keanu Reeves", people.firstOrNull()?.name)
     }
 
     /**

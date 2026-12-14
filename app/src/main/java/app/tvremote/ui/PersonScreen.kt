@@ -1,0 +1,210 @@
+package app.tvremote.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.tvremote.core.search.Credit
+import app.tvremote.core.search.Filmography
+import app.tvremote.core.search.Person
+import app.tvremote.devices.DeviceHub
+import coil.compose.AsyncImage
+
+/** A page that sits over the tabs: a title, or an actor's filmography. Back pops one. */
+sealed interface Page {
+    val key: String
+    data class Title(val ref: TitleRef) : Page { override val key get() = "title:${ref.id}" }
+    data class Actor(val person: Person) : Page { override val key get() = "person:${person.id}" }
+}
+
+/** A round headshot, or their initials on a dark disc when TMDB has no photo. */
+@Composable
+fun Headshot(person: Person, size: Dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+        val initials = person.name.split(' ').filter { it.isNotBlank() }.let { w -> (w.firstOrNull()?.take(1).orEmpty() + (if (w.size > 1) w.last().take(1) else "")) }.uppercase()
+        Text(initials, color = Palette.TextDim, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.32f).sp)
+        if (person.photo != null) AsyncImage(
+            model = person.photo, contentDescription = person.name,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/** Discover search: matching actors, above the shows and movies. */
+@Composable
+fun PersonResult(person: Person, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().tactile(RoundedCornerShape(22.dp)) { onClick() }.background(Palette.Surface).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Headshot(person, 56.dp)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(person.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (person.knownFor.isEmpty()) "Actor" else "Actor · " + person.knownFor.joinToString(", "),
+                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(AppIcons.ChevronRight, null, tint = Palette.TextDim)
+    }
+}
+
+/** Title pages: the main cast, swiped sideways; tap a face for that actor's page. */
+@Composable
+fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
+    Column(
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(vertical = 14.dp),
+    ) {
+        Text("CAST", style = SectionLabel, modifier = Modifier.padding(horizontal = 16.dp))
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            cast.forEach { p ->
+                Column(
+                    Modifier.width(82.dp).tactile(RoundedCornerShape(14.dp)) { onPerson(p) }.padding(vertical = 4.dp, horizontal = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Headshot(p, 64.dp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(p.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    if (p.character.isNotBlank()) Text(
+                        p.character, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** An actor's page: their shows and movies, newest first, each opening its title page. */
+@Composable
+fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    var film by remember(person.id) { mutableStateOf<Filmography?>(hub.knownFilmography(person.id)) }
+    var error by remember(person.id) { mutableStateOf(false) }
+    var tries by remember(person.id) { mutableIntStateOf(0) }
+    var kind by rememberSaveable(person.id) { mutableStateOf("all") }
+    LaunchedEffect(person.id, tries) {
+        if (film != null) return@LaunchedEffect
+        val f = hub.filmography(person.id)
+        if (f != null) { film = f; error = false } else error = true
+    }
+    val saved by hub.library.items.collectAsState()
+    val f = film
+    val credits = f?.credits.orEmpty().filter { kind == "all" || it.item.mediaType == kind }
+    LazyColumn(Modifier.fillMaxSize().background(Palette.Background), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                BackButton(onClick = onClose)
+                Spacer(Modifier.weight(1f))
+                PlayTargetButton(hub)
+            }
+        }
+        item {
+            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Headshot(f?.person?.takeIf { it.photo != null } ?: person, 88.dp)
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(person.name, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (f == null) "Actor" else "Actor · ${f.credits.size} ${if (f.credits.size == 1) "title" else "titles"}",
+                        color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+        item {
+            Box(Modifier.padding(horizontal = 20.dp)) {
+                Segmented(listOf("all" to "All", "movie" to "Movies", "tv" to "Shows"), kind) { kind = it }
+            }
+        }
+        when {
+            f == null && error -> item {
+                ErrorCard("Couldn't load their shows and movies", "TMDB didn't answer.", Modifier.padding(horizontal = 20.dp)) { error = false; tries++ }
+            }
+            f == null -> items(3) {
+                Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(3) { Placeholder(Modifier.weight(1f).aspectRatio(2f / 3f)) }
+                }
+            }
+            credits.isEmpty() -> item {
+                Text(
+                    if (kind == "tv") "No shows listed." else if (kind == "movie") "No movies listed." else "Nothing listed yet.",
+                    color = Palette.TextDim, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                )
+            }
+            else -> {
+                val rows = credits.chunked(3)
+                items(rows.size, key = { "credits-$kind-$it" }) { i ->
+                    Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        rows[i].forEach { c ->
+                            val show = remember(c) { c.item.toShow() }
+                            val inList = remember(saved, show.id) { hub.library.find(show) != null }
+                            CreditTile(c, show, inList, Modifier.weight(1f)) { onOpen(show.toRef(emptyList())) }
+                        }
+                        repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(32.dp)) }
+    }
+}
+
+@Composable
+private fun CreditTile(c: Credit, show: app.tvremote.core.search.Show, inList: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.tactile(RoundedCornerShape(14.dp), onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh)) {
+            PosterArt(show.poster, show.title, Modifier.fillMaxSize())
+            if (inList) Box(
+                Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).clip(CircleShape).background(Palette.Green),
+                contentAlignment = Alignment.Center,
+            ) { Icon(AppIcons.Check, "In My List", tint = Color.Black, modifier = Modifier.size(15.dp)) }
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(show.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val year = show.year?.let { if (show.isSeries) "$it–" else "$it" } ?: "Coming"
+        Text(
+            listOfNotNull(c.character.takeIf { it.isNotBlank() }?.let { "as $it" }, year).joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
