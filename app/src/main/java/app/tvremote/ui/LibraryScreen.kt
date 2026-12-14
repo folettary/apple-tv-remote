@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -277,7 +278,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
 
             PullRefresh(refreshing, { refresh() }, Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Side margins as content padding (not a clip), so swipe rows can run to the screen's edges.
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (items.isNotEmpty() && ((filter == "tv" && series.isEmpty()) || (filter == "movie" && allMovies.isEmpty()))) item {
                     Text(
                         if (filter == "tv") "No shows saved yet. Tap + on a show in Discover." else "No movies saved yet. Tap + on a movie in Discover.",
@@ -586,12 +588,24 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
     section: String, titles: List<SavedTitle>, card: @Composable (SavedTitle, Modifier) -> Unit,
 ) {
     item(key = "$section-strip") {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+        // As big as a grid poster at most (This week's, three across), but small enough that a
+        // third of a fourth poster shows at the screen's edge, so the row clearly swipes.
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gridCard = (maxWidth - 20.dp) / 3
+        val cardWidth = minOf(gridCard, (maxWidth + 20.dp - 30.dp) / 3.35f)
+        LazyRow(
+            // Runs past the page's side margins to the screen's edges; the first poster still
+            // lines up with the page.
+            Modifier.requiredWidth(maxWidth + 40.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top,
+        ) {
             // Every card in a row takes the same height (strip and one caption line, kept even when
             // empty), so the row never changes height as cards swipe out of view.
             items(titles, key = { it.id }) { t ->
-                androidx.compose.runtime.CompositionLocalProvider(LocalSameHeight provides true) { card(t, Modifier.width(96.dp)) }
+                androidx.compose.runtime.CompositionLocalProvider(LocalSameHeight provides true) { card(t, Modifier.width(cardWidth)) }
             }
+        }
         }
     }
 }
