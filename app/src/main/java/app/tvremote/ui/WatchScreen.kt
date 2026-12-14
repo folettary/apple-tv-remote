@@ -75,7 +75,7 @@ import kotlinx.coroutines.launch
 
 /** Search everything, see where it streams (your services first), tap to play on the TV. */
 @Composable
-fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
+fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> Unit = {}, onOpen: (TitleRef) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by remember { mutableStateOf("") }
     // Voice search: whatever you say becomes the search, and live search takes it from there.
@@ -85,6 +85,8 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { query = it; submitted = it }
     }
     var results by remember { mutableStateOf<List<SearchHit>?>(null) }
+    // Actors whose name matches, shown above the shows and movies.
+    var people by remember { mutableStateOf<List<app.tvremote.core.search.Person>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showAllApps by remember { mutableStateOf(false) }
@@ -124,16 +126,17 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     var retryTick by remember { mutableStateOf(0) }
     LaunchedEffect(if (live) query else submitted, query.isBlank(), retryTick) {
         val q = (if (live) query else submitted).trim()
-        if (query.isBlank()) { results = null; error = null; loading = false; return@LaunchedEffect }
+        if (query.isBlank()) { results = null; people = emptyList(); error = null; loading = false; return@LaunchedEffect }
         if (q.length < 2) {
-            results = null; error = null; loading = false
+            results = null; people = emptyList(); error = null; loading = false
             return@LaunchedEffect
         }
-        hub.cachedSearch(q)?.let { results = it; error = null; loading = false; return@LaunchedEffect }
+        hub.cachedSearch(q)?.let { results = it; people = hub.searchPeople(q); error = null; loading = false; return@LaunchedEffect }
         if (live) delay(350)
         loading = true
         try {
             results = hub.search(q)
+            people = hub.searchPeople(q)
             error = null
         } catch (e: CancellationException) {
             throw e
@@ -210,7 +213,12 @@ fun WatchScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 if (loading && hits == null) items(3) { Placeholder(Modifier.fillMaxWidth().height(150.dp), radius = 22.dp) }
                 error?.let { msg -> item { ErrorCard("Search didn't work", msg) { retryTick++ } } }
                 if (hits != null) {
-                    if (hits.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
+                    if (people.isNotEmpty()) {
+                        item(key = "people-label") { Text("PEOPLE", style = SectionLabel) }
+                        items(people, key = { "person-${it.id}" }) { p -> PersonResult(p) { onPerson(p) } }
+                        if (hits.isNotEmpty()) item(key = "titles-label") { Text("SHOWS AND MOVIES", style = SectionLabel, modifier = Modifier.padding(top = 4.dp)) }
+                    }
+                    if (hits.isEmpty() && people.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
                     items(hits.distinctBy { it.show.id }, key = { it.show.id }) { hit -> ResultCard(hub, hit, onOpen) }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
@@ -376,7 +384,7 @@ private fun SearchField(value: String, loading: Boolean, onChange: (String) -> U
         Icon(AppIcons.Search, null, tint = Palette.TextDim)
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
-            if (value.isEmpty()) Text("Shows, movies…", color = Palette.TextDim, style = MaterialTheme.typography.bodyLarge)
+            if (value.isEmpty()) Text("Shows, movies, actors…", color = Palette.TextDim, style = MaterialTheme.typography.bodyLarge)
             BasicTextField(
                 value = value,
                 onValueChange = onChange,

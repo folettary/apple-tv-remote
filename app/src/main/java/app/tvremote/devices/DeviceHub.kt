@@ -2340,6 +2340,36 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<SearchHit>>>) = size > 40
     }
 
+    private val peopleCache = HashMap<String, List<app.tvremote.core.search.Person>>()
+
+    /** Actors whose name matches the last search for this query (empty without TMDB). */
+    fun searchPeople(query: String): List<app.tvremote.core.search.Person> =
+        synchronized(searchCache) { if (searchCache.containsKey(query.lowercase())) peopleCache[query.lowercase()].orEmpty() else emptyList() }
+
+    private val filmographyCache = java.util.concurrent.ConcurrentHashMap<Int, Pair<Long, app.tvremote.core.search.Filmography>>()
+    private val castCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<app.tvremote.core.search.Person>>>()
+
+    /** An actor's filmography seen in the last day, so their page draws at once. */
+    fun knownFilmography(personId: Int) = filmographyCache[personId]?.takeIf { System.currentTimeMillis() - it.first < 24 * 3_600_000L }?.second
+
+    /** An actor's shows and movies from TMDB (kept a day). Null when TMDB can't be reached. */
+    suspend fun filmography(personId: Int): app.tvremote.core.search.Filmography? {
+        knownFilmography(personId)?.let { return it }
+        val t = tmdb ?: return null
+        return tmdbCall { t.filmography(personId) }?.also { filmographyCache[personId] = System.currentTimeMillis() to it }
+    }
+
+    /** A title's main cast seen in the last day, so the row draws at once. */
+    fun knownCast(showId: String) = castCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 24 * 3_600_000L }?.second
+
+    /** A title's main cast from TMDB (kept a day). Empty for titles TMDB doesn't own. */
+    suspend fun cast(showId: String): List<app.tvremote.core.search.Person> {
+        if (!(showId.startsWith("tv/") || showId.startsWith("movie/"))) return emptyList()
+        knownCast(showId)?.let { return it }
+        val t = tmdb ?: return emptyList()
+        return tmdbCall { t.cast(showId) }?.also { castCache[showId] = System.currentTimeMillis() to it }.orEmpty()
+    }
+
     /** A recent result for this query, if there is one (kept 30 minutes). */
     fun cachedSearch(query: String): List<SearchHit>? = synchronized(searchCache) {
         searchCache[query.lowercase()]?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000L }?.second
@@ -2356,7 +2386,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             val api = async {
                 runCatching {
                     if (t != null) {
-                        Tmdb.rank(query, t.search(query)).take(12)
+                        // The same search call lists matching actors too (shown above the titles).
+                        val (titles, people) = t.searchWithPeople(query)
+                        synchronized(searchCache) { if (peopleCache.size > 60) peopleCache.clear(); peopleCache[query.lowercase()] = people }
+                        Tmdb.rank(query, titles).take(12)
                             .map { item -> async { item.toShow().let { s -> SearchHit(s, tmdbOptions(s.id)) } } }.awaitAll()
                     } else searchClient().searchTitle(query, myApps)
                 }
