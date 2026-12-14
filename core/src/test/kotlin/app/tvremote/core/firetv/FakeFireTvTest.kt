@@ -251,6 +251,10 @@ class FakeFireTvTest {
     fun readsSleep() {
         assertEquals(false, FireTv.parseState("  mWakefulness=Asleep\n").awake)
         assertEquals(true, FireTv.parseState("  mWakefulness=Dreaming\n").awake)
+        assertEquals(true, FireTv.parseState("  mWakefulness=Dreaming\n").dreaming)
+        assertEquals(false, FireTv.parseState("  mWakefulness=Awake\n").dreaming)
+        assertEquals(true, FireTv.wakeIfDreamingCommand().contains("input keyevent ${FtvKey.WAKEUP}"))
+        assertEquals(false, FtvKey.DPAD_CENTER in FireTv.passThroughKeys)
         assertEquals(null, FireTv.parseState("").awake)
         assertEquals("Fire TV Stick 4K", FireTv.modelName("AFTMM"))
         assertEquals(
