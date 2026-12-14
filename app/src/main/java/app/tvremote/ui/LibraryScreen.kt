@@ -332,20 +332,22 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         )
                     }
                 }
+                // Start watching: saved for someday, so one row you swipe sideways (on the Movies page
+                // it's the only ready section, so it stays a grid there).
                 if (startNow.isNotEmpty()) {
                     item { Header(if (filter == "movie") "READY TO WATCH" else "START WATCHING") }
-                    posterRows("startNow", startNow) { t, m ->
+                    val startCard: @Composable (SavedTitle, Modifier) -> Unit = startCard@{ t, m ->
                         if (!t.isSeries) {
-                            val opt = playable(t) ?: return@posterRows
+                            val opt = playable(t) ?: return@startCard
                             PosterCard(
                                 t.poster, t.title, modifier = m,
                                 line1 = opt.serviceName,
                                 onClick = { onOpen(t.toRef()) },
                             )
-                            return@posterRows
+                            return@startCard
                         }
-                        val s = st(t) ?: return@posterRows
-                        val ep = s.nextUp ?: return@posterRows
+                        val s = st(t) ?: return@startCard
+                        val ep = s.nextUp ?: return@startCard
                         val date = s.nextDate?.takeIf { stillAiring(s) }
                         val n = s.unwatched.size
                         PosterCard(
@@ -357,6 +359,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             onClick = { onOpen(t.toRef()) },
                         )
                     }
+                    if (filter == "movie") posterRows("startNow", startNow, startCard)
+                    else posterStrip("startNow", startNow, startCard)
                 }
                 // Coming up: show premieres and movies on their way, in one swipeable row by date.
                 // Nothing here can be played yet, so it doesn't get a grid that pushes the page down.
