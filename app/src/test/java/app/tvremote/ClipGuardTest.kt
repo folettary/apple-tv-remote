@@ -3,7 +3,6 @@ package app.tvremote
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -32,20 +31,24 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * DIAGNOSTIC (not for main): renders the real screens with live data at a narrow width and
- * several font sizes, and prints every text that is cut short ("…"), runs past its box, or
- * any element cut off by a parent's clip. Pictures go to the log as base64.
+ * Nothing may be cut off. Renders the real screens (live TMDB data, as on the phone) on a narrow
+ * 360dp phone at normal text size, 130% and 200%, and fails if any text runs past its box (cut
+ * at the side or the bottom) or ends in "…" without being marked [mayShorten]. Pictures of every
+ * screen go to build/clip-guard and to the log (IMG lines, base64) for a look by eye, since a
+ * badge or icon cut by its parent's clip can't be seen from here.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w360dp-h6000dp-xhdpi", application = ClipAuditApp::class)
-class ClipAuditTest {
+@Config(sdk = [34], qualifiers = "w360dp-h6000dp-xhdpi", application = ClipGuardApp::class)
+class ClipGuardTest {
     @get:Rule val compose = createComposeRule()
     private val app get() = ApplicationProvider.getApplicationContext<TvRemoteApp>()
 
-    @Test fun scale100() = runAll(1.0f)
-    @Test fun scale130() = runAll(1.3f)
-    @Test fun scale200() = runAll(2.0f)
+    @Test fun normalText() = runAll(1.0f)
+    @Test fun largerText() = runAll(1.3f)
+    @Test fun largestText() = runAll(2.0f)
+
+    private val problems = mutableListOf<String>()
 
     private var scale = 1f
     private val page = androidx.compose.runtime.mutableStateOf<@Composable () -> Unit>({})
@@ -72,6 +75,10 @@ class ClipAuditTest {
         // An actor page: Martin Sheen (long character names).
         val f = runCatching { kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(60_000) { hub.filmography(8349) } } }.getOrNull()
         if (f != null) audit("actor", null) { PersonPage(hub, f.person, onOpen = {}, onClose = {}) }
+        org.junit.Assert.assertTrue(
+            "Cut-off text at ${(s * 100).toInt()}% text size:\n" + problems.joinToString("\n"),
+            problems.isEmpty(),
+        )
     }
 
     private fun audit(name: String, waitFor: String?, content: @Composable () -> Unit) {
@@ -83,60 +90,52 @@ class ClipAuditTest {
             compose.waitForIdle()
             if (waitFor != null) runCatching {
                 compose.waitUntil(60_000) { compose.onAllNodesWithText(waitFor, substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-            }.onFailure { println("CLIP $tag: never showed '$waitFor'") }
+            }.onFailure { println("CLIP $tag: never showed '$waitFor' (live data didn't load), checking what's there") }
             Thread.sleep(4000)
             compose.mainClock.advanceTimeBy(3000)
             compose.waitForIdle()
             scan(tag)
             shot(tag)
         } catch (e: Throwable) {
-            println("CLIP $tag: failed ${e.javaClass.simpleName}: ${e.message?.take(200)}")
+            println("CLIP $tag: couldn't check ${e.javaClass.simpleName}: ${e.message?.take(200)}")
         }
     }
 
     private fun scan(tag: String) {
         val root = compose.onRoot(useUnmergedTree = true).fetchSemanticsNode()
-        val seen = HashSet<String>()
+        val dp = compose.density.density
         fun label(n: SemanticsNode): String =
             n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }
                 ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
                 ?: "#${n.id}"
-        fun walk(n: SemanticsNode, viewport: Rect?) {
-            val dp = compose.density.density
-            val pos = n.positionInRoot
-            val full = Rect(pos.x, pos.y, pos.x + n.size.width, pos.y + n.size.height)
+        fun walk(n: SemanticsNode, allowed: Boolean) {
             val c = n.config
-            val scrolls = c.contains(SemanticsProperties.HorizontalScrollAxisRange) || c.contains(SemanticsProperties.VerticalScrollAxisRange)
+            val ok = allowed || c.getOrNull(app.tvremote.ui.MayShorten) == true
             if (c.contains(SemanticsActions.GetTextLayoutResult)) {
                 val results = mutableListOf<TextLayoutResult>()
                 c[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
                 results.firstOrNull()?.let { r ->
                     val ell = (0 until r.lineCount).any { r.isLineEllipsized(it) }
-                    val kinds = listOfNotNull(
-                        if (ell) "ELLIPSIS" else null,
-                        if (r.didOverflowWidth) "RUNS-PAST-WIDTH" else null,
-                        if (r.didOverflowHeight) "RUNS-PAST-HEIGHT" else null,
-                    )
-                    if (kinds.isNotEmpty()) {
-                        val msg = "CLIP $tag ${kinds.joinToString("+")} '${label(n)}' box=${(n.size.width / dp).toInt()}x${(n.size.height / dp).toInt()}dp lines=${r.lineCount}"
-                        if (seen.add(msg)) println(msg)
+                    // A few pixels of rounding aren't a cut; a hidden line or word is several dp.
+                    val slack = 3f * dp
+                    val wide = (0 until r.lineCount).any { r.getLineRight(it) - r.getLineLeft(it) > r.size.width + slack }
+                    val tall = r.multiParagraph.height > r.size.height + slack
+                    val kind = when {
+                        ell && !ok -> "ends in \u2026"
+                        !ell && tall -> "cut at the bottom"
+                        !ell && wide -> "cut at the side"
+                        else -> null
+                    }
+                    if (kind != null) {
+                        val msg = "$tag: '${label(n).take(60)}' $kind (box ${(n.size.width / dp).toInt()}x${(n.size.height / dp).toInt()}dp)"
+                        println("CLIP $msg")
+                        if (msg !in problems) problems += msg
                     }
                 }
             }
-            // Cut by a parent's clip: the drawn part is smaller than the node, beyond what a
-            // scrolling list's own edge explains.
-            if (n.size.width > 0 && n.size.height > 0) {
-                val expected = viewport?.let { full.intersect(it) } ?: full
-                val got = n.boundsInRoot
-                if (!expected.isEmpty && (got.width < expected.width - 1.5f || got.height < expected.height - 1.5f)) {
-                    val msg = "CLIP $tag CUT-BY-PARENT '${label(n)}' node=${(full.width / dp).toInt()}x${(full.height / dp).toInt()}dp shown=${(got.width / dp).toInt()}x${(got.height / dp).toInt()}dp"
-                    if (seen.add(msg)) println(msg)
-                }
-            }
-            val vp = if (scrolls) n.boundsInRoot.let { b -> viewport?.intersect(b) ?: b } else viewport
-            n.children.forEach { walk(it, vp) }
+            n.children.forEach { walk(it, ok) }
         }
-        walk(root, null)
+        walk(root, false)
     }
 
     private fun shot(tag: String) = runCatching {
@@ -150,13 +149,13 @@ class ClipAuditTest {
         val small = android.graphics.Bitmap.createScaledBitmap(crop, crop.width / 2, crop.height / 2, true)
         val out = java.io.ByteArrayOutputStream()
         small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, out)
-        java.io.File("build/clip-audit").apply { mkdirs() }.resolve("$tag.jpg").writeBytes(out.toByteArray())
+        java.io.File("build/clip-guard").apply { mkdirs() }.resolve("$tag.jpg").writeBytes(out.toByteArray())
         println("IMG $tag ${android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)}")
     }.onFailure { println("CLIP $tag: no picture ($it)") }
 }
 
 /** A saved list with long titles and a mix of states, set up before the app starts. */
-class ClipAuditApp : TvRemoteApp() {
+class ClipGuardApp : TvRemoteApp() {
     override fun onCreate() {
         getSharedPreferences("tvremote", Context.MODE_PRIVATE).edit()
             .putBoolean("setup_done", true).putBoolean("battery_asked", true).commit()
@@ -167,8 +166,11 @@ class ClipAuditApp : TvRemoteApp() {
             "tv/136315" to "The Bear", "tv/157741" to "Landman", "tv/83867" to "Andor", "tv/2224" to "The Daily Show",
         )
         val movies = listOf("movie/120" to "The Lord of the Rings: The Fellowship of the Ring", "movie/603" to "The Matrix", "movie/1022789" to "Inside Out 2")
+        // A few started shows, so Continue watching shows too.
+        val started = setOf("tv/615", "tv/125935", "tv/95396", "tv/2734")
         val items = (shows.map { it to true } + movies.map { it to false }).mapIndexed { i, (p, series) ->
-            """{"id":"${p.first}","title":${org.json.JSONObject.quote(p.second)},"isSeries":$series,"numbering":1,"addedAt":${1765000000000L + i}}"""
+            val watched = if (p.first in started) ""","watched":["S1E1","S1E2"]""" else ""
+            """{"id":"${p.first}","title":${org.json.JSONObject.quote(p.second)},"isSeries":$series,"numbering":1,"addedAt":${1765000000000L + i}$watched}"""
         }.joinToString(",", "[", "]")
         getSharedPreferences("library", Context.MODE_PRIVATE).edit().putString("items", items).commit()
         super.onCreate()

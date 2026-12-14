@@ -67,7 +67,7 @@ fun StartingCard(hub: DeviceHub, modifier: Modifier = Modifier) {
                     )
                     Text(
                         l?.title ?: a?.text ?: "", style = MaterialTheme.typography.titleSmall, color = Palette.Text,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
                     )
                 }
                 StageIcon(l?.stage, a?.stage)

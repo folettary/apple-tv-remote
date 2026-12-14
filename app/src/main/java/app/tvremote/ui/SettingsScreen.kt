@@ -307,7 +307,7 @@ private fun HousePage(hub: DeviceHub, id: String, onOpenRoom: (String) -> Unit, 
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton(Modifier.padding(end = 12.dp), onClick = onBack)
             Text(
-                house.name, style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, maxLines = 1,
+                house.name, style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp,
                 modifier = Modifier.weight(1f).clickable { renaming = true },
             )
             AppIconButton(AppIcons.Edit, "Rename house", size = 36.dp, iconSize = 17.dp, tint = Palette.TextDim) { renaming = true }
@@ -384,7 +384,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton(Modifier.padding(end = 12.dp), onClick = onBack)
             Text(
-                name, style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, maxLines = 1,
+                name, style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp,
                 modifier = Modifier.weight(1f).clickable { renamingRoom = true },
             )
             AppIconButton(AppIcons.Edit, "Rename room", size = 36.dp, iconSize = 17.dp, tint = Palette.TextDim) { renamingRoom = true }
@@ -529,7 +529,7 @@ private fun DeviceCard(
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f, fill = false)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(title, style = MaterialTheme.typography.titleMedium)
                 if (!type.equals(title, ignoreCase = true)) Text(type, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
             }
             if (info != null) InfoButton(title, info)
@@ -1179,8 +1179,8 @@ private fun NavRow(title: String, subtitle: String? = null, trailing: String? = 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2)
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
         }
         if (trailing != null) Text(
             trailing, style = MaterialTheme.typography.labelLarge, color = Palette.Text,
@@ -1421,8 +1421,8 @@ private fun RankedApps(hub: DeviceHub, order: List<String>, onOrder: (List<Strin
                     AppIconImage(svc, RoundedCornerShape(9.dp), Modifier.size(36.dp), fallbackText = 9.sp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(svc.displayName, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                        appNote(hub, id)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1) }
+                        Text(svc.displayName, style = MaterialTheme.typography.bodyLarge)
+                        appNote(hub, id)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
                     }
                     Box(
                         Modifier.size(48.dp).pointerInputDrag(
@@ -1548,7 +1548,7 @@ private fun PrimeChannelsSection(hub: DeviceHub, enabled: Boolean) {
                     ) {
                         ChannelIconImage(ch.name, ch.logo, RoundedCornerShape(8.dp), Modifier.size(32.dp))
                         Spacer(Modifier.width(12.dp))
-                        Text(ch.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                        Text(ch.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                         Box(
                             Modifier.size(24.dp).clip(CircleShape).background(if (on) Palette.Accent else Palette.SurfaceHighest),
                             contentAlignment = Alignment.Center,

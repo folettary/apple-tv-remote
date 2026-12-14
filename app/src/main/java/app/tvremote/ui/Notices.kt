@@ -105,7 +105,7 @@ fun NoticeHost(hub: DeviceHub, modifier: Modifier = Modifier) {
             }
             Text(
                 shown.text, color = Palette.Text, style = MaterialTheme.typography.bodyMedium,
-                maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                modifier = Modifier.weight(1f, fill = false),
             )
             if (shown.count > 1) {
                 Spacer(Modifier.width(8.dp))
@@ -160,7 +160,7 @@ fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
                     Spacer(Modifier.height(2.dp))
                     Text(
                         item.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                        color = if (on) Palette.Text else Palette.TextDim, maxLines = 1,
+                        color = if (on) Palette.Text else Palette.TextDim, maxLines = 1, softWrap = false,
                     )
                 }
             }

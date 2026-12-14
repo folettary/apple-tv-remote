@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.sp
 import app.tvremote.TvRemoteApp
 import app.tvremote.core.search.StreamingService
@@ -37,8 +39,14 @@ fun AppIconImage(service: StreamingService, shape: Shape, modifier: Modifier = M
             .let { if (it == Color.Black) Palette.SurfaceHighest else it }
     }
     Box(modifier.clip(shape).background(brand), contentAlignment = Alignment.Center) {
+        // A small badge can't hold "Paramount+": it shows the first letter, sized to the badge.
         val fallback = @Composable {
-            Text(service.displayName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = fallbackText, maxLines = 2)
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (maxWidth < 48.dp) {
+                    val px = with(androidx.compose.ui.platform.LocalDensity.current) { (maxWidth * 0.55f).toSp() }
+                    Text(service.displayName.take(1), color = Color.White, fontWeight = FontWeight.Bold, fontSize = px, maxLines = 1, softWrap = false)
+                } else Text(service.displayName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = fallbackText, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
         }
         if (url == null) fallback()
         else SubcomposeAsyncImage(
@@ -59,7 +67,7 @@ fun ChannelIconImage(name: String, logo: String?, shape: Shape, modifier: Modifi
     val key = TvRemoteApp.instance.hub.channelIconKey(name)
     val url = logo ?: prefs.iconUrl(key)
     Box(modifier.clip(shape).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
-        val fallback = @Composable { Text(name.take(3), color = Color.White, fontWeight = FontWeight.Bold, fontSize = fallbackText, maxLines = 1) }
+        val fallback = @Composable { FitText(name.take(3), color = Color.White, style = androidx.compose.ui.text.TextStyle(fontWeight = FontWeight.Bold), fontSize = fallbackText, modifier = Modifier.padding(horizontal = 2.dp)) }
         if (url == null) fallback()
         else SubcomposeAsyncImage(
             model = url,

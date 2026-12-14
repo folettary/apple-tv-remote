@@ -152,7 +152,8 @@ fun AppButton(
         Icon(icon, null, Modifier.size(if (small) 16.dp else 18.dp))
         Spacer(Modifier.width(if (small) 6.dp else 8.dp))
     }
-    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // Wraps to a second line with large text rather than ending in "…".
+    Text(label, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f, fill = false))
 }
 
 /**

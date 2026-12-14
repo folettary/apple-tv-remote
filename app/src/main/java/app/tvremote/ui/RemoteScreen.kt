@@ -131,12 +131,12 @@ private fun NowPlayingStrip(hub: DeviceHub) {
                     Text(
                         n.title ?: if (n.paused) "Paused" else "Playing",
                         style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
                     )
                     n.subtitle?.let {
                         Text(
                             it, style = MaterialTheme.typography.bodySmall, color = Palette.Text, maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
                         )
                     }
                     Text(
@@ -144,8 +144,7 @@ private fun NowPlayingStrip(hub: DeviceHub) {
                             if (n.title != null && n.paused) "Paused" else null,
                             listOfNotNull(n.app?.takeIf { it != n.title }, "on ${n.device}").joinToString(" "),
                         ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                     )
                 }
                 val skips = pos != null && n.canSkip
@@ -356,7 +355,7 @@ private fun HouseUnder(hub: DeviceHub, onClick: () -> Unit, button: @Composable 
                 style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 color = if (house.second == Palette.Green) Palette.Text else Palette.TextDim,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(
+                modifier = Modifier.mayShorten().clickable(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                     indication = null,
                 ) { Haptics.click(); onClick() },
@@ -484,7 +483,7 @@ private fun TvSwitcher(
                 color = if (small) Palette.TextDim else Palette.Text,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
+                modifier = Modifier.weight(1f, fill = false).mayShorten(),
             )
             Icon(AppIcons.ExpandMore, if (playTarget) "Play on another TV" else "Switch TV", tint = Palette.TextDim, modifier = if (small) Modifier.size(18.dp) else Modifier)
         }
@@ -856,7 +855,7 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
                         ) {
                             AppIconImage(svc, RoundedCornerShape(18.dp), Modifier.fillMaxWidth().aspectRatio(1f))
                             Spacer(Modifier.height(6.dp))
-                            Text(svc.displayName, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1)
+                            Text(svc.displayName, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                     }
                     repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
