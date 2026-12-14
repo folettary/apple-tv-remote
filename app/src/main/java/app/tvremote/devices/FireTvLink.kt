@@ -184,16 +184,32 @@ class FireTvLink(
         return null
     }
 
-    /** Runs [command] on the connection; if that connection turns out dead, once more on a fresh one. */
+    /**
+     * Runs [command] on the connection; if that connection turns out dead, once more on a fresh one.
+     * A connection can die without closing (the Fire TV dozing behind its screensaver, or the Wi-Fi
+     * dropping it): then every command just times out. So when one doesn't answer, a quick echo
+     * tells a slow device from a dead link, and a dead link is dropped for a fresh one.
+     */
     suspend fun shell(command: String, timeoutMs: Long = 10_000): String {
         val c = connection()
         return try {
             withContext(Dispatchers.IO) { c.shell(command, timeoutMs) }
         } catch (e: IOException) {
-            if (c.alive) throw e // the device answered badly; the connection itself is fine
+            if (c.alive) {
+                val answers = withContext(Dispatchers.IO) { runCatching { c.shell("echo ok", 2500) }.isSuccess }
+                if (answers) throw e // the device answered badly; the connection itself is fine
+                note("connection stopped answering; opening a fresh one")
+                drop(c)
+            }
             val fresh = connection()
             withContext(Dispatchers.IO) { fresh.shell(command, timeoutMs) }
         }
+    }
+
+    /** Forgets a connection that has gone quiet, so the next command opens a fresh one. */
+    private fun drop(c: AdbConnection) {
+        if (conn === c) conn = null
+        c.close()
     }
 
     // ------------------------------------------------------------------ keys
@@ -205,15 +221,48 @@ class FireTvLink(
     private class KeyPress(val code: Int, val done: CompletableDeferred<Unit> = CompletableDeferred())
     private val keys = Channel<KeyPress>(Channel.UNLIMITED)
 
+    /** When keys last went through, to know whether the screensaver may have come on since. */
+    @Volatile private var lastKeysAt = 0L
+    /** The last look at the Fire TV ([refresh]) found its screensaver up. */
+    @Volatile private var sawScreensaver = false
+
+    /**
+     * The screensaver may be up: the last look saw it, or nothing has been pressed for a while
+     * (the Fire TV's shortest screensaver wait is 5 minutes; checking after 45 seconds keeps a
+     * burst of presses fast while never missing it).
+     */
+    private fun mayBeDreaming() = sawScreensaver || System.currentTimeMillis() - lastKeysAt > 45_000
+
     init {
         scope.launch {
             for (first in keys) {
                 val batch = mutableListOf(first)
                 while (batch.size < 12) batch += keys.tryReceive().getOrNull() ?: break
-                val r = runCatching { shell(FireTv.keyCommand(batch.map { it.code })) }
+                val codes = batch.map { it.code }
+                // The screensaver swallows the first key, so a press would seem to do nothing: wake it first.
+                val wake = codes.any { it !in FireTv.passThroughKeys } && mayBeDreaming()
+                val cmd = (if (wake) FireTv.wakeIfDreamingCommand() else "") + FireTv.keyCommand(codes)
+                val r = runCatching { shell(cmd) }
+                r.getOrNull()?.let { out ->
+                    lastKeysAt = System.currentTimeMillis()
+                    if (wake) sawScreensaver = false
+                    if (out.contains(FireTv.WOKE_MARK)) note("screensaver was on: woke the Fire TV, then sent keys $codes")
+                }
                 batch.forEach { p -> r.exceptionOrNull()?.let { p.done.completeExceptionally(it) } ?: p.done.complete(Unit) }
             }
         }
+    }
+
+    /**
+     * Wakes the Fire TV if its screensaver is up. An app opened under the screensaver stays
+     * hidden behind it, so this runs before launches (after a [refresh]).
+     */
+    private suspend fun wakeFromScreensaver() {
+        if (!sawScreensaver) return
+        val out = runCatching { shell(FireTv.wakeIfDreamingCommand().trimEnd().removeSuffix(";"), 5000) }.getOrNull() ?: return
+        sawScreensaver = false
+        lastKeysAt = System.currentTimeMillis()
+        if (out.contains(FireTv.WOKE_MARK)) note("screensaver was on: woke the Fire TV before opening")
     }
 
     suspend fun key(code: Int) {
@@ -231,6 +280,7 @@ class FireTvLink(
             return _isOn.value
         }
         st.awake?.let { _isOn.value = it }
+        if (st.awake != null) sawScreensaver = st.dreaming
         frontPackage = st.app
         frontActivity = st.activity
         _app.value = st.app?.let { FireTv.appName(it) }
@@ -302,6 +352,7 @@ class FireTvLink(
 
     private suspend fun tryLaunch(pkg: String): Boolean {
         runCatching { refresh() }
+        wakeFromScreensaver()
         val before = frontActivity
         val resolved = tracked(FireTv.resolveLauncherCommand(pkg))?.let { FireTv.parseComponents(it) }.orEmpty()
         val cmds = (if (pkg == FireTv.PRIME) FireTv.PRIME_ACTIVITIES.map { "am start -n $it" } else emptyList()) +
@@ -317,6 +368,7 @@ class FireTvLink(
     /** Opens [url] in [pkg]; false if the app wouldn't take it (then the caller opens the app instead). */
     suspend fun openLink(url: String, pkg: String?): Boolean {
         runCatching { refresh() }
+        wakeFromScreensaver()
         val before = frontActivity
         if (pkg == null) {
             val out = tracked(FireTv.viewCommand(url, null)) ?: return false
