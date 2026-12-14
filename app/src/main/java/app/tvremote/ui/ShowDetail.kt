@@ -701,7 +701,9 @@ private fun EpisodeRow(
     val best = if (ep.aired) ep.options.firstOrNull() else null
     hub.prefs.changes.collectAsState().value
     // More than one way to watch after paid ones are hidden: worth listing under the row.
-    val listable = ep.aired && shownOptions(ep.options, hub.prefs.hidePaidWhenMine).size > 1
+    // Where it plays, listed when expanded even with one app (From's season 4, only on MGM+ in
+    // Prime Video, showed nothing there in build 297).
+    val listable = ep.aired && shownOptions(ep.options, hub.prefs.hidePaidWhenMine).isNotEmpty()
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(12.dp),
     ) {
