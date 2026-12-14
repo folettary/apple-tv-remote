@@ -2,11 +2,14 @@ package app.tvremote
 
 import android.content.Context
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import app.tvremote.ui.MainActivity
 import org.junit.Rule
 import org.junit.Test
@@ -26,6 +29,24 @@ import org.robolectric.annotation.Config
 class MyListScaleTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    /**
+     * Some My List sections are rows you swipe sideways, so a title can be off to the right (not
+     * drawn yet). Swipe each scrollable row to it, retrying while the list is still loading.
+     */
+    private fun reveal(card: SemanticsMatcher) {
+        fun found() = compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty()
+        val end = System.currentTimeMillis() + 120_000
+        while (!found()) {
+            if (System.currentTimeMillis() > end) throw AssertionError("Never found $card in My List")
+            val scrollers = compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size
+            for (i in 0 until scrollers) {
+                if (found()) break
+                runCatching { compose.onAllNodes(hasScrollToNodeAction())[i].performScrollToNode(card) }
+            }
+            if (!found()) { Thread.sleep(1_000); compose.waitForIdle() }
+        }
+    }
+
     @Test fun bigListStillOpensTitlesPromptly() {
         org.robolectric.shadows.ShadowLog.stream = System.out
         val myList = hasText("My List") and hasClickAction()
@@ -33,7 +54,7 @@ class MyListScaleTest {
         compose.onAllNodes(myList)[0].performClick()
         for (title in listOf("Yellowjackets", "The Simpsons", "Futurama")) {
             val card = (hasText(title, substring = true) or hasContentDescription(title, substring = true)) and hasClickAction()
-            compose.waitUntil(120_000) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+            reveal(card)
             compose.onAllNodes(card)[0].performClick()
             val t0 = System.currentTimeMillis()
             compose.waitUntil(120_000) { compose.onAllNodesWithText("Season", substring = true).fetchSemanticsNodes().isNotEmpty() }
