@@ -62,6 +62,12 @@ data class SavedTitle(
      * (-180 = 9 PM the night before). Null: the app's usual time for the app it streams on.
      */
     val streamMinutes: Int? = null,
+    /**
+     * When you last watched it, as far as the app can tell (epoch ms): Play pressed here, an
+     * episode marked watched, or the Apple TV reporting it playing. Null until then (older saves).
+     * Sorts Continue watching; never changes the watched marks.
+     */
+    val lastWatchedAt: Long? = null,
 ) {
     /** Since when you record it; before this field existed, the day YouTube TV support shipped. */
     val recordingSince: LocalDate get() = recordedSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: RECORDING_SHIPPED
@@ -69,6 +75,9 @@ data class SavedTitle(
 
 /** The day "I record this" shipped (build 170): titles turned on before [SavedTitle.recordedSince] existed. */
 val RECORDING_SHIPPED: LocalDate = LocalDate.of(2026, 12, 11)
+
+/** How often a title that keeps playing updates [SavedTitle.lastWatchedAt]. */
+private const val TOUCH_EVERY_MS = 5 * 60_000L
 
 /** [SavedTitle.numbering] once watched marks follow TMDB's season and episode numbers. */
 const val NUMBERING_TMDB = 1
@@ -484,11 +493,30 @@ class Library(context: Context, private val hub: DeviceHub) {
 
     fun setWatched(alias: String, keys: Collection<String>, watched: Boolean) {
         val id = byId(alias)?.id ?: alias
+        val now = System.currentTimeMillis()
         save(
             _items.value.map {
-                if (it.id != id) it else it.copy(watched = if (watched) it.watched + keys else it.watched - keys.toSet())
+                if (it.id != id) it else it.copy(
+                    watched = if (watched) it.watched + keys else it.watched - keys.toSet(),
+                    lastWatchedAt = if (watched) now else it.lastWatchedAt,
+                )
             },
         )
+    }
+
+    /**
+     * Notes that you're watching the saved title named [title] now (Play pressed here, or the
+     * Apple TV says it's playing). At most once every few minutes per title, so a playing show
+     * doesn't rewrite the saved list every second. Only [SavedTitle.lastWatchedAt] changes.
+     */
+    fun touchByTitle(title: String) {
+        val name = title.trim()
+        if (name.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val hits = _items.value.filter { it.title.equals(name, ignoreCase = true) && now - (it.lastWatchedAt ?: 0L) > TOUCH_EVERY_MS }
+        if (hits.isEmpty()) return
+        val ids = hits.map { it.id }.toSet()
+        save(_items.value.map { if (it.id in ids) it.copy(lastWatchedAt = now) else it })
     }
 
     /** Every episode of a series, oldest first, with air dates and watch options. */

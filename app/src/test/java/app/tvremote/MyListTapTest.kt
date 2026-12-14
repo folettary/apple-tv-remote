@@ -31,10 +31,11 @@ class MyListTapTest {
     private fun tapTitle(title: String, waitFor: String) {
         val card = (hasText(title, substring = true) or hasContentDescription(title, substring = true)) and hasClickAction()
         try {
-            compose.waitUntil(60_000) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+            compose.reveal(card, 60_000)
+            val i = compose.shownIndex(card)
             val nodes = compose.onAllNodes(card).fetchSemanticsNodes()
-            println("TAP $title: ${nodes.size} matches, first at ${nodes[0].boundsInRoot}")
-            compose.onAllNodes(card)[0].performClick()
+            println("TAP $title: ${nodes.size} matches, tapping one at ${nodes[i].boundsInRoot}")
+            compose.onAllNodes(card)[i].performClick()
             val t0 = System.currentTimeMillis()
             compose.waitForIdle()
             println("TAP $title: idle after ${System.currentTimeMillis() - t0} ms; page open = ${compose.onAllNodes(hasContentDescription("Back")).fetchSemanticsNodes().size}")
