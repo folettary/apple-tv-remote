@@ -95,4 +95,18 @@ class StreamingSearchTest {
         assertEquals("disney" to true, opt.serviceId to opt.included)
         assertEquals(true, opt.viaHulu)
     }
+
+    @Test
+    fun huluChannelAddonIsNotDisney() {
+        // Dexter: Resurrection, build 287: the Paramount+ with Showtime add-on sold inside Hulu
+        // showed as "Play on Disney+ · Hulu in Disney+".
+        val body = """[{"itemType":"show","showType":"series","id":"8","title":"Dexter: Resurrection","streamingOptions":{"us":[
+            {"service":{"id":"paramount","name":"Paramount+"},"type":"subscription","link":"https://www.paramountplus.com/x"},
+            {"service":{"id":"hulu","name":"Hulu"},"type":"addon","link":"https://www.hulu.com/x","addon":{"id":"paramountplusshowtime","name":"Paramount+ with Showtime"}}]}}]"""
+        val opts = StreamingSearch("k").parse(body, setOf("disney", "paramount")).single().options
+        assertEquals(listOf("paramount"), opts.filter { it.included }.map { it.serviceId })
+        val addon = opts.single { it.serviceId != "paramount" }
+        assertEquals("addon" to false, addon.kind to addon.included)
+        assertEquals(false, addon.viaHulu)
+    }
 }

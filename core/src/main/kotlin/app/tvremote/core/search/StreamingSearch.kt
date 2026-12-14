@@ -328,7 +328,9 @@ class StreamingSearch(
         return raw
             .mapNotNull { o ->
                 // Hulu titles are watched inside Disney+ when the user has Disney+ (the Hulu tile in Disney+).
-                val huluInDisney = o.service.id == "hulu" && o.type in setOf("subscription", "free", "addon") && ("disney" in myServices || "hulu" in myServices)
+                // A Hulu add-on is a paid channel inside Hulu (Paramount+ with Showtime for Dexter:
+                // Resurrection), not a Hulu title: it stays a paid add-on, never "Play on Disney+".
+                val huluInDisney = o.service.id == "hulu" && (o.type == "subscription" || o.type == "free") && ("disney" in myServices || "hulu" in myServices)
                 if (huluInDisney && hasDisney) return@mapNotNull null // Disney+ already lists it directly
                 val serviceId = if (huluInDisney) "disney" else o.service.id
                 val channelMine = yourChannel(o)
