@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import app.tvremote.ui.MainActivity
@@ -33,8 +34,17 @@ class MyListScaleTest {
      * Some My List sections are rows you swipe sideways, so a title can be off to the right (not
      * drawn yet). Swipe each scrollable row to it, retrying while the list is still loading.
      */
+    /** The first match that's on screen (the pager keeps the Shows and Movies pages drawn off to the side). */
+    private fun shownIndex(card: SemanticsMatcher): Int {
+        val width = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
+        return compose.onAllNodes(card).fetchSemanticsNodes().indexOfFirst {
+            val b = it.boundsInRoot
+            b.width > 0f && b.left >= 0f && b.right <= width
+        }
+    }
+
     private fun reveal(card: SemanticsMatcher) {
-        fun found() = compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty()
+        fun found() = shownIndex(card) >= 0
         val end = System.currentTimeMillis() + 120_000
         while (!found()) {
             if (System.currentTimeMillis() > end) throw AssertionError("Never found $card in My List")
@@ -55,7 +65,7 @@ class MyListScaleTest {
         for (title in listOf("Yellowjackets", "The Simpsons", "Futurama")) {
             val card = (hasText(title, substring = true) or hasContentDescription(title, substring = true)) and hasClickAction()
             reveal(card)
-            compose.onAllNodes(card)[0].performClick()
+            compose.onAllNodes(card)[shownIndex(card)].performClick()
             val t0 = System.currentTimeMillis()
             compose.waitUntil(120_000) { compose.onAllNodesWithText("Season", substring = true).fetchSemanticsNodes().isNotEmpty() }
             val took = System.currentTimeMillis() - t0
