@@ -54,6 +54,14 @@ jobs:
           path: app/build/clip-guard
           if-no-files-found: ignore
 
+      # Frames of title and actor pages loading (LoadingJumpTest): skeleton, reveal, final.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loading-frames
+          path: app/build/loading-frames
+          if-no-files-found: ignore
+
       # The same pictures in the log, for a reviewer who can read logs but not download artifacts.
       - name: House indicator pictures (base64)
         if: always() && github.event_name == 'pull_request'

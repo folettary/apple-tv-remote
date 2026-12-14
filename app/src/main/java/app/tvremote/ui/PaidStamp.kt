@@ -53,5 +53,10 @@ fun PaidStampFor(hub: DeviceHub, showId: String, imdbId: String? = null, known: 
             value = runCatching { hub.availability(showId, imdbId) }.getOrNull()?.let(DeviceHub::isPaid) ?: false
         }
     }
-    if (paid) PaidStamp(compact, modifier)
+    // Fades in when its answer comes in after the page is up (a known answer shows at once).
+    androidx.compose.animation.AnimatedVisibility(
+        paid, modifier,
+        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)),
+        exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)),
+    ) { PaidStamp(compact) }
 }
