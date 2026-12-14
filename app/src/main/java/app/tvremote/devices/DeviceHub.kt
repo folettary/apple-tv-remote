@@ -2370,6 +2370,18 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return tmdbCall { t.filmography(personId) }?.also { filmographyCache[personId] = System.currentTimeMillis() to it }
     }
 
+    private val runYearsCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** A series' years as "2017–2022" (ended) or "2023–" (running), from TMDB, kept for the session. */
+    fun knownRunYears(showId: String): String? = runYearsCache[showId]
+
+    suspend fun runYears(showId: String): String? {
+        runYearsCache[showId]?.let { return it }
+        if (!showId.startsWith("tv/")) return null
+        val t = tmdb ?: return null
+        return tmdbCall { t.details(showId) }?.runYears()?.also { runYearsCache[showId] = it }
+    }
+
     /** A title's main cast seen in the last day, so the row draws at once. */
     fun knownCast(showId: String) = castCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 24 * 3_600_000L }?.second
 

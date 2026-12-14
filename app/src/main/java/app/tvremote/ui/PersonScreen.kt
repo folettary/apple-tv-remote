@@ -98,7 +98,7 @@ fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             cast.forEach { p ->
                 Column(
-                    Modifier.width(82.dp).tactile(RoundedCornerShape(14.dp)) { onPerson(p) }.padding(vertical = 4.dp, horizontal = 4.dp),
+                    Modifier.width(82.dp).tactile(RoundedCornerShape(10.dp)) { onPerson(p) }.padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Headshot(p, 64.dp)
@@ -178,7 +178,11 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
                         rows[i].forEach { c ->
                             val show = remember(c) { c.item.toShow() }
                             val inList = remember(saved, show.id) { hub.library.find(show) != null }
-                            CreditTile(c, show, inList, Modifier.weight(1f)) { onOpen(show.toRef(emptyList())) }
+                            // A series' end year isn't in the credits list: its details say when it ended.
+                            val years by androidx.compose.runtime.produceState(hub.knownRunYears(show.id), show.id) {
+                                if (value == null && show.isSeries) value = runCatching { hub.runYears(show.id) }.getOrNull()
+                            }
+                            CreditTile(c, show, years, inList, Modifier.weight(1f)) { onOpen(show.toRef(emptyList())) }
                         }
                         repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                     }
@@ -190,8 +194,10 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
 }
 
 @Composable
-private fun CreditTile(c: Credit, show: app.tvremote.core.search.Show, inList: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.tactile(RoundedCornerShape(14.dp), onClick = onClick)) {
+private fun CreditTile(c: Credit, show: app.tvremote.core.search.Show, runYears: String?, inList: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    // Only the poster's corners are rounded: a rounded clip on the whole tile cut off the first
+    // letter of the caption's last line.
+    Column(modifier.tactile(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp), onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh)) {
             PosterArt(show.poster, show.title, Modifier.fillMaxSize())
             if (inList) Box(
@@ -201,10 +207,14 @@ private fun CreditTile(c: Credit, show: app.tvremote.core.search.Show, inList: B
         }
         Spacer(Modifier.height(5.dp))
         Text(show.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val year = show.year?.let { if (show.isSeries) "$it–" else "$it" } ?: "Coming"
+        // Part and year on their own lines, each cut short with "…" rather than wrapping.
+        if (c.character.isNotBlank()) Text(
+            "as ${c.character}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false,
+        )
         Text(
-            listOfNotNull(c.character.takeIf { it.isNotBlank() }?.let { "as $it" }, year).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            (if (show.isSeries) runYears ?: show.year?.let { "$it–" } else show.year?.toString()) ?: "Coming",
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1,
         )
     }
 }

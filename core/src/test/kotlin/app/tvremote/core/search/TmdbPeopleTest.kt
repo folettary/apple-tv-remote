@@ -60,4 +60,11 @@ class TmdbPeopleTest {
         val movie = People.cast(members.map { it.copy(character = "Part ${it.id}") }, series = false, max = 2)
         assertEquals(listOf("Guest Star", "Second"), movie.map { it.name })
     }
+
+    @Test fun seriesRunYears() {
+        assertEquals("2017–2022", TmdbItem(1, "tv", firstAirDate = "2017-07-21", status = "Ended", lastAirDate = "2022-04-29").runYears())
+        assertEquals("2020", TmdbItem(1, "tv", firstAirDate = "2020-01-12", status = "Ended", lastAirDate = "2020-03-08").runYears())
+        assertEquals("2023–", TmdbItem(1, "tv", firstAirDate = "2023-01-15", status = "Returning Series", lastAirDate = "2025-05-25").runYears())
+        assertEquals("2014–2015", TmdbItem(1, "tv", firstAirDate = "2014-01-01", status = "Canceled", lastAirDate = "2015-06-01").runYears())
+    }
 }
