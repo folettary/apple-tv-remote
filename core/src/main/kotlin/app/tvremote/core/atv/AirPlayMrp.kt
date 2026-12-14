@@ -610,7 +610,8 @@ class AirPlayMrp(
     }
 
     private val seen = java.util.TreeMap<Int, Int>()
-    @Volatile private var lastMessageAt = 0L
+    /** When the Apple TV last sent anything on this session. */
+    @Volatile var lastMessageAt = 0L; private set
 
     private fun handle(m: PbMessage) {
         synchronized(seen) { seen.merge(m.int(1)?.toInt() ?: -1, 1, Int::plus) }

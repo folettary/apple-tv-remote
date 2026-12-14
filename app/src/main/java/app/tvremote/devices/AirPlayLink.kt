@@ -59,6 +59,7 @@ class AirPlayLink(
                 mrp = m
                 _status.value = AirPlayStatus.CONNECTED
                 val upAt = System.currentTimeMillis()
+                connectedAt = upAt
                 // Ask for the current item right away instead of waiting for the Apple TV to push one.
                 scope.launch { delay(500); runCatching { m.refresh() } }
                 val relay = scope.launch { m.nowPlaying.collect { _nowPlaying.value = it } }
@@ -110,6 +111,25 @@ class AirPlayLink(
     suspend fun seek(seconds: Double) {
         val m = mrp ?: throw IOException("Now Playing isn't connected to the Apple TV yet")
         m.seek(seconds)
+    }
+
+    @Volatile private var connectedAt = 0L
+    @Volatile private var staleRestartAt = 0L
+
+    /**
+     * Reopens the session when it has sent nothing since [since]. The Apple TV gives a session
+     * a full snapshot when it opens, then often goes quiet: it sends "disconnected"
+     * (SET_CONNECTION_STATE 3) and no updates after that, so a new app (Disney+) never shows up.
+     * A fresh session is the reliable way to learn what's on now. It happens at most once every
+     * 2 minutes, and never to a session younger than a minute, because reopening sessions in a
+     * loop (build 270) is what makes the Apple TV stop answering.
+     */
+    fun restartIfQuietSince(since: Long) {
+        val m = mrp ?: return
+        val now = System.currentTimeMillis()
+        if (m.lastMessageAt >= since || now - connectedAt < 60_000L || now - staleRestartAt < 120_000L) return
+        staleRestartAt = now
+        restart()
     }
 
     /** Asks the Apple TV for what's playing again; quietly does nothing when not connected. */
