@@ -122,6 +122,10 @@ class Prefs(context: Context) {
     var preferYttv: Boolean
         get() = sp.getBoolean("prefer_yttv", true)
         set(v) = edit { putBoolean("prefer_yttv", v) }
+    /** Title pages leave out rent, buy and add-ons when one of your apps has the title (or episode). */
+    var hidePaidWhenMine: Boolean
+        get() = sp.getBoolean("hide_paid_when_mine", true)
+        set(v) = edit { putBoolean("hide_paid_when_mine", v) }
     /** YouTube TV is one of your apps, so its channel list counts. */
     val hasYttv: Boolean get() = "youtubetv" in myServices
 

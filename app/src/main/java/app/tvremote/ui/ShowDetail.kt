@@ -603,6 +603,14 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
     }
 }
 
+/**
+ * The options a title page lists. With "Only my apps when I have it" on (the default), paid ways
+ * (rent, buy, add-ons, apps you don't have) are left out once one of your apps has it; they still
+ * show when none does. Works the same for movies, shows and each episode.
+ */
+fun shownOptions(options: List<WatchOption>, hidePaid: Boolean): List<WatchOption> =
+    if (hidePaid && options.any { it.included }) options.filter { it.included } else options
+
 /** Included options as play buttons; paid options in a tidy price list. */
 @Composable
 fun WatchOptions(
@@ -610,8 +618,10 @@ fun WatchOptions(
     /** Plays a pick instead of opening it directly (an episode: its own link, marked watched). */
     onPick: ((WatchOption) -> Unit)? = null,
 ) {
-    val included = options.filter { it.included }
-    val paid = options.filterNot { it.included }
+    hub.prefs.changes.collectAsState().value
+    val shown = shownOptions(options, hub.prefs.hidePaidWhenMine)
+    val included = shown.filter { it.included }
+    val paid = shown.filterNot { it.included }
     fun pick(opt: WatchOption) {
         if (onPick != null) onPick(opt) else Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) }
     }
@@ -674,6 +684,9 @@ private fun EpisodeRow(
     var expanded by remember(ep.key, startExpanded) { mutableStateOf(startExpanded) }
     var choosing by remember(ep.key) { mutableStateOf(false) }
     val best = if (ep.aired) ep.options.firstOrNull() else null
+    hub.prefs.changes.collectAsState().value
+    // More than one way to watch after paid ones are hidden: worth listing under the row.
+    val listable = ep.aired && shownOptions(ep.options, hub.prefs.hidePaidWhenMine).size > 1
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(12.dp),
     ) {
@@ -692,7 +705,7 @@ private fun EpisodeRow(
                     )
                 }
             }
-            val canExpand = ep.summary != null || ep.still != null || (ep.aired && ep.options.size > 1)
+            val canExpand = ep.summary != null || ep.still != null || listable
             Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = canExpand) { expanded = !expanded }) {
                 // Long titles wrap onto more lines instead of ending in "…"; the number and badge stay on the first line.
                 Row(verticalAlignment = Alignment.Top) {
@@ -733,7 +746,7 @@ private fun EpisodeRow(
                 ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
                 // Every way to watch, the play button's app first: with it left out, an episode on
                 // Netflix and MGM+ showed only "Play on Prime Video" here and looked like it had no Netflix.
-                if (ep.aired && ep.options.size > 1) WatchOptions(hub, ep.options, title, onPick = onPlay)
+                if listable WatchOptions(hub, ep.options, title, onPick = onPlay)
             }
         }
     }
