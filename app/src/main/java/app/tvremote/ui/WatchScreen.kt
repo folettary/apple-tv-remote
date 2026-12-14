@@ -386,7 +386,7 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
         // Coming soon: when it arrives, in a strip attached under the art like My List's, so it
         // never covers the poster's own title.
         if (date != null) Box(Modifier.fillMaxWidth().heightIn(min = 22.dp).background(Palette.Accent).padding(horizontal = 8.dp, vertical = 2.dp), contentAlignment = Alignment.CenterStart) {
-            FitText(dateBadge(date), style = TagText, color = Color.White)
+            dateBadge(date).let { t -> FitText(t, style = TagText, color = Color.White, shorter = shorterTag(t)) }
         }
     }
 }

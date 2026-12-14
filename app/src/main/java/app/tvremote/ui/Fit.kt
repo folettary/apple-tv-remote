@@ -32,8 +32,10 @@ val MayShorten = SemanticsPropertyKey<Boolean>("MayShorten")
 fun Modifier.mayShorten(): Modifier = semantics { this[MayShorten] = true }
 
 /**
- * One line that steps its size down until it fits the width it's given (to [min]), for strips,
- * flags and tags whose box can't grow sideways. Only past [min] does it end in "…".
+ * One line that never gets cut off, for strips, flags and tags whose box can't grow sideways.
+ * When it doesn't fit it first steps its size down, as far as a little under its normal-text-size
+ * size (so with large text it can always get back to what fits at normal size), then tries
+ * [shorter] ("FRI · 3 DAYS" to "FRI"). Only if even that can't fit does it end in "…".
  */
 @Composable
 fun FitText(
@@ -42,21 +44,37 @@ fun FitText(
     style: TextStyle = LocalTextStyle.current,
     color: Color = Color.Unspecified,
     fontSize: TextUnit = TextUnit.Unspecified,
-    min: TextUnit = 8.sp,
+    shorter: String? = null,
 ) {
     val measurer = rememberTextMeasurer()
     val base = if (fontSize != TextUnit.Unspecified) fontSize else style.fontSize.takeIf { it != TextUnit.Unspecified } ?: 14.sp
     val density = LocalDensity.current
     BoxWithConstraints(modifier) {
         val max = constraints.maxWidth
-        val size = remember(text, style, base, max, density) {
-            if (!constraints.hasBoundedWidth) return@remember base
-            var s = base.value
-            while (s > min.value && measurer.measure(text, style.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width > max) s -= 0.5f
-            s.sp
+        val (shown, size) = remember(text, shorter, style, base, max, density) {
+            if (!constraints.hasBoundedWidth) return@remember text to base
+            val floor = base.value * 0.85f / density.fontScale.coerceAtLeast(1f)
+            fun fits(t: String, s: Float) = measurer.measure(t, style.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width <= max - 1
+            fun largest(t: String): Float? {
+                var s = base.value
+                while (s >= floor) { if (fits(t, s)) return s; s -= 0.5f }
+                return null
+            }
+            largest(text)?.let { return@remember text to it.sp }
+            val short = shorter?.takeIf { it != text }
+            short?.let { t -> largest(t)?.let { return@remember t to it.sp } }
+            (short ?: text) to floor.sp
         }
-        Text(text, style = style.copy(fontSize = size), color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        Text(shown, style = style.copy(fontSize = size), color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** A shorter form of a strip's text, for when the full one can't fit: "FRI · 3 DAYS" to "FRI", "12 TO WATCH" to "12 LEFT", "JAN 10 '27" to "JAN 10". */
+fun shorterTag(text: String): String? = when {
+    " · " in text -> text.substringBefore(" · ")
+    text.endsWith(" TO WATCH") -> text.removeSuffix(" TO WATCH") + " LEFT"
+    Regex(" '\\d\\d$").containsMatchIn(text) -> text.substringBeforeLast(" '")
+    else -> null
 }
 
 /**

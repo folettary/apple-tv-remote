@@ -44,7 +44,7 @@ fun AppIconImage(service: StreamingService, shape: Shape, modifier: Modifier = M
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (maxWidth < 48.dp) {
                     val px = with(androidx.compose.ui.platform.LocalDensity.current) { (maxWidth * 0.55f).toSp() }
-                    Text(service.displayName.take(1), color = Color.White, fontWeight = FontWeight.Bold, fontSize = px, maxLines = 1, softWrap = false)
+                    Text(service.displayName.take(1), color = Color.White, fontWeight = FontWeight.Bold, fontSize = px, lineHeight = px, maxLines = 1, softWrap = false)
                 } else Text(service.displayName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = fallbackText, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }

@@ -666,19 +666,9 @@ private fun PosterCard(
         Column(Modifier.fillMaxWidth().clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
                 PosterArt(poster, title, Modifier.fillMaxSize(), alpha = if (dim) 0.75f else 1f)
-                // Next episode: a clock and the day, in a small glass pill that fits its text.
-                if (flag != null) Row(
-                    Modifier.align(Alignment.TopStart).padding(6.dp)
-                        .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f))
-                        .border(1.dp, Palette.Accent.copy(alpha = 0.7f), RoundedCornerShape(50))
-                        .padding(start = 5.dp, end = 7.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(AppIcons.Schedule, "Next episode", Modifier.size(11.dp), tint = Palette.Accent)
-                    Spacer(Modifier.width(4.dp))
-                    // Shrinks to fit the poster at large text sizes, never cut off.
-                    FitText(flag.uppercase(), Modifier.weight(1f, fill = false), style = TagText, fontSize = 10.sp, color = Palette.Text)
-                }
+                // Next episode: a clock and the day, in a small glass pill that fits its text. On a
+                // small poster or with large text the clock steps aside so the day stays whole.
+                if (flag != null) PosterFlag(flag.uppercase(), Modifier.align(Alignment.TopStart).padding(6.dp))
                 if (corner != null) Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.8f), contentAlignment = Alignment.TopEnd) {
                     FitText(
                         corner, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.Black,
@@ -734,7 +724,31 @@ private fun PosterStrip(text: String, color: Color, compact: Boolean) {
             .padding(horizontal = if (compact) 5.dp else 8.dp, vertical = 2.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        FitText(text, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.White)
+        FitText(text, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.White, shorter = shorterTag(text))
+    }
+}
+
+@Composable
+private fun PosterFlag(text: String, modifier: Modifier) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val clock = with(density) {
+            val textW = measurer.measure(text, TagText.copy(fontSize = 10.sp), softWrap = false, maxLines = 1).size.width.toDp()
+            textW + 5.dp + 7.dp + 11.dp + 4.dp <= maxWidth
+        }
+        Row(
+            Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f))
+                .border(1.dp, Palette.Accent.copy(alpha = 0.7f), RoundedCornerShape(50))
+                .padding(start = if (clock) 5.dp else 7.dp, end = 7.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (clock) {
+                Icon(AppIcons.Schedule, "Next episode", Modifier.size(11.dp), tint = Palette.Accent)
+                Spacer(Modifier.width(4.dp))
+            }
+            FitText(text, Modifier.weight(1f, fill = false), style = TagText, fontSize = 10.sp, color = Palette.Text)
+        }
     }
 }
 

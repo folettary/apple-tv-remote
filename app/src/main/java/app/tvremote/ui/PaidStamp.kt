@@ -35,7 +35,9 @@ fun PaidStamp(compact: Boolean = false, modifier: Modifier = Modifier) {
             .semantics { contentDescription = "Rent or buy" },
         contentAlignment = Alignment.Center,
     ) {
-        Text("$", color = Palette.Amber, fontWeight = FontWeight.Bold, fontSize = if (compact) 11.sp else 14.sp, lineHeight = if (compact) 11.sp else 14.sp)
+        // A symbol, not text: it keeps its size with large text so it stays inside its coin.
+        val sp = with(androidx.compose.ui.platform.LocalDensity.current) { (if (compact) 11.dp else 14.dp).toSp() }
+        Text("$", color = Palette.Amber, fontWeight = FontWeight.Bold, fontSize = sp, lineHeight = sp, maxLines = 1, softWrap = false)
     }
 }
 
