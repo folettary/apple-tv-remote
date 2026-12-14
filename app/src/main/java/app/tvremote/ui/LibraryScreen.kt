@@ -4,8 +4,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.verticalScroll
@@ -218,13 +216,10 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     // Movies have their own sections: coming (by date), ready on your apps, and the rest.
     val allMovies = items.filter { !it.isSeries }
     val moviesComing = allMovies.filter { coming(it) != null }.sortedBy { coming(it)?.date }
-    // Only to rent or buy (or coming only that way): a $ on its poster. Not a movie that's paid now
-    // but on its way to one of your apps; that one is coming to you.
-    fun paidOnly(t: SavedTitle): Boolean = if (t.isSeries) showNotOnApps(t) && data[t.id]?.paidOnly == true else when (val a = movieState[t.id]) {
-        is DeviceHub.Availability.Streaming -> a.options.isNotEmpty() && a.options.none { it.included }
-        is DeviceHub.Availability.Coming -> a.paidOnly && a.option == null
-        else -> false
-    }
+    // Paying is a way to watch it (now, or the only way it's coming): the $ on its poster, the
+    // same rule as Discover, search and title pages.
+    fun paidOnly(t: SavedTitle): Boolean = if (t.isSeries) showNotOnApps(t) && data[t.id]?.paidOnly == true
+        else movieState[t.id]?.let(DeviceHub::isPaid) == true
     fun playable(t: SavedTitle) = (movieState[t.id] as? DeviceHub.Availability.Streaming)?.options?.firstOrNull { it.included }
     fun watchedMovie(t: SavedTitle) = MOVIE_KEY in t.watched
     val moviesReady = allMovies.filter { playable(it) != null && !watchedMovie(it) && it !in moviesComing }.sortedByDescending { it.addedAt }
@@ -322,8 +317,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             val c = coming(t)
                             PosterCard(
                                 t.poster, t.title, modifier = m, tag = tagFor(t),
-                                line1 = c?.tvChannel ?: c?.option?.serviceName, dot = c?.tvChannel != null,
-                                badge = dateBadge(date), badgeColor = Palette.Accent,
+                                line1 = c?.tvChannel ?: c?.option?.serviceName ?: "Rent or buy".takeIf { c?.paidOnly == true }, dot = c?.tvChannel != null,
+                                badge = dateBadge(date), badgeColor = Palette.Accent, paid = paidOnly(t),
                                 onClick = { onOpen(t.toRef()) },
                             )
                             return@posterRows
@@ -400,6 +395,19 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         PosterCard(t.poster, t.title, modifier = m, tag = tagFor(t), line1 = "Date TBA", corner = "NEW SHOW", onClick = { onOpen(t.toRef()) })
                     }
                 }
+                val offApps = (if (showShows) showsOff else emptyList()) + (if (showMovies) movies else emptyList())
+                // Out now, but only to rent or buy: worth paying for sometimes, so it gets its own
+                // row. Once one of your apps has a date it moves to Coming soon (with its $).
+                val rentBuy = offApps.filter(::paidOnly)
+                if (rentBuy.isNotEmpty()) {
+                    item { Header("RENT OR BUY") }
+                    posterRows("rentBuy", rentBuy) { t, m ->
+                        PosterCard(
+                            t.poster, t.title, modifier = m, tag = tagFor(t), line1 = "Rent or buy", line1Color = Palette.TextDim,
+                            paid = true, onClick = { onOpen(t.toRef()) },
+                        )
+                    }
+                }
                 if (doneAll.isNotEmpty()) {
                     item { Header(when (filter) { "movie" -> "WATCHED"; "tv" -> "CAUGHT UP"; else -> "CAUGHT UP & WATCHED" }) }
                     item { SmallPosterStrip(doneAll) { onOpen(it.toRef()) } }
@@ -408,10 +416,11 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     item { Header("COULDN'T CHECK") }
                     item { SmallPosterStrip(unchecked) { onOpen(it.toRef()) } }
                 }
-                val offApps = (if (showShows) showsOff else emptyList()) + (if (showMovies) movies else emptyList())
-                if (offApps.isNotEmpty()) {
+                // Can't be watched anywhere yet (paid ones are in Rent or buy above).
+                val nowhere = offApps.filterNot(::paidOnly)
+                if (nowhere.isNotEmpty()) {
                     item { Header("NOT ON YOUR APPS") }
-                    item { SmallPosterStrip(offApps, paid = ::paidOnly) { onOpen(it.toRef()) } }
+                    item { SmallPosterStrip(nowhere) { onOpen(it.toRef()) } }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
             }
@@ -539,20 +548,6 @@ private fun SmallPosterStrip(titles: List<SavedTitle>, paid: (SavedTitle) -> Boo
         items(titles, key = { it.id }) { t ->
             PosterCard(t.poster, t.title, compact = true, dim = true, paid = paid(t), modifier = Modifier.width(76.dp)) { onOpen(t) }
         }
-    }
-}
-
-/** A gold "$" coin on dark glass: only to rent or buy. Readable on any poster art. */
-@Composable
-private fun PaidStamp(compact: Boolean, modifier: Modifier = Modifier) {
-    val size = if (compact) 18.dp else 24.dp
-    Box(
-        modifier.size(size).clip(CircleShape).background(Color.Black.copy(alpha = 0.62f))
-            .border(1.dp, Palette.Amber.copy(alpha = 0.85f), CircleShape)
-            .semantics { contentDescription = "Rent or buy only" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("$", color = Palette.Amber, fontWeight = FontWeight.Bold, fontSize = if (compact) 11.sp else 14.sp, lineHeight = if (compact) 11.sp else 14.sp)
     }
 }
 

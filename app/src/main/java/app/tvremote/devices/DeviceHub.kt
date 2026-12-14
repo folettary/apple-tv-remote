@@ -1841,6 +1841,18 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             System.currentTimeMillis() - it.first < 6 * 3600_000L && availabilityUntil[showId]?.let { u -> java.time.Instant.now().isBefore(u) } != false
         }?.second
 
+    companion object {
+        /**
+         * Paying is a way to watch it: out to rent or buy with none of your apps, out to rent or
+         * buy while it's on its way to one of yours, or coming only to rent or buy. The $ stamp.
+         */
+        fun isPaid(a: Availability): Boolean = when (a) {
+            is Availability.Streaming -> a.options.isNotEmpty() && a.options.none { it.included }
+            is Availability.Coming -> a.paidOnly || a.paidNow.isNotEmpty()
+            Availability.Unavailable -> false
+        }
+    }
+
     /** Drops the saved availability answer for a title, so the next ask is fresh. */
     fun forgetAvailability(id: String?) { if (id == null) availabilityCache.clear() else availabilityCache.remove(id) }
 

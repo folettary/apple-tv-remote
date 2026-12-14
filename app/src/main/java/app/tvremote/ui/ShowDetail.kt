@@ -246,10 +246,13 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         }
         item {
             Row(Modifier.padding(horizontal = 20.dp)) {
-                PosterArt(
-                    info?.poster ?: loaded?.poster ?: ref.poster, ref.title,
-                    Modifier.width(110.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh),
-                )
+                Box(Modifier.width(110.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh)) {
+                    PosterArt(info?.poster ?: loaded?.poster ?: ref.poster, ref.title, Modifier.fillMaxSize())
+                    // Paying is a way to watch it: the same $ as My List, Discover and search.
+                    val paidHere = if (!ref.isSeries) upcoming?.let(DeviceHub::isPaid) ?: (movieOptions.isNotEmpty() && movieOptions.none { it.included })
+                        else loaded?.let { it.paidOnly }
+                    PaidStampFor(hub, ref.id, ref.imdbId, known = paidHere, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
+                }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(ref.title, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
