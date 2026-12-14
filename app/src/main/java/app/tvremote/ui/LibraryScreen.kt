@@ -187,8 +187,13 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     fun showNotOnApps(t: SavedTitle) = data[t.id]?.notOnYourApps == true && !t.recordsOnYttv &&
         st(t)?.nextUp?.options?.none { it.included } != false
     val showsOff = series.filter { st(it)?.phase == Phase.READY && showNotOnApps(it) }.sortedBy { it.title.lowercase() }
+    // Newest out first: the latest episode that has come out (Start watching, and the fallback below).
+    fun newestOut(t: SavedTitle): LocalDate {
+        val today = LocalDate.now()
+        return st(t)?.episodes?.mapNotNull { it.airDate }?.filter { !it.isAfter(today) }?.maxOrNull() ?: LocalDate.MIN
+    }
     val ready = series.filter { st(it)?.phase == Phase.READY && it !in showsOff }
-        .sortedByDescending { st(it)?.unwatched?.lastOrNull()?.airDate ?: LocalDate.MIN }
+        .sortedByDescending { newestOut(it) }
     // Grouped by what you can do, never by how a season is released (that's a line on the card):
     //  Continue watching = episodes waiting for you (newest first), whatever the release style.
     //  Up to date        = caught up on a show that's still airing, by when the next episode comes.
@@ -240,7 +245,26 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             val showMovies = filter != "tv"
             // Continue = shows you've started. Start = shows you saved but haven't begun, and movies ready to play.
             fun started(t: SavedTitle) = t.watched.any { it != MOVIE_KEY }
-            val readyNow = if (showShows) ready.filter { started(it) } else emptyList()
+            // Continue watching, in three groups:
+            //  1. Just arrived: a new episode came out in the last 7 days and you haven't watched
+            //     since (what just moved over from This week), newest first. It stays up front
+            //     until you play or mark something in it, or the week is over.
+            //  2. What you watched most recently (Play here, a watched mark, or the Apple TV playing it).
+            //  3. The rest, newest out first.
+            val today = LocalDate.now()
+            fun justArrived(t: SavedTitle): Boolean {
+                val out = newestOut(t)
+                if (out == LocalDate.MIN || ChronoUnit.DAYS.between(out, today) > 6) return false
+                val outAt = out.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                return (t.lastWatchedAt ?: Long.MIN_VALUE) < outAt
+            }
+            val readyNow = if (showShows) ready.filter { started(it) }
+                .sortedWith(
+                    compareBy<SavedTitle> { if (justArrived(it)) 0 else if (it.lastWatchedAt != null) 1 else 2 }
+                        .thenByDescending { if (justArrived(it)) 0L else it.lastWatchedAt ?: 0L }
+                        .thenByDescending { newestOut(it) },
+                )
+                else emptyList()
             val startNow = (if (showShows) ready.filterNot { started(it) } else emptyList()) + (if (showMovies) moviesReady else emptyList())
             // Everything with a date that you have nothing waiting on, shows and movies alike. Within a week
             // it's "This week" (soonest first); later dates wait in Coming up and slide over as they near.
@@ -278,18 +302,18 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 // Ready to watch: shows with a batch waiting and movies on your apps, side by side.
                 if (readyNow.isNotEmpty()) {
                     item { Header(if (filter == "movie") "READY TO WATCH" else "CONTINUE WATCHING") }
-                    posterRows("readyNow", readyNow) { t, m ->
+                    posterStrip("readyNow", readyNow) { t, m ->
                         if (!t.isSeries) {
-                            val opt = playable(t) ?: return@posterRows
+                            val opt = playable(t) ?: return@posterStrip
                             PosterCard(
                                 t.poster, t.title, modifier = m,
                                 line1 = opt.serviceName,
                                 onClick = { onOpen(t.toRef()) },
                             )
-                            return@posterRows
+                            return@posterStrip
                         }
-                        val s = st(t) ?: return@posterRows
-                        val ep = s.nextUp ?: return@posterRows
+                        val s = st(t) ?: return@posterStrip
+                        val ep = s.nextUp ?: return@posterStrip
                         val date = s.nextDate?.takeIf { stillAiring(s) }
                         val n = s.unwatched.size
                         PosterCard(
@@ -332,20 +356,22 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         )
                     }
                 }
+                // Start watching: saved for someday, so one row you swipe sideways (on the Movies page
+                // it's the only ready section, so it stays a grid there).
                 if (startNow.isNotEmpty()) {
                     item { Header(if (filter == "movie") "READY TO WATCH" else "START WATCHING") }
-                    posterRows("startNow", startNow) { t, m ->
+                    val startCard: @Composable (SavedTitle, Modifier) -> Unit = startCard@{ t, m ->
                         if (!t.isSeries) {
-                            val opt = playable(t) ?: return@posterRows
+                            val opt = playable(t) ?: return@startCard
                             PosterCard(
                                 t.poster, t.title, modifier = m,
                                 line1 = opt.serviceName,
                                 onClick = { onOpen(t.toRef()) },
                             )
-                            return@posterRows
+                            return@startCard
                         }
-                        val s = st(t) ?: return@posterRows
-                        val ep = s.nextUp ?: return@posterRows
+                        val s = st(t) ?: return@startCard
+                        val ep = s.nextUp ?: return@startCard
                         val date = s.nextDate?.takeIf { stillAiring(s) }
                         val n = s.unwatched.size
                         PosterCard(
@@ -357,6 +383,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             onClick = { onOpen(t.toRef()) },
                         )
                     }
+                    if (filter == "movie") posterRows("startNow", startNow, startCard)
+                    else posterStrip("startNow", startNow, startCard)
                 }
                 // Coming up: show premieres and movies on their way, in one swipeable row by date.
                 // Nothing here can be played yet, so it doesn't get a grid that pushes the page down.

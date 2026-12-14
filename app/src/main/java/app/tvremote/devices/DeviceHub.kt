@@ -387,6 +387,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             val seen = pokes.value
             val room = _activeTvId.value
             val np = runCatching { playingNow() }.getOrNull()
+            // The Apple TV names what's playing: a saved title playing there counts as watched now,
+            // even when it was started with the Siri remote. (Other devices don't report titles.)
+            if (np != null && np.device == "Apple TV" && !np.paused) np.title?.let { library.touchByTitle(it) }
             // An answer that arrives after a room switch belongs to the old room: never show it.
             emit(if (room == _activeTvId.value) np?.withPending() else null)
             kotlinx.coroutines.withTimeoutOrNull(if (isRoku || isFireTv) 4000L else 1000L) {
@@ -1217,6 +1220,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** [ep]: the episode's season and number, when playing one episode of a show. */
     fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null) {
         val name = if (picked.viaHulu) "Disney+" else picked.serviceName
+        // A saved show or movie you just played moves to the front of Continue watching.
+        title?.let { library.touchByTitle(it) }
         val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
         act {
             runCatching {

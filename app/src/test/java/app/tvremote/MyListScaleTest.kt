@@ -26,6 +26,10 @@ import org.robolectric.annotation.Config
 class MyListScaleTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
+    /**
+     * Some My List sections are rows you swipe sideways, so a title can be off to the right (not
+     * drawn yet). Swipe each scrollable row to it, retrying while the list is still loading.
+     */
     @Test fun bigListStillOpensTitlesPromptly() {
         org.robolectric.shadows.ShadowLog.stream = System.out
         val myList = hasText("My List") and hasClickAction()
@@ -33,8 +37,8 @@ class MyListScaleTest {
         compose.onAllNodes(myList)[0].performClick()
         for (title in listOf("Yellowjackets", "The Simpsons", "Futurama")) {
             val card = (hasText(title, substring = true) or hasContentDescription(title, substring = true)) and hasClickAction()
-            compose.waitUntil(120_000) { compose.onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
-            compose.onAllNodes(card)[0].performClick()
+            compose.reveal(card)
+            compose.onAllNodes(card)[compose.shownIndex(card)].performClick()
             val t0 = System.currentTimeMillis()
             compose.waitUntil(120_000) { compose.onAllNodesWithText("Season", substring = true).fetchSemanticsNodes().isNotEmpty() }
             val took = System.currentTimeMillis() - t0
