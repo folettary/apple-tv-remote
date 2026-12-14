@@ -1953,9 +1953,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private suspend fun tmdbOptions(showId: String): List<WatchOption> {
         val t = tmdb ?: return emptyList()
         providerCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
-        val apps = myApps
-        val mine = apps.services
-        val rank = mapOf("subscription" to 0, "free" to 0, "rent" to 3, "buy" to 4)
         // TMDB allows bursts of about 40 a second; back off and retry instead of treating a
         // throttled answer as "not streaming anywhere".
         var raw: List<Pair<app.tvremote.core.search.TmdbProvider, String>>? = null
@@ -1965,7 +1962,17 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             delay(400L * (attempt + 1))
         }
         val fetched = raw ?: return emptyList()
-        val list = fetched
+        val list = providerOptions(fetched, showId)
+        providerCache[showId] = System.currentTimeMillis() to list
+        return list
+    }
+
+    /** TMDB's providers as options (your apps in your order first), each with its link left to be looked up on play. */
+    private fun providerOptions(fetched: List<Pair<app.tvremote.core.search.TmdbProvider, String>>, showId: String): List<WatchOption> {
+        val apps = myApps
+        val mine = apps.services
+        val rank = mapOf("subscription" to 0, "free" to 0, "rent" to 3, "buy" to 4)
+        return fetched
             .mapNotNull { (p, kind) ->
                 // A channel inside Prime Video (MGM+): yours when you ticked it, and it plays in Prime Video.
                 val channel = MyApps.primeChannelName(p.name)
@@ -1997,8 +2004,36 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     .thenBy { if (it.included) apps.rank(it.serviceId) else 0 }
                     .thenBy { rank[it.kind] ?: 9 },
             )
-        providerCache[showId] = System.currentTimeMillis() to list
-        return list
+    }
+
+    private val seasonAppsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Map<Int, List<WatchOption>>>>()
+
+    /**
+     * Which of your apps has each season of a series, from TMDB's where-to-watch by season (free):
+     * a show can stream on an app for only some seasons (From's first three on Netflix, its newest
+     * only on MGM+). A season TMDB couldn't answer for is left out (not "on none of your apps").
+     */
+    suspend fun seasonApps(showId: String, seasons: Collection<Int>): Map<Int, List<WatchOption>> {
+        val t = tmdb ?: return emptyMap()
+        val wanted = seasons.distinct().sorted().takeLast(40)
+        seasonAppsCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L && it.second.keys.containsAll(wanted) }
+            ?.let { return it.second }
+        val got = coroutineScope {
+            wanted.map { n ->
+                async {
+                    var raw: List<Pair<app.tvremote.core.search.TmdbProvider, String>>? = null
+                    for (attempt in 0 until 3) {
+                        raw = tmdbLimit.withPermit { runCatching { t.seasonProviders(showId, n) }.getOrNull() }
+                        if (raw != null) break
+                        delay(400L * (attempt + 1))
+                    }
+                    raw?.let { n to providerOptions(it, showId).filter { o -> o.included } }
+                }
+            }.awaitAll().filterNotNull().toMap()
+        }
+        // Only kept when every season answered, so a throttled season is asked again next time.
+        if (got.keys.containsAll(wanted)) seasonAppsCache[showId] = System.currentTimeMillis() to got
+        return got
     }
 
     private val tmdbIdCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -2465,7 +2500,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * is worked out again (title pages, My List, Discover, alerts).
      */
     fun myAppsChanged() {
-        providerCache.clear()
+        providerCache.clear(); seasonAppsCache.clear()
         providerIdsFor = null
         browseLists.clear()
         library.reloadAll()

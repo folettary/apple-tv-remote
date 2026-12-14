@@ -401,8 +401,20 @@ class Tmdb(
 
     /** Where a title streams in the country: (provider, kind) with kind subscription, free, rent or buy. */
     suspend fun providers(showId: String): List<Pair<TmdbProvider, String>> = withContext(Dispatchers.IO) {
-        val r = json.decodeFromString<TmdbProviders>(get("$showId/watch/providers")).results[country] ?: return@withContext emptyList()
-        r.flatrate.map { it to "subscription" } + r.free.map { it to "free" } + r.ads.map { it to "free" } +
+        providersIn(get("$showId/watch/providers"))
+    }
+
+    /**
+     * Where one season of a series streams ("tv/1399", 2): a show can be on an app for only some
+     * seasons (From's first three on Netflix, its newest only on MGM+). Same kinds as [providers].
+     */
+    suspend fun seasonProviders(showId: String, season: Int): List<Pair<TmdbProvider, String>> = withContext(Dispatchers.IO) {
+        providersIn(get("$showId/season/$season/watch/providers"))
+    }
+
+    internal fun providersIn(body: String): List<Pair<TmdbProvider, String>> {
+        val r = json.decodeFromString<TmdbProviders>(body).results[country] ?: return emptyList()
+        return r.flatrate.map { it to "subscription" } + r.free.map { it to "free" } + r.ads.map { it to "free" } +
             r.rent.map { it to "rent" } + r.buy.map { it to "buy" }
     }
 
