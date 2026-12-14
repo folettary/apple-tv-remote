@@ -54,10 +54,7 @@ fun StartingCard(hub: DeviceHub, modifier: Modifier = Modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val poster = l?.poster
                 if (poster != null) {
-                    coil.compose.AsyncImage(
-                        model = poster, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        modifier = Modifier.size(width = 34.dp, height = 50.dp).clip(RoundedCornerShape(6.dp)).background(Palette.SurfaceHigh),
-                    )
+                    PosterArt(poster, l.title, Modifier.size(width = 34.dp, height = 50.dp).clip(RoundedCornerShape(6.dp)).background(Palette.SurfaceHigh))
                     Spacer(Modifier.width(12.dp))
                 }
                 Column(Modifier.weight(1f)) {

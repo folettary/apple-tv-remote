@@ -46,6 +46,14 @@ class LoadingJumpTest {
         check("actor") { PersonPage(app.hub, f.person, onOpen = {}, onClose = {}) }
     }
 
+    /** My List from a cold start (nothing saved from last time): sections stay put once it shows. */
+    @Test @Config(application = ClipGuardApp::class) fun myList() {
+        check("mylist") { app.tvremote.ui.LibraryScreen(app.hub) {} }
+    }
+
+    /** Discover's first grid: lands where its skeleton was and doesn't move after. */
+    @Test fun discover() = check("discover") { app.tvremote.ui.WatchScreen(app.hub) {} }
+
     private fun checkTitle(name: String, ref: TitleRef) = check(name) { ShowDetail(app.hub, ref) {} }
 
     private val sections = SemanticsMatcher("a page section") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("section:") == true }

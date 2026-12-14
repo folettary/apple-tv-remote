@@ -116,23 +116,37 @@ private fun NowPlayingStrip(hub: DeviceHub) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // One 44dp spot, art or not: the status dot sits in it until artwork arrives, then the
+                // art fades in over it, so the text beside it never shifts.
                 val art: Any? = n.artwork ?: n.artworkUrl
-                if (art != null) {
-                    coil.compose.AsyncImage(
-                        model = art, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Palette.SurfaceHigh),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                } else {
+                Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(if (n.paused) Palette.Amber else Palette.Green))
-                    Spacer(Modifier.width(10.dp))
+                    when (art) {
+                        null -> Unit
+                        // Artwork by address: shimmer, then a fade (as posters do).
+                        is String -> FadeImage(art, null, Modifier.fillMaxSize()) {}
+                        // A picture the TV sent: fades in the first time it shows.
+                        else -> androidx.compose.animation.AnimatedVisibility(
+                            remember { androidx.compose.animation.core.MutableTransitionState(false) }.apply { targetState = true },
+                            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)),
+                        ) {
+                            coil.compose.AsyncImage(
+                                model = art, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
                 }
+                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        n.title ?: if (n.paused) "Paused" else "Playing",
-                        style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 2,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
-                    )
+                    // "Playing" gives way to the title in a soft cross-fade when the name comes in.
+                    androidx.compose.animation.Crossfade(n.title ?: if (n.paused) "Paused" else "Playing", animationSpec = androidx.compose.animation.core.tween(220), label = "nowTitle") { t ->
+                        Text(
+                            t,
+                            style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
+                        )
+                    }
                     n.subtitle?.let {
                         Text(
                             it, style = MaterialTheme.typography.bodySmall, color = Palette.Text, maxLines = 2,
@@ -872,7 +886,17 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
                 val list = apps
                 // Loading: a few placeholder rows shaped like the list, not a spinner.
                 if (list == null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    repeat(4) { Placeholder(Modifier.fillMaxWidth().height(56.dp), radius = 16.dp) }
+                    // Shaped like the app rows below (icon and name), on the same shimmer as the rest of the app.
+                    repeat(5) { i ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(34.dp).skeleton(RoundedCornerShape(10.dp)))
+                            Spacer(Modifier.width(12.dp))
+                            SkeletonLines(MaterialTheme.typography.bodyLarge, Modifier.weight(1f), width = listOf(0.45f, 0.3f, 0.55f, 0.38f, 0.5f)[i])
+                        }
+                    }
                 }
                 else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     list.entries.sortedBy { it.value.lowercase() }.forEach { (bundle, name) ->

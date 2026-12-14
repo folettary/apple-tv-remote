@@ -227,12 +227,10 @@ fun SheetRow(
     }
 }
 
-/** A softly pulsing placeholder shape, used where something is loading (instead of a spinner). */
+/** A loading placeholder shape: the shared shimmer (see [skeleton]), sweeping with everything else on screen. */
 @Composable
 fun Placeholder(modifier: Modifier, radius: Dp = 14.dp) {
-    val pulse = rememberInfiniteTransition(label = "placeholder")
-    val alpha by pulse.animateFloat(0.45f, 0.9f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "alpha")
-    Box(modifier.clip(RoundedCornerShape(radius)).background(Palette.Surface.copy(alpha = alpha)))
+    Box(modifier.skeleton(RoundedCornerShape(radius)))
 }
 
 /** Working on it: a small accent dot that softly pulses (the app's stand-in for a spinner). */

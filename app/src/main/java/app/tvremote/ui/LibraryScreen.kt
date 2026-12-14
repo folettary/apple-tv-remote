@@ -45,6 +45,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -112,6 +114,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     }
     // Movies: the same availability answer as Soon and title pages (coming with a date, or out).
     val movieState = remember { mutableStateMapOf<String, DeviceHub.Availability>() }
+    // Movies asked this run (answered or not), so the first load can wait for them like shows.
+    val moviesTried = remember { mutableStateMapOf<String, Boolean>() }
     // Fill in from the snapshot before the first frame when it's already read (it usually is).
     remember(snapshotReady, items.map { it.id }) {
         items.forEach { t ->
@@ -128,7 +132,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     LaunchedEffect(items.map { it.id }, refreshTick) {
         coroutineScope {
             items.filter { !it.isSeries }.map { t ->
-                async { runCatching { hub.library.movieAvailability(t) }.getOrNull()?.let { movieState[t.id] = it } }
+                async { runCatching { hub.library.movieAvailability(t) }.getOrNull()?.let { movieState[t.id] = it }; moviesTried[t.id] = true }
             }.awaitAll()
             // Posters and ids for every saved title, shows and movies alike, from the shared record.
             items.filter { it.poster == null || it.imdbId == null }.map { t -> async { runCatching { hub.library.refreshInfo(t) } } }.awaitAll()
@@ -173,8 +177,18 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     // Everything below is plain values computed once per composition.
     val series = items.filter { it.isSeries }
     val pending = series.filter { it.id !in data && it.id !in failed }
-    val firstLoad = pending.isNotEmpty() && !gaveUpWaiting && (!snapshotReady || pending.size > series.size / 4)
-    if (firstLoad) { LibrarySkeleton(hub); return }
+    // Movies wait too, so one doesn't land under Movies and then jump into Ready or Coming up.
+    val movieIds = items.filter { !it.isSeries }
+    val pendingMovies = movieIds.filter { it.id !in movieState && it.id !in moviesTried }
+    val firstLoad = !gaveUpWaiting && (
+        (pending.isNotEmpty() && (!snapshotReady || pending.size > series.size / 4)) ||
+            (pendingMovies.isNotEmpty() && (!snapshotReady || pendingMovies.size > movieIds.size / 4))
+        )
+    // Came from the skeleton: the page fades and rises in once, instead of swapping in.
+    val fromSkeleton = remember { booleanArrayOf(false) }
+    if (firstLoad) { fromSkeleton[0] = true; LibrarySkeleton(hub); return }
+    val entrance = remember { androidx.compose.animation.core.Animatable(if (fromSkeleton[0]) 0f else 1f) }
+    LaunchedEffect(Unit) { entrance.animateTo(1f, androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
     // Worked out again only when a title or its data changes, not on every redraw (pull to refresh,
     // a poster loading), so a long My List stays quick.
     val statuses: Map<String, SeriesStatus> by remember {
@@ -240,7 +254,11 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             // Where Play goes: a round TV button, green dot when that room's TV is on.
             PlayTargetButton(hub, Modifier.padding(end = 12.dp))
         }
-        androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { it }) { page ->
+        androidx.compose.foundation.pager.HorizontalPager(
+            pager,
+            Modifier.fillMaxSize().testTag("reveal:open").graphicsLayer { alpha = entrance.value; translationY = (1f - entrance.value) * 8.dp.toPx() },
+            beyondViewportPageCount = 2, key = { it },
+        ) { page ->
             val filter = filters[page]
             val showShows = filter != "movie"
             val showMovies = filter != "tv"
@@ -504,7 +522,7 @@ private fun Header(text: String, quiet: Boolean = false) {
     // room above so each section reads as its own block. No counts: the posters say it.
     // Quiet ones (the end of the page: watched, not on your apps) are smaller and dim.
     val title = text.lowercase().replaceFirstChar { it.uppercase() }
-    Row(Modifier.padding(top = if (quiet) 14.dp else 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.testTag("section:$text").padding(top = if (quiet) 14.dp else 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(width = 4.dp, height = if (quiet) 14.dp else 20.dp).clip(RoundedCornerShape(2.dp))
             .background(if (quiet) Palette.SurfaceHighest else Palette.Accent))
         Spacer(Modifier.width(10.dp))
@@ -753,41 +771,59 @@ private fun PosterFlag(text: String, modifier: Modifier) {
 }
 
 
-/** First-load placeholder: the page's shape with softly pulsing posters. */
+/** First-load placeholder: the page's own shape (rows, grid, captions) on the shared shimmer. */
 @Composable
 private fun LibrarySkeleton(hub: DeviceHub) {
-    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "skeleton")
-    val alpha by pulse.animateFloat(
-        0.35f, 0.7f,
-        androidx.compose.animation.core.infiniteRepeatable(
-            androidx.compose.animation.core.tween(800),
-            androidx.compose.animation.core.RepeatMode.Reverse,
-        ),
-        label = "alpha",
-    )
-    // The same top bar as the loaded page (titles and the TV button), so nothing shifts when it loads.
+    // The same top bar as the loaded page (titles and the TV button), so nothing shifts when it
+    // loads, and below it the page's own shape: a swipe row, the This week grid, another row.
     val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 3 })
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             PageTabs(listOf("All", "Shows", "Movies"), pager, Modifier.weight(1f))
             PlayTargetButton(hub, Modifier.padding(end = 12.dp))
         }
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        repeat(2) { section ->
-            Box(Modifier.padding(top = 12.dp).width(if (section == 0) 110.dp else 90.dp).height(12.dp)
-                .clip(RoundedCornerShape(6.dp)).background(Palette.Surface.copy(alpha = alpha * 1.4f)))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                repeat(3) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp))
-                            .background(Palette.SurfaceHigh.copy(alpha = alpha)))
-                        Box(Modifier.fillMaxWidth(0.8f).height(11.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Surface.copy(alpha = alpha * 1.4f)))
-                        Box(Modifier.fillMaxWidth(0.5f).height(10.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Surface.copy(alpha = alpha)))
-                    }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+            // Card sizes as in [posterStrip] and the grid.
+            val gridCard = (maxWidth - 20.dp) / 3
+            val stripCard = minOf(gridCard, (maxWidth + 20.dp - 30.dp) / 3.35f)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                HeaderSkeleton(130.dp)
+                Row(Modifier.requiredWidth(maxWidth + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
+                }
+                HeaderSkeleton(90.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(3) { CardSkeleton(Modifier.weight(1f)) }
+                }
+                HeaderSkeleton(120.dp)
+                Row(Modifier.requiredWidth(maxWidth + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
             }
         }
     }
+}
+
+/** A section [Header]'s skeleton: its accent bar and a title line, with the same room around it. */
+@Composable
+private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
+    Row(Modifier.padding(top = 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = 4.dp, height = 20.dp).skeleton(RoundedCornerShape(2.dp)))
+        Spacer(Modifier.width(10.dp))
+        SkeletonLines(androidx.compose.ui.text.TextStyle(fontSize = 20.sp), Modifier.width(width))
+    }
+}
+
+/** A [PosterCard]'s skeleton: poster, strip and the one caption line. */
+@Composable
+private fun CardSkeleton(modifier: Modifier) {
+    Column(modifier) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
+            Box(Modifier.fillMaxWidth().height(22.dp).background(Palette.SurfaceHigh))
+        }
+        Spacer(Modifier.height(6.dp))
+        SkeletonLines(androidx.compose.ui.text.TextStyle(fontSize = 13.sp), width = 0.6f)
     }
 }
 
