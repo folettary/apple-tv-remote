@@ -298,16 +298,18 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 }
 
                 // Every section is a row of posters, like the Apple TV app: what it is at a glance,
-                // one badge on the poster for the thing that matters, two short lines underneath.
+                // one strip under the art for the thing that matters, one short line underneath.
                 // Ready to watch: shows with a batch waiting and movies on your apps, side by side.
                 if (readyNow.isNotEmpty()) {
                     item { Header(if (filter == "movie") "READY TO WATCH" else "CONTINUE WATCHING") }
                     posterStrip("readyNow", readyNow) { t, m ->
                         if (!t.isSeries) {
                             val opt = playable(t) ?: return@posterStrip
+                            // Same shape as a show's card: the app in the strip, one caption line.
                             PosterCard(
                                 t.poster, t.title, modifier = m,
-                                line1 = opt.serviceName,
+                                line1 = if (filter == "movie") null else "Movie",
+                                badge = opt.serviceName.uppercase(), badgeColor = Palette.SurfaceHighest,
                                 onClick = { onOpen(t.toRef()) },
                             )
                             return@posterStrip
@@ -323,7 +325,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             line1 = ep.code,
                             // You're behind, so the backlog wins: the strip has the count, and the
                             // next airing is a small second line. The countdown is for caught-up shows.
-                            line2 = date?.let { newOn(it) },
+                            flag = date?.let { newOn(it) },
                             badge = "$n TO WATCH",
                             progress = seasonProgress(s, ep),
                             onClick = { onOpen(t.toRef()) },
@@ -363,9 +365,11 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     val startCard: @Composable (SavedTitle, Modifier) -> Unit = startCard@{ t, m ->
                         if (!t.isSeries) {
                             val opt = playable(t) ?: return@startCard
+                            // Same shape as a show's card: the app in the strip, one caption line.
                             PosterCard(
                                 t.poster, t.title, modifier = m,
-                                line1 = opt.serviceName,
+                                line1 = if (filter == "movie") null else "Movie",
+                                badge = opt.serviceName.uppercase(), badgeColor = Palette.SurfaceHighest,
                                 onClick = { onOpen(t.toRef()) },
                             )
                             return@startCard
@@ -378,7 +382,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             t.poster, t.title, modifier = m,
                             line1 = ep.code,
                             // Same as Continue watching: the count on the strip, the next airing below.
-                            line2 = date?.let { newOn(it) },
+                            flag = date?.let { newOn(it) },
                             badge = "$n TO WATCH",
                             onClick = { onOpen(t.toRef()) },
                         )
@@ -404,7 +408,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             val c = coming(t) ?: return@posterStrip
                             PosterCard(
                                 t.poster, t.title, modifier = m,
-                                line1 = c.tvChannel ?: c.option?.serviceName ?: "Rent or buy".takeIf { c.paidOnly }, dot = c.tvChannel != null,
+                                line1 = c.tvChannel ?: c.option?.serviceName ?: (if (c.paidOnly) "Rent or buy" else "Movie"), dot = c.tvChannel != null,
                                 badge = dateBadge(c.date),
                                 badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
                                 paid = paidOnly(t),
@@ -419,7 +423,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                         PosterCard(
                             t.poster, t.title, modifier = m,
                             line1 = nextCaption(s, next), dot = next?.tvChannel != null,
-                            badge = date?.let { dateBadge(it) }, badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
+                            badge = date?.let { dateBadge(it) } ?: "DATE TBA", badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
                             corner = if (!s.released) "NEW SHOW" else null,
                             onClick = { onOpen(t.toRef()) },
                         )
@@ -583,10 +587,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
 ) {
     item(key = "$section-strip") {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-            items(titles, key = { it.id }) { t -> card(t, Modifier.width(96.dp)) }
+            // Every card in a row takes the same height (strip and one caption line, kept even when
+            // empty), so the row never changes height as cards swipe out of view.
+            items(titles, key = { it.id }) { t ->
+                androidx.compose.runtime.CompositionLocalProvider(LocalSameHeight provides true) { card(t, Modifier.width(96.dp)) }
+            }
         }
     }
 }
+
+/** Inside a swipe row: cards keep room for everything they could show (see [posterStrip]). */
+private val LocalSameHeight = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /** Caught up and movies: small posters in one swipeable strip, out of the way. */
 @Composable
@@ -613,6 +624,8 @@ private fun PosterCard(
     title: String,
     line1: String? = null,
     line2: String? = null,
+    /** A short note on the poster's top corner ("New Tue"), so the caption stays one line. */
+    flag: String? = null,
     line1Color: Color = Palette.Text,
     line2Color: Color = Palette.TextDim,
     /** A small red dot after line 1: it's on one of your YouTube TV channels. */
@@ -636,6 +649,14 @@ private fun PosterCard(
         Column(Modifier.fillMaxWidth().clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
                 PosterArt(poster, title, Modifier.fillMaxSize(), alpha = if (dim) 0.75f else 1f)
+                if (flag != null) Text(
+                    flag.uppercase(), style = TagText, fontSize = 10.sp, color = Palette.Text,
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+                        .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f))
+                        .border(1.dp, Palette.Accent.copy(alpha = 0.7f), RoundedCornerShape(50))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                )
                 if (corner != null) Text(
                     corner, style = TagText, fontSize = if (compact) 10.sp else 11.sp, color = Color.Black,
                     maxLines = 1, softWrap = false,
@@ -680,6 +701,12 @@ private fun PosterCard(
             }
         }
         if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (LocalSameHeight.current) {
+            // Cards in a row are all poster + strip + one line (extras go on the poster as a flag).
+            // Should one lack its line or strip, the room is still kept, at the bottom.
+            if (line1 == null) Text(" ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (badge == null) Spacer(Modifier.height(22.dp))
+        }
     }
 }
 

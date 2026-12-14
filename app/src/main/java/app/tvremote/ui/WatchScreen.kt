@@ -357,20 +357,20 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
 @Composable
 private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onClick: () -> Unit) {
     val app = hit.included.firstOrNull()
-    Box(
-        modifier.aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).clickable(onClick = onClick),
-    ) {
-        PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
-        if (app != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { ServiceBadge(app, 22) }
-        // Paying is a way to watch it (or the only way it's coming): the same $ as My List. A
-        // Coming soon movie headed to your app but out to rent now gets it beside the app's icon.
-        val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else if (app != null && hit.releaseDate == null) false else null
-        PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = if (app != null) 32.dp else 6.dp))
-        // Coming soon: when it arrives, in the same strip style as My List.
-        hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }?.let { d ->
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(22.dp).background(Palette.Accent).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
-                Text(dateBadge(d), style = TagText, color = Color.White, maxLines = 1, softWrap = false)
-            }
+    val date = hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }
+    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+            PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
+            if (app != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { ServiceBadge(app, 22) }
+            // Paying is a way to watch it (or the only way it's coming): the same $ as My List. A
+            // Coming soon movie headed to your app but out to rent now gets it beside the app's icon.
+            val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else if (app != null && hit.releaseDate == null) false else null
+            PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = if (app != null) 32.dp else 6.dp))
+        }
+        // Coming soon: when it arrives, in a strip attached under the art like My List's, so it
+        // never covers the poster's own title.
+        if (date != null) Box(Modifier.fillMaxWidth().height(22.dp).background(Palette.Accent).padding(horizontal = 8.dp), contentAlignment = Alignment.CenterStart) {
+            Text(dateBadge(date), style = TagText, color = Color.White, maxLines = 1, softWrap = false)
         }
     }
 }
