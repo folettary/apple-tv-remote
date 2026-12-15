@@ -2783,7 +2783,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (!f.exists()) return
         val now = System.currentTimeMillis()
         val got = runCatching {
-            browseJson.decodeFromString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.builtins.serializer<String>(), TitleSnap.serializer()), f.readText())
+            browseJson.decodeFromString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), TitleSnap.serializer()), f.readText())
         }.getOrNull() ?: return
         for ((id, s) in got) {
             if (s.info != null && now - s.infoAt < TitleKeepMs) { titleCache.putIfAbsent(id, s.info); titleAt.putIfAbsent(id, s.infoAt) }
@@ -2808,7 +2808,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                         c?.second?.map { CastSnap(it.id, it.name, it.photo, it.character) }, c?.first ?: 0)
                 }.sortedByDescending { maxOf(it.second.infoAt, it.second.castAt) }.take(600).toMap()
                 val tmp = java.io.File(app.cacheDir, "titles.json.tmp")
-                tmp.writeText(browseJson.encodeToString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.builtins.serializer<String>(), TitleSnap.serializer()), all))
+                tmp.writeText(browseJson.encodeToString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), TitleSnap.serializer()), all))
                 tmp.renameTo(titlesFile)
             }
         }
