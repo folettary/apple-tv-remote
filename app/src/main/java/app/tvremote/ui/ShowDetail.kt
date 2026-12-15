@@ -586,7 +586,12 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
             pill = if (left > 0) ({ Badge("$left TO WATCH") }) else if (ep.isNew && note == null) ({ Badge("NEW") }) else null,
             modifier = Modifier.fillMaxWidth(),
         )
-        Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium)
+        // One line, so the card is the height its skeleton kept ("Chapter One: The Vanishing of
+        // Will Byers" would wrap); the full title is in the episode's row below, open on this one.
+        Text(
+            "${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
+        )
         if (progress != null && progress.airedCount > 0) {
             // How far behind: a bar and "3 of 15 watched · newest out is S2 E5".
             val done = (progress.watchedCount.toFloat() / progress.airedCount).coerceIn(0f, 1f)
@@ -599,7 +604,7 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
                 color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
             )
         } else if (note != null) {
-            Text(note, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(note, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
         } else {
             // Only a recent date says something; "Released Mar 9" on a backlog episode doesn't.
             ep.airDate?.takeIf { !it.isBefore(LocalDate.now().minusDays(7)) }?.let { Text(friendlyDate(it), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
