@@ -69,6 +69,11 @@ data class SavedTitle(
      * Sorts Continue watching; never changes the watched marks.
      */
     val lastWatchedAt: Long? = null,
+    /**
+     * A movie: when the app saw it become watchable on one of your apps (it was coming, or on none of
+     * them, before). Null when it already was when first checked. Puts it first in its row for a week.
+     */
+    val readyAt: Long? = null,
 ) {
     /** Since when you record it; before this field existed, the day YouTube TV support shipped. */
     val recordingSince: LocalDate get() = recordedSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: RECORDING_SHIPPED
@@ -321,10 +326,18 @@ class Library(context: Context, private val hub: DeviceHub) {
     /** A saved movie's last known availability (any age), so My List can draw it at once. */
     fun cachedMovie(id: String): DeviceHub.Availability? = movieSnaps[id]
 
+    private fun watchable(a: DeviceHub.Availability) = (a as? DeviceHub.Availability.Streaming)?.options?.any { it.included } == true
+
     /** A movie's availability (the shared answer), remembered for My List's next open. */
     suspend fun movieAvailability(t: SavedTitle): DeviceHub.Availability? {
         val a = hub.availability(t.id, t.imdbId) ?: return null
-        if (movieSnaps[t.id] != a) {
+        val before = movieSnaps[t.id]
+        // Seen arriving: it wasn't watchable on your apps last time, and now it is.
+        if (before != null && !watchable(before) && watchable(a)) {
+            val now = System.currentTimeMillis()
+            save(_items.value.map { if (it.id == t.id) it.copy(readyAt = now) else it })
+        }
+        if (before != a) {
             movieSnaps[t.id] = a
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { writeSnap(t.id) }
         }
