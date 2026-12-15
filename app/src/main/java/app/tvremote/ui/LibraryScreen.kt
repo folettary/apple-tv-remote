@@ -302,6 +302,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
 
             PullRefresh(refreshing, { refresh() }, Modifier.fillMaxSize()) {
+            // One wording per poster row (see RowTags): kept per page.
+            val rowTags = remember(filter) { RowTags() }
+            androidx.compose.runtime.CompositionLocalProvider(LocalRowTags provides rowTags) {
             // Side margins as content padding (not a clip), so swipe rows can run to the screen's edges.
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (items.isNotEmpty() && ((filter == "tv" && series.isEmpty()) || (filter == "movie" && allMovies.isEmpty()))) item {
@@ -328,7 +331,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 // Ready to watch: shows with a batch waiting and movies on your apps, side by side.
                 if (readyNow.isNotEmpty()) {
                     item { Header(if (filter == "movie") "READY TO WATCH" else "CONTINUE WATCHING") }
-                    posterStrip("readyNow", readyNow) { t, m ->
+                    val readyMost = readyNow.filter { it.isSeries }.maxOfOrNull { st(it)?.unwatched?.size ?: 0 }
+                    posterStrip("readyNow", readyNow, widest = readyMost?.let { "$it TO WATCH" }) { t, m ->
                         if (!t.isSeries) {
                             val opt = playable(t) ?: return@posterStrip
                             // Same shape as a show's card: the app in the strip, one caption line.
@@ -419,8 +423,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             onClick = { onOpen(t.toRef()) },
                         )
                     }
-                    if (filter == "movie") posterRows("startNow", startNow, startCard)
-                    else posterStrip("startNow", startNow, startCard)
+                    val startMost = startNow.filter { it.isSeries }.maxOfOrNull { st(it)?.unwatched?.size ?: 0 }?.let { "$it TO WATCH" }
+                    if (filter == "movie") posterRows("startNow", startNow, startMost, startCard)
+                    else posterStrip("startNow", startNow, startMost, startCard)
                 }
                 // Coming up: show premieres and movies on their way, in one swipeable row by date.
                 // Nothing here can be played yet, so it doesn't get a grid that pushes the page down.
@@ -491,6 +496,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     item { SmallPosterStrip(nowhere) { onOpen(it.toRef()) } }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
+            }
             }
             }
             }
@@ -609,13 +615,16 @@ internal fun dateBadge(d: LocalDate): String {
  * is its own list item, so only the rows on screen are drawn (a long My List stays quick).
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
-    section: String, titles: List<SavedTitle>, card: @Composable (SavedTitle, Modifier) -> Unit,
+    section: String, titles: List<SavedTitle>, widest: String? = null, card: @Composable (SavedTitle, Modifier) -> Unit,
 ) {
     val rows = titles.chunked(3)
     items(rows.size, key = { "$section-${rows[it].first().id}" }) { i ->
-        Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            rows[i].forEach { t -> Box(Modifier.weight(1f)) { card(t, Modifier.fillMaxWidth()) } }
-            repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+        // The whole grid is one "row" for tag wording: every count says TO WATCH, or every one LEFT.
+        androidx.compose.runtime.CompositionLocalProvider(LocalRowKey provides section, LocalRowWidest provides widest) {
+            Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows[i].forEach { t -> Box(Modifier.weight(1f)) { card(t, Modifier.fillMaxWidth()) } }
+                repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
 }
@@ -625,7 +634,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
  * sideways, so a long list never pushes the rest of the page down.
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
-    section: String, titles: List<SavedTitle>, card: @Composable (SavedTitle, Modifier) -> Unit,
+    section: String, titles: List<SavedTitle>, widest: String? = null, card: @Composable (SavedTitle, Modifier) -> Unit,
 ) {
     item(key = "$section-strip") {
         // Three posters and a quarter of a fourth fit before the screen's edge, so the row
@@ -644,7 +653,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
             // Every card in a row takes the same height (strip and one caption line, kept even when
             // empty), so the row never changes height as cards swipe out of view.
             items(titles, key = { it.id }) { t ->
-                androidx.compose.runtime.CompositionLocalProvider(LocalSameHeight provides true) { card(t, Modifier.width(cardWidth)) }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalSameHeight provides true, LocalRowKey provides section, LocalRowWidest provides widest,
+                ) { card(t, Modifier.width(cardWidth)) }
             }
         }
         }

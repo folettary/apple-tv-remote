@@ -102,6 +102,8 @@ fun AppButton(
     small: Boolean = false,
     /** Kept so older call sites with Material colors still read the same: their colors win. */
     colors: ButtonColors? = null,
+    /** Round ends, to sit with chips (the season chips on a title page). */
+    pill: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val slot = LocalDialogSlot.current
@@ -114,7 +116,7 @@ fun AppButton(
         s == ButtonStyle.Danger -> Palette.Red.copy(alpha = 0.16f) to Palette.Red
         else -> Palette.SurfaceHigh to Palette.Text
     }
-    val shape = RoundedCornerShape(if (small) 12.dp else 16.dp)
+    val shape = if (pill) Corners.Pill else if (small) Corners.Control else Corners.Card
     val fill = if (slot != null) Modifier.fillMaxWidth() else Modifier
     val p = rememberPress()
     Row(
@@ -146,8 +148,9 @@ fun AppButton(
     small: Boolean = false,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    pill: Boolean = false,
     onClick: () -> Unit,
-) = AppButton(onClick = onClick, modifier = modifier, enabled = enabled, style = style, small = small) {
+) = AppButton(onClick = onClick, modifier = modifier, enabled = enabled, style = style, small = small, pill = pill) {
     if (icon != null) {
         Icon(icon, null, Modifier.size(if (small) 16.dp else 18.dp))
         Spacer(Modifier.width(if (small) 6.dp else 8.dp))

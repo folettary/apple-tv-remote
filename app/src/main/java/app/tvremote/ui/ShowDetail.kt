@@ -310,7 +310,6 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     val note = when {
                             status == null -> ""
                             !status.released -> status.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Premiere date TBA"
-                            status.ended -> "Ended"
                             // The next episode's day and time are on its card below, once.
                             else -> ""
                         }
@@ -416,10 +415,10 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             item(key = "play") {
                 Revealed(
                     reveal, order = 2, ready = movieDone, modifier = Modifier.testTag("section:play"),
-                    skeleton = { Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(52.dp).skeleton(Corners.Card)) },
+                    skeleton = { MovieWatchCardSkeleton() },
                 ) {
                     Box(Modifier.padding(horizontal = 20.dp)) {
-                        if (coming == null) WatchOptions(hub, movieOptions, ref.title)
+                        if (coming == null) MovieWatchCard(hub, movieOptions, ref.title)
                         else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ComingCard(coming)
                             if (movieOptions.isNotEmpty()) {
@@ -494,7 +493,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 val inSeason = eps.filter { it.season == shownSeason && it.aired }.map { it.key }
                 if (savedTitle != null && inSeason.isNotEmpty()) item(key = "mark") {
                     Revealed(reveal, order = 6) {
-                        AppButton("Mark season $shownSeason watched", Modifier.padding(horizontal = 20.dp), style = ButtonStyle.Secondary, small = true, icon = AppIcons.Check) { hub.library.setWatched(ref.id, inSeason, true) }
+                        AppButton("Mark season $shownSeason watched", Modifier.padding(horizontal = 20.dp), style = ButtonStyle.Secondary, small = true, pill = true, icon = AppIcons.Check) { hub.library.setWatched(ref.id, inSeason, true) }
                     }
                 }
                 val rows = eps.filter { it.season == shownSeason }.distinctBy { it.key }
@@ -570,6 +569,42 @@ fun SaveButton(saved: Boolean, onClick: () -> Unit) {
         Icon(if (saved) AppIcons.Check else AppIcons.Add, null, tint = if (saved) Palette.Text else Palette.Background, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text(if (saved) "In My List" else "My List", color = if (saved) Palette.Text else Palette.Background, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/**
+ * A movie's ways to watch, in the same card as a show's Start watching / Continue watching card:
+ * a small header, then the Play buttons (and rent or buy below them).
+ */
+@Composable
+private fun MovieWatchCard(hub: DeviceHub, options: List<WatchOption>, title: String) {
+    hub.prefs.changes.collectAsState().value
+    val shown = shownOptions(options, hub.prefs.hidePaidWhenMine)
+    val label = when {
+        shown.any { it.included } -> "READY TO WATCH"
+        shown.isNotEmpty() -> "RENT OR BUY"
+        else -> "WHERE TO WATCH"
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(label, style = SectionLabel)
+        WatchOptions(hub, options, title, inCard = true)
+    }
+}
+
+/** [MovieWatchCard]'s skeleton: the same card with its header and one Play button. */
+@Composable
+private fun MovieWatchCardSkeleton() {
+    Column(
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SkeletonLines(SectionLabel, Modifier.width(120.dp), lines = 1)
+        Box(Modifier.fillMaxWidth().height(52.dp).skeleton(Corners.Card))
     }
 }
 
@@ -810,6 +845,8 @@ fun WatchOptions(
     hub: DeviceHub, options: List<WatchOption>, title: String, onPlayed: (WatchOption) -> Unit = {},
     /** Plays a pick instead of opening it directly (an episode: its own link, marked watched). */
     onPick: ((WatchOption) -> Unit)? = null,
+    /** Inside a card: the rent/buy list is one step lighter so it doesn't vanish into the card. */
+    inCard: Boolean = false,
 ) {
     hub.prefs.changes.collectAsState().value
     // TMDB's where-to-watch has no prices: look them up once the paid list is showing.
@@ -828,7 +865,7 @@ fun WatchOptions(
         else if (included.isEmpty() && paid.isNotEmpty()) Text(notOnYourAppsNote(paid), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
         included.forEach { opt -> PlayPill(opt) { pick(opt) } }
         if (paid.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface)) {
+            Column(Modifier.fillMaxWidth().clip(Corners.Card).background(if (inCard) Palette.SurfaceHigh else Palette.Surface)) {
                 paid.forEachIndexed { i, opt ->
                     Row(
                         Modifier.fillMaxWidth().playDim().clickable { pick(opt) }.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -928,13 +965,8 @@ private fun EpisodeRow(
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                 )
             }
-            if (canExpand) {
-                AppIconButton(
-                    if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore, if (expanded) "Less" else "More",
-                    size = 32.dp, iconSize = 18.dp, tint = Palette.TextDim,
-                ) { expanded = !expanded }
-                Spacer(Modifier.width(8.dp))
-            }
+            // No separate arrow: tapping the title opens and closes the row, so the title gets the room.
+            if (canExpand) Spacer(Modifier.width(10.dp))
             if (best != null) {
                 val p = rememberPress()
                 Box(
@@ -1076,10 +1108,8 @@ private fun NextEpisodeCard(
                 dayAndTime(next.streamDate!!, next.streamAt),
                 onClick = if (saved != null && st != null && next.streamAt != null) ({ picking = true }) else null,
             ) {
-                if (saved != null && next.streamAt != null) {
-                    Icon(AppIcons.Schedule, "Change when it streams", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
-                    Icon(AppIcons.ChevronRight, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
-                }
+                // Same kind of button as Record on the YouTube TV row below.
+                if (saved != null && next.streamAt != null) AppButton("Times", small = true, style = ButtonStyle.Secondary, icon = AppIcons.Schedule) { picking = true }
             }
         }
         if (onTv) {
