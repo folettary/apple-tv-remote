@@ -2,6 +2,7 @@ package app.tvremote.devices
 
 import android.content.Context
 import app.tvremote.core.search.AirTimes
+import app.tvremote.core.search.oneEachApp
 import app.tvremote.core.search.EpisodeMatch
 import app.tvremote.core.search.ImageSet
 import app.tvremote.core.search.Show
@@ -140,7 +141,7 @@ data class EpisodeItem(
         if (has.isNullOrEmpty() || options.isEmpty() || !aired) return this
         val missing = has.filter { a -> a.included && a.serviceId != "youtubetv" && options.none { it.included && !it.recording && it.serviceId == a.serviceId } }
         if (missing.isEmpty()) return this
-        return copy(options = options + missing.map { it.copy(url = "") })
+        return copy(options = oneEachApp(options + missing.map { it.copy(url = "") }))
     }
 
     companion object {
@@ -966,9 +967,9 @@ class Library(context: Context, private val hub: DeviceHub) {
                     val pref = preferredFor(e.season)
                     if (pref == null) e
                     else {
-                        val opts = apps.arrange(
+                        val opts = oneEachApp(apps.arrange(
                             preferApp(e.options, pref, recent = (e.streamDate ?: e.airDate)?.let { !it.isBefore(today.minusDays(30)) } == true, partner = pref.serviceId == partner),
-                        )
+                        ))
                         // A swapped-in app has no episode link yet: Play looks it up first.
                         e.copy(options = opts, pendingLink = e.pendingLink || (opts.firstOrNull()?.url?.isBlank() == true && e.options.firstOrNull()?.url?.isNotBlank() == true))
                     }
