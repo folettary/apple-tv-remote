@@ -77,7 +77,7 @@ class FireTvLink(
         return out
     }
     /** The package on screen, as of the last [refresh]. */
-    val frontApp: String? get() = frontPackage
+    val frontPackageName: String? get() = frontPackage
 
     /** Last connection problem, for Settings. */
     @Volatile var lastError: String? = null; private set

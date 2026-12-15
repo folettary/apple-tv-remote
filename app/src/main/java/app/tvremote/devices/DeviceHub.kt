@@ -1738,7 +1738,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (url != null) {
             // Was the app already on screen? Started cold, some apps (Disney+) drop the link.
             runCatching { fireTv.refresh() }
-            val cold = fireTv.frontApp != pkg
+            val cold = fireTv.frontPackageName != pkg
             val t0 = System.currentTimeMillis()
             if (runCatching { fireTv.openLink(url, pkg) }.getOrDefault(false)) {
                 if (serviceId in FireTv.titleLinksWork || title == null) {
@@ -1841,7 +1841,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (isFireTv) {
             if (fireTv.status.value != LinkStatus.CONNECTED) return Launches.Probe(null, null)
             runCatching { fireTv.refresh() }
-            val front = fireTv.frontApp
+            val front = fireTv.frontPackageName
             val opened = when {
                 front == null -> null
                 front.startsWith("com.amazon.tv.launcher") -> false
