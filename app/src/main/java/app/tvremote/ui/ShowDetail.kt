@@ -750,8 +750,13 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
         Spacer(Modifier.width(10.dp))
         val fg = if (opt.included) Palette.Background else Palette.Text
         Column(Modifier.weight(1f)) {
-            Text("Play on ${opt.serviceName}", color = fg, fontWeight = FontWeight.SemiBold)
-            if (!opt.included || opt.viaHulu || opt.channel != null) Text(opt.label, color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
+            // Paying says so on the button: "Buy on Prime Video" with its price, never "Play on".
+            val verb = when (opt.kind) { "buy" -> "Buy"; "rent" -> "Rent"; else -> "Play" }
+            Text("$verb on ${opt.serviceName}", color = fg, fontWeight = FontWeight.SemiBold)
+            // None of your apps has it (SpongeBob's newest season, only to buy): the button says so,
+            // in its second line, kept tight (14sp) so the pill stays 52dp like a one-line one.
+            val sub = if (opt.kind == "buy" || opt.kind == "rent") listOfNotNull("Not on your apps", opt.price?.let(::priceText)).joinToString(" · ") else opt.label
+            if ((!opt.included || opt.viaHulu || opt.channel != null) && sub != null) Text(sub, color = fg.copy(alpha = 0.65f), fontSize = 12.sp, lineHeight = 14.sp)
         }
         Icon(AppIcons.PlayArrow, null, tint = fg)
     }
@@ -764,6 +769,21 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
  */
 fun shownOptions(options: List<WatchOption>, hidePaid: Boolean): List<WatchOption> =
     if (hidePaid && options.any { it.included }) options.filter { it.included } else options
+
+/** Why only paid ways show: "Not on any of your apps right now. Only to buy." (rent, buy, or other apps). */
+fun notOnYourAppsNote(options: List<WatchOption>): String {
+    val kinds = options.filterNot { it.included }.map { it.kind }.toSet()
+    val how = when {
+        kinds.isNotEmpty() && kinds.all { it == "buy" } -> "Only to buy."
+        kinds.isNotEmpty() && kinds.all { it == "rent" || it == "buy" } -> "Only to rent or buy."
+        else -> "Only as an add-on or on apps you don't have."
+    }
+    return "Not on any of your apps right now. $how"
+}
+
+/** A price as people read it: "2.99 USD" becomes "$2.99"; anything else stays as it is. */
+fun priceText(price: String): String =
+    Regex("""^\s*([0-9]+(?:[.,][0-9]{1,2})?)\s*USD\s*$""", RegexOption.IGNORE_CASE).find(price)?.let { "$" + it.groupValues[1] } ?: price
 
 /** Included options as play buttons; paid options in a tidy price list. */
 @Composable
@@ -785,6 +805,8 @@ fun WatchOptions(
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (options.isEmpty()) Text("Not available to stream right now", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
+        // Only paid ways: say none of your apps has it, so a price list doesn't read as the norm.
+        else if (included.isEmpty() && paid.isNotEmpty()) Text(notOnYourAppsNote(paid), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
         included.forEach { opt -> PlayPill(opt) { pick(opt) } }
         if (paid.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface)) {
@@ -808,7 +830,7 @@ fun WatchOptions(
                         )
                         Spacer(Modifier.width(10.dp))
                         // The price comes a moment later: it fades in over the dash.
-                        androidx.compose.animation.Crossfade(opt.price ?: "—", Modifier.widthIn(min = 64.dp), androidx.compose.animation.core.tween(220), label = "price") { price ->
+                        androidx.compose.animation.Crossfade(opt.price?.let(::priceText) ?: "—", Modifier.widthIn(min = 64.dp), androidx.compose.animation.core.tween(220), label = "price") { price ->
                             Text(price, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         }
                     }

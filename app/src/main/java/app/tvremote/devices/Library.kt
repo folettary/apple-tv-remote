@@ -867,9 +867,16 @@ class Library(context: Context, private val hub: DeviceHub) {
             // some seasons (From's first three on Netflix, its newest only on MGM+ in Prime Video).
             // Only asked for a show with more than one season on at least one of your apps.
             val tmSeasons = tm.map { it.season }.filter { it > 0 }.distinct()
-            val seasonApps: Map<Int, List<WatchOption>> =
+            val seasonWays: Map<Int, List<WatchOption>> =
                 if (tid != null && streamApps.isNotEmpty() && tmSeasons.size > 1) runCatching { hub.seasonApps(tid, tmSeasons) }.getOrDefault(emptyMap())
                 else emptyMap()
+            val seasonApps: Map<Int, List<WatchOption>> = seasonWays.mapValues { (_, l) -> l.filter { it.included } }
+            // A season TMDB lists, but only to buy or rent or on apps you don't have: none of yours
+            // has it yet (SpongeBob's season 18, buy only, while seasons 1-16 are on Paramount+).
+            // A network show's next-day partner is left alone: its newest season can lag on TMDB.
+            fun notOnYours(season: Int): Boolean =
+                seasonWays[season]?.let { l -> l.isNotEmpty() && l.none { it.included } } == true &&
+                    TvAirings.partnerApp(series?.networks.orEmpty(), streamApps) == null
             val latestSeason = tmSeasons.maxOrNull()
             val networks = series?.networks.orEmpty()
             val nextDay = streamApps.isNotEmpty() && StreamingDates.worthChecking(networks) && TvAirings.streamsNextDay(networks, streamApps)
@@ -955,8 +962,10 @@ class Library(context: Context, private val hub: DeviceHub) {
                     // Never a stand-in app that doesn't have this season (Netflix for From's season 4):
                     // your top app that TMDB says has it instead.
                     val has = seasonApps[e.season].orEmpty()
-                    val stand = if (has.isEmpty() || has.any { it.serviceId == template.serviceId }) template else has.first().copy(url = "")
-                    e.copy(options = listOf(stand), pendingLink = true)
+                    // On none of your apps yet (only to buy or rent): those ways, never your app.
+                    val stand = if (notOnYours(e.season)) oneEachApp(hub.myApps.arrange(seasonWays[e.season].orEmpty().map { it.copy(url = "") }))
+                        else listOf(if (has.isEmpty() || has.any { it.serviceId == template.serviceId }) template else has.first().copy(url = ""))
+                    e.copy(options = stand, pendingLink = true)
                 }
                 else e
             }
@@ -969,6 +978,9 @@ class Library(context: Context, private val hub: DeviceHub) {
             // A season's own top app, when TMDB says which of your apps have that season: never an
             // app that doesn't have it (Netflix for From's newest season).
             fun preferredFor(season: Int): WatchOption? {
+                // None of your apps has this season yet: never swap one in (it would offer Paramount+
+                // for SpongeBob's season 18, which is only to buy).
+                if (notOnYours(season)) return null
                 val has = seasonApps[season]?.takeIf { it.isNotEmpty() } ?: return preferred
                 val l = showApps.filter { o -> has.any { it.serviceId == o.serviceId } }.ifEmpty { has }
                 return l.firstOrNull { it.serviceId == partner } ?: l.firstOrNull()
