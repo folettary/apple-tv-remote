@@ -362,7 +362,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
         if (list == null) {
             // First load: tile-shaped skeletons in the same grid (with the date strip on Coming soon), not a spinner.
             items(4, key = { "skeleton-$it" }) { i ->
-                Row(if (i == 0) Modifier.testTag("section:grid") else Modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(if (i == 0) Modifier.testTag("section:grid") else Modifier, horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
                     repeat(3) { PosterTileSkeleton(withStrip = mode == "soon", Modifier.weight(1f)) }
                 }
             }
@@ -376,7 +376,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
             val rows = list.chunked(3)
             items(rows.size, key = { "browse-$mode-$trendType-$genreLabel-$it" }) { i ->
                 Revealed(reveal, order = i, modifier = Modifier.animateItem().then(if (i == 0) Modifier.testTag("section:grid") else Modifier)) {
-                Row(Modifier.graphicsLayer { alpha = gridAlpha }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.graphicsLayer { alpha = gridAlpha }, horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
                     rows[i].forEach { hit -> PosterTile(hub, hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
                     repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -384,7 +384,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
             }
             // The next batch on its way: a row of tile skeletons where it will land.
             if (loadingMore) item(key = "more") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
                     repeat(3) { PosterTileSkeleton(withStrip = mode == "soon", Modifier.weight(1f)) }
                 }
             }
@@ -413,6 +413,9 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
         }
     }
 }
+
+/** Space between Discover's posters side by side: the same 6dp as My List's swipe rows, so the posters are a little bigger. */
+private val PosterGap = 6.dp
 
 /**
  * Just the poster, and under it the foot: the app logos (up to three), the $ when renting or
