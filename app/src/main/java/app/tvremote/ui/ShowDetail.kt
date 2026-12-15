@@ -631,10 +631,9 @@ private fun HeroEpisodeSkeleton(withProgress: Boolean) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         SkeletonLines(SectionLabel, Modifier.width(120.dp))
-        SkeletonLines(MaterialTheme.typography.titleMedium, width = 0.75f)
-        // Half a title line more: the title wraps when it's long, so the real card lands within
-        // half a line of this either way.
-        Spacer(Modifier.height(lineHeightOf(MaterialTheme.typography.titleMedium) / 2))
+        // Not started: room for episode 1's title on two lines, as first episodes' often take
+        // ("S1 E1 · Chapter One: The Vanishing of Will Byers"); a one-line title lands a line higher.
+        SkeletonLines(MaterialTheme.typography.titleMedium, lines = if (withProgress) 1 else 2, width = 0.75f, lastWidth = 0.4f)
         // Progress bar when you've started it; the line under the title either way
         // ("3 of 15 watched" or "Latest: S2 E8 · Dec 10").
         if (withProgress) Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).skeleton(RoundedCornerShape(50)))
