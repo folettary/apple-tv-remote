@@ -754,9 +754,9 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
             val verb = when (opt.kind) { "buy" -> "Buy"; "rent" -> "Rent"; else -> "Play" }
             Text("$verb on ${opt.serviceName}", color = fg, fontWeight = FontWeight.SemiBold)
             // None of your apps has it (SpongeBob's newest season, only to buy): the button says so,
-            // in its second line, so the card keeps its height (no jump from its skeleton).
+            // in its second line, kept tight (14sp) so the pill stays 52dp like a one-line one.
             val sub = if (opt.kind == "buy" || opt.kind == "rent") listOfNotNull("Not on your apps", opt.price?.let(::priceText)).joinToString(" · ") else opt.label
-            if ((!opt.included || opt.viaHulu || opt.channel != null) && sub != null) Text(sub, color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
+            if ((!opt.included || opt.viaHulu || opt.channel != null) && sub != null) Text(sub, color = fg.copy(alpha = 0.65f), fontSize = 12.sp, lineHeight = 14.sp)
         }
         Icon(AppIcons.PlayArrow, null, tint = fg)
     }
