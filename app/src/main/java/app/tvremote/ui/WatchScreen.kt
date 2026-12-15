@@ -1,7 +1,6 @@
 package app.tvremote.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,6 +56,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -165,14 +167,34 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
         onSoon = { on -> scope.launch { pager.animateScrollToPage(if (on) 1 else 0) } }, onGenre = { genreLabel = it },
         onClear = { genreLabel = null; scope.launch { pager.animateScrollToPage(0) } }, onClose = { showFilters = false },
     )
-    // The search bar and filter row tuck away while you scroll down through posters and come
-    // back as soon as you scroll up, so the posters get the screen.
-    var barShown by remember { mutableStateOf(true) }
+    // The search bar and filter row scroll away with the posters, pixel for pixel under your finger
+    // (fading as they go), and slide back the moment you scroll up. The posters move up by exactly
+    // what the bar gives up, so nothing jumps. A half-hidden bar settles to the nearer side when
+    // you let go. While you're searching it stays put.
+    val pinBar = query.isNotEmpty() || results != null
+    val barHide = remember { mutableFloatStateOf(0f) } // pixels of the bar scrolled away
+    val barFull = remember { mutableFloatStateOf(0f) } // the bar's full height in pixels
+    val pinned = androidx.compose.runtime.rememberUpdatedState(pinBar)
+    LaunchedEffect(pinBar) {
+        if (pinBar && barHide.floatValue > 0f) androidx.compose.animation.core.animate(barHide.floatValue, 0f) { v, _ -> barHide.floatValue = v }
+    }
     val tuck = remember {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (available.y < -6f) barShown = false else if (available.y > 6f) barShown = true
-                return androidx.compose.ui.geometry.Offset.Zero
+                if (pinned.value || available.y == 0f) return androidx.compose.ui.geometry.Offset.Zero
+                val before = barHide.floatValue
+                val after = (before - available.y).coerceIn(0f, barFull.floatValue)
+                barHide.floatValue = after
+                // The part the bar took is used up; the rest scrolls the posters.
+                return androidx.compose.ui.geometry.Offset(0f, before - after)
+            }
+            override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                val h = barHide.floatValue
+                val full = barFull.floatValue
+                if (!pinned.value && h > 0f && h < full) {
+                    androidx.compose.animation.core.animate(h, if (h > full / 2) full else 0f, animationSpec = androidx.compose.animation.core.tween(180)) { v, _ -> barHide.floatValue = v }
+                }
+                return androidx.compose.ui.unit.Velocity.Zero
             }
         }
     }
@@ -185,7 +207,19 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                 // Where Play goes: a round TV button, green dot when that room's TV is on.
                 PlayTargetButton(hub)
             }
-            AnimatedVisibility(barShown || query.isNotEmpty() || results != null) {
+            Column(
+                Modifier
+                    .clipToBounds()
+                    .layout { measurable, constraints ->
+                        // Measured whole, laid out shorter by what's scrolled away, and drawn shifted up.
+                        val p = measurable.measure(constraints)
+                        barFull.floatValue = p.height.toFloat()
+                        val hide = barHide.floatValue.coerceIn(0f, p.height.toFloat()).roundToInt()
+                        layout(p.width, p.height - hide) { p.place(0, -hide) }
+                    }
+                    .graphicsLayer { alpha = if (barFull.floatValue > 0f) (1f - 1.6f * barHide.floatValue / barFull.floatValue).coerceIn(0f, 1f) else 1f }
+                    .testTag("search-bar"),
+            ) {
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null }, onVoice = {
                         try {
