@@ -1595,7 +1595,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /**
      * Opens the top search result's page with remote presses (Apple TV, Netflix). The Apple TV
      * can't show us the screen, so each step is checked the one way it can be: the keyboard loses
-     * focus when Down reaches the results. If it doesn't, nothing is selected and you pick the
+     * focus when Down reaches the results. Then Select on the result Down landed on. If it doesn't, nothing is selected and you pick the
      * result yourself. Nothing plays here: the page's Play is yours to press.
      */
     private fun openTopResult(text: String) {
@@ -1617,8 +1617,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
             if (!still()) return@launch
             if (!out) { setStage(SearchAssist.Stage.TYPED); return@launch }
-            // Onto the first poster in the row (Netflix's 2025 layout has no side menu to open here).
-            runCatching { repeat(3) { key(AtvButton.LEFT, 250) } }
+            // Down lands on the top result. No Left presses: Netflix's search page has a category
+            // list (Holidays, Comedies…) to the left of the results, and Left moves into it (Ryan, Dec 15).
             if (!still()) return@launch
             runCatching { key(AtvButton.SELECT, 0) }.onFailure { setStage(SearchAssist.Stage.TYPED); return@launch }
             setStage(SearchAssist.Stage.RESULT)
