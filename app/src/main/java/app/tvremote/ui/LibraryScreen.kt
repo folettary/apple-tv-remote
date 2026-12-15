@@ -329,7 +329,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             PosterCard(
                                 t.poster, t.title, modifier = m,
                                 line1 = if (filter == "movie") null else "Movie",
-                                badge = opt.serviceName.uppercase(), badgeColor = Palette.SurfaceHighest,
+                                apps = listOf(opt),
                                 onClick = { onOpen(t.toRef()) },
                             )
                             return@posterStrip
@@ -347,6 +347,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             // next airing is a small second line. The countdown is for caught-up shows.
                             flag = date?.let { newOn(it) },
                             badge = "$n TO WATCH",
+                            apps = showApps(s, ep),
                             progress = seasonProgress(s, ep),
                             onClick = { onOpen(t.toRef()) },
                         )
@@ -355,24 +356,28 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 // This week: everything arriving in the next 7 days, soonest first.
                 if (thisWeekRow.isNotEmpty()) {
                     item { Header("THIS WEEK") }
-                    posterRows("thisWeekRow", thisWeekRow) { t, m ->
-                        val date = dateOf(t) ?: return@posterRows
+                    // One swipe row like the rest, so any number of titles fits with none left alone.
+                    posterStrip("thisWeekRow", thisWeekRow) { t, m ->
+                        val date = dateOf(t) ?: return@posterStrip
                         if (!t.isSeries) {
                             val c = coming(t)
                             PosterCard(
                                 t.poster, t.title, modifier = m,
-                                line1 = c?.tvChannel ?: c?.option?.serviceName ?: "Rent or buy".takeIf { c?.paidOnly == true }, dot = c?.tvChannel != null,
+                                // The app is a logo in the foot, so the caption says what it is.
+                                line1 = c?.tvChannel ?: (if (c?.paidOnly == true) "Rent or buy" else "Movie"), dot = c?.tvChannel != null,
                                 badge = dateBadge(date), badgeColor = Palette.Accent, paid = paidOnly(t),
+                                apps = listOfNotNull(c?.option),
                                 onClick = { onOpen(t.toRef()) },
                             )
-                            return@posterRows
+                            return@posterStrip
                         }
-                        val s = st(t) ?: return@posterRows
+                        val s = st(t) ?: return@posterStrip
                         val next = s.upcoming
                         PosterCard(
                             t.poster, t.title, modifier = m,
                             line1 = nextCaption(s, next), dot = next?.tvChannel != null,
                             badge = dateBadge(date), badgeColor = Palette.Accent,
+                            apps = showApps(s, next),
                             corner = if (!s.released) "NEW SHOW" else null,
                             onClick = { onOpen(t.toRef()) },
                         )
@@ -389,7 +394,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             PosterCard(
                                 t.poster, t.title, modifier = m,
                                 line1 = if (filter == "movie") null else "Movie",
-                                badge = opt.serviceName.uppercase(), badgeColor = Palette.SurfaceHighest,
+                                apps = listOf(opt),
                                 onClick = { onOpen(t.toRef()) },
                             )
                             return@startCard
@@ -404,6 +409,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             // Same as Continue watching: the count on the strip, the next airing below.
                             flag = date?.let { newOn(it) },
                             badge = "$n TO WATCH",
+                            apps = showApps(s, ep),
                             onClick = { onOpen(t.toRef()) },
                         )
                     }
@@ -428,7 +434,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             val c = coming(t) ?: return@posterStrip
                             PosterCard(
                                 t.poster, t.title, modifier = m,
-                                line1 = c.tvChannel ?: c.option?.serviceName ?: (if (c.paidOnly) "Rent or buy" else "Movie"), dot = c.tvChannel != null,
+                                line1 = c.tvChannel ?: (if (c.paidOnly) "Rent or buy" else "Movie"), dot = c.tvChannel != null,
+                                apps = listOfNotNull(c.option),
                                 badge = dateBadge(c.date),
                                 badgeColor = if (ChronoUnit.DAYS.between(LocalDate.now(), c.date) <= 7) Palette.Accent else Palette.SurfaceHighest,
                                 paid = paidOnly(t),
@@ -444,6 +451,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             t.poster, t.title, modifier = m,
                             line1 = nextCaption(s, next), dot = next?.tvChannel != null,
                             badge = date?.let { dateBadge(it) } ?: "DATE TBA", badgeColor = if (soon) Palette.Accent else Palette.SurfaceHighest,
+                            apps = showApps(s, next),
                             corner = if (!s.released) "NEW SHOW" else null,
                             onClick = { onOpen(t.toRef()) },
                         )
@@ -486,6 +494,10 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
 fun SavedTitle.toRef() = TitleRef(id, title, imdbId, poster, isSeries, year)
 
 /** A card's one caption for what's next: short enough to never be cut off. */
+/** The apps a show's card shows as logos: the episode's own, else the show's latest or next. */
+private fun showApps(s: SeriesStatus, ep: app.tvremote.devices.EpisodeItem?): List<app.tvremote.core.search.WatchOption> =
+    listOfNotNull(ep, s.nextUp, s.latest, s.upcoming).firstNotNullOfOrNull { e -> e.options.filter { it.included }.takeIf { it.isNotEmpty() } } ?: emptyList()
+
 private fun nextCaption(s: SeriesStatus, next: app.tvremote.devices.EpisodeItem?): String = when {
     !s.released -> "Series premiere"
     next != null && next.number == 1 -> "S${next.season} premiere"
@@ -675,6 +687,8 @@ private fun PosterCard(
     paid: Boolean = false,
     /** Couldn't be checked: a small dim retry mark in the corner. */
     retry: Boolean = false,
+    /** The apps it's on (or will be), as logos in the foot under the poster. */
+    apps: List<app.tvremote.core.search.WatchOption> = emptyList(),
     modifier: Modifier = Modifier.width(124.dp),
     onClick: () -> Unit,
 ) {
@@ -694,7 +708,8 @@ private fun PosterCard(
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
-                if (paid) PaidStamp(compact, Modifier.align(Alignment.TopEnd).padding(if (compact) 4.dp else 6.dp))
+                // Small strips have no foot, so their $ stays on the corner.
+                if (paid && compact) PaidStamp(compact, Modifier.align(Alignment.TopEnd).padding(4.dp))
                 if (retry) Box(
                     Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp).clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.65f)),
@@ -704,9 +719,13 @@ private fun PosterCard(
                     Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Palette.Accent))
                 }
             }
-            // The date strip: the same height on every card in a row (it grows with the text size)
-            // and the text never shares its width, so a date is never cut short.
-            if (badge != null) PosterStrip(badge, badgeColor, compact)
+            // The foot, as on Discover: the poster's own colors, the count or date on a solid tag,
+            // the app logos and the $ on the right. Same height on every card in a row.
+            if (!compact && (badge != null || apps.isNotEmpty() || paid || LocalSameHeight.current)) PosterFoot(
+                poster, tag = badge, tagColor = badgeColor, options = apps,
+                paid = if (paid) ({ PaidStamp(inFoot = true) }) else null,
+            )
+            else if (badge != null) PosterStrip(badge, badgeColor, compact)
         }
         Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
         // The poster already shows the title; only the small strips repeat it as text.
@@ -726,7 +745,7 @@ private fun PosterCard(
             // Cards in a row are all poster + strip + one line (extras go on the poster as a flag).
             // Should one lack its line or strip, the room is still kept, at the bottom.
             if (line1 == null) Text(" ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            if (badge == null) PosterStrip(" ", Color.Transparent, compact)
+            if (compact && badge == null) PosterStrip(" ", Color.Transparent, compact)
         }
     }
 }
@@ -775,7 +794,7 @@ private fun PosterFlag(text: String, modifier: Modifier) {
 @Composable
 private fun LibrarySkeleton(hub: DeviceHub) {
     // The same top bar as the loaded page (titles and the TV button), so nothing shifts when it
-    // loads, and below it the page's own shape: a swipe row, the This week grid, another row.
+    // loads, and below it the page's own shape: three swipe rows (Continue watching, This week, Start watching).
     val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 3 })
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -793,8 +812,8 @@ private fun LibrarySkeleton(hub: DeviceHub) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
                 HeaderSkeleton(90.dp)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    repeat(3) { CardSkeleton(Modifier.weight(1f)) }
+                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
                 HeaderSkeleton(120.dp)
                 Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -815,13 +834,13 @@ private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
     }
 }
 
-/** A [PosterCard]'s skeleton: poster, strip and the one caption line. */
+/** A [PosterCard]'s skeleton: poster, foot and the one caption line. */
 @Composable
 private fun CardSkeleton(modifier: Modifier) {
     Column(modifier) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
-            Box(Modifier.fillMaxWidth().height(22.dp).background(Palette.SurfaceHigh))
+            Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
         }
         Spacer(Modifier.height(6.dp))
         SkeletonLines(androidx.compose.ui.text.TextStyle(fontSize = 13.sp), width = 0.6f)

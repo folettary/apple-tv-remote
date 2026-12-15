@@ -27,8 +27,9 @@ import app.tvremote.devices.DeviceHub
  * of your apps has it yet.
  */
 @Composable
-fun PaidStamp(compact: Boolean = false, modifier: Modifier = Modifier) {
-    val size = if (compact) 18.dp else 24.dp
+fun PaidStamp(compact: Boolean = false, modifier: Modifier = Modifier, inFoot: Boolean = false) {
+    // In a poster's foot it matches the 16dp logos beside it.
+    val size = if (inFoot) (if (compact) 14.dp else 16.dp) else if (compact) 18.dp else 24.dp
     Box(
         modifier.size(size).clip(CircleShape).background(Color.Black.copy(alpha = 0.62f))
             .border(1.dp, Palette.Amber.copy(alpha = 0.85f), CircleShape)
@@ -36,7 +37,7 @@ fun PaidStamp(compact: Boolean = false, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         // A symbol, not text: it keeps its size with large text so it stays inside its coin.
-        val sp = with(androidx.compose.ui.platform.LocalDensity.current) { (if (compact) 11.dp else 14.dp).toSp() }
+        val sp = with(androidx.compose.ui.platform.LocalDensity.current) { (if (inFoot) size * 0.62f else if (compact) 11.dp else 14.dp).toSp() }
         Text("$", color = Palette.Amber, fontWeight = FontWeight.Bold, fontSize = sp, lineHeight = sp, maxLines = 1, softWrap = false)
     }
 }
@@ -47,7 +48,7 @@ fun PaidStamp(compact: Boolean = false, modifier: Modifier = Modifier) {
  * your apps already has it).
  */
 @Composable
-fun PaidStampFor(hub: DeviceHub, showId: String, imdbId: String? = null, known: Boolean? = null, compact: Boolean = false, modifier: Modifier = Modifier) {
+fun PaidStampFor(hub: DeviceHub, showId: String, imdbId: String? = null, known: Boolean? = null, compact: Boolean = false, modifier: Modifier = Modifier, inFoot: Boolean = false) {
     val paid by produceState(known ?: hub.knownAvailability(showId)?.let(DeviceHub::isPaid) ?: false, showId, known) {
         if (known == null && hub.knownAvailability(showId) == null) {
             value = runCatching { hub.availability(showId, imdbId) }.getOrNull()?.let(DeviceHub::isPaid) ?: false
@@ -58,5 +59,5 @@ fun PaidStampFor(hub: DeviceHub, showId: String, imdbId: String? = null, known: 
         paid, modifier,
         enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)),
         exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)),
-    ) { PaidStamp(compact) }
+    ) { PaidStamp(compact, inFoot = inFoot) }
 }

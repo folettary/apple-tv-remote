@@ -59,32 +59,21 @@ class RemoteService : Service() {
         scope.launch {
             hub.activeLinks.flatMapLatest { links ->
             combine(
-                combine(hub.activeTvId, combine(hub.roku.status, hub.googleTv.status, hub.fireTv.status) { r, _, _ -> hub.smart?.status?.value ?: r }, hub.prefs.changes) { id, rs, _ -> id to rs },
+                combine(hub.activeTvId, combine(hub.roku.status, hub.googleTv.status, hub.fireTv.status) { r, _, _ -> hub.smart?.status?.value ?: r }, hub.prefs.changes, hub.poweringOn) { id, rs, _, _ -> id to rs },
                 links.appleTv.status, hub.activeOn, links.appleTv.awake,
                 combine(links.sonos.volume, links.sonos.muted) { v, m -> v to m },
             ) { (_, rokuStatus), atv, tvOn, atvAwake, (vol, muted) ->
                 if (hub.isSmart) {
                     // A Roku or Google TV room: one device, named.
                     val name = hub.activeName
-                    val part = when {
-                        tvOn == true -> "$name on"
-                        rokuStatus == LinkStatus.OFFLINE -> "$name off or unreachable"
-                        tvOn == false -> "$name off"
-                        // A Roku player can't tell whether its TV is on: same word as the remote.
-                        hub.tvIsRoku && hub.roku.isPlayer -> "$name ready"
-                        else -> "$name …"
-                    }
+                    // The same words as the remote's status chip ("Upstairs asleep", "Bedroom on · Netflix").
+                    val part = app.tvremote.ui.smartStateNow(hub)?.let { "$name ${lowerFirst(it.text)}" } ?: "$name …"
                     return@combine Status(tvOn == true, part, false, null, null, connecting = rokuStatus == LinkStatus.CONNECTING)
                 }
-                val tvPart = if (!hub.hasTv) null else when (tvOn) { true -> "TV on"; false -> "TV off"; null -> "TV …" }
-                val atvPart = when {
-                    atv == LinkStatus.NOT_SET_UP -> if (hub.hasTv) null else "Nothing set up"
-                    atv == LinkStatus.CONNECTING -> "Apple TV connecting"
-                    atv == LinkStatus.OFFLINE -> "Apple TV offline"
-                    atvAwake == true -> "Apple TV on"
-                    atvAwake == false -> "Apple TV asleep"
-                    else -> "Apple TV connected"
-                }
+                val tvState = if (!hub.hasTv) null else if (hub.smart != null) app.tvremote.ui.smartStateNow(hub) else app.tvremote.ui.samsungStateNow(hub)
+                val tvPart = if (!hub.hasTv) null else "TV " + (tvState?.let { lowerFirst(it.text) } ?: "…")
+                val atvPart = if (atv == LinkStatus.NOT_SET_UP) (if (hub.hasTv) null else "Nothing set up")
+                    else app.tvremote.ui.appleTvStateNow(hub)?.let { "Apple TV ${lowerFirst(it.text)}" }
                 val volPart = when {
                     muted -> "Muted"
                     vol != null -> "Vol $vol"
@@ -326,3 +315,6 @@ class RemoteService : Service() {
         }
     }
 }
+
+/** "On · Netflix" to "on · Netflix", for a status after a name. */
+private fun lowerFirst(t: String) = t.replaceFirstChar { it.lowercase() }

@@ -112,11 +112,11 @@ fun TvRemoteScreen(hub: DeviceHub) {
         // Status row: this TV's state and its own power (the TV only), sliding in with the page.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f)) {
-                when (isOn) {
-                    true -> DeviceChip("TV", Palette.Green, "On")
-                    false -> DeviceChip("TV", Palette.TextDim, "Off")
-                    null -> DeviceChip("TV", Palette.Amber, "Checking")
-                }
+                // The same words as everywhere else: "On · HDMI 2", "Standby", "Off", "Turning on…".
+                val st = hub.smart
+                val state = if (st != null) smartState(hub) else samsungState(hub)
+                if (state != null) DeviceStatusChip(hub, st?.kindName ?: "TV", state)
+                else DeviceChip("TV", Palette.TextDim, "Not set up")
             }
             PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn the TV off") { hub.tvPower(false) } else hub.tvPower(true) }
         }

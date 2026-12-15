@@ -57,7 +57,8 @@ class PowerTileService : TileService() {
             false -> Tile.STATE_INACTIVE
             null -> Tile.STATE_INACTIVE
         }
-        if (Build.VERSION.SDK_INT >= 29) tile.subtitle = when (on) { true -> "On"; false -> "Off"; null -> if (hub.tvIsRoku && hub.roku.isPlayer) "Ready" else "" }
+        // The same word as the remote's status chip ("Asleep", "Standby", "On · Netflix").
+        if (Build.VERSION.SDK_INT >= 29) tile.subtitle = app.tvremote.ui.roomStateNow(hub)?.text ?: ""
         tile.updateTile()
     }
 
