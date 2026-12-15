@@ -621,17 +621,16 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
     section: String, titles: List<SavedTitle>, card: @Composable (SavedTitle, Modifier) -> Unit,
 ) {
     item(key = "$section-strip") {
-        // As big as a grid poster at most (This week's, three across), but small enough that a
-        // third of a fourth poster shows at the screen's edge, so the row clearly swipes.
+        // Three posters and a quarter of a fourth fit before the screen's edge, so the row
+        // clearly swipes (see [stripCardWidth]).
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val gridCard = (maxWidth - 20.dp) / 3
-        val cardWidth = minOf(gridCard, (maxWidth + 20.dp - 30.dp) / 3.35f)
+        val cardWidth = stripCardWidth(maxWidth)
         LazyRow(
             // Runs past the page's side margins to the screen's edges; the first poster still
             // lines up with the page.
             Modifier.requiredWidth(maxWidth + 40.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(StripGap), verticalAlignment = Alignment.Top,
         ) {
             // Every card in a row takes the same height (strip and one caption line, kept even when
             // empty), so the row never changes height as cards swipe out of view.
@@ -642,6 +641,18 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
         }
     }
 }
+
+/** Space between posters in a swipe row: tighter than the grid's 10dp, so the posters can be bigger. */
+private val StripGap = 6.dp
+
+/**
+ * A swipe-row poster's width on a page [pageWidth] wide (inside the 20dp side margins). The row runs
+ * to the screen's right edge, so from the first poster to that edge there's pageWidth + 20dp: room for
+ * three posters, three gaps and a quarter of a fourth poster, which shows the row swipes.
+ * About 115dp on a 411dp-wide phone (was 108dp) and still a little under a 3-across grid poster.
+ */
+private fun stripCardWidth(pageWidth: androidx.compose.ui.unit.Dp) =
+    minOf((pageWidth - 20.dp) / 3, (pageWidth + 20.dp - StripGap * 3) / 3.25f)
 
 /** Inside a swipe row: cards keep room for everything they could show (see [posterStrip]). */
 private val LocalSameHeight = androidx.compose.runtime.staticCompositionLocalOf { false }
@@ -804,19 +815,18 @@ private fun LibrarySkeleton(hub: DeviceHub) {
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             // Card sizes as in [posterStrip] and the grid.
             val w = maxWidth
-            val gridCard = (w - 20.dp) / 3
-            val stripCard = minOf(gridCard, (w + 20.dp - 30.dp) / 3.35f)
+            val stripCard = stripCardWidth(w)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 HeaderSkeleton(130.dp)
-                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
                 HeaderSkeleton(90.dp)
-                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
                 HeaderSkeleton(120.dp)
-                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
             }
