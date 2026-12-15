@@ -967,12 +967,50 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     // -------------------------------------------------------------- remote
 
+    /**
+     * True when the remote page's device is off or asleep, so a button must not wake it: only the
+     * power button and Play on a title turn things on (Ryan, Dec 15). Any Roku, Apple TV or Fire TV
+     * button wakes the device (and the TV over HDMI-CEC), so the press is held back with a note.
+     * Checks again first, so a stale "off" never swallows a press on a device that's on.
+     */
+    private suspend fun remoteAsleep(): Boolean {
+        val st = smart
+        if (isSmart && st != null) {
+            if (st.isOn.value != false) return false
+            // A Roku player only knows it's off because we turned it off; asking it again can't tell.
+            if (!(st === roku && roku.isPlayer)) runCatching { st.refreshPower() }
+            if (st.isOn.value != false) return false
+            say("${activeName} is off. Press the power button to turn it on.")
+            return true
+        }
+        if (!hasAppleTv) return false
+        if (appleTv.awake.value != false) return false
+        runCatching { appleTv.refreshAwake() }
+        if (appleTv.awake.value != false) return false
+        say("The Apple TV is asleep. Press the power button to turn it on.")
+        return true
+    }
+
+    /** The same for the TV remote page (the room's TV: Samsung, or a smart TV beside an Apple TV). */
+    private suspend fun tvAsleep(): Boolean {
+        val st = smart
+        val on = if (st != null) st.isOn.value else if (dp.tvIp != null) tv.isOn.value else null
+        if (on != false) return false
+        val again = runCatching { if (st != null && !(st === roku && roku.isPlayer)) st.refreshPower() else if (st == null) tv.refreshPower() else on }.getOrNull()
+        if (again != false) return false
+        say("The TV is off. Press the power button to turn it on.")
+        return true
+    }
+
     fun press(button: AtvButton, fromLaunch: Boolean = false) {
         if (!fromLaunch) launches.onPress(button)
         if (button == AtvButton.HOME && !isSmart) appleTv.noteLeft(null)
-        act { val st = smart; if (isSmart && st != null) st.press(button) else appleTv.withClient { it.press(button) } }
+        act {
+            if (!fromLaunch && remoteAsleep()) return@act
+            val st = smart; if (isSmart && st != null) st.press(button) else appleTv.withClient { it.press(button) }
+        }
     }
-    fun longPress(button: AtvButton) = act { val st = smart; if (isSmart && st != null) st.longPress(button) else appleTv.withClient { it.longPress(button) } }
+    fun longPress(button: AtvButton) = act { if (remoteAsleep()) return@act; val st = smart; if (isSmart && st != null) st.longPress(button) else appleTv.withClient { it.longPress(button) } }
     /** Jumps to [ms] in what's playing (Apple TV, through AirPlay). */
     fun seekTo(ms: Long) { pending = Pending(paused = null, positionMs = ms); act { airplay.seek(ms / 1000.0) } }
 
@@ -999,7 +1037,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun playPause() {
         launches.onPress(AtvButton.PLAY_PAUSE)
         nowPlaying.value?.let { pending = Pending(paused = !it.paused, positionMs = it.positionNow()) }
-        act { val st = smart; if (isSmart && st != null) st.playPause() else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
+        act { if (remoteAsleep()) return@act; val st = smart; if (isSmart && st != null) st.playPause() else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
     }
 
     fun skip(seconds: Int) {
@@ -1013,12 +1051,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             return
         }
         act {
+            if (remoteAsleep()) return@act
             val st = smart
             if (isSmart && st != null) { st.skip(seconds > 0); return@act }
             appleTv.withClient { if (seconds > 0) it.media(AtvMediaCommand.NEXT) else it.media(AtvMediaCommand.PREVIOUS) }
         }
     }
     fun swipe(dx: Int, dy: Int) = act {
+        if (remoteAsleep()) return@act
         val st = smart
         if (isSmart && st != null) {
             st.press(if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) (if (dx > 0) AtvButton.RIGHT else AtvButton.LEFT) else (if (dy > 0) AtvButton.DOWN else AtvButton.UP))
@@ -1233,9 +1273,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     fun tvInput(input: String) = act { noteInput(_activeTvId.value, input); smart?.goTo(input) ?: tv.setInput(input) }
-    fun tvKey(key: String) = act { smart?.tvKey(key) ?: tv.key(key) }
+    fun tvKey(key: String) = act {
+        // Power and volume never wake a sleeping device by themselves; every other key would.
+        if (key != "KEY_POWER" && key != "KEY_VOLUP" && key != "KEY_VOLDOWN" && key != "KEY_MUTE" &&
+            (if (isSmart) remoteAsleep() else tvAsleep())) return@act
+        smart?.tvKey(key) ?: tv.key(key)
+    }
     /** Types [text] into the search box open on the room's Roku or Fire TV. */
-    fun typeOnTv(text: String) = act { smart?.typeText(text) }
+    fun typeOnTv(text: String) = act { if (remoteAsleep()) return@act; smart?.typeText(text) }
 
     /** Volume from the TV remote page: the Sonos if there is one, otherwise the TV's own volume keys. */
     fun tvVolume(steps: Int) {

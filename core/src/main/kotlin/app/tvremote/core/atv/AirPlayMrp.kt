@@ -193,7 +193,9 @@ class AirPlayMrp(
     private var events: HapSocket? = null
     private var data: HapSocket? = null
     private val controlLock = Mutex()
-    private val jobs = ArrayList<Job>()
+    // Touched from the reader thread and from callers on other threads: thread-safe collections,
+    // so reading what's playing while an update arrives can't throw ConcurrentModificationException.
+    private val jobs = java.util.concurrent.CopyOnWriteArrayList<Job>()
     private var cseq = 0
     private val sessionId = Random.nextLong(0, 1L shl 32)
     private val dacpId = "%X".format(Random.nextLong() and Long.MAX_VALUE)
@@ -573,7 +575,7 @@ class AirPlayMrp(
         var receivedAt = System.currentTimeMillis()
     }
 
-    private val players = HashMap<String, Player>()
+    private val players = java.util.concurrent.ConcurrentHashMap<String, Player>()
 
     /** What the Apple TV last sent about the current item, for the details view in Settings. */
     @Volatile private var detail: String = "No now-playing info yet"
@@ -584,8 +586,8 @@ class AirPlayMrp(
         "${if (connectionStates.isEmpty()) "" else " connState=${connectionStates.takeLast(4)}"}\n$detail"
     private var activeBundle: String? = null
     /** The player each app says is current (SET_NOW_PLAYING_PLAYER), by bundle. */
-    private val activePlayer = HashMap<String, String>()
-    private val appNames = HashMap<String, String>()
+    private val activePlayer = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val appNames = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private fun player(path: PbMessage?): Player {
         val client = path?.msg(2)
