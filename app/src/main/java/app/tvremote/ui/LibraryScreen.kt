@@ -721,7 +721,10 @@ private fun PosterCard(
     onClick: () -> Unit,
 ) {
     val corners = if (compact) Corners.Small else Corners.Control
-    Column(modifier.clip(corners).clickable(onClick = onClick)) {
+    // Only the top corners are rounded on the whole card: a rounded clip on all four cut the first
+    // letter of the caption under the poster ("S1 E4", "Movie"). The poster itself is rounded below.
+    val top = androidx.compose.foundation.shape.RoundedCornerShape(topStart = corners.topStart, topEnd = corners.topEnd, bottomStart = androidx.compose.foundation.shape.CornerSize(0), bottomEnd = androidx.compose.foundation.shape.CornerSize(0))
+    Column(modifier.clip(top).clickable(onClick = onClick)) {
         // Badges sit in a solid strip attached under the art, so they never cover the poster's title.
         Column(Modifier.fillMaxWidth().clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
