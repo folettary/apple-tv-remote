@@ -1,0 +1,87 @@
+package app.tvremote.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.tvremote.core.search.WatchOption
+import coil.compose.AsyncImage
+
+/** How tall a poster's foot is at least (it grows with large text, so its tag is never cut). */
+val PosterFootHeight = 26.dp
+val PosterFootHeightCompact = 20.dp
+
+/**
+ * The band attached under a poster, on Discover and My List alike: a soft blur of the poster's
+ * own bottom edge (mirrored, so it reads as the art running on), with a text tag on the left
+ * ([tag], on solid color so it's always easy to read) and the app logos on the right, with the
+ * $ for rent or buy ([paid]) just before them. Nothing ever covers the art.
+ */
+@Composable
+fun PosterFoot(
+    poster: String?,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    tag: String? = null,
+    tagColor: Color = Palette.Accent,
+    options: List<WatchOption> = emptyList(),
+    paid: (@Composable () -> Unit)? = null,
+) {
+    val blurs = android.os.Build.VERSION.SDK_INT >= 31
+    Box(
+        modifier.fillMaxWidth().heightIn(min = if (compact) PosterFootHeightCompact else PosterFootHeight)
+            .clipToBounds().background(Palette.SurfaceHigh),
+    ) {
+        if (!poster.isNullOrBlank()) AsyncImage(
+            model = poster, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.BottomCenter,
+            modifier = Modifier.matchParentSize().graphicsLayer { scaleY = -1f; scaleX = 1.15f }
+                .then(if (blurs) Modifier.blur(9.dp, BlurredEdgeTreatment.Rectangle) else Modifier),
+        )
+        // Dims the blur so the logos stand out; without a blur (old Android) it's darker still.
+        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = if (blurs) 0.36f else 0.68f)))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = if (compact) 4.dp else 5.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // The tag takes what the logos leave; a long one shortens ("FRI · 4 DAYS" to "FRI").
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (tag != null && tag.isNotBlank()) FootTag(tag, tagColor, compact = compact)
+            }
+            if (paid != null) { Spacer(Modifier.width(3.dp)); paid() }
+            options.distinctBy { it.serviceName }.take(if (compact) 1 else 3).forEach { o ->
+                Spacer(Modifier.width(3.dp))
+                ServiceBadge(o, if (compact) 14 else 16)
+            }
+        }
+    }
+}
+
+/** The words in a foot, on a small solid tag: blue for arriving soon, dark for everything else. */
+@Composable
+fun FootTag(text: String, color: Color, modifier: Modifier = Modifier, compact: Boolean = false) {
+    Box(
+        modifier.clip(RoundedCornerShape(6.dp)).background(if (color == Palette.Accent) color else FootTagDark)
+            .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 2.dp),
+    ) {
+        FitText(text, style = TagText, fontSize = if (compact) 9.5.sp else 10.5.sp, color = Color.White, shorter = shorterTag(text))
+    }
+}
+
+private val FootTagDark = Color(0xE60B0B0E)

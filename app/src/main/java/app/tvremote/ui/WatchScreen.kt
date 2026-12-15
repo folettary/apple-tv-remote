@@ -380,7 +380,11 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
     }
 }
 
-/** Just the poster, with a small badge for the app it's on. The poster carries the title. */
+/**
+ * Just the poster, and under it the foot: the app logos (up to three), the $ when renting or
+ * buying is a way to watch, and on Coming soon the date. The poster carries the title, and
+ * nothing covers it.
+ */
 @Composable
 private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onClick: () -> Unit) {
     val app = hit.included.firstOrNull()
@@ -388,26 +392,25 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
     Column(modifier.clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
-            if (app != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { ServiceBadge(app, 22) }
-            // Paying is a way to watch it (or the only way it's coming): the same $ as My List. A
-            // Coming soon movie headed to your app but out to rent now gets it beside the app's icon.
-            val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else if (app != null && hit.releaseDate == null) false else null
-            PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = if (app != null) 32.dp else 6.dp))
         }
-        // Coming soon: when it arrives, in a strip attached under the art like My List's, so it
-        // never covers the poster's own title.
-        if (date != null) Box(Modifier.fillMaxWidth().heightIn(min = 22.dp).background(Palette.Accent).padding(horizontal = 8.dp, vertical = 2.dp), contentAlignment = Alignment.CenterStart) {
-            dateBadge(date).let { t -> FitText(t, style = TagText, color = Color.White, shorter = shorterTag(t)) }
-        }
+        // Paying is a way to watch it (or the only way it's coming): the same $ as My List. A
+        // Coming soon movie headed to your app but out to rent now gets it beside the app's logo.
+        val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else if (app != null && hit.releaseDate == null) false else null
+        PosterFoot(
+            hit.show.poster,
+            tag = date?.let { dateBadge(it) }, tagColor = Palette.Accent,
+            options = hit.included,
+            paid = { PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) },
+        )
     }
 }
 
-/** [PosterTile]'s skeleton: the poster, and Coming soon's date strip under it. */
+/** [PosterTile]'s skeleton: the poster and its foot. */
 @Composable
 private fun PosterTileSkeleton(withStrip: Boolean, modifier: Modifier) {
     Column(modifier.clip(RoundedCornerShape(14.dp))) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
-        if (withStrip) Box(Modifier.fillMaxWidth().height(maxOf(22.dp, lineHeightOf(TagText) + 4.dp)).background(Palette.SurfaceHigh))
+        Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
     }
 }
 
