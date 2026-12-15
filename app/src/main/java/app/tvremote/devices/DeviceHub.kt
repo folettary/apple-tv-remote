@@ -1,5 +1,6 @@
 package app.tvremote.devices
 
+import app.tvremote.core.search.Person as CastPerson
 import app.tvremote.core.search.oneEachApp
 import android.content.Context
 import android.net.ConnectivityManager
@@ -2787,7 +2788,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }.getOrNull() ?: return
         for ((id, s) in got) {
             if (s.info != null && now - s.infoAt < TitleKeepMs) { titleCache.putIfAbsent(id, s.info); titleAt.putIfAbsent(id, s.infoAt) }
-            if (s.cast != null && now - s.castAt < TitleKeepMs) castCache.putIfAbsent(id, s.castAt to s.cast.map { app.tvremote.core.search.Person(it.id, it.name, it.photo, it.character) })
+            if (s.cast != null && now - s.castAt < TitleKeepMs) castCache.putIfAbsent(id, s.castAt to s.cast.map { CastPerson(it.id, it.name, it.photo, it.character) })
         }
     }
 
