@@ -90,14 +90,12 @@ fun RemotePager(hub: DeviceHub) {
 /** A room with nothing set up yet: one clear way forward. */
 @Composable
 private fun EmptyRoom(hub: DeviceHub) {
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("No devices in ${hub.activeName} yet", style = MaterialTheme.typography.titleMedium, color = Palette.Text)
-        Text("Add an Apple TV, a TV or a Sonos to control them here.", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
-        AppButton(onClick = { AddTv.open(hub, hub.activeTvId.value) }) { Text("Add a device") }
+    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+        EmptyState(
+            "No devices in ${hub.activeName} yet",
+            "Add an Apple TV, Roku, Fire TV, Google TV, Samsung TV or Sonos to control it here.",
+            icon = AppIcons.SettingsRemote, action = "Add a device",
+        ) { AddTv.open(hub, hub.activeTvId.value) }
     }
 }
 

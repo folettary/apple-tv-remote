@@ -75,7 +75,7 @@ import java.time.temporal.ChronoUnit
  * then shows that aren't out yet, then everything you're caught up on, then movies.
  */
 @Composable
-fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
+fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (TitleRef) -> Unit) {
     val items by hub.library.items.collectAsState()
     // Watched marks moved to TMDB's episode numbers: say what changed, once.
     val numberingReport by hub.library.numberingReport.collectAsState()
@@ -314,16 +314,12 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     )
                 }
                 if (items.isEmpty()) item {
-                    Column(
-                        Modifier.fillMaxWidth().padding(top = 24.dp).clip(Corners.Large).background(Palette.Surface).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Search in Discover and tap + on a show or movie. New episodes and air dates will show up here.",
-                            color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                    EmptyState(
+                        "Nothing saved yet",
+                        "Tap + on any show or movie in Discover. New episodes and air dates will show up here.",
+                        Modifier.padding(top = 40.dp), icon = AppIcons.VideoLibrary,
+                        action = if (onDiscover != null) "Open Discover" else null, onAction = onDiscover,
+                    )
                 }
 
                 // Every section is a row of posters, like the Apple TV app: what it is at a glance,

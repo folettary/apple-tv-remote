@@ -277,3 +277,37 @@ fun AppChip(label: String, on: Boolean, modifier: Modifier = Modifier, compact: 
             .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp),
     )
 }
+
+/**
+ * The one look for "nothing here": an icon in a soft circle, a short title, a line saying what to
+ * do, and the button that does it. Used for an empty My List, a room with no devices, and every
+ * "no results" spot, so none of them is a lone grey sentence.
+ */
+@Composable
+fun EmptyState(
+    title: String,
+    text: String? = null,
+    modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 28.dp),
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (icon != null) {
+            Box(Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Palette.SurfaceHigh), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                androidx.compose.material3.Icon(icon, null, tint = Palette.TextDim, modifier = Modifier.size(24.dp))
+            }
+            Spacer(Modifier.height(2.dp))
+        }
+        Text(title, style = MaterialTheme.typography.titleMedium, color = Palette.Text, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        if (action != null && onAction != null) {
+            Spacer(Modifier.height(4.dp))
+            AppButton(action, small = true, onClick = onAction)
+        }
+    }
+}

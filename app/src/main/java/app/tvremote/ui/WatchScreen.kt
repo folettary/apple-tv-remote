@@ -243,7 +243,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                         val wide = with(LocalDensity.current) {
                             fun w(t: String) = measurer.measure(t, chipStyle, softWrap = false, maxLines = 1).size.width.toDp()
                             val chips = types.sumOf { (w(it.second) + 24.dp).value.toDouble() }.dp + 6.dp * types.size
-                            chips + 16.dp + 4.dp + w(sortLabel) + 16.dp + 6.dp + 36.dp <= maxWidth
+                            chips + 12.dp + w(sortLabel) + 16.dp + 8.dp + 6.dp + 32.dp <= maxWidth
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -272,7 +272,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                         itemsIndexed(people, key = { _, it -> "person-${it.id}" }) { i, p -> Revealed(reveal, order = i) { PersonResult(p) { onPerson(p) } } }
                         if (hits.isNotEmpty()) item(key = "titles-label") { Text("SHOWS AND MOVIES", style = SectionLabel, modifier = Modifier.padding(top = 4.dp)) }
                     }
-                    if (hits.isEmpty() && people.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
+                    if (hits.isEmpty() && people.isEmpty() && !loading) item { EmptyState("Nothing found", "Check the spelling, or search for an actor instead.", icon = AppIcons.Search) }
                     itemsIndexed(hits.distinctBy { it.show.id }, key = { _, it -> it.show.id }) { i, hit -> Revealed(reveal, order = people.size + i) { ResultCard(hub, hit, onOpen) } }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
@@ -368,11 +368,8 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
                 }
             }
         } else if (list.isEmpty()) item {
-            Text(
-                if (mode == "soon") "Nothing coming up for this filter yet. Try another genre in Filters, or All."
-                else "Nothing here on your apps right now.",
-                color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp),
-            )
+            if (mode == "soon") EmptyState("Nothing coming up here yet", "Try another genre in Filters, or All.", icon = AppIcons.Schedule)
+            else EmptyState("Nothing here on your apps right now", "Try another genre in Filters, or All.", icon = AppIcons.Movie)
         } else {
             val rows = list.chunked(3)
             items(rows.size, key = { "browse-$mode-$trendType-$genreLabel-$it" }) { i ->
@@ -395,28 +392,8 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
     }
 }
 
-/** A full-width switch where exactly one option is on. */
-@Composable
-internal fun Segmented(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        options.forEach { (k, label) ->
-            val on = selected == k
-            Text(
-                label, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
-                color = if (on) Palette.Text else Palette.TextDim, style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.weight(1f).clip(Corners.Small)
-                    .background(if (on) Palette.SurfaceHighest else Color.Transparent)
-                    .clickable { Haptics.tick(); onSelect(k) }.padding(vertical = 9.dp),
-            )
-        }
-    }
-}
-
-/** Space between Discover's posters side by side: the same 6dp as My List's swipe rows, so the posters are a little bigger. */
-private val PosterGap = 6.dp
+/** Space between posters side by side (Discover, actor pages): the same 6dp as My List's swipe rows, so the posters are a little bigger. */
+internal val PosterGap = 6.dp
 
 /**
  * Just the poster, and under it the foot: the app logos (up to three), the $ when renting or
@@ -643,16 +620,16 @@ private fun SortMenu(sort: String, soonOnly: Boolean, iconOnly: Boolean = false,
     var open by remember { mutableStateOf(false) }
     val labels = sortLabels
     Box {
+        // A chip like All · Shows · Movies beside it, with a ▾ that says it opens a list.
         Row(
-            Modifier.clip(Corners.Small).clickable(enabled = !soonOnly) { Haptics.tick(); open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+            Modifier.tactile(Corners.Pill, enabled = !soonOnly) { Haptics.tick(); open = true }.background(Palette.SurfaceHigh)
+                .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val label = if (soonOnly) "Soonest" else labels.first { it.first == sort }.second
-            Icon(AppIcons.Sort, if (iconOnly) "Sort: $label" else null, tint = if (iconOnly) Palette.Text else Palette.TextDim, modifier = Modifier.size(if (iconOnly) 18.dp else 16.dp))
-            if (!iconOnly) {
-                Spacer(Modifier.width(4.dp))
-                Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1, softWrap = false)
-            }
+            if (iconOnly) Icon(AppIcons.Sort, "Sort: $label", tint = Palette.Text, modifier = Modifier.size(18.dp).padding(end = 2.dp))
+            else Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1, softWrap = false)
+            Icon(AppIcons.ExpandMore, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
         }
         if (open) AppSheet("Sort", onDismiss = { open = false }) {
             labels.forEach { (k, label) ->
@@ -673,9 +650,11 @@ private val sortHints = mapOf(
 
 @Composable
 private fun FilterButton(active: Int, onClick: () -> Unit) {
-    Box(Modifier.size(36.dp).clip(CircleShape).background(if (active > 0) Palette.Text else Palette.Surface).clickable { Haptics.tick(); onClick() }, contentAlignment = Alignment.Center) {
-        Icon(AppIcons.Tune, "Filters", tint = if (active > 0) Palette.Background else Palette.Text, modifier = Modifier.size(18.dp))
-    }
+    // The app's round icon button, as tall as the chips beside it; filled white while a filter is on.
+    AppIconButton(
+        AppIcons.Tune, "Filters", size = 32.dp, iconSize = 17.dp,
+        tint = if (active > 0) Palette.Background else Palette.Text, background = if (active > 0) Palette.Text else Palette.SurfaceHigh,
+    ) { Haptics.tick(); onClick() }
 }
 
 /** Everything beyond type and sort: when (out now or coming soon) and genre. */
