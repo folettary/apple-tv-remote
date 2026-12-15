@@ -399,7 +399,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
 @Composable
 internal fun Segmented(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(4.dp),
+        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         options.forEach { (k, label) ->
@@ -407,7 +407,7 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
             Text(
                 label, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
                 color = if (on) Palette.Text else Palette.TextDim, style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                modifier = Modifier.weight(1f).clip(Corners.Small)
                     .background(if (on) Palette.SurfaceHighest else Color.Transparent)
                     .clickable { Haptics.tick(); onSelect(k) }.padding(vertical = 9.dp),
             )
@@ -431,7 +431,7 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
     // Already in My List? A green check at the start of the foot says so without opening it.
     val saved by hub.library.items.collectAsState()
     val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).clickable(onClick = onClick)) {
+    Column(modifier.clip(Corners.Control).background(Palette.SurfaceHigh).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
         }
@@ -451,7 +451,7 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
 /** [PosterTile]'s skeleton: the poster and its foot. */
 @Composable
 private fun PosterTileSkeleton(withStrip: Boolean, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(14.dp))) {
+    Column(modifier.clip(Corners.Control)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
         Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
     }
@@ -464,7 +464,7 @@ private fun Chip(label: String, on: Boolean, compact: Boolean = false, onClick: 
 @Composable
 private fun SearchField(value: String, loading: Boolean, onChange: (String) -> Unit, onSearch: () -> Unit, onClear: () -> Unit, onVoice: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(horizontal = 14.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(Corners.Card).background(Palette.SurfaceHigh).padding(horizontal = 14.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(AppIcons.Search, null, tint = Palette.TextDim)
@@ -502,7 +502,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
     val cheapest = hit.other.firstOrNull { it.price != null }
 
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).clickable { onOpen(ref) }.padding(12.dp),
+        Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface).clickable { onOpen(ref) }.padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -512,7 +512,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
             val poster by produceState<String?>(if (tmdbTitle && show.poster != null) show.poster else PosterPending, show.id) {
                 if (value == PosterPending) value = runCatching { hub.posterFor(show) }.getOrNull() ?: show.poster
             }
-            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh)) {
+            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).clip(Corners.Small).background(Palette.SurfaceHigh)) {
                 if (poster == PosterPending) Shimmer(Modifier.fillMaxSize()) else PosterArt(poster, show.title, Modifier.fillMaxSize())
                 PaidStampFor(
                     hub, show.id, show.imdbId, known = if (hit.included.isNotEmpty()) false else if (hit.options.isNotEmpty()) true else null,
@@ -605,22 +605,22 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
 @Composable
 private fun ResultCardSkeleton() {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(12.dp),
+        Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).skeleton(RoundedCornerShape(10.dp)))
+            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).skeleton(Corners.Small))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 SkeletonLines(MaterialTheme.typography.titleMedium, width = 0.75f)
                 SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.35f)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(2) { Box(Modifier.size(22.dp).skeleton(RoundedCornerShape(6.dp))) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(2) { Box(Modifier.size(22.dp).skeleton(Corners.Tag)) } }
             }
             Spacer(Modifier.width(8.dp))
             Box(Modifier.size(36.dp).skeleton(CircleShape))
         }
-        Box(Modifier.fillMaxWidth().height(44.dp).skeleton(RoundedCornerShape(14.dp)))
+        Box(Modifier.fillMaxWidth().height(44.dp).skeleton(Corners.Card))
     }
 }
 
@@ -630,7 +630,7 @@ private const val PosterPending = "\u0000pending"
 @Composable
 private fun SmallAction(text: String, modifier: Modifier, filled: Boolean = false, onClick: () -> Unit) {
     Box(
-        modifier.tactile(RoundedCornerShape(14.dp), onClick = onClick).height(44.dp).background(if (filled) Palette.Text else Palette.SurfaceHigh),
+        modifier.tactile(Corners.Card, onClick = onClick).height(44.dp).background(if (filled) Palette.Text else Palette.SurfaceHigh),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = if (filled) Palette.Background else Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
@@ -644,7 +644,7 @@ private fun SortMenu(sort: String, soonOnly: Boolean, iconOnly: Boolean = false,
     val labels = sortLabels
     Box {
         Row(
-            Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = !soonOnly) { Haptics.tick(); open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+            Modifier.clip(Corners.Small).clickable(enabled = !soonOnly) { Haptics.tick(); open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val label = if (soonOnly) "Soonest" else labels.first { it.first == sort }.second

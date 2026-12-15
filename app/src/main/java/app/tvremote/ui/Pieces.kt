@@ -58,7 +58,7 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun ErrorCard(title: String, reason: String?, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
     Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface).padding(16.dp),
+        modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -92,7 +92,7 @@ fun AppTextField(
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val requester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
+    val shape = Corners.Card
     Column(
         modifier.fillMaxWidth().clip(shape).background(Palette.SurfaceHigh)
             .border(1.5.dp, if (focused) Palette.Accent else Color.Transparent, shape)
@@ -130,7 +130,7 @@ fun PinField(value: String, onChange: (String) -> Unit, length: Int = 4, onDone:
         decorationBox = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
                 repeat(length) { i ->
-                    val shape = RoundedCornerShape(14.dp)
+                    val shape = Corners.Card
                     Box(
                         Modifier.size(width = 52.dp, height = 62.dp).clip(shape).background(Palette.SurfaceHigh)
                             .border(1.5.dp, if (i == value.length.coerceAtMost(length - 1)) Palette.Accent else Color.Transparent, shape),
@@ -163,7 +163,7 @@ fun AppSheet(
         containerColor = Palette.Surface,
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         dragHandle = {
-            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Palette.SurfaceHighest))
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 36.dp, height = 4.dp).clip(Corners.Pill).background(Palette.SurfaceHighest))
         },
     ) {
         Column(
@@ -198,7 +198,7 @@ fun SheetRow(
     dim: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = Corners.Card
     Row(
         Modifier.fillMaxWidth().clip(shape).background(Palette.SurfaceHigh)
             .border(1.5.dp, if (selected) Palette.Accent else Color.Transparent, shape)
@@ -208,7 +208,7 @@ fun SheetRow(
     ) {
         if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
         else if (icon != null) {
-            Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(34.dp).clip(Corners.Small).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
                 Icon(icon, null, tint = if (dim) Palette.TextDim else Palette.Text, modifier = Modifier.size(18.dp))
             }
             Spacer(Modifier.width(12.dp))

@@ -117,7 +117,7 @@ fun InListCheck(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier
 @Composable
 fun FootTag(text: String, color: Color, modifier: Modifier = Modifier, compact: Boolean = false) {
     Box(
-        modifier.clip(RoundedCornerShape(6.dp)).background(if (color == Palette.Accent) color else FootTagDark)
+        modifier.clip(Corners.Tag).background(if (color == Palette.Accent) color else FootTagDark)
             .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 2.dp),
     ) {
         FitText(text, style = TagText, fontSize = if (compact) 9.5.sp else 10.5.sp, color = Color.White, shorter = shorterTag(text))

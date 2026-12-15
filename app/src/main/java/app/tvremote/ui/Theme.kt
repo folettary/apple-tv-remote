@@ -72,7 +72,8 @@ private val Type = Typography().run {
         displaySmall = displaySmall.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
         headlineLarge = headlineLarge.inter(),
         headlineMedium = headlineMedium.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
-        headlineSmall = headlineSmall.inter(),
+        // Long titles use this smaller size: bold like every other title, never a thinner weight.
+        headlineSmall = headlineSmall.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
         titleLarge = titleLarge.inter().copy(fontWeight = FontWeight.SemiBold),
         titleMedium = titleMedium.inter().copy(fontWeight = FontWeight.SemiBold),
         titleSmall = titleSmall.inter(),
@@ -92,9 +93,9 @@ fun TvRemoteTheme(content: @Composable () -> Unit) {
         colorScheme = Colors,
         typography = Type,
         shapes = Shapes(
-            small = RoundedCornerShape(12.dp),
-            medium = RoundedCornerShape(18.dp),
-            large = RoundedCornerShape(26.dp),
+            small = Corners.Control,
+            medium = Corners.Card,
+            large = Corners.Large,
         ),
     ) {
         // Default text/icon color for every screen, including ones not inside a Scaffold
@@ -111,10 +112,40 @@ fun TvRemoteTheme(content: @Composable () -> Unit) {
 }
 
 /**
+ * The app's corner sizes; nothing else is used (the Apple TV touchpad keeps its remote-like shape).
+ * Tag: tags and strips on posters. Small: logo tiles, small icon boxes, tap highlights.
+ * Control: small buttons, chips that aren't pills, posters. Card: buttons, Play, fields, rows
+ * inside a card. Large: cards on a page, sheets, dialogs. Pill: chips, tags with a dot, bars.
+ */
+object Corners {
+    val Tag = RoundedCornerShape(6.dp)
+    val Small = RoundedCornerShape(10.dp)
+    val Control = RoundedCornerShape(12.dp)
+    val Card = RoundedCornerShape(16.dp)
+    val Large = RoundedCornerShape(22.dp)
+    val Pill = RoundedCornerShape(50)
+}
+
+/**
  * The one style for small tags and strips: NEW, 3 TO WATCH, dates on posters, LIVE TV. Never
  * smaller than this, so a tag is always readable at a glance.
  */
 val TagText = TextStyle(fontFamily = Inter, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+
+/** Page titles (Settings, a room, My apps): one size everywhere. */
+val PageTitle: TextStyle
+    @Composable get() = MaterialTheme.typography.headlineMedium
+
+/** My List section titles, and the quieter ones at the end of the page. */
+val SectionTitle = TextStyle(fontFamily = Inter, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp)
+val QuietSectionTitle = TextStyle(fontFamily = Inter, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+
+/** The lines under a poster: the first one bolder, the second plain. */
+val CaptionStrong = TextStyle(fontFamily = Inter, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+val CaptionText = TextStyle(fontFamily = Inter, fontSize = 12.sp)
+
+/** Small capitals over a card's main line ("FIND IN NETFLIX"). */
+val KickerText = TextStyle(fontFamily = Inter, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
 
 val SectionLabel: TextStyle
     @Composable get() = MaterialTheme.typography.labelMedium.copy(color = Palette.TextDim, letterSpacing = 0.8.sp)

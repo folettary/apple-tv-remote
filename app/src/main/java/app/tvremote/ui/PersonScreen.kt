@@ -73,7 +73,7 @@ fun Headshot(person: Person, size: Dp) {
 @Composable
 fun PersonResult(person: Person, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().tactile(RoundedCornerShape(22.dp)) { onClick() }.background(Palette.Surface).padding(12.dp),
+        Modifier.fillMaxWidth().tactile(Corners.Large) { onClick() }.background(Palette.Surface).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Headshot(person, 56.dp)
@@ -94,7 +94,7 @@ fun PersonResult(person: Person, onClick: () -> Unit) {
 @Composable
 fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(vertical = 14.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(vertical = 14.dp),
     ) {
         Text("CAST", style = SectionLabel, modifier = Modifier.padding(horizontal = 16.dp))
         Spacer(Modifier.height(10.dp))
@@ -104,7 +104,7 @@ fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
             val wide = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
             cast.forEach { p ->
                 Column(
-                    Modifier.width(82.dp * wide).tactile(RoundedCornerShape(10.dp)) { onPerson(p) }.padding(6.dp),
+                    Modifier.width(82.dp * wide).tactile(Corners.Small) { onPerson(p) }.padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Headshot(p, 64.dp)
@@ -123,7 +123,7 @@ fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
 @Composable
 fun CastRowSkeleton() {
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(vertical = 14.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(vertical = 14.dp),
     ) {
         SkeletonLines(SectionLabel, Modifier.padding(horizontal = 16.dp).width(44.dp))
         Spacer(Modifier.height(10.dp))
@@ -243,7 +243,7 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
     // Only the poster's corners are rounded: a rounded clip on the whole tile cut off the first
     // letter of the caption's last line.
     Column(modifier.tactile(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp), onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Corners.Control).background(Palette.SurfaceHigh)) {
             PosterArt(show.poster, show.title, Modifier.fillMaxSize())
             if (inList) Box(
                 Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).clip(CircleShape).background(Palette.Green),
@@ -270,7 +270,7 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
 @Composable
 private fun CreditTileSkeleton(modifier: Modifier) {
     Column(modifier) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(RoundedCornerShape(14.dp)))
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
         Spacer(Modifier.height(5.dp))
         SkeletonLines(MaterialTheme.typography.labelMedium, width = 0.9f)
         SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.65f)

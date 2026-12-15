@@ -179,8 +179,8 @@ fun AppDialog(
                 androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 700f), initialScale = 0.92f),
         ) {
         Column(
-            modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Palette.Surface)
-                .border(1.dp, Palette.Outline, RoundedCornerShape(28.dp)).padding(22.dp),
+            modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+                .border(1.dp, Palette.Outline, Corners.Large).padding(22.dp),
         ) {
             if (title != null) {
                 CompositionLocalProvider(LocalTextStyle provides MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, color = Palette.Text)) { title() }

@@ -159,14 +159,14 @@ private fun NowPlayingStrip(hub: DeviceHub) {
         val n = now ?: return@AnimatedVisibility
         val pos = n.positionNow(maxOf(tick, System.currentTimeMillis()))
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // One 44dp spot, art or not: the status dot sits in it until artwork arrives, then the
                 // art fades in over it, so the text beside it never shifts.
                 val art: Any? = n.artwork ?: n.artworkUrl
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(44.dp).clip(Corners.Small).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(8.dp).clip(CircleShape).background(if (n.paused) Palette.Amber else Palette.Green))
                     when (art) {
                         null -> Unit
@@ -272,7 +272,7 @@ private fun SeekBar(pos: Long, dur: Long, canSeek: Boolean, onSeek: (Long) -> Un
             ),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Box(Modifier.fillMaxWidth().height(thick).clip(RoundedCornerShape(4.dp)).background(Palette.SurfaceHighest)) {
+            Box(Modifier.fillMaxWidth().height(thick).clip(Corners.Pill).background(Palette.SurfaceHighest)) {
                 Box(Modifier.fillMaxWidth(frac).height(thick).background(if (drag != null) Palette.Accent else Palette.Text))
             }
             if (canSeek) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -500,7 +500,7 @@ private fun TvSwitcher(
             }
             }
         } else Row(
-            Modifier.clip(RoundedCornerShape(12.dp)).clickable { Haptics.click(); open = true }
+            Modifier.clip(Corners.Control).clickable { Haptics.click(); open = true }
                 .then(if (playTarget && !bare) Modifier.background(Palette.SurfaceHigh).padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp) else Modifier)
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -547,7 +547,7 @@ private fun TvSwitcher(
                 }
             }
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { open = false; AddTv.open(hub) }.padding(horizontal = 4.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().clip(Corners.Card).clickable { open = false; AddTv.open(hub) }.padding(horizontal = 4.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(AppIcons.Add, null, tint = Palette.Accent, modifier = Modifier.size(20.dp))
@@ -607,12 +607,12 @@ internal fun InputBar(hub: DeviceHub, inputs: List<Pair<String, String>>, pinned
     val activeId by hub.activeTvId.collectAsState()
     val roomInput by hub.roomInput.collectAsState()
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(4.dp),
+        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val inputScroll = rememberScrollState()
         Row(
-            Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).keepsSideSwipes(inputScroll).horizontalScroll(inputScroll),
+            Modifier.weight(1f).clip(Corners.Small).keepsSideSwipes(inputScroll).horizontalScroll(inputScroll),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             inputs.forEach { (input, label) ->
@@ -623,7 +623,7 @@ internal fun InputBar(hub: DeviceHub, inputs: List<Pair<String, String>>, pinned
                     color = if (active) Palette.Text else Palette.TextDim,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(bg)
+                    modifier = Modifier.clip(Corners.Small).background(bg)
                         .clickable {
                             Haptics.tick()
                             if (roomInput[activeId] == input) hub.tvOnTo(input) else Guard.check(hub, "Switch to $label") { hub.tvOnTo(input) }
@@ -643,7 +643,7 @@ internal fun InputBar(hub: DeviceHub, inputs: List<Pair<String, String>>, pinned
 @Composable
 internal fun InputMenuButton(onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHighest).clickable { Haptics.click(); onClick() }
+        Modifier.clip(Corners.Small).background(Palette.SurfaceHighest).clickable { Haptics.click(); onClick() }
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -885,10 +885,10 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     row.forEach { svc ->
                         Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { Haptics.click(); onClose(); Guard.check(hub, "Open ${svc.displayName}") { hub.launchService(svc) } },
+                            Modifier.weight(1f).clip(Corners.Card).clickable { Haptics.click(); onClose(); Guard.check(hub, "Open ${svc.displayName}") { hub.launchService(svc) } },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            AppIconImage(svc, RoundedCornerShape(18.dp), Modifier.fillMaxWidth().aspectRatio(1f))
+                            AppIconImage(svc, Corners.Large, Modifier.fillMaxWidth().aspectRatio(1f))
                             Spacer(Modifier.height(6.dp))
                             Text(svc.displayName, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
@@ -910,10 +910,10 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
                     // Shaped like the app rows below (icon and name), on the same shimmer as the rest of the app.
                     repeat(5) { i ->
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(horizontal = 12.dp, vertical = 11.dp),
+                            Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.SurfaceHigh).padding(horizontal = 12.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(34.dp).skeleton(RoundedCornerShape(10.dp)))
+                            Box(Modifier.size(34.dp).skeleton(Corners.Small))
                             Spacer(Modifier.width(12.dp))
                             SkeletonLines(MaterialTheme.typography.bodyLarge, Modifier.weight(1f), width = listOf(0.45f, 0.3f, 0.55f, 0.38f, 0.5f)[i])
                         }
@@ -928,8 +928,8 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
                         SheetRow(
                             name,
                             leading = {
-                                if (svc != null) AppIconImage(svc, RoundedCornerShape(10.dp), Modifier.size(34.dp), fallbackText = 14.sp)
-                                else Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+                                if (svc != null) AppIconImage(svc, Corners.Small, Modifier.size(34.dp), fallbackText = 14.sp)
+                                else Box(Modifier.size(34.dp).clip(Corners.Small).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
                                     Text(name.take(1).uppercase(), fontWeight = FontWeight.Bold, color = Palette.Text)
                                 }
                             },

@@ -150,7 +150,7 @@ fun SettingsScreen(hub: DeviceHub) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Settings", style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+            Text("Settings", style = PageTitle, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
 
             if (hub.hasHouses) {
                 // Houses first; each opens its own page with its rooms, so this list stays short.
@@ -184,8 +184,7 @@ fun SettingsScreen(hub: DeviceHub) {
                     if (ranked.isEmpty()) "None yet" else ranked.take(3).joinToString(", ") + if (ranked.size > 3) " and ${ranked.size - 3} more" else "",
                 ) { openApps = true }
                 Toggle(
-                    "Hide rent and buy when my apps have it", prefs.hidePaidWhenMine, "On show, movie and episode pages",
-                    info = "When one of your apps has a movie, show or episode, its page lists just your apps. Rent, buy, add-ons and apps you don't have only show up when none of yours has it. Off: every way to watch is listed.",
+                    "Hide rent and buy when my apps have it", prefs.hidePaidWhenMine, "Rent and buy show only when none of yours has it",
                 ) { prefs.hidePaidWhenMine = it }
             }
 
@@ -198,8 +197,7 @@ fun SettingsScreen(hub: DeviceHub) {
                     NavRow("My YouTube TV channels", "${prefs.yttvChannels.size} channels") { openChannels = true }
                     Toggle(
                         "Play recordings first when they're sooner", prefs.preferYttv,
-                        "For shows you record on YouTube TV",
-                        info = "For a show you record, Play opens YouTube TV once it has aired. When it's also streaming on one of your apps, this decides which comes first. Off: the streaming app comes first once it's out there.",
+                        "For shows you record, when YouTube TV airs it first",
                     ) { prefs.preferYttv = it }
                 }
             }
@@ -215,13 +213,11 @@ fun SettingsScreen(hub: DeviceHub) {
                 }
                 Toggle(
                     "Phone volume buttons change the TV's volume", prefs.volumeKeys, "While the app is open",
-                    info = "While this app is on screen, the volume buttons on the side of your phone turn the TV (or Sonos) up and down instead of your phone.",
                 ) { prefs.volumeKeys = it }
                 Toggle("Vibrate when you tap a button", prefs.haptics) { prefs.haptics = it }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                         Text("Volume change per tap", style = MaterialTheme.typography.bodyLarge)
-                        InfoButton("Volume change per tap", "How many steps the volume moves each time you tap + or −. Pick a bigger number if turning it up takes too many taps.")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(1, 2, 3, 5).forEach { s -> Pill("$s", prefs.volumeStep == s) { prefs.volumeStep = s } }
@@ -229,7 +225,6 @@ fun SettingsScreen(hub: DeviceHub) {
                 }
                 Toggle(
                     "Show the remote after pressing Play", prefs.remoteAfterPlay, "See what's starting on the TV",
-                    info = "After you press Play on a show or movie, the app jumps to the Remote tab and shows what's happening on the TV, with a Press Play button if the app on the TV needs one more push.",
                 ) { prefs.remoteAfterPlay = it }
             }
 
@@ -237,7 +232,6 @@ fun SettingsScreen(hub: DeviceHub) {
             Group {
                 Toggle(
                     "New episodes and movies", prefs.episodeAlerts, "For everything in My List",
-                    info = "Sends a notification when a new episode of a show in My List comes out, or when a movie in My List starts streaming on one of your apps.",
                 ) { prefs.episodeAlerts = it }
             }
 
@@ -307,7 +301,7 @@ private fun HousePage(hub: DeviceHub, id: String, onOpenRoom: (String) -> Unit, 
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton(Modifier.padding(end = 12.dp), onClick = onBack)
             Text(
-                house.name, style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp,
+                house.name, style = PageTitle,
                 modifier = Modifier.weight(1f).clickable { renaming = true },
             )
             AppIconButton(AppIcons.Edit, "Rename house", size = 36.dp, iconSize = 17.dp, tint = Palette.TextDim) { renaming = true }
@@ -384,7 +378,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton(Modifier.padding(end = 12.dp), onClick = onBack)
             Text(
-                name, style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp,
+                name, style = PageTitle,
                 modifier = Modifier.weight(1f).clickable { renamingRoom = true },
             )
             AppIconButton(AppIcons.Edit, "Rename room", size = 36.dp, iconSize = 17.dp, tint = Palette.TextDim) { renamingRoom = true }
@@ -524,7 +518,7 @@ private fun DeviceCard(
 ) {
     Group(padded = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(38.dp).clip(Corners.Small).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
                 Icon(icon, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
             }
             Spacer(Modifier.width(12.dp))
@@ -1148,7 +1142,7 @@ internal fun InfoButton(title: String, text: String, modifier: Modifier = Modifi
 @Composable
 private fun Group(padded: Boolean = false, content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface)
+        Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
             .then(if (padded) Modifier.padding(16.dp) else Modifier.padding(vertical = 4.dp)),
         verticalArrangement = Arrangement.spacedBy(if (padded) 10.dp else 0.dp),
     ) { content() }
@@ -1159,7 +1153,7 @@ private fun Group(padded: Boolean = false, content: @Composable () -> Unit) {
 private fun Disclosure(title: String, subtitle: String, open: Boolean, onClick: () -> Unit) {
     val turn by animateFloatAsState(if (open) 180f else 0f, label = "turn")
     Row(
-        Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(18.dp)).background(Palette.Surface)
+        Modifier.fillMaxWidth().padding(top = 14.dp).clip(Corners.Large).background(Palette.Surface)
             .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1209,7 +1203,7 @@ private fun Pill(label: String, on: Boolean, onClick: () -> Unit) = AppChip(labe
 /** Something found on the Wi-Fi to pick: a raised tile in the app's style. */
 @Composable
 private fun SettingsChoice(title: String, subtitle: String, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = Corners.Card
     Row(
         Modifier.fillMaxWidth().tactile(shape, onClick = onClick).background(Palette.SurfaceHighest).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1273,10 +1267,11 @@ private fun YouTubeTvChannelsPage(hub: DeviceHub, onBack: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(Modifier.padding(top = 10.dp)) {
-            AppButton("Settings", style = ButtonStyle.Quiet, small = true, icon = AppIcons.ArrowBack, onClick = onBack)
+        // Every Settings page opens the same way: the round Back button and the page title beside it.
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            BackButton(Modifier.padding(end = 12.dp), onClick = onBack)
+            Text("My YouTube TV channels", style = PageTitle, modifier = Modifier.weight(1f))
         }
-        Text("My YouTube TV channels", style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp)
         Text(
             "Starts as YouTube TV's base plan. Turn off any channel you don't get, and add any you do. Shows on these channels can be recorded.",
             style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
@@ -1347,10 +1342,11 @@ private fun MyAppsPage(hub: DeviceHub, onOpen: (String) -> Unit, onBack: () -> U
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(Modifier.padding(top = 10.dp)) {
-            AppButton("Settings", style = ButtonStyle.Quiet, small = true, icon = AppIcons.ArrowBack, onClick = onBack)
+        // Every Settings page opens the same way: the round Back button and the page title beside it.
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            BackButton(Modifier.padding(end = 12.dp), onClick = onBack)
+            Text("My apps", style = PageTitle, modifier = Modifier.weight(1f))
         }
-        Text("My apps", style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp)
         Text(
             "Drag to rank. When a title is on more than one of your apps, the higher one is used for its logo and Play.",
             style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
@@ -1373,7 +1369,7 @@ private fun MyAppsPage(hub: DeviceHub, onOpen: (String) -> Unit, onBack: () -> U
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Spacer(Modifier.width(26.dp))
-                        AppIconImage(svc, RoundedCornerShape(9.dp), Modifier.size(36.dp), fallbackText = 9.sp)
+                        AppIconImage(svc, Corners.Small, Modifier.size(36.dp), fallbackText = 9.sp)
                         Spacer(Modifier.width(12.dp))
                         Text(svc.displayName, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                         Icon(AppIcons.Add, "Add ${svc.displayName}", tint = Palette.Accent, modifier = Modifier.size(22.dp))
@@ -1410,7 +1406,7 @@ private fun RankedApps(hub: DeviceHub, order: List<String>, onOrder: (List<Strin
                             shadowElevation = 10f * lift
                         }
                         .padding(horizontal = 6.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(Corners.Card)
                         .background(Palette.SurfaceHigh.copy(alpha = lift))
                         .clickable { onOpen(id) }
                         .padding(start = 10.dp, end = 4.dp),
@@ -1418,7 +1414,7 @@ private fun RankedApps(hub: DeviceHub, order: List<String>, onOrder: (List<Strin
                 ) {
                     Text("${i + 1}", Modifier.width(22.dp), color = Palette.TextDim, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, textAlign = TextAlign.Center)
                     Spacer(Modifier.width(8.dp))
-                    AppIconImage(svc, RoundedCornerShape(9.dp), Modifier.size(36.dp), fallbackText = 9.sp)
+                    AppIconImage(svc, Corners.Small, Modifier.size(36.dp), fallbackText = 9.sp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(svc.displayName, style = MaterialTheme.typography.bodyLarge)
@@ -1472,13 +1468,11 @@ private fun AppPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(Modifier.padding(top = 10.dp)) {
-            AppButton("My apps", style = ButtonStyle.Quiet, small = true, icon = AppIcons.ArrowBack, onClick = onBack)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            AppIconImage(svc, RoundedCornerShape(12.dp), Modifier.size(48.dp), fallbackText = 11.sp)
-            Spacer(Modifier.width(14.dp))
-            Text(svc.displayName, style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp)
+        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            BackButton(Modifier.padding(end = 12.dp), onClick = onBack)
+            AppIconImage(svc, Corners.Small, Modifier.size(36.dp), fallbackText = 9.sp)
+            Spacer(Modifier.width(12.dp))
+            Text(svc.displayName, style = PageTitle, modifier = Modifier.weight(1f))
         }
         if (at >= 0) {
             Label("RANK")
@@ -1537,7 +1531,7 @@ private fun PrimeChannelsSection(hub: DeviceHub, enabled: Boolean) {
             list == null -> Column {
                 repeat(5) { i ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(32.dp).skeleton(RoundedCornerShape(8.dp)))
+                        Box(Modifier.size(32.dp).skeleton(Corners.Small))
                         Spacer(Modifier.width(12.dp))
                         SkeletonLines(MaterialTheme.typography.bodyLarge, Modifier.weight(1f), width = listOf(0.5f, 0.35f, 0.6f, 0.4f, 0.45f)[i])
                         Box(Modifier.size(24.dp).skeleton(CircleShape))
@@ -1556,7 +1550,7 @@ private fun PrimeChannelsSection(hub: DeviceHub, enabled: Boolean) {
                         Modifier.fillMaxWidth().clickable { toggle(ch.name) }.padding(horizontal = 16.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ChannelIconImage(ch.name, ch.logo, RoundedCornerShape(8.dp), Modifier.size(32.dp))
+                        ChannelIconImage(ch.name, ch.logo, Corners.Small, Modifier.size(32.dp))
                         Spacer(Modifier.width(12.dp))
                         Text(ch.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                         Box(

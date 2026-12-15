@@ -312,7 +312,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 }
                 if (items.isEmpty()) item {
                     Column(
-                        Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(20.dp),
+                        Modifier.fillMaxWidth().padding(top = 24.dp).clip(Corners.Large).background(Palette.Surface).padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
@@ -542,11 +542,11 @@ private fun Header(text: String, quiet: Boolean = false) {
     // Quiet ones (the end of the page: watched, not on your apps) are smaller and dim.
     val title = text.lowercase().replaceFirstChar { it.uppercase() }
     Row(Modifier.testTag("section:$text").padding(top = if (quiet) 14.dp else 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 4.dp, height = if (quiet) 14.dp else 20.dp).clip(RoundedCornerShape(2.dp))
+        Box(Modifier.size(width = 4.dp, height = if (quiet) 14.dp else 20.dp).clip(Corners.Pill)
             .background(if (quiet) Palette.SurfaceHighest else Palette.Accent))
         Spacer(Modifier.width(10.dp))
-        if (quiet) Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim)
-        else Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.Text, letterSpacing = (-0.2).sp)
+        if (quiet) Text(title, style = QuietSectionTitle, color = Palette.TextDim)
+        else Text(title, style = SectionTitle, color = Palette.Text)
     }
 }
 
@@ -568,7 +568,7 @@ fun ReleaseTag(release: Release?) {
     ) {
         Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(color))
         Spacer(Modifier.width(5.dp))
-        Text(release.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+        Text(release.label, style = TagText, color = color, maxLines = 1)
     }
 }
 
@@ -578,7 +578,7 @@ fun ScheduleTag(schedule: Schedule?) {
     schedule ?: return
     val color = if (schedule == Schedule.TBA) Palette.TextDim else Palette.Text
     Text(
-        schedule.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, softWrap = false,
+        schedule.label, style = TagText, color = color, maxLines = 1, softWrap = false,
         modifier = Modifier.border(1.dp, Palette.Outline, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }
@@ -713,7 +713,7 @@ private fun PosterCard(
     modifier: Modifier = Modifier.width(124.dp),
     onClick: () -> Unit,
 ) {
-    val corners = RoundedCornerShape(if (compact) 10.dp else 14.dp)
+    val corners = if (compact) Corners.Small else Corners.Control
     Column(modifier.clip(corners).clickable(onClick = onClick)) {
         // Badges sit in a solid strip attached under the art, so they never cover the poster's title.
         Column(Modifier.fillMaxWidth().clip(corners)) {
@@ -751,21 +751,21 @@ private fun PosterCard(
         Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
         // The poster already shows the title; only the small strips repeat it as text.
         if (compact) {
-            Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+            Text(title, style = TagText.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp), color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
             return@Column
         }
         if (line1 != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(line1, color = line1Color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).mayShorten())
+            Text(line1, color = line1Color, style = CaptionStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).mayShorten())
             if (dot) {
                 Spacer(Modifier.width(6.dp))
                 Box(Modifier.size(6.dp).clip(CircleShape).background(Palette.Red))
             }
         }
-        if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+        if (line2 != null) Text(line2, color = line2Color, style = CaptionText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
         if (LocalSameHeight.current) {
             // Cards in a row are all poster + strip + one line (extras go on the poster as a flag).
             // Should one lack its line or strip, the room is still kept, at the bottom.
-            if (line1 == null) Text(" ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (line1 == null) Text(" ", style = CaptionStrong, maxLines = 1)
             if (compact && badge == null) PosterStrip(" ", Color.Transparent, compact)
         }
     }
@@ -848,9 +848,9 @@ private fun LibrarySkeleton(hub: DeviceHub) {
 @Composable
 private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
     Row(Modifier.padding(top = 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 4.dp, height = 20.dp).skeleton(RoundedCornerShape(2.dp)))
+        Box(Modifier.size(width = 4.dp, height = 20.dp).skeleton(Corners.Pill))
         Spacer(Modifier.width(10.dp))
-        SkeletonLines(androidx.compose.ui.text.TextStyle(fontSize = 20.sp), Modifier.width(width))
+        SkeletonLines(SectionTitle, Modifier.width(width))
     }
 }
 
@@ -858,12 +858,12 @@ private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
 @Composable
 private fun CardSkeleton(modifier: Modifier) {
     Column(modifier) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
+        Column(Modifier.fillMaxWidth().clip(Corners.Control)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
             Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
         }
         Spacer(Modifier.height(6.dp))
-        SkeletonLines(androidx.compose.ui.text.TextStyle(fontSize = 13.sp), width = 0.6f)
+        SkeletonLines(CaptionStrong, width = 0.6f)
     }
 }
 

@@ -286,7 +286,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         }
         item(key = "header") {
             Row(Modifier.padding(horizontal = 20.dp).testTag("section:header")) {
-                Box(Modifier.width(110.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh)) {
+                Box(Modifier.width(110.dp).aspectRatio(2f / 3f).clip(Corners.Control).background(Palette.SurfaceHigh)) {
                     PosterArt(posterUrl, ref.title, Modifier.fillMaxSize())
                     // Paying is a way to watch it: the same $ as My List, Discover and search.
                     if (open) {
@@ -369,7 +369,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 // Three lines, so Play shows without scrolling; tap for the rest.
                 var all by remember(ref.id) { mutableStateOf(false) }
                 var cut by remember(ref.id) { mutableStateOf(false) }
-                Column(Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = cut || all) { all = !all }) {
+                Column(Modifier.padding(horizontal = 20.dp).clip(Corners.Small).clickable(enabled = cut || all) { all = !all }) {
                     Text(
                         overview, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                         maxLines = if (all) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
@@ -416,7 +416,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             item(key = "play") {
                 Revealed(
                     reveal, order = 2, ready = movieDone, modifier = Modifier.testTag("section:play"),
-                    skeleton = { Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(52.dp).skeleton(RoundedCornerShape(16.dp))) },
+                    skeleton = { Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(52.dp).skeleton(Corners.Card)) },
                 ) {
                     Box(Modifier.padding(horizontal = 20.dp)) {
                         if (coming == null) WatchOptions(hub, movieOptions, ref.title)
@@ -577,8 +577,8 @@ fun SaveButton(saved: Boolean, onClick: () -> Unit) {
 fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatus? = null, note: String? = null, onPlay: (WatchOption) -> Unit) {
     val best = ep.options.firstOrNull() ?: return
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
-            .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         LabelAndPill(
@@ -626,8 +626,8 @@ internal fun startNote(start: EpisodeItem, latest: EpisodeItem?): String {
 @Composable
 private fun HeroEpisodeSkeleton(withProgress: Boolean) {
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
-            .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         SkeletonLines(SectionLabel, Modifier.width(120.dp))
@@ -639,7 +639,7 @@ private fun HeroEpisodeSkeleton(withProgress: Boolean) {
         if (withProgress) Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).skeleton(RoundedCornerShape(50)))
         SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.6f)
         Spacer(Modifier.height(6.dp))
-        Box(Modifier.fillMaxWidth().height(52.dp).skeleton(RoundedCornerShape(16.dp)))
+        Box(Modifier.fillMaxWidth().height(52.dp).skeleton(Corners.Card))
     }
 }
 
@@ -647,7 +647,7 @@ private fun HeroEpisodeSkeleton(withProgress: Boolean) {
 @Composable
 private fun EpisodeRowSkeleton(modifier: Modifier = Modifier) {
     Row(
-        modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(12.dp),
+        modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(width = 38.dp, height = 44.dp), contentAlignment = Alignment.CenterStart) {
@@ -666,8 +666,8 @@ private fun EpisodeRowSkeleton(modifier: Modifier = Modifier) {
 @Composable
 private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean) {
     Row(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
-            .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(34.dp).clip(CircleShape).background(Palette.Green.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
@@ -730,8 +730,8 @@ internal fun PlayChoiceDialog(ep: EpisodeItem, onDismiss: () -> Unit, onPick: (W
 @Composable
 private fun NotOutCard(st: SeriesStatus, app: WatchOption?) {
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
-            .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("NEW SHOW", style = SectionLabel)
@@ -760,7 +760,7 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
     val p = rememberPress()
     Row(
         // At least 52dp, taller when large text wraps "Play on Paramount+" to a second line.
-        Modifier.playDim().press(p).fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.playDim().press(p).fillMaxWidth().heightIn(min = 52.dp).clip(Corners.Card)
             .background(if (opt.included) Palette.Text else Palette.SurfaceHighest)
             .pressClick(p, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -828,7 +828,7 @@ fun WatchOptions(
         else if (included.isEmpty() && paid.isNotEmpty()) Text(notOnYourAppsNote(paid), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
         included.forEach { opt -> PlayPill(opt) { pick(opt) } }
         if (paid.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface)) {
+            Column(Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface)) {
                 paid.forEachIndexed { i, opt ->
                     Row(
                         Modifier.fillMaxWidth().playDim().clickable { pick(opt) }.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -893,13 +893,13 @@ private fun EpisodeRow(
     // Prime Video, showed nothing there in build 297).
     val listable = ep.aired && shownOptions(ep.options, hub.prefs.hidePaidWhenMine).isNotEmpty()
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(12.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (watched != null) {
                 // A 44 dp-tall target that runs from the circle to the title, so it's easy to hit.
                 Box(
-                    Modifier.size(width = 38.dp, height = 44.dp).clip(RoundedCornerShape(12.dp)).clickable { Haptics.tick(); onToggleWatched(!watched) },
+                    Modifier.size(width = 38.dp, height = 44.dp).clip(Corners.Control).clickable { Haptics.tick(); onToggleWatched(!watched) },
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Icon(
@@ -911,7 +911,7 @@ private fun EpisodeRow(
                 }
             }
             val canExpand = ep.summary != null || still != null || listable
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = canExpand) { expanded = !expanded }) {
+            Column(Modifier.weight(1f).clip(Corners.Small).clickable(enabled = canExpand) { expanded = !expanded }) {
                 // Long titles wrap onto more lines instead of ending in "…"; the number and badge stay on the first line.
                 Row(verticalAlignment = Alignment.Top) {
                     Text("E${ep.number}", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 2.dp))
@@ -962,7 +962,7 @@ private fun EpisodeRow(
 private fun EpisodeStill(url: String, title: String) {
     var failed by remember(url) { mutableStateOf(false) }
     if (failed) return
-    FadeImage(url, title, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh)) {
+    FadeImage(url, title, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(Corners.Control).background(Palette.SurfaceHigh)) {
         androidx.compose.runtime.SideEffect { failed = true }
     }
 }
@@ -971,7 +971,7 @@ private fun EpisodeStill(url: String, title: String) {
 @Composable
 fun ComingCard(up: DeviceHub.Availability.Coming) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         up.option?.let { ServiceBadge(it, 30); Spacer(Modifier.width(12.dp)) }
@@ -1022,7 +1022,7 @@ private fun NextEpisodeCard(
     val streams = next?.streamDate != null && streamApp != null
     val onTv = channel != null
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         // The earliest way to watch it sets the countdown.
         val soonest = when {
@@ -1052,13 +1052,13 @@ private fun NextEpisodeCard(
             if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Outline))
             first = false
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .then(if (onClick != null) Modifier.tactile(RoundedCornerShape(12.dp), onClick = onClick) else Modifier)
+                Modifier.fillMaxWidth().clip(Corners.Control)
+                    .then(if (onClick != null) Modifier.tactile(Corners.Control, onClick = onClick) else Modifier)
                     .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (service != null) AppIconImage(service, RoundedCornerShape(8.dp), Modifier.size(32.dp), fallbackText = 9.sp)
-                else Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
+                if (service != null) AppIconImage(service, Corners.Small, Modifier.size(32.dp), fallbackText = 9.sp)
+                else Box(Modifier.size(32.dp).clip(Corners.Small).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
                     Icon(AppIcons.Tv, null, tint = Palette.TextDim, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(12.dp))
@@ -1196,9 +1196,9 @@ private fun StreamTimeDialog(hub: DeviceHub, saved: SavedTitle, st: SeriesStatus
                             color = if (chosen) Palette.Background else Palette.Text,
                             fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                            modifier = Modifier.clip(Corners.Control)
                                 .background(if (chosen) Palette.Text else Palette.SurfaceHighest)
-                                .tactile(RoundedCornerShape(12.dp)) { pick = m }
+                                .tactile(Corners.Control) { pick = m }
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                         )
                     }
@@ -1220,7 +1220,7 @@ private fun MarkEarlierBar(earlier: List<EpisodeItem>, onDismiss: () -> Unit, on
         else -> "Mark the ${earlier.size} earlier episodes watched too?"
     }
     Row(
-        Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).fillMaxWidth().clip(Corners.Card)
             .background(Palette.Accent.copy(alpha = 0.16f)).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

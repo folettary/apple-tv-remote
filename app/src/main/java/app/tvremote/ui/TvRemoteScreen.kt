@@ -65,7 +65,7 @@ fun RemotePager(hub: DeviceHub) {
                 hub.activeName.uppercase(), style = SectionLabel, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.mayShorten().padding(start = 16.dp, top = 6.dp, end = 80.dp)
-                    .clip(RoundedCornerShape(8.dp)).clickable { Haptics.tick(); pickRoom.value = true }
+                    .clip(Corners.Small).clickable { Haptics.tick(); pickRoom.value = true }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )
             // Same big sliding titles as Discover and My List, and the same TV button (house under it) on the right.
