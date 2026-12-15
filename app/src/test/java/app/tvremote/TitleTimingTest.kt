@@ -1,5 +1,6 @@
 package app.tvremote
 
+import app.tvremote.devices.BackgroundWork
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -66,7 +67,7 @@ class TitleTimingTest {
         // A title page opened while My List re-checks a dozen shows in the background.
         coroutineScope {
             val bg = listOf("tv/107113", "tv/117488", "tv/157741", "tv/83867", "tv/2224", "tv/1396", "tv/1100", "tv/60625", "tv/94997", "tv/100088", "tv/84958", "tv/76479")
-                .map { id -> async { runCatching { hub.library.episodes(id, null, "", announce = false) } } }
+                .map { id -> async(BackgroundWork) { runCatching { hub.library.episodes(id, null, "", allowPaid = false, announce = false) } } }
             kotlinx.coroutines.delay(300)
             coroutineScope {
                 val c = async { time("BUSY Yellowstone cast") { hub.cast("tv/73586") } }
@@ -77,6 +78,17 @@ class TitleTimingTest {
         }
         // The same show again: cached.
         time("cached Yellowstone episodes()") { hub.library.episodes("tv/73586", null, "Yellowstone") }
+
+        // Warmed ahead (poster on screen), then opened.
+        hub.warmTitle("tv/1418", true); hub.warmTitle("movie/550", false)
+        kotlinx.coroutines.delay(2500)
+        coroutineScope {
+            val c = async { time("WARMED Big Bang cast") { hub.cast("tv/1418") } }
+            time("WARMED Big Bang FULL episodes()") { hub.library.episodes("tv/1418", null, "The Big Bang Theory") }
+            c.await()
+        }
+        time("WARMED Fight Club cast") { hub.cast("movie/550") }
+        time("WARMED Fight Club availability") { hub.availability("movie/550", null) }
 
         // Pictures: a poster and a cast headshot straight from TMDB's image server.
         for (u in listOf("https://image.tmdb.org/t/p/w342/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", "https://image.tmdb.org/t/p/w185/rweIrveL43TaxUN0akQEaAXL6x0.jpg")) {

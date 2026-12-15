@@ -82,27 +82,32 @@ class TvMaze(private val http: OkHttpClient = LanHttp.client, private val base: 
      * Looks a series up by IMDb id, or by exact name when TVmaze has no IMDb id for it yet
      * (common for shows that haven't premiered). Null if TVmaze doesn't know it.
      */
-    suspend fun series(imdbId: String?, title: String, tvMazeId: Int? = null): TvMazeSeries? = withContext(Dispatchers.IO) {
+    /**
+     * [background]: nobody is waiting on this answer (My List's re-check). It goes in the slow lane,
+     * which keeps some of TVmaze's allowance free for a page you open meanwhile.
+     */
+    suspend fun series(imdbId: String?, title: String, tvMazeId: Int? = null, background: Boolean = false): TvMazeSeries? = withContext(Dispatchers.IO) {
+        fun fetch(url: String) = get(url, background)
         var embedded: TvMazeSeries? = null
         val show = tvMazeId?.let { id ->
             runCatching {
-                val body = json.decodeFromString<TvMazeShowWithEpisodes>(get("$base/shows/$id?embed=episodes"))
+                val body = json.decodeFromString<TvMazeShowWithEpisodes>(fetch("$base/shows/$id?embed=episodes"))
                 val s = body.toShow()
                 body.embedded?.episodes?.let { embedded = TvMazeSeries(s, it) }
                 s
             }.getOrNull()
         } ?: imdbId?.let { id ->
-            runCatching { json.decodeFromString<TvMazeShow>(get("$base/lookup/shows?imdb=$id")) }.getOrNull()
+            runCatching { json.decodeFromString<TvMazeShow>(fetch("$base/lookup/shows?imdb=$id")) }.getOrNull()
         } ?: runCatching {
             val q = java.net.URLEncoder.encode(title, "UTF-8")
-            json.decodeFromString<TvMazeShow>(get("$base/singlesearch/shows?q=$q"))
+            json.decodeFromString<TvMazeShow>(fetch("$base/singlesearch/shows?q=$q"))
                 .takeIf { it.name.equals(title, ignoreCase = true) }
         }.getOrNull()
         show ?: return@withContext null
         // Asked for by id: one call brings the show and its episodes together.
         embedded?.let { return@withContext it }
         val eps = runCatching {
-            json.decodeFromString<List<TvMazeEpisode>>(get("$base/shows/${show.id}/episodes"))
+            json.decodeFromString<List<TvMazeEpisode>>(fetch("$base/shows/${show.id}/episodes"))
         }.getOrDefault(emptyList())
         TvMazeSeries(show, eps)
     }
@@ -111,10 +116,12 @@ class TvMaze(private val http: OkHttpClient = LanHttp.client, private val base: 
      * TVmaze allows about 20 calls every 10 seconds. A busy moment (My List checking every show at
      * once) gets 429: wait and ask again instead of treating the show as unknown or episode-less.
      */
-    private fun get(url: String): String {
+    private fun get(url: String, background: Boolean): String {
         var attempt = 0
+        val lane = if (background) laterGate else gate
         while (true) {
-            gate.acquire()
+            if (background) laterPace.await()
+            lane.acquire()
             val result = try {
                 http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                     when {
@@ -125,7 +132,7 @@ class TvMaze(private val http: OkHttpClient = LanHttp.client, private val base: 
                     }
                 }
             } finally {
-                gate.release()
+                lane.release()
             }
             val e = result.exceptionOrNull() as? Throttled ?: return result.getOrThrow()
             Thread.sleep(e.waitMs.coerceIn(500L, 10_000L))
@@ -138,6 +145,26 @@ class TvMaze(private val http: OkHttpClient = LanHttp.client, private val base: 
     companion object {
         /** A few calls at a time across the whole app, so a long list doesn't trip the rate limit. */
         private val gate = java.util.concurrent.Semaphore(6)
+        /** Background looks: two at a time, and at most 12 calls in any 10 seconds (TVmaze allows
+         *  about 20), so a page opened meanwhile has calls left and isn't turned away. */
+        private val laterGate = java.util.concurrent.Semaphore(2)
+        private val laterPace = Pace(12, 10_000L)
+    }
+
+    /** At most [calls] starts in any [windowMs]; a caller over that waits for the oldest to age out. */
+    internal class Pace(private val calls: Int, private val windowMs: Long, private val clock: () -> Long = System::currentTimeMillis) {
+        private val starts = ArrayDeque<Long>()
+        fun await() {
+            while (true) {
+                val wait = synchronized(this) {
+                    val now = clock()
+                    while (starts.isNotEmpty() && now - starts.first() >= windowMs) starts.removeFirst()
+                    if (starts.size < calls) { starts.addLast(now); 0L } else starts.first() + windowMs - now
+                }
+                if (wait <= 0L) return
+                Thread.sleep(wait.coerceIn(10L, windowMs))
+            }
+        }
     }
 }
 

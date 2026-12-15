@@ -578,22 +578,25 @@ class Library(context: Context, private val hub: DeviceHub) {
     private suspend fun mazeSeries(showId: String, imdbId: String?, title: String, firstAirDate: String?): app.tvremote.core.search.TvMazeSeries? {
         mazeSeriesCache[showId]?.takeIf { System.currentTimeMillis() - it.first < (if (it.second == null) 20 * 60_000L else 3 * 3600_000L) }?.let { return it.second }
         // Asked twice at once (the show's list and its availability answer): one TVmaze look.
+        // As with the episode list: a page you're looking at doesn't wait on a background look.
+        val lane = laneOfCaller()
+        val bg = lane[BackgroundWork] != null
         val job = synchronized(mazeLoading) {
-            mazeLoading[showId]?.takeIf { it.isActive } ?: rebuildScope.async {
-                mazeSeriesNow(showId, imdbId, title, firstAirDate).also { mazeSeriesCache[showId] = System.currentTimeMillis() to it }
+            mazeLoading[showId]?.takeIf { it.second.isActive && (bg || !it.first) }?.second ?: rebuildScope.async(lane) {
+                mazeSeriesNow(showId, imdbId, title, firstAirDate, bg).also { mazeSeriesCache[showId] = System.currentTimeMillis() to it }
             }.also { d ->
-                mazeLoading[showId] = d
-                d.invokeOnCompletion { synchronized(mazeLoading) { if (mazeLoading[showId] === d) mazeLoading.remove(showId) } }
+                mazeLoading[showId] = bg to d
+                d.invokeOnCompletion { synchronized(mazeLoading) { if (mazeLoading[showId]?.second === d) mazeLoading.remove(showId) } }
             }
         }
         return job.await()
     }
-    private val mazeLoading = HashMap<String, kotlinx.coroutines.Deferred<app.tvremote.core.search.TvMazeSeries?>>()
+    private val mazeLoading = HashMap<String, Pair<Boolean, kotlinx.coroutines.Deferred<app.tvremote.core.search.TvMazeSeries?>>>()
     private val mazeSeriesCache = ConcurrentHashMap<String, Pair<Long, app.tvremote.core.search.TvMazeSeries?>>()
 
-    private suspend fun mazeSeriesNow(showId: String, imdbId: String?, title: String, firstAirDate: String?): app.tvremote.core.search.TvMazeSeries? {
+    private suspend fun mazeSeriesNow(showId: String, imdbId: String?, title: String, firstAirDate: String?, background: Boolean): app.tvremote.core.search.TvMazeSeries? {
         val known = mazeIds[showId]
-        val s = runCatching { tvMaze.series(imdbId, title, known) }.getOrNull() ?: return null
+        val s = runCatching { tvMaze.series(imdbId, title, known, background) }.getOrNull() ?: return null
         // Found by name only: the same show only if it premiered the same year.
         val year = s.show.premiered?.take(4)
         if (known == null && (imdbId == null || s.show.imdbId != imdbId) && (year == null || year != firstAirDate?.take(4))) return null
@@ -795,10 +798,16 @@ class Library(context: Context, private val hub: DeviceHub) {
         // One build per show at a time: a title page opened while My List is checking that show
         // waits for the same answer instead of fetching everything a second time. Built outside the
         // caller, so leaving the page doesn't throw away a nearly finished answer.
-        val key = "$showId|$allowPaid"
+        // A page you're looking at never waits on a background build (My List's re-check, which
+        // queues behind every other show): it builds in its own lane. Background asks share either.
+        val lane = laneOfCaller()
+        val bg = lane[BackgroundWork] != null
+        val nowKey = "$showId|$allowPaid|now"
+        val key = if (bg) "$showId|$allowPaid|later" else nowKey
         val job = synchronized(inFlight) {
-            inFlight[key]?.takeIf { it.first == gen && it.second.isActive }?.second
-                ?: rebuildScope.async { build(showId, imdbId, title, allowPaid, linkMaxAgeMs) }.also { d ->
+            fun live(k: String) = inFlight[k]?.takeIf { it.first == gen && it.second.isActive }?.second
+            live(nowKey) ?: (if (bg) live(key) else null)
+                ?: rebuildScope.async(lane) { build(showId, imdbId, title, allowPaid, linkMaxAgeMs) }.also { d ->
                     inFlight[key] = gen to d
                     d.invokeOnCompletion { synchronized(inFlight) { if (inFlight[key]?.second === d) inFlight.remove(key) } }
                 }
@@ -811,6 +820,13 @@ class Library(context: Context, private val hub: DeviceHub) {
     }
 
     private val inFlight = HashMap<String, Pair<Long, kotlinx.coroutines.Deferred<SeriesData>>>()
+
+    /** Where a show streams on your apps (YouTube TV's own on-demand aside), for the next-day rule. */
+    private fun streamAppsOf(avail: DeviceHub.Availability?): List<String> =
+        (avail as? DeviceHub.Availability.Streaming)?.options.orEmpty()
+            .filter { it.included && it.serviceId != "youtubetv" }
+            // A channel inside Prime Video (MGM+) keeps the channel's schedule, not Prime's own.
+            .map { if (it.channel != null) "${it.serviceId}:${it.channel}" else it.serviceId }
 
     private suspend fun build(showId: String, imdbId: String?, title: String, allowPaid: Boolean, linkMaxAgeMs: Long): SeriesData {
         // Matching hundreds of episodes by title is real work: never on the screen's thread, where
@@ -826,15 +842,31 @@ class Library(context: Context, private val hub: DeviceHub) {
                 else hub.cachedDetails(linksId)
             }
             val seriesAsync = async { tid?.let { hub.tmdbSeries(it) } }
+            // Streaming days, for a show that streams before (or instead of) its TV broadcast.
+            // TVmaze, for a show on TV: its streaming days and its TV listing times. Its slowest
+            // step, so started as soon as TMDB's list is in, not after the streaming links.
+            val mazeAsync = async {
+                val series = seriesAsync.await()
+                if (series == null || !StreamingDates.worthChecking(series.networks)) null
+                else mazeSeries(showId, series.imdbId ?: imdbId, series.name.ifBlank { title }, series.firstAirDate)
+            }
             // Started now, beside the episode list, rather than one after another: with a TMDB id
             // neither needs anything from the lists above.
             val earlyAvail = if (tid == null) null else async { runCatching { hub.availability(tid, imdbId) }.getOrNull() }
             val posterAsync = async { runCatching { hub.titleInfo(tid ?: showId)?.poster }.getOrNull() }
+            // Which of your apps has each season (TMDB by season): a show can be on an app for only
+            // some seasons (From's first three on Netflix, its newest only on MGM+ in Prime Video).
+            // Only asked for a show with more than one season on at least one of your apps. Started
+            // as soon as TMDB's list and where-to-watch are in, beside the TVmaze look.
+            val seasonWaysAsync = async {
+                val s = seriesAsync.await()
+                val a = earlyAvail?.await()
+                val seasons = s?.episodes.orEmpty().map { it.season }.filter { it > 0 }.distinct()
+                if (tid != null && streamAppsOf(a).isNotEmpty() && seasons.size > 1) runCatching { hub.seasonApps(tid, seasons) }.getOrDefault(emptyMap())
+                else emptyMap()
+            }
             val apiShow = details.await()
             val series = seriesAsync.await()
-            // Streaming days, for a show that streams before (or instead of) its TV broadcast.
-            // TVmaze, for a show on TV: its streaming days and its TV listing times.
-            val mazeAsync = async { if (series == null || !StreamingDates.worthChecking(series.networks)) null else mazeSeries(showId, series.imdbId ?: imdbId, series.name.ifBlank { title }, series.firstAirDate) }
             if (series == null) {
                 // TMDB couldn't be reached (or doesn't know the show yet): keep what was shown last
                 // rather than a list numbered another way.
@@ -867,17 +899,9 @@ class Library(context: Context, private val hub: DeviceHub) {
             val today = LocalDate.now()
             val avail = availAsync.await()
             // Where it streams on your apps (YouTube TV's own on-demand aside), for the next-day rule.
-            val streamApps = (avail as? DeviceHub.Availability.Streaming)?.options.orEmpty()
-                .filter { it.included && it.serviceId != "youtubetv" }
-                // A channel inside Prime Video (MGM+) keeps the channel's schedule, not Prime's own.
-                .map { if (it.channel != null) "${it.serviceId}:${it.channel}" else it.serviceId }
-            // Which of your apps has each season (TMDB by season): a show can be on an app for only
-            // some seasons (From's first three on Netflix, its newest only on MGM+ in Prime Video).
-            // Only asked for a show with more than one season on at least one of your apps.
+            val streamApps = streamAppsOf(avail)
             val tmSeasons = tm.map { it.season }.filter { it > 0 }.distinct()
-            val seasonWays: Map<Int, List<WatchOption>> =
-                if (tid != null && streamApps.isNotEmpty() && tmSeasons.size > 1) runCatching { hub.seasonApps(tid, tmSeasons) }.getOrDefault(emptyMap())
-                else emptyMap()
+            val seasonWays: Map<Int, List<WatchOption>> = seasonWaysAsync.await()
             val seasonApps: Map<Int, List<WatchOption>> = seasonWays.mapValues { (_, l) -> l.filter { it.included } }
             // A season TMDB lists, but only to buy or rent or on apps you don't have: none of yours
             // has it yet (SpongeBob's season 18, buy only, while seasons 1-16 are on Paramount+).
