@@ -65,7 +65,10 @@ fun PosterFoot(
                 if (tag != null && tag.isNotBlank()) FootTag(tag, tagColor, compact = compact)
             }
             if (paid != null) { Spacer(Modifier.width(3.dp)); paid() }
-            options.distinctBy { it.serviceName }.take(if (compact) 1 else 3).forEach { o ->
+            // With words to show, one logo, so the words keep room (the title page lists every
+            // app); with none, up to three.
+            val most = if (compact || !tag.isNullOrBlank()) 1 else 3
+            options.distinctBy { it.serviceName }.take(most).forEach { o ->
                 Spacer(Modifier.width(3.dp))
                 ServiceBadge(o, if (compact) 14 else 16)
             }
