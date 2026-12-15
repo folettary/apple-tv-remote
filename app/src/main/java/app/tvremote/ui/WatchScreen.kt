@@ -282,7 +282,8 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
             androidx.compose.foundation.pager.HorizontalPager(
                 pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it },
             ) { page ->
-                BrowsePage(hub, if (page == 1) "soon" else sort, trendType, genreLabel, onOpen, onScroll = hideKeyboard)
+                // A mostly up/down drag never turns the page (SwipeRows.kt).
+                DirectionLockedPage { BrowsePage(hub, if (page == 1) "soon" else sort, trendType, genreLabel, onOpen, onScroll = hideKeyboard) }
             }
         }
     }
