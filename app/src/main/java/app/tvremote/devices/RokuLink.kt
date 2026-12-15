@@ -141,6 +141,8 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         // state comes only from what we saw: our own on/off, or something playing.
         if (info.isTv) _isOn.value = info.isOn
         else if (System.currentTimeMillis() - playingSeenAt < PLAYER_ON_MS) _isOn.value = true
+        // A player that says it's asleep (anything but PowerOn, e.g. DisplayOff) is off.
+        else if (info.powerMode != null && !info.isOn) _isOn.value = false
         // What's in front, for the status chip ("On · Netflix", "Home screen"). Only while it's on.
         if (!info.isTv || info.isOn) runCatching { client().activeApp() }
             // The Roku home screen is itself an app ("Roku Dynamic Menu", id 562859): that's "Home screen".
