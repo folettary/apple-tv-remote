@@ -6,6 +6,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
+import app.tvremote.core.search.TvMaze
+import app.tvremote.core.search.TmdbSeries
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -26,7 +28,7 @@ class TitleTimingTest {
     @Test fun timings() = runBlocking {
         if (System.getenv("TMDB_TOKEN").isNullOrBlank()) return@runBlocking
         val hub = app.hub
-        val maze = app.tvremote.core.search.TvMaze()
+        val maze = TvMaze()
         // Warm-up (connection setup, DNS) so the first number isn't all TLS.
         time("warmup titleInfo") { hub.titleInfo("tv/1399") }
 
@@ -34,7 +36,7 @@ class TitleTimingTest {
         for ((id, name) in listOf("tv/2734" to "Law & Order: Special Victims Unit", "tv/1667" to "Saturday Night Live", "tv/124364" to "From", "tv/136315" to "The Bear")) {
             time("$name step titleInfo") { hub.titleInfo(id) }
             time("$name step cast") { hub.cast(id) }
-            val s = time("$name step tmdbSeries(all episodes)") { hub.tmdbSeries(id) }
+            val s: TmdbSeries? = time("$name step tmdbSeries(all episodes)") { hub.tmdbSeries(id) }
             println("TIMING $name seasons=${s?.episodes?.map { it.season }?.distinct()?.size} eps=${s?.episodes?.size}")
             time("$name step availability") { hub.availability(id, null) }
             val seasons = s?.episodes?.map { it.season }?.filter { it > 0 }?.distinct().orEmpty()
