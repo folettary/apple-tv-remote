@@ -271,13 +271,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     suspend fun playingNow(): NowPlaying? {
         if (isFireTv) {
             val p = kotlinx.coroutines.withTimeoutOrNull(4500) { fireTv.playing() } ?: return null
-            // Apps send a title and sometimes a subtitle (often the show, for an episode).
-            return NowPlaying(
-                device = "Fire TV", paused = !p.playing, app = p.app,
-                positionMs = p.positionMs, positionAtMs = p.positionAtMs,
-                title = p.title ?: p.app, subtitle = p.subtitle,
-                artworkUrl = (p.subtitle ?: p.title)?.let { posterForPlaying(it) },
-            )
+            return fireTvNowPlaying(p)
         }
         if (isRoku) {
             if (roku.isOn.value == false) return null
@@ -453,6 +447,87 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             rokuRecentBrokenAt != it.at && sameRokuApp(it, app, appId)
     }
 
+    /**
+     * The Fire TV's answer made readable. The stick passes on only a title line (Disney+ sends just
+     * the episode's or movie's name), play/pause and the position: never a length or a picture. So
+     * the show, S/E, poster and running time come from My List, what Play opened, or TMDB.
+     */
+    private fun fireTvNowPlaying(p: app.tvremote.core.firetv.FireTvPlaying): NowPlaying {
+        val raw = p.title?.takeUnless { it.equals(p.app, ignoreCase = true) }
+        val rawSub = p.subtitle?.takeUnless { it.equals(p.app, ignoreCase = true) || it.equals(raw, ignoreCase = true) }
+        val saved = library.items.value
+        fun savedNamed(t: String?) = t?.let { n -> saved.firstOrNull { it.title.equals(n, ignoreCase = true) } }
+        // An episode: the app names only the episode, or the show and then the episode.
+        val match = when {
+            rawSub != null -> savedNamed(raw)?.takeIf { it.isSeries }?.let { s ->
+                library.cached(s.id)?.episodes?.firstOrNull { it.title.equals(rawSub, ignoreCase = true) }?.let { s to it }
+            } ?: episodeInMyList(rawSub)?.takeIf { raw == null || it.first.title.equals(raw, ignoreCase = true) }
+            raw != null && savedNamed(raw) == null -> episodeInMyList(raw)
+            else -> null
+        }
+        if (match != null) {
+            val (show, ep) = match
+            return NowPlaying(
+                device = "Fire TV", paused = !p.playing, app = p.app,
+                positionMs = p.positionMs, positionAtMs = p.positionAtMs,
+                durationMs = runtimeFor(show.id, show.imdbId, ep.season, ep.number)?.let { d -> maxOf(d, p.positionMs ?: 0) },
+                title = show.title, subtitle = "S${ep.season} E${ep.number} · ${ep.title}",
+                artworkUrl = show.poster ?: posterForPlaying(show.title),
+            )
+        }
+        // Nothing named (or only the app): what Play last opened in this app here, if recent.
+        val sent = launches.recent?.takeIf {
+            it.room == _activeTvId.value && System.currentTimeMillis() - it.at < 6 * 3600_000L && it.service.equals(p.app, ignoreCase = true)
+        }
+        val name = raw ?: sent?.title
+        val known = savedNamed(name)
+        val poster = known?.poster ?: sent?.takeIf { it.title.equals(name, ignoreCase = true) }?.poster ?: name?.let { posterForPlaying(it) }
+        // A movie (in My List, or TMDB's exact match for the name): its running time draws the bar.
+        val dur = when {
+            known != null -> if (known.isSeries) null else runtimeFor(known.id, known.imdbId)
+            name != null && rawSub == null -> playingHits[name]?.takeIf { it.showType == "movie" && it.title.equals(name, ignoreCase = true) }
+                ?.let { runtimeFor(it.id, it.imdbId) }
+            else -> null
+        }
+        return NowPlaying(
+            device = "Fire TV", paused = !p.playing, app = p.app,
+            positionMs = p.positionMs, positionAtMs = p.positionAtMs,
+            durationMs = dur?.let { d -> maxOf(d, p.positionMs ?: 0) },
+            title = name ?: p.app, subtitle = rawSub,
+            artworkUrl = poster,
+        )
+    }
+
+    /** Running times from TMDB in ms (0: TMDB doesn't say), by "movie/1" or "tv/2:season:episode". */
+    private val runtimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val runtimeLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** A movie's or episode's running time if known yet; otherwise looked up once (Now Playing redraws when it lands). */
+    private fun runtimeFor(id: String?, imdbId: String?, season: Int? = null, episode: Int? = null): Long? {
+        val base = id ?: imdbId ?: return null
+        val key = if (season != null && episode != null) "$base:$season:$episode" else base
+        runtimes[key]?.let { return it.takeIf { ms -> ms > 0 } }
+        val t = tmdb ?: return null
+        if (runtimeLookups.add(key)) scope.launch {
+            val tid = when {
+                id != null && (id.startsWith("tv/") || id.startsWith("movie/")) -> id
+                else -> (imdbId ?: id?.takeIf { it.startsWith("tt") })?.let { k ->
+                    tmdbIdCache[k] ?: tmdbCall { t.findByImdb(k) ?: "" }?.ifBlank { null }?.also { tmdbIdCache[k] = it }
+                }
+            }
+            if (tid == null) { runtimes[key] = 0; return@launch }
+            val min = tmdbCall { t.runtimeMinutes(tid, season, episode) ?: 0 }
+            // Couldn't reach TMDB: try again on a later look.
+            if (min == null) { runtimeLookups.remove(key); return@launch }
+            runtimes[key] = min * 60_000L
+            if (min > 0) pokes.value++
+        }
+        return null
+    }
+
+    /** TMDB's best match for a title Now Playing looked up a poster for. */
+    private val playingHits = java.util.concurrent.ConcurrentHashMap<String, app.tvremote.core.search.Show>()
+
     private fun posterForPlaying(title: String): String? {
         playingPosters[title]?.let { return it.ifBlank { null } }
         if (!hasFreeSearch) return null
@@ -461,6 +536,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             val hits = runCatching { search(title) }.getOrNull().orEmpty()
             val hit = hits.firstOrNull { it.show.title.equals(title, ignoreCase = true) } ?: hits.firstOrNull()
             hit?.show?.poster?.let { playingPosters[title] = it }
+            hit?.show?.let { playingHits[title] = it; pokes.value++ }
         }
         return null
     }

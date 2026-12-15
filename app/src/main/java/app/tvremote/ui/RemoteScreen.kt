@@ -153,13 +153,13 @@ private fun NowPlayingStrip(hub: DeviceHub) {
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
                         )
                     }
-                    Text(
-                        listOfNotNull(
-                            if (n.title != null && n.paused) "Paused" else null,
-                            listOfNotNull(n.app?.takeIf { it != n.title }, "on ${n.device}").joinToString(" "),
-                        ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
-                    )
+                    // The header already names the device: just the app, and Paused when it is.
+                    listOfNotNull(
+                        if (n.title != null && n.paused) "Paused" else null,
+                        n.app?.takeIf { it != n.title },
+                    ).joinToString(" · ").ifBlank { null }?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    }
                 }
                 val skips = pos != null && n.canSkip
                 if (skips) RepeatButton(AppIcons.Replay10, "Back", Modifier.size(40.dp)) { hub.skip(-10) }
