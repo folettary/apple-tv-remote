@@ -2,7 +2,7 @@ package app.tvremote
 
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.core.search.Show
-import app.tvremote.core.search.Tmdb
+import app.tvremote.core.search.WatchOption
 import app.tvremote.ui.notOnYourAppsNote
 import app.tvremote.ui.priceText
 import org.junit.Assert.assertEquals
@@ -25,7 +25,7 @@ class SpongeBobSeasonsTest {
     @Test fun pricesAndNote() {
         assertEquals("$2.99", priceText("2.99 USD"))
         assertEquals("€3,99", priceText("€3,99"))
-        val buy = app.tvremote.core.search.WatchOption("prime", "Prime Video", null, "", "buy", "2.99 USD", included = false)
+        val buy = WatchOption("prime", "Prime Video", null, "", "buy", "2.99 USD", included = false)
         assertEquals("Not on any of your apps right now. Only to buy.", notOnYourAppsNote(listOf(buy)))
         assertEquals("Not on any of your apps right now. Only to rent or buy.", notOnYourAppsNote(listOf(buy, buy.copy(kind = "rent"))))
     }
