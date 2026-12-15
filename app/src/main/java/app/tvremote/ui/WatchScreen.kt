@@ -416,13 +416,17 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
 
 /**
  * Just the poster, and under it the foot: the app logos (up to three), the $ when renting or
- * buying is a way to watch, and on Coming soon the date. The poster carries the title, and
+ * buying is a way to watch, on Coming soon the date, and a green check when it's already in My
+ * List. The poster carries the title, and
  * nothing covers it.
  */
 @Composable
 private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onClick: () -> Unit) {
     val app = hit.included.firstOrNull()
     val date = hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }
+    // Already in My List? A green check at the start of the foot says so without opening it.
+    val saved by hub.library.items.collectAsState()
+    val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
     Column(modifier.clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
@@ -435,6 +439,7 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
             tag = date?.let { dateBadge(it) }, tagColor = Palette.Accent,
             options = hit.included,
             paid = { PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) },
+            inList = inList,
         )
     }
 }
