@@ -21,12 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -74,6 +69,15 @@ object Guard {
      */
     fun play(hub: DeviceHub, action: String, run: () -> Unit) {
         hub.scope.launch(Dispatchers.Main) {
+            // Greyed out: nothing of yours answers here. Check once more in case that just changed.
+            if (hub.playReady.value == false) {
+                runCatching { hub.findHouseHere() }
+                if (hub.playReady.value == false) {
+                    Haptics.tick()
+                    hub.say("Can't reach any of your devices. Join the Wi-Fi of a house with your TVs.")
+                    return@launch
+                }
+            }
             val now = runCatching { hub.playingNow() }.getOrNull()
             when {
                 now != null -> { Haptics.tick(); pending.value = Pending(now, action, run) }
@@ -103,7 +107,7 @@ fun GuardDialog(hub: DeviceHub) {
     }.orEmpty()
     ActionSheet(
         onDismiss = { Guard.pending.value = null },
-        icon = if (n.paused) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+        icon = if (n.paused) AppIcons.Pause else AppIcons.PlayArrow,
         iconTint = Palette.Accent,
         title = if (n.paused) "Leave what's paused?" else "Interrupt what's playing?",
         message = "$what is ${if (n.paused) "paused" else "playing"} on ${n.device}$at.",
@@ -122,17 +126,21 @@ private fun OffSheet(hub: DeviceHub, p: Guard.PendingOff) {
     val on by hub.activeOn.collectAsState()
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
-    val rooms = remember(changes) { hub.allTvs() }
+    val here by hub.hereHouse.collectAsState()
+    // With houses: the rooms of the house you're at (or the room's own house).
+    val rooms = remember(changes, here, activeId) {
+        if (hub.hasHouses) hub.roomsIn(here ?: hub.houseOf(activeId)) else hub.allTvs()
+    }
     val room = remember(changes, activeId) { hub.activeName }
     val what = p.action.removePrefix("Play ").trim()
     ActionSheet(
         onDismiss = { Guard.pendingOff.value = null },
-        icon = Icons.Rounded.PowerSettingsNew,
+        icon = AppIcons.PowerSettingsNew,
         iconTint = if (on == false) Palette.TextDim else Palette.Green,
         title = when (on) { false -> "$room TV is off"; true -> "$room is on"; null -> "Play in $room?" },
         message = if (on == false) "It'll turn on and start $what." else "$what will start here.",
         primary = if (on == false) "Turn on & play" else "Play",
-        primaryIcon = if (on == false) Icons.Rounded.PowerSettingsNew else Icons.Rounded.PlayArrow,
+        primaryIcon = if (on == false) AppIcons.PowerSettingsNew else AppIcons.PlayArrow,
         onPrimary = { Guard.pendingOff.value = null; p.run() },
         secondary = "Cancel",
     ) {
@@ -155,14 +163,14 @@ private fun RoomOption(name: String, player: String?, picked: Boolean, onClick: 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(36.dp).clip(CircleShape).background(if (picked) Palette.Accent else Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Tv, null, tint = if (picked) Palette.Background else Palette.TextDim, modifier = Modifier.size(20.dp))
+            Icon(AppIcons.Tv, null, tint = if (picked) Palette.Background else Palette.TextDim, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Palette.Text)
             Text(player ?: "Nothing set up", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
         }
-        if (picked) Icon(Icons.Rounded.CheckCircle, null, tint = Palette.Accent, modifier = Modifier.size(22.dp))
+        if (picked) Icon(AppIcons.CheckCircle, null, tint = Palette.Accent, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -227,4 +235,14 @@ private fun clock(ms: Long): String {
     val m = (s % 3600) / 60
     val sec = s % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+}
+
+/**
+ * Greys out a Play button while none of your devices can be reached (see [DeviceHub.playReady]).
+ * Tapping it still explains why.
+ */
+@Composable
+fun Modifier.playDim(): Modifier {
+    val ready by app.tvremote.TvRemoteApp.instance.hub.playReady.collectAsState()
+    return if (ready != false) this else this.then(Modifier.alpha(0.35f))
 }

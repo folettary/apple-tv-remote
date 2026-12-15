@@ -165,6 +165,9 @@ internal class HapSocket(host: String, port: Int, readTimeoutMs: Int) {
 /** "S6:E2 The Girl with the Curls", "S6, E2 · Title", "S6 E2" */
 internal val EPISODE_LINE = Regex("""^\s*S(\d+)\s*[:,]?\s*E(\d+)\s*[:\-–·]?\s*(.*)$""", RegexOption.IGNORE_CASE)
 
+/** The player id an app uses when it names none (pyatv: MediaRemote-DefaultPlayer). */
+internal const val DEFAULT_PLAYER = "MediaRemote-DefaultPlayer"
+
 /** Names for apps that don't send their own display name. */
 internal val APP_NAMES = mapOf(
     "com.disney.disneyplus" to "Disney+",
@@ -522,6 +525,8 @@ class AirPlayMrp(
         send(message(32, 37, PbWriter().int(1, 0).int(2, 1).bool(3, true).double(4, -1.0).double(5, 400.0).bool(13, true)))
     }
 
+    private val connectionStates = java.util.concurrent.CopyOnWriteArrayList<String>()
+
     private fun handlePayload(payload: ByteArray) {
         val root = BPlist.read(payload) as? Map<*, *> ?: run { lastError = "payload not a dictionary"; return }
         var bytes = ((root["params"] as? Map<*, *>)?.get("data") as? ByteArray)
@@ -546,8 +551,16 @@ class AirPlayMrp(
         }
     }
 
-    private class Player(val bundle: String) {
+    /**
+     * One player inside an app. An app can run several (Netflix: the show plus a preview or
+     * trailer player), each with its own item, so they're kept apart by app AND player, as
+     * pyatv does. Sharing one record let a metadata-less player wipe the show's title.
+     */
+    private class Player(val bundle: String, val id: String) {
+        val key get() = "$bundle|$id"
         var app: String? = null
+        /** Item we last asked the full metadata for, so we ask once per item. */
+        var metaAskedFor: String? = null
         var state: Int? = null
         /** When play/pause last changed here (state or rate), to compare with Companion's flags. */
         var stateAt = 0L
@@ -567,14 +580,20 @@ class AirPlayMrp(
 
     /** What's been received, then what the Apple TV last said about the current item. */
     val debug: String get() = "frames in=$framesIn (sync $syncIn) out=$framesOut${lastError?.let { " error=$it" } ?: ""} messages=${synchronized(seen) { seen.toString() }} " +
-        "last=${if (lastMessageAt == 0L) "never" else "${(System.currentTimeMillis() - lastMessageAt) / 1000}s ago"}\n$detail"
+        "last=${if (lastMessageAt == 0L) "never" else "${(System.currentTimeMillis() - lastMessageAt) / 1000}s ago"}" +
+        "${if (connectionStates.isEmpty()) "" else " connState=${connectionStates.takeLast(4)}"}\n$detail"
     private var activeBundle: String? = null
+    /** The player each app says is current (SET_NOW_PLAYING_PLAYER), by bundle. */
+    private val activePlayer = HashMap<String, String>()
+    private val appNames = HashMap<String, String>()
 
     private fun player(path: PbMessage?): Player {
         val client = path?.msg(2)
         val bundle = client?.str(2) ?: activeBundle ?: ""
-        val p = players.getOrPut(bundle) { Player(bundle) }
-        client?.str(7)?.let { p.app = it }
+        val id = path?.msg(3)?.str(1) ?: activePlayer[bundle] ?: DEFAULT_PLAYER
+        val p = players.getOrPut("$bundle|$id") { Player(bundle, id) }
+        client?.str(7)?.let { p.app = it; appNames[bundle] = it }
+        if (p.app == null) p.app = appNames[bundle]
         p.updatedAt = System.currentTimeMillis()
         return p
     }
@@ -591,7 +610,8 @@ class AirPlayMrp(
     }
 
     private val seen = java.util.TreeMap<Int, Int>()
-    @Volatile private var lastMessageAt = 0L
+    /** When the Apple TV last sent anything on this session. */
+    @Volatile var lastMessageAt = 0L; private set
 
     private fun handle(m: PbMessage) {
         synchronized(seen) { seen.merge(m.int(1)?.toInt() ?: -1, 1, Int::plus) }
@@ -617,17 +637,58 @@ class AirPlayMrp(
                 u.msgs(1).forEach { item -> if (item.str(1) == null || p.itemId == null || item.str(1) == p.itemId) mergeItem(p, item) }
             }
             46 -> m.msg(50)?.msg(1)?.let { c -> // SET_NOW_PLAYING_CLIENT
-                c.str(2)?.let { b -> activeBundle = b; players.getOrPut(b) { Player(b) }.apply { c.str(7)?.let { app = it } } }
+                c.str(2)?.let { b -> activeBundle = b; c.str(7)?.let { n -> appNames[b] = n; players.values.filter { it.bundle == b }.forEach { it.app = n } } }
             }
-            47 -> m.msg(51)?.msg(1)?.msg(2)?.str(2)?.let { activeBundle = it } // SET_NOW_PLAYING_PLAYER
+            38 -> { // SET_CONNECTION_STATE from the Apple TV: only noted for the details view.
+                // Closing on it (PR 54) made sessions churn and the Apple TV stop answering.
+                connectionStates.add(m.msg(42)?.int(1)?.toString() ?: "?")
+                return
+            }
+            47 -> m.msg(51)?.msg(1)?.let { path -> // SET_NOW_PLAYING_PLAYER
+                val b = path.msg(2)?.str(2) ?: return@let
+                activeBundle = b
+                path.msg(3)?.str(1)?.let { activePlayer[b] = it }
+            }
             else -> return
         }
         publish()
     }
 
-    private fun publish() {
-        val p = activeBundle?.let { players[it] }
+    /** Whether this player has a title for its current item. */
+    private fun Player.titled() = meta[1] is ByteArray || legacy?.str(9) != null
+
+    /**
+     * The player to show: in the current app, its current player if that one knows the title,
+     * else the app's player that does (playing first), else the current one. With no current
+     * app, whatever played last.
+     */
+    private fun pick(): Player? {
+        val inApp = pickInActiveApp()
+        if (inApp?.state == 1) return inApp
+        // The Apple TV doesn't always move "now playing" to a new app (YouTube TV): the last app's
+        // paused show stays current while another app's player plays. Playing beats paused.
+        // Likewise a show paused in that other app after the current app's item last changed.
+        // A playing player counts even before it has a title (Netflix sends the title later, if
+        // at all): its app is right, and the old app's title would be wrong.
+        val others = players.values.filter { it.bundle != inApp?.bundle }
+        val elsewhere = others.filter { it.state == 1 }
+            .sortedWith(compareByDescending<Player> { it.titled() }.thenByDescending { it.updatedAt }).firstOrNull()
+            ?: others.filter { it.titled() && it.state == 2 && it.stateAt > (inApp?.stateAt ?: 0L) + 2000 }.maxByOrNull { it.stateAt }
+        return elsewhere ?: inApp
+    }
+
+    private fun pickInActiveApp(): Player? {
+        val b = activeBundle ?: return players.values.filter { it.state == 1 }.maxByOrNull { it.updatedAt }
+        val mine = players.values.filter { it.bundle == b }
+        val current = mine.firstOrNull { it.id == (activePlayer[b] ?: DEFAULT_PLAYER) } ?: mine.maxByOrNull { it.updatedAt }
+        if (current != null && current.titled()) return current
+        return mine.filter { it.titled() }.sortedWith(compareByDescending<Player> { it.state == 1 }.thenByDescending { it.updatedAt }).firstOrNull()
+            ?: current
             ?: players.values.filter { it.state == 1 }.maxByOrNull { it.updatedAt }
+    }
+
+    private fun publish() {
+        val p = pick()
         if (p == null) { _nowPlaying.value = null; return }
         fun str(f: Int) = (p.meta[f] as? ByteArray)?.let { String(it) }
         fun dbl(f: Int) = (p.meta[f] as? Long)?.let { java.lang.Double.longBitsToDouble(it) }
@@ -644,7 +705,7 @@ class AirPlayMrp(
         val artUrl = str(70)?.replace("{w}", "600")?.replace("{h}", "600")?.replace("{f}", "jpg")?.replace("{c}", "bb")
         detail = buildString {
             append("app=${p.app} bundle=${p.bundle} state=${p.state} item=${p.itemId}\n")
-            append("active=$activeBundle players=${players.values.joinToString { "${it.bundle}:${it.state}" }}\n")
+            append("active=$activeBundle/${activeBundle?.let { activePlayer[it] }} players=${players.values.joinToString { "${it.key}:${it.state}${if (it.titled()) ":titled" else ""}" }}\n")
             p.meta.toSortedMap().forEach { (k, v) ->
                 val shown = when (v) {
                     is ByteArray -> String(v).filter { it.code in 32..126 }.take(60).ifBlank { "${v.size} bytes" }
@@ -676,8 +737,13 @@ class AirPlayMrp(
             artwork = p.artwork,
             artworkUrl = artUrl,
         )
-        // Ask once per item for the artwork when it isn't in the update.
+        // No title for this item (it came with a state change only): ask for the full item once.
         val id = p.itemId
+        if (title == null && id != null && p.metaAskedFor != id) {
+            p.metaAskedFor = id
+            runCatching { send(message(32, 37, PbWriter().int(1, 0).int(2, 1).bool(3, true).double(4, -1.0).double(5, 400.0).bool(13, true))) }
+        }
+        // Ask once per item for the artwork when it isn't in the update.
         if (p.artwork == null && artUrl == null && id != null && p.artworkAskedFor != id) {
             p.artworkAskedFor = id
             runCatching { send(message(32, 37, PbWriter().int(1, 0).int(2, 1).double(4, -1.0).double(5, 400.0).bool(13, true))) }

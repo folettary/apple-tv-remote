@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * What's playing on the TV as the phone's own media player in the notification shade:
- * artwork, title, play/pause, ±10 s, and (on the Apple TV) a seek bar you can drag.
+ * artwork, title, play/pause, ±10 s, progress, and (on the Apple TV) a seek bar you can drag.
  * Shown only while something is playing or paused; the remote notification stays as it is.
  */
 class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, private val scope: CoroutineScope) {
@@ -81,26 +81,35 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
 
     private fun post(np: DeviceHub.NowPlaying) {
         val title = np.title ?: np.app ?: if (np.paused) "Paused" else "Playing"
-        val sub = listOfNotNull(np.subtitle, listOfNotNull(np.app?.takeIf { it != title }, "on ${np.device}").joinToString(" ")).joinToString(" · ")
+        // Samsung puts both on one line ("Andor • S1 E1 · Kassa"), so keep the second part short:
+        // the episode for a show, else the app. The room is on the remote card right below.
+        val sub = np.subtitle ?: np.app?.takeIf { it != title } ?: np.device
         session.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, sub)
-                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, if (np.canSeek) np.durationMs ?: -1 else -1)
+                // Any known length draws the bar; only a device that can jump to a time (Apple TV) can drag it.
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, if (!np.live) np.durationMs?.takeIf { it > 0 } ?: -1 else -1)
                 .apply { art?.let { putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, it) } }
                 .build(),
         )
-        var actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE or
-            PlaybackStateCompat.ACTION_FAST_FORWARD or PlaybackStateCompat.ACTION_REWIND
-        if (np.canSeek) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
-        val pos = np.positionMs ?: PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
+        var actions = PlaybackStateCompat.ACTION_PLAY or PlaybackStateCompat.ACTION_PAUSE or PlaybackStateCompat.ACTION_PLAY_PAUSE
+        // ±10 s only where they work (an Apple TV needs its position to jump to).
+        if (np.canSkip) actions = actions or PlaybackStateCompat.ACTION_FAST_FORWARD or PlaybackStateCompat.ACTION_REWIND
+        if (np.canSeek && !np.live) actions = actions or PlaybackStateCompat.ACTION_SEEK_TO
+        // A live channel's clock isn't a place in a show: no position, so no bar.
+        val pos = np.positionMs?.takeUnless { np.live } ?: PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
         val updated = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - np.positionAtMs).coerceAtLeast(0)
         session.setPlaybackState(
             PlaybackStateCompat.Builder()
                 .setActions(actions)
                 .setState(if (np.paused) PlaybackStateCompat.STATE_PAUSED else PlaybackStateCompat.STATE_PLAYING, pos, if (np.paused) 0f else 1f, updated)
-                .addCustomAction(PlaybackStateCompat.CustomAction.Builder(BACK, "Back 10 seconds", R.drawable.ic_left).build())
-                .addCustomAction(PlaybackStateCompat.CustomAction.Builder(FWD, "Forward 10 seconds", R.drawable.ic_right).build())
+                .apply {
+                    if (np.canSkip) {
+                        addCustomAction(PlaybackStateCompat.CustomAction.Builder(BACK, "Back 10 seconds", R.drawable.ic_replay10).build())
+                        addCustomAction(PlaybackStateCompat.CustomAction.Builder(FWD, "Forward 10 seconds", R.drawable.ic_forward10).build())
+                    }
+                }
                 .build(),
         )
         session.isActive = true
@@ -110,11 +119,16 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
             .setContentTitle(title)
             .setContentText(sub)
             .setLargeIcon(art)
-            .addAction(R.drawable.ic_left, "Back 10 seconds", action(ActionReceiver.SKIP_BACK))
-            .addAction(R.drawable.ic_play_pause, if (np.paused) "Play" else "Pause", action(ActionReceiver.PLAY_PAUSE))
-            .addAction(R.drawable.ic_right, "Forward 10 seconds", action(ActionReceiver.SKIP_FWD))
-            .setStyle(androidx.media.app.NotificationCompat.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
-            .setContentIntent(RemoteService.quickRemoteIntent(service))
+            .apply {
+                if (np.canSkip) addAction(R.drawable.ic_replay10, "Back 10 seconds", action(ActionReceiver.SKIP_BACK))
+                addAction(R.drawable.ic_play_pause, if (np.paused) "Play" else "Pause", action(ActionReceiver.PLAY_PAUSE))
+                if (np.canSkip) addAction(R.drawable.ic_forward10, "Forward 10 seconds", action(ActionReceiver.SKIP_FWD))
+            }
+            .setStyle(
+                androidx.media.app.NotificationCompat.MediaStyle().setMediaSession(session.sessionToken)
+                    .setShowActionsInCompactView(*(if (np.canSkip) intArrayOf(0, 1, 2) else intArrayOf(0))),
+            )
+            .setContentIntent(RemoteService.fullRemoteIntent(service))
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setShowWhen(false)

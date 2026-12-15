@@ -30,7 +30,13 @@ object FtvKey {
 }
 
 /** What one look at the Fire TV says: awake or asleep, and the app (and its screen) in front. */
-data class FireTvState(val awake: Boolean?, val app: String?, val activity: String? = null)
+data class FireTvState(
+    val awake: Boolean?,
+    val app: String?,
+    val activity: String? = null,
+    /** The screensaver is up: it swallows the next key press (and covers any app opened under it). */
+    val dreaming: Boolean = false,
+)
 
 /** Something playing or paused on the Fire TV, from its media sessions. */
 data class FireTvPlaying(
@@ -53,6 +59,24 @@ object FireTv {
     const val PLAYING_COMMAND = "dumpsys media_session; echo __UPTIME__; cat /proc/uptime"
 
     fun keyCommand(codes: List<Int>): String = "input keyevent " + codes.joinToString(" ")
+
+    /** Printed by [wakeIfDreamingCommand] when it had to wake the Fire TV from its screensaver. */
+    const val WOKE_MARK = "__WOKE__"
+
+    /**
+     * Wakes the Fire TV from its screensaver, if it's showing, then waits a moment for it to go.
+     * The screensaver eats the first key it gets (and anything sent while it fades out), so this
+     * goes in front of key presses and launches; with it, a press does what it says. Toolbox on
+     * older Fire OS can't sleep for a fraction of a second, so it falls back to one second there.
+     */
+    fun wakeIfDreamingCommand(): String =
+        "if dumpsys power | grep -qE 'mWakefulness=(Dreaming|Dozing)'; then input keyevent ${FtvKey.WAKEUP}; " +
+            "sleep 0.7 2>/dev/null || sleep 1; echo $WOKE_MARK; fi; "
+
+    /** Keys the screensaver doesn't swallow (the system handles them first), so they never need a wake. */
+    val passThroughKeys = setOf(
+        FtvKey.VOLUME_UP, FtvKey.VOLUME_DOWN, FtvKey.VOLUME_MUTE, FtvKey.POWER, FtvKey.SLEEP, FtvKey.WAKEUP,
+    )
     fun longPressCommand(code: Int): String = "input keyevent --longpress $code"
 
     /**
@@ -222,11 +246,14 @@ object FireTv {
         val wake = Regex("mWakefulness=(\\w+)").find(out)?.groupValues?.get(1)
         val awake = when (wake) {
             null -> null
-            "Awake", "Dreaming" -> true // the screensaver counts as on
+            "Awake", "Dreaming", "Dozing" -> true // the screensaver counts as on
             else -> false
         }
         val m = Regex("u0 ([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)").find(out)
-        return FireTvState(awake, m?.groupValues?.get(1), m?.let { it.groupValues[1] + "/" + it.groupValues[2] })
+        return FireTvState(
+            awake, m?.groupValues?.get(1), m?.let { it.groupValues[1] + "/" + it.groupValues[2] },
+            dreaming = wake == "Dreaming" || wake == "Dozing",
+        )
     }
 
     /**

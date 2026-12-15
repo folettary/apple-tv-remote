@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Lets the app find YouTube TV on this phone and open it (Android 11+ hides other apps otherwise). -->
+    <queries>
+        <package android:name="com.google.android.apps.youtube.unplugged" />
+    </queries>
+
+
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -38,10 +44,13 @@
             </intent-filter>
         </activity>
 
-        <!-- Compact remote that floats over other apps; opened from the notification and Quick Settings tile. -->
+        <!-- Compact remote that floats over other apps; opened from the notification and Quick Settings tile.
+             showWhenLocked: the tile opens it over the lock screen without unlocking. It only sends
+             remote keys (no app launches), so nothing on the phone is reachable from it. -->
         <activity
             android:name=".ui.QuickRemoteActivity"
             android:exported="false"
+            android:showWhenLocked="true"
             android:excludeFromRecents="true"
             android:launchMode="singleInstance"
             android:screenOrientation="portrait"
@@ -78,6 +87,7 @@
 
         <receiver android:name=".service.ActionReceiver" android:exported="false" />
 
+        <receiver android:name=".service.HomeNetworkReceiver" android:exported="false" />
         <receiver android:name=".service.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

@@ -10,6 +10,7 @@ import app.tvremote.data.Prefs
 import app.tvremote.data.TvEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.IOException
@@ -31,6 +32,11 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
 
     private val _isOn = MutableStateFlow<Boolean?>(null)
     override val isOn: StateFlow<Boolean?> = _isOn
+    private val _frontApp = MutableStateFlow<String?>(null)
+    /** The channel (or input) in front; null on the Roku home screen. */
+    override val frontApp: StateFlow<String?> = _frontApp
+    /** True once the Roku has said what's in front (so null means its home screen, not "unknown"). */
+    @Volatile var frontKnown = false; private set
 
     private val _status = MutableStateFlow(LinkStatus.NOT_SET_UP)
     override val status: StateFlow<LinkStatus> = _status
@@ -42,7 +48,7 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     /** The TV this link drives; set by the hub when the active TV changes. */
     @Volatile override var entry: TvEntry? = null
         set(v) {
-            if (field?.id != v?.id) { _isOn.value = null; _controlAllowed.value = true; apps = emptyMap(); playingSeenAt = 0L }
+            if (field?.id != v?.id) { _isOn.value = null; _controlAllowed.value = true; apps = emptyMap(); playingSeenAt = 0L; _frontApp.value = null; frontKnown = false }
             field = v
             _status.value = if (v == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
         }
@@ -135,6 +141,10 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         // state comes only from what we saw: our own on/off, or something playing.
         if (info.isTv) _isOn.value = info.isOn
         else if (System.currentTimeMillis() - playingSeenAt < PLAYER_ON_MS) _isOn.value = true
+        // What's in front, for the status chip ("On · Netflix", "Home screen"). Only while it's on.
+        if (!info.isTv || info.isOn) runCatching { client().activeApp() }
+            .onSuccess { a -> _frontApp.value = a?.name?.takeIf { it.isNotBlank() }; frontKnown = true }
+        else { _frontApp.value = null; frontKnown = false }
         val e = entry
         if (e != null && ((info.mac != null && e.mac != info.mac) || e.isTv != info.isTv)) {
             prefs.updateTv(e.id) { it.copy(mac = info.mac ?: it.mac, isTv = info.isTv) }
@@ -212,6 +222,17 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
 
     suspend fun icon(appId: String): ByteArray? = runCatching { client().icon(appId) }.getOrNull()
 
+    /** App icons for Now Playing, fetched once per app (an empty array: the Roku had none). */
+    private val icons = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    /** [appId]'s icon if it's been fetched; otherwise starts fetching it and returns null. */
+    fun iconNow(appId: String): ByteArray? {
+        icons[appId]?.let { return it.takeIf { b -> b.isNotEmpty() } }
+        icons[appId] = ByteArray(0)
+        scope.launch { icon(appId)?.takeIf { it.isNotEmpty() }?.let { icons[appId] = it } ?: icons.remove(appId) }
+        return null
+    }
+
     /** True when the TV takes key presses; updates [controlAllowed]. */
     suspend fun checkControl(): Boolean = client().canControl().also { _controlAllowed.value = it; _status.value = LinkStatus.CONNECTED }
 
@@ -248,7 +269,7 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         fun keyForSamsung(key: String): String? = when (key) {
             "KEY_UP" -> "Up"; "KEY_DOWN" -> "Down"; "KEY_LEFT" -> "Left"; "KEY_RIGHT" -> "Right"
             "KEY_ENTER" -> "Select"; "KEY_RETURN" -> "Back"; "KEY_EXIT" -> "Home"; "KEY_HOME" -> "Home"
-            "KEY_MENU" -> "Info"; "KEY_PLAY", "KEY_PAUSE" -> "Play"; "KEY_REWIND" -> "Rev"; "KEY_FF" -> "Fwd"
+            "KEY_MENU" -> "Info"; "KEY_PLAY", "KEY_PAUSE" -> "Play"; "KEY_REWIND" -> "Rev"; "KEY_FF" -> "Fwd"; "KEY_REPLAY" -> "InstantReplay"
             "KEY_CHUP" -> "ChannelUp"; "KEY_CHDOWN" -> "ChannelDown"
             "KEY_VOLUP" -> "VolumeUp"; "KEY_VOLDOWN" -> "VolumeDown"; "KEY_MUTE" -> "VolumeMute"
             "KEY_POWER" -> "PowerOff"; "KEY_SOURCE" -> "InputTuner"

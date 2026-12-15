@@ -32,14 +32,29 @@ import kotlin.math.abs
 fun PageTabs(labels: List<String>, pager: PagerState, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { Haptics.tick() } }
-    Row(modifier, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val style = MaterialTheme.typography.headlineMedium
+    // With large text or a narrow phone, every title shrinks together just enough that the
+    // widest moment (any one page's title at full size) still fits beside the TV button.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+    val k = androidx.compose.runtime.remember(labels, constraints.maxWidth, style, density) {
+        if (!constraints.hasBoundedWidth) return@remember 1f
+        fun w(t: String, size: Float) = measurer.measure(t, style.copy(fontSize = size.sp), softWrap = false, maxLines = 1).size.width.toFloat()
+        val small = labels.map { w(it, 21f) }
+        val big = labels.map { w(it, 28f) }
+        val gaps = with(density) { 18.dp.toPx() } * (labels.size - 1)
+        val worst = labels.indices.maxOf { i -> small.sum() - small[i] + big[i] }
+        ((constraints.maxWidth - gaps) / worst).coerceIn(0.4f, 1f)
+    }
+    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         labels.forEachIndexed { i, label ->
             // 1 when this page is fully on screen, 0 when it's a page or more away.
             val on = 1f - abs(pager.currentPage + pager.currentPageOffsetFraction - i).coerceAtMost(1f)
             Text(
                 label,
                 style = MaterialTheme.typography.headlineMedium,
-                fontSize = (21f + 7f * on).sp,
+                fontSize = ((21f + 7f * on) * k).sp,
                 color = lerp(Palette.TextDim, Palette.Text, on),
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Visible,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp))
@@ -47,5 +62,6 @@ fun PageTabs(labels: List<String>, pager: PagerState, modifier: Modifier = Modif
                     .padding(vertical = 2.dp),
             )
         }
+    }
     }
 }

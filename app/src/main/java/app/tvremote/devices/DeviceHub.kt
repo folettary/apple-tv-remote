@@ -7,13 +7,18 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
+import app.tvremote.core.atv.SearchPick
+import app.tvremote.core.search.AirTimes
+import app.tvremote.core.search.MyApps
+import app.tvremote.core.search.PrimeChannel
 import app.tvremote.core.search.Ranking
 import app.tvremote.core.search.SearchHit
-import app.tvremote.core.search.TvMaze
-import app.tvremote.core.search.toShow
+import app.tvremote.ui.Prefetch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import app.tvremote.core.search.Services
+import app.tvremote.core.search.StreamingDates
+import app.tvremote.core.search.TvAirings
 import app.tvremote.core.search.StreamingSearch
 import app.tvremote.core.search.StreamingService
 import app.tvremote.core.search.WatchOption
@@ -23,6 +28,9 @@ import app.tvremote.BuildConfig
 import app.tvremote.data.Prefs
 import app.tvremote.data.DevicePrefs
 import app.tvremote.data.LIVING_ROOM
+import app.tvremote.data.HOME
+import app.tvremote.data.House
+import app.tvremote.service.HomeNetwork
 import app.tvremote.data.TvEntry
 import app.tvremote.core.roku.RokuLinks
 import app.tvremote.core.googletv.GoogleTvLinks
@@ -84,6 +92,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     class Offer(val text: String, val actionLabel: String, val action: () -> Unit)
     private val _offers = MutableSharedFlow<Offer>(extraBufferCapacity = 4)
     val offers: SharedFlow<Offer> = _offers
+    fun offer(o: Offer) { _offers.tryEmit(o) }
 
     private val errors = CoroutineExceptionHandler { _, e -> report(e) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errors)
@@ -226,9 +235,24 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         /** True when the position can be set directly (drag to seek). */
         val canSeek: Boolean = false,
     ) {
+        /**
+         * A live channel (YouTube TV): the position it reports is the channel's clock (13:38:55),
+         * not a place in a show, so there's no real length and nothing to seek along.
+         */
+        val live: Boolean get() {
+            val p = positionMs ?: return false
+            val d = durationMs
+            if (d != null && p > d + 60_000) return true
+            if (p > 6 * 3600_000L || (d == null && p > 4 * 3600_000L)) return true
+            return app?.contains("YouTube TV", ignoreCase = true) == true && d == null
+        }
+
+        /** Whether ±10 s can work: anything but an Apple TV, or an Apple TV whose position we know (we jump to a time). */
+        val canSkip: Boolean get() = device != "Apple TV" || (canSeek && positionMs != null)
+
         fun positionNow(now: Long = System.currentTimeMillis()): Long? = positionMs?.let { p ->
             val moved = if (paused) 0L else now - positionAtMs
-            (p + moved).let { v -> durationMs?.let { minOf(v, it) } ?: v }
+            (p + moved).let { v -> durationMs?.takeUnless { live }?.let { minOf(v, it) } ?: v }
         }
 
         override fun equals(other: Any?) = other is NowPlaying && device == other.device && paused == other.paused &&
@@ -247,22 +271,26 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     suspend fun playingNow(): NowPlaying? {
         if (isFireTv) {
             val p = kotlinx.coroutines.withTimeoutOrNull(4500) { fireTv.playing() } ?: return null
-            // Apps send a title and sometimes a subtitle (often the show, for an episode).
-            return NowPlaying(
-                device = "Fire TV", paused = !p.playing, app = p.app,
-                positionMs = p.positionMs, positionAtMs = p.positionAtMs,
-                title = p.title ?: p.app, subtitle = p.subtitle,
-                artworkUrl = (p.subtitle ?: p.title)?.let { posterForPlaying(it) },
-            )
+            return fireTvNowPlaying(p)
         }
         if (isRoku) {
             if (roku.isOn.value == false) return null
             val p = kotlinx.coroutines.withTimeoutOrNull(1500) { roku.player() } ?: return null
+            noteRokuApp(p.app, p.appId, p.playing || p.paused)
             if (!p.playing && !p.paused) return null
             // A Roku player pauses by itself when the TV turns off, and keeps saying so: a pause
             // with no playback seen lately (or after we turned it off) isn't news.
             if (p.paused && roku.isPlayer && (roku.isOn.value == false || System.currentTimeMillis() - roku.playingSeenAt > RokuLink.PLAYER_ON_MS)) return null
-            return NowPlaying(activeName, p.paused, p.app, p.positionMs, p.durationMs, title = p.app)
+            // Roku never says the title (ECP has no field for it). If Play opened something in this
+            // app in this room lately, and no other app has played here since, that's what's on.
+            val sent = rokuRecent(p.app, p.appId)
+            val title = sent?.title
+            return NowPlaying(
+                activeName, p.paused, p.app, p.positionMs, p.durationMs,
+                title = title ?: p.app,
+                artwork = if (title == null) p.appId?.let { roku.iconNow(it) } else null,
+                artworkUrl = title?.let { sent?.poster ?: posterForPlaying(it) },
+            )
         }
         if (dp.atvCredentials == null) return null
         if (hasTv && activeOn.value == false) { atvOffAt = System.currentTimeMillis(); return null }
@@ -277,8 +305,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             // A series reads "Show" over "S5 E3 · Episode title"; anything else shows its own title.
             // Some apps (Peacock) send only the episode's title: find it among My List's shows.
             val match = if (a.series == null && a.season == null && a.subtitle == null) a.title?.let { episodeInMyList(it) } else null
+            // An app that names only itself (no title at all): what Play last opened in it here, if recent.
+            val sent = if (a.title == null && a.series == null) launches.recent?.takeIf {
+                it.room == _activeTvId.value && System.currentTimeMillis() - it.at < 6 * 3600_000L &&
+                    a.app != null && it.service.equals(a.app, ignoreCase = true)
+            } else null
             val series = a.series ?: match?.first?.title
-            val title = series ?: a.title
+            val title = series ?: a.title ?: sent?.title
             val episodeTitle = if (series != null) a.title?.takeIf { it != series } else a.subtitle?.takeIf { it != title }
             val season = a.season ?: match?.second?.season
             val episode = a.episode ?: match?.second?.number
@@ -297,6 +330,22 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
             val playing = if (flagsPlaying == null || flagsPlaying == a.playing) a.playing
                 else if (flagsChangedAt > a.stateAtMs) flagsPlaying else a.playing
+            // Companion says something is playing, AirPlay still says this item is paused, and
+            // asking AirPlay again (done on every flags change) didn't change that: what's playing
+            // is something else that AirPlay isn't telling about (Netflix started with the Siri
+            // remote). Its title would be wrong, so say only that the Apple TV is playing.
+            if (playing && !a.playing && flagsChangedAt > a.stateAtMs &&
+                System.currentTimeMillis() - flagsChangedAt > OTHER_APP_GRACE_MS
+            ) return NowPlaying("Apple TV", paused = false, positionAtMs = 0)
+            // A paused item can be left over: the Apple TV keeps reporting the last app's paused
+            // show while another app (YouTube TV) plays without telling it. Hide it when it's been
+            // paused a long time, or when you've since opened another app or gone Home from here.
+            if (!playing) {
+                // The Apple TV's own stamp for the position: unlike our receive times, it survives reconnects.
+                val pausedSince = a.elapsedAtMs
+                val leftSince = appleTv.leftAt > pausedSince + 2000 && (appleTv.leftFor == null || appleTv.leftFor != a.bundleId)
+                if (leftSince || System.currentTimeMillis() - pausedSince > STALE_PAUSE_MS) return null
+            }
             return NowPlaying(
                 device = "Apple TV",
                 paused = !playing,
@@ -308,7 +357,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 title = title,
                 subtitle = sub,
                 artwork = a.artwork,
-                artworkUrl = a.artworkUrl ?: if (a.artwork == null) (match?.first?.poster ?: title?.let { posterForPlaying(it) }) else null,
+                artworkUrl = a.artworkUrl ?: if (a.artwork == null) (match?.first?.poster ?: sent?.poster ?: title?.let { posterForPlaying(it) }) else null,
                 canSeek = a.durationS != null,
             )
         }
@@ -332,6 +381,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             val seen = pokes.value
             val room = _activeTvId.value
             val np = runCatching { playingNow() }.getOrNull()
+            // The Apple TV names what's playing: a saved title playing there counts as watched now,
+            // even when it was started with the Siri remote. (Other devices don't report titles.)
+            if (np != null && np.device == "Apple TV" && !np.paused) np.title?.let { library.touchByTitle(it) }
             // An answer that arrives after a room switch belongs to the old room: never show it.
             emit(if (room == _activeTvId.value) np?.withPending() else null)
             kotlinx.coroutines.withTimeoutOrNull(if (isRoku || isFireTv) 4000L else 1000L) {
@@ -345,7 +397,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /**
      * The saved show and episode whose title is [episodeTitle]. Uses episode lists already loaded;
-     * otherwise loads My List's shows once in the background (TVmaze, free; never the paid catalog).
+     * otherwise loads My List's shows once in the background (TMDB, free; never the paid catalog).
      */
     private fun episodeInMyList(episodeTitle: String): Pair<SavedTitle, EpisodeItem>? {
         val key = episodeTitle.trim().lowercase()
@@ -365,6 +417,117 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val playingPosters = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** A poster for what's playing when the Apple TV sends no artwork: looked up once by title (TMDB, free). */
+    /** Play's last launch (by its time) once its app was seen on the Roku, and once another app played after that. */
+    @Volatile private var rokuRecentSeenAt = 0L
+    @Volatile private var rokuRecentBrokenAt = 0L
+
+    private fun sameRokuApp(r: Launches.Recent, app: String?, appId: String?): Boolean {
+        fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val a = app?.let(::norm).orEmpty()
+        val b = norm(r.service)
+        return (appId != null && r.appId == appId) ||
+            (a.isNotEmpty() && b.isNotEmpty() && (a == b || a.startsWith(b) || b.startsWith(a)))
+    }
+
+    /**
+     * Called on every Roku poll. Once the launched app has shown up, another app playing here means
+     * the launch is over and its title no longer applies. (The old app can still report playing for a
+     * moment while the new one opens, so nothing counts before the launched app is seen.)
+     */
+    private fun noteRokuApp(app: String?, appId: String?, active: Boolean) {
+        val r = launches.recent ?: return
+        if (r.room != _activeTvId.value || !active || (app == null && appId == null)) return
+        if (sameRokuApp(r, app, appId)) rokuRecentSeenAt = r.at
+        else if (rokuRecentSeenAt == r.at) rokuRecentBrokenAt = r.at
+    }
+
+    /** What Play last opened in this Roku app in this room, within 6 h, if no other app has played since. */
+    private fun rokuRecent(app: String?, appId: String?): Launches.Recent? = launches.recent?.takeIf {
+        it.room == _activeTvId.value && System.currentTimeMillis() - it.at < 6 * 3600_000L &&
+            rokuRecentBrokenAt != it.at && sameRokuApp(it, app, appId)
+    }
+
+    /**
+     * The Fire TV's answer made readable. The stick passes on only a title line (Disney+ sends just
+     * the episode's or movie's name), play/pause and the position: never a length or a picture. So
+     * the show, S/E, poster and running time come from My List, what Play opened, or TMDB.
+     */
+    private fun fireTvNowPlaying(p: app.tvremote.core.firetv.FireTvPlaying): NowPlaying {
+        val raw = p.title?.takeUnless { it.equals(p.app, ignoreCase = true) }
+        val rawSub = p.subtitle?.takeUnless { it.equals(p.app, ignoreCase = true) || it.equals(raw, ignoreCase = true) }
+        val saved = library.items.value
+        fun savedNamed(t: String?) = t?.let { n -> saved.firstOrNull { it.title.equals(n, ignoreCase = true) } }
+        // An episode: the app names only the episode, or the show and then the episode.
+        val match = when {
+            rawSub != null -> savedNamed(raw)?.takeIf { it.isSeries }?.let { s ->
+                library.cached(s.id)?.episodes?.firstOrNull { it.title.equals(rawSub, ignoreCase = true) }?.let { s to it }
+            } ?: episodeInMyList(rawSub)?.takeIf { raw == null || it.first.title.equals(raw, ignoreCase = true) }
+            raw != null && savedNamed(raw) == null -> episodeInMyList(raw)
+            else -> null
+        }
+        if (match != null) {
+            val (show, ep) = match
+            return NowPlaying(
+                device = "Fire TV", paused = !p.playing, app = p.app,
+                positionMs = p.positionMs, positionAtMs = p.positionAtMs,
+                durationMs = runtimeFor(show.id, show.imdbId, ep.season, ep.number)?.let { d -> maxOf(d, p.positionMs ?: 0) },
+                title = show.title, subtitle = "S${ep.season} E${ep.number} · ${ep.title}",
+                artworkUrl = show.poster ?: posterForPlaying(show.title),
+            )
+        }
+        // Nothing named (or only the app): what Play last opened in this app here, if recent.
+        val sent = launches.recent?.takeIf {
+            it.room == _activeTvId.value && System.currentTimeMillis() - it.at < 6 * 3600_000L && it.service.equals(p.app, ignoreCase = true)
+        }
+        val name = raw ?: sent?.title
+        val known = savedNamed(name)
+        val poster = known?.poster ?: sent?.takeIf { it.title.equals(name, ignoreCase = true) }?.poster ?: name?.let { posterForPlaying(it) }
+        // A movie (in My List, or TMDB's exact match for the name): its running time draws the bar.
+        val dur = when {
+            known != null -> if (known.isSeries) null else runtimeFor(known.id, known.imdbId)
+            name != null && rawSub == null -> playingHits[name]?.takeIf { it.showType == "movie" && it.title.equals(name, ignoreCase = true) }
+                ?.let { runtimeFor(it.id, it.imdbId) }
+            else -> null
+        }
+        return NowPlaying(
+            device = "Fire TV", paused = !p.playing, app = p.app,
+            positionMs = p.positionMs, positionAtMs = p.positionAtMs,
+            durationMs = dur?.let { d -> maxOf(d, p.positionMs ?: 0) },
+            title = name ?: p.app, subtitle = rawSub,
+            artworkUrl = poster,
+        )
+    }
+
+    /** Running times from TMDB in ms (0: TMDB doesn't say), by "movie/1" or "tv/2:season:episode". */
+    private val runtimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val runtimeLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** A movie's or episode's running time if known yet; otherwise looked up once (Now Playing redraws when it lands). */
+    private fun runtimeFor(id: String?, imdbId: String?, season: Int? = null, episode: Int? = null): Long? {
+        val base = id ?: imdbId ?: return null
+        val key = if (season != null && episode != null) "$base:$season:$episode" else base
+        runtimes[key]?.let { return it.takeIf { ms -> ms > 0 } }
+        val t = tmdb ?: return null
+        if (runtimeLookups.add(key)) scope.launch {
+            val tid = when {
+                id != null && (id.startsWith("tv/") || id.startsWith("movie/")) -> id
+                else -> (imdbId ?: id?.takeIf { it.startsWith("tt") })?.let { k ->
+                    tmdbIdCache[k] ?: tmdbCall { t.findByImdb(k) ?: "" }?.ifBlank { null }?.also { tmdbIdCache[k] = it }
+                }
+            }
+            if (tid == null) { runtimes[key] = 0; return@launch }
+            val min = tmdbCall { t.runtimeMinutes(tid, season, episode) ?: 0 }
+            // Couldn't reach TMDB: try again on a later look.
+            if (min == null) { runtimeLookups.remove(key); return@launch }
+            runtimes[key] = min * 60_000L
+            if (min > 0) pokes.value++
+        }
+        return null
+    }
+
+    /** TMDB's best match for a title Now Playing looked up a poster for. */
+    private val playingHits = java.util.concurrent.ConcurrentHashMap<String, app.tvremote.core.search.Show>()
+
     private fun posterForPlaying(title: String): String? {
         playingPosters[title]?.let { return it.ifBlank { null } }
         if (!hasFreeSearch) return null
@@ -373,12 +536,109 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             val hits = runCatching { search(title) }.getOrNull().orEmpty()
             val hit = hits.firstOrNull { it.show.title.equals(title, ignoreCase = true) } ?: hits.firstOrNull()
             hit?.show?.poster?.let { playingPosters[title] = it }
+            hit?.show?.let { playingHits[title] = it; pokes.value++ }
         }
         return null
     }
 
     /** Every TV, Living Room first. */
     fun allTvs(): List<Pair<String, String>> = listOf(LIVING_ROOM to prefs.livingRoomName) + prefs.extraTvs.map { it.id to it.name }
+
+    // ---------------------------------------------------------------- houses
+
+    /** The house a room is in ([HOME] for any room whose house was removed). */
+    fun houseOf(roomId: String): String {
+        val h = if (roomId == LIVING_ROOM) prefs.livingHouse else prefs.extraTvs.firstOrNull { it.id == roomId }?.house ?: HOME
+        return h.takeIf { id -> prefs.houses.any { it.id == id } } ?: prefs.houses.first().id
+    }
+
+    /** More than one house: the room lists group by house. With one, everything looks as before. */
+    val hasHouses: Boolean get() = prefs.houses.size > 1
+
+    /** A house's rooms, Living Room first. */
+    fun roomsIn(house: String): List<Pair<String, String>> = allTvs().filter { houseOf(it.first) == house }
+
+    /** Every house with its rooms; the house you're at first. */
+    fun housesWithRooms(): List<Pair<House, List<Pair<String, String>>>> {
+        val here = _hereHouse.value ?: houseOf(_activeTvId.value)
+        return prefs.houses.sortedBy { if (it.id == here) 0 else 1 }.map { it to roomsIn(it.id) }
+    }
+
+    /** A house's name, or null for no house or one that was removed. */
+    fun houseName(id: String?): String? = id?.let { i -> prefs.houses.firstOrNull { it.id == i }?.name }
+
+    private val _hereHouse = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** The house whose Wi-Fi the phone is on, once known (null: unknown or none). */
+    val hereHouse: kotlinx.coroutines.flow.StateFlow<String?> = _hereHouse
+
+    fun addHouse(name: String): String {
+        val id = "house-" + System.currentTimeMillis().toString(36)
+        prefs.houses = prefs.houses + House(id, name.trim().ifBlank { "House" })
+        return id
+    }
+
+    fun renameHouse(id: String, name: String) {
+        val n = name.trim().ifBlank { return }
+        prefs.updateHouse(id) { it.copy(name = n) }
+    }
+
+    /** Removes an empty house (one with rooms must have them moved or removed first). */
+    fun removeHouse(id: String) {
+        if (prefs.houses.size < 2 || roomsIn(id).isNotEmpty()) return
+        prefs.houses = prefs.houses.filterNot { it.id == id }
+        if (_hereHouse.value == id) _hereHouse.value = null
+    }
+
+    /** Moves a room to another house. */
+    fun moveRoom(roomId: String, house: String) {
+        if (roomId == LIVING_ROOM) prefs.livingHouse = house else prefs.updateTv(roomId) { it.copy(house = house) }
+    }
+
+    private val _playReady = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
+    /**
+     * Whether Play can reach anything: the phone is on Wi-Fi and at least one device of some house
+     * answers. False greys out every Play button; null (not checked yet) leaves them on.
+     */
+    val playReady: kotlinx.coroutines.flow.StateFlow<Boolean?> = _playReady
+    private val houseCheck = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var houseCheckedAt = 0L
+
+    /**
+     * Which house the phone is at, and whether its devices can be reached ([playReady]). Each
+     * house's devices are tried on their usual ports: a Wi-Fi where they answered before first,
+     * then the house you're using, then the rest. The Wi-Fi is remembered for the house that
+     * answers. If none answers, a Wi-Fi known for a house still says which house you're at,
+     * but Play stays greyed out. Null off Wi-Fi or with no house here.
+     */
+    suspend fun findHouseHere(): String? = houseCheck.withLock {
+        houseCheckedAt = System.currentTimeMillis()
+        val houses = prefs.houses
+        val print = HomeNetwork.currentFingerprint(app)
+        if (print == null) { _hereHouse.value = null; _playReady.value = false; return@withLock null }
+        val known = houses.firstOrNull { print in it.networks }?.id
+        val current = houseOf(_activeTvId.value)
+        val order = houses.sortedBy { when (it.id) { known -> 0; current -> 1; else -> 2 } }
+        val found = coroutineScope {
+            order.map { h -> async { h.id.takeIf { roomsIn(h.id).any { (id, _) -> reachable(id) } } } }.awaitAll().firstOrNull { it != null }
+        }
+        if (found != null && found != known) {
+            // A Wi-Fi belongs to one house: forget it from any other.
+            prefs.houses = prefs.houses.map { h ->
+                if (h.id == found) h.copy(networks = (h.networks + print).toList().takeLast(5).toSet()) else h.copy(networks = h.networks - print)
+            }
+        }
+        _playReady.value = found != null
+        (found ?: known).also { _hereHouse.value = it }
+    }
+
+    /** For layout tests: as if the phone were at [house], its devices answering or not. */
+    internal fun pretendAt(house: String?, ready: Boolean?) { _hereHouse.value = house; _playReady.value = ready; houseCheckedAt = System.currentTimeMillis() + 3_600_000 }
+
+    /** Re-checks [playReady] in the background, at most every few seconds. */
+    fun refreshHouse(force: Boolean = false) {
+        if (!force && System.currentTimeMillis() - houseCheckedAt < 5000) return
+        scope.launch { runCatching { findHouseHere() } }
+    }
 
     /** When you last picked a room yourself; the automatic pick leaves that choice alone for a while. */
     @Volatile private var pickedByHandAt = 0L
@@ -392,23 +652,27 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /**
-     * Opening the app: go to the room you're in. A room whose TV is on wins, the Living Room
-     * first. With nothing confirmed on, a room none of whose devices answer on this Wi-Fi (you're
-     * somewhere else) gives way to one that does. A room you picked yourself in the last 10
-     * minutes is kept.
+     * Opening the app: go to the room you're in. With more than one house, first the house whose
+     * Wi-Fi you're on, then a room in it. A room whose TV is on wins, the Living Room first. With
+     * nothing confirmed on, a room none of whose devices answer on this Wi-Fi (you're somewhere
+     * else) gives way to one that does. A room you picked yourself in the last 10 minutes is kept.
      */
     fun pickRoomOnOpen() {
         if (prefs.extraTvs.isEmpty()) return
         if (System.currentTimeMillis() - pickedByHandAt < 10 * 60_000L) return
         scope.launch {
-            val ids = listOf(LIVING_ROOM) + prefs.extraTvs.map { it.id }
+            val house = if (hasHouses) findHouseHere() else null
+            val ids = (if (house != null) roomsIn(house) else allTvs()).map { it.first }
+            if (ids.isEmpty()) return@launch
+            val active = _activeTvId.value
             val on = coroutineScope { ids.map { id -> async { id.takeIf { tvOnIn(id) == true } } }.awaitAll().filterNotNull() }
             val target = when {
-                on.isNotEmpty() -> if (_activeTvId.value in on && LIVING_ROOM !in on) return@launch else on.first()
+                on.isNotEmpty() -> if (active in on && LIVING_ROOM !in on) return@launch else on.first()
                 else -> {
-                    if (reachable(_activeTvId.value)) return@launch
+                    if (active in ids && reachable(active)) return@launch
                     val here = coroutineScope { ids.map { id -> async { id.takeIf { reachable(it) } } }.awaitAll().filterNotNull() }
-                    here.firstOrNull() ?: return@launch
+                    // At another house whose devices are all off: still move to that house.
+                    here.firstOrNull() ?: ids.firstOrNull()?.takeIf { house != null && active !in ids } ?: return@launch
                 }
             }
             if (target != _activeTvId.value && System.currentTimeMillis() - pickedByHandAt >= 10 * 60_000L) {
@@ -439,11 +703,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }.getOrNull()
 
-    /** Whether any of a room's devices answers on this network. */
-    private suspend fun reachable(id: String): Boolean {
+    /** Every saved device's address and usual port, in every room (to tell whether you're home). */
+    fun probeTargets(): List<Pair<String, Int>> = allTvs().flatMap { (id, _) -> probeTargets(id) }.distinct()
+
+    /** A room's devices' addresses and the ports they answer on. */
+    private fun probeTargets(id: String): List<Pair<String, Int>> {
         val d = prefs.devices(id)
         val e = prefs.extraTvs.firstOrNull { it.id == id }
-        val targets = listOfNotNull(
+        return listOfNotNull(
             e?.takeIf { it.kind == "roku" && it.ip.isNotBlank() }?.let { it.ip to 8060 },
             e?.takeIf { it.kind == "googletv" && it.ip.isNotBlank() }?.let { it.ip to 6466 },
             e?.takeIf { it.kind == "firetv" && it.ip.isNotBlank() }?.let { it.ip to 5555 },
@@ -451,6 +718,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             d.atvHost?.let { h -> h to d.atvPort.takeIf { it > 0 } },
             d.sonosIp?.let { it to 1400 },
         ).mapNotNull { (h, p) -> p?.let { h to it } }
+    }
+
+    /** Whether any of a room's devices answers on this network. */
+    private suspend fun reachable(id: String): Boolean {
+        val targets = probeTargets(id)
         if (targets.isEmpty()) return false
         return coroutineScope {
             targets.map { (h, p) ->
@@ -489,9 +761,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /** A new, empty room; devices are added to it next. Returns its id. */
-    fun addRoom(name: String): String {
+    fun addRoom(name: String, house: String = _hereHouse.value ?: houseOf(_activeTvId.value)): String {
         val id = "room-" + System.currentTimeMillis().toString(36)
-        prefs.extraTvs = prefs.extraTvs + TvEntry(id = id, kind = "room", name = name.trim().ifBlank { "Room" }, ip = "")
+        prefs.extraTvs = prefs.extraTvs + TvEntry(id = id, kind = "room", name = name.trim().ifBlank { "Room" }, ip = "", house = house)
         return id
     }
 
@@ -596,15 +868,30 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // position and state are fresh even if the Apple TV didn't push an update.
         scope.launch {
             _activeLinks.flatMapLatest { it.appleTv.mediaFlags }
-                .collect { flagsChangedAt = System.currentTimeMillis(); if (it != null) { airplay.refresh(); delay(1500); airplay.refresh() } }
+                .collect {
+                    val at = System.currentTimeMillis()
+                    flagsChangedAt = at
+                    if (it != null) {
+                        // Play/pause changed: if the AirPlay session stays silent (it often stops
+                        // sending after its first snapshot), reopen it for a fresh one.
+                        scope.launch { delay(4500); if (flagsChangedAt == at) airplay.restartIfQuietSince(at) }
+                        airplay.refresh(); delay(1500); airplay.refresh()
+                    }
+                }
         }
     }
+
+    /** Messages that came from a failure (they show with a red dot). */
+    private val errorTexts = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    fun isError(msg: String) = msg in errorTexts
 
     fun report(e: Throwable) {
         val msg = when (e) {
             is IOException -> e.message ?: "Couldn't reach the device"
             else -> "Something went wrong: ${e.message ?: e::class.simpleName}"
         }
+        if (errorTexts.size > 200) errorTexts.clear()
+        errorTexts += msg
         _messages.tryEmit(msg)
     }
 
@@ -615,11 +902,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Called when the app or notification becomes visible. */
     fun wake() {
+        refreshHouse()
         googleTv.ensure()
         fireTv.ensure()
         smart?.let { st -> scope.launch { runCatching { st.refreshState() } } }
         if (isSmart) return
         airplay.ensure()
+        // Opening the app: a session that has said nothing for 5 minutes may be showing old news.
+        airplay.restartIfQuietSince(System.currentTimeMillis() - 5 * 60_000L)
         appleTv.nudge()
         tv.warmUp()
         scope.launch { sonos.refresh() }
@@ -647,6 +937,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             while (true) {
                 delay(15_000)
                 if (keepAlive || inForeground || tvIsRoku) refreshPowerStates()
+                // Devices come and go (a TV unplugged, leaving the house): keep Play's state true.
+                if (inForeground) refreshHouse()
             }
         }
     }
@@ -663,6 +955,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
 
             override fun onLost(network: Network) {
+                refreshHouse(force = true)
                 tv.disconnect()
                 googleTv.disconnect()
                 fireTv.disconnect()
@@ -676,6 +969,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun press(button: AtvButton, fromLaunch: Boolean = false) {
         if (!fromLaunch) launches.onPress(button)
+        if (button == AtvButton.HOME && !isSmart) appleTv.noteLeft(null)
         act { val st = smart; if (isSmart && st != null) st.press(button) else appleTv.withClient { it.press(button) } }
     }
     fun longPress(button: AtvButton) = act { val st = smart; if (isSmart && st != null) st.longPress(button) else appleTv.withClient { it.longPress(button) } }
@@ -713,7 +1007,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val pos = np?.positionNow()
         if (!isSmart && np != null && np.canSeek && pos != null) {
             // Apple TV: jump to an exact time, which works in every app (the skip commands don't).
-            val target = (pos + seconds * 1000L).coerceIn(0L, np.durationMs ?: Long.MAX_VALUE)
+            val target = (pos + seconds * 1000L).coerceIn(0L, np.durationMs?.takeUnless { np.live } ?: Long.MAX_VALUE)
             pending = Pending(paused = null, positionMs = target)
             act { airplay.seek(target / 1000.0) }
             return
@@ -792,19 +1086,55 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * there's sound without having to press volume first, then the Sonos goes to the room's
      * start volume (Settings), or back to the level it had. Only rooms with a Sonos; the HDMI
      * press only with an Apple TV.
+     *
+     * Setting the level once wasn't enough (Ryan, Dec 13: it only sometimes held). While the TV
+     * and Sonos finish their HDMI handshake, which can take many seconds after the picture is
+     * up, the Sonos can be set to another level or muted over HDMI. So after setting it, the
+     * Sonos is watched for [START_GUARD_MS] and the level is put back if it drops below the
+     * start volume or mutes, unless you change the volume yourself in that time. Each run is
+     * logged under the setting in Settings, so a miss shows what happened.
      */
     private suspend fun wakeSoundbarOverHdmi() {
-        if (dp.sonosIp == null) return
-        val start = dp.startVolume
-        val before = if (start == null) sonos.levelNow() else null
-        if (hasAppleTv) {
+        val l = _activeLinks.value
+        if (l.dp.sonosIp == null) return
+        val begun = System.currentTimeMillis()
+        val start = l.dp.startVolume
+        val before = if (start == null) l.sonos.levelNow() else null
+        val log = StringBuilder()
+        fun note(s: String) { log.append(clock()).append(' ').append(s).append('\n'); saveStartLog(l.dp, log) }
+        note(if (start != null) "Start volume $start" else "Restore volume ${before ?: "?"}")
+        if (l.dp.atvCredentials != null) {
             delay(2500) // let the Apple TV's HDMI announcement settle first
-            if (runCatching { appleTvVolume(1) }.isFailure && start == null) return
+            val woke = runCatching { l.appleTv.withClient { it.press(AtvButton.VOLUME_UP) } }
+            note(if (woke.isSuccess) "HDMI volume press sent" else "HDMI volume press failed: ${woke.exceptionOrNull()?.message}")
+            if (woke.isFailure && start == null) { saveStartLog(l.dp, log); return }
             delay(1500)
         }
         val target = start ?: before?.takeIf { it > 0 }
-        if (target != null) runCatching { sonos.setNow(target) } else sonos.refresh()
+        if (target == null) { l.sonos.refresh(); note("Nothing to set"); saveStartLog(l.dp, log); return }
+
+        suspend fun apply(why: String) {
+            val r = runCatching { l.sonos.setNow(target); if (l.sonos.mutedNow() == true) l.sonos.setMuted(false) }
+            note(if (r.isSuccess) "Set $target ($why)" else "Set $target failed ($why): ${r.exceptionOrNull()?.message}")
+        }
+        apply("first")
+        // Watch for the TV's own volume sync overriding it; stop as soon as you touch the volume.
+        var fixes = 0
+        while (System.currentTimeMillis() - begun < START_GUARD_MS && fixes < 4) {
+            delay(2000)
+            if (volumePulse.value.first > begun || l.sonos.userChangedAt > begun) { note("You changed the volume, stopped watching"); break }
+            val now = l.sonos.levelNow() ?: continue
+            val muted = l.sonos.mutedNow() == true
+            if (now < target - 1 || muted) { fixes++; apply("Sonos went to $now${if (muted) ", muted" else ""}") }
+        }
+        note("Done, Sonos at ${l.sonos.levelNow() ?: "?"}")
+        saveStartLog(l.dp, log)
     }
+
+    private val START_GUARD_MS = 45_000L
+
+    private fun clock() = java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US).format(java.util.Date())
+    private fun saveStartLog(dp: DevicePrefs, log: CharSequence) { dp.startVolumeLog = log.toString().trimEnd() }
 
     fun toggleMute() = act {
         when {
@@ -839,8 +1169,28 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         noteInput(_activeTvId.value, input)
     }
 
+    private val _poweringOn = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /**
+     * The app just asked the room's devices to turn on: true until the room says it's on (or 20 s),
+     * so status chips say "Waking…" / "Turning on…" instead of a stale "Off".
+     */
+    val poweringOn: kotlinx.coroutines.flow.StateFlow<Boolean> = _poweringOn
+    private var poweringJob: kotlinx.coroutines.Job? = null
+    private fun notePoweringOn() {
+        _poweringOn.value = true
+        poweringJob?.cancel()
+        val room = _activeTvId.value
+        poweringJob = scope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                kotlinx.coroutines.flow.combine(activeOn, appleTv.awake, _activeTvId) { on, atv, r -> on == true && (!hasAppleTv || atv == true) || r != room }.first { it }
+            }
+            _poweringOn.value = false
+        }
+    }
+
     /** Everything on: the Apple TV (if any) and the TV, switched to the Apple TV's input. */
-    fun allOn() = act {
+    fun allOn(): Unit = run { notePoweringOn(); allOnNow() }
+    private fun allOnNow() = act {
         val st = smart
         if (isSmart && st != null) { st.powerOn(); scope.launch { delay(4000); runCatching { st.refreshState() } }; return@act }
         val wasOn = activeOn.value == true
@@ -850,7 +1200,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // A TV the network couldn't turn on still comes on over HDMI when the Apple TV wakes.
         if (atv.isFailure) tvResult.getOrThrow()
         atv.getOrThrow()
-        scope.launch { if (!wasOn) wakeSoundbarOverHdmi(); sonos.refresh() }
+        scope.launch {
+            if (!wasOn) wakeSoundbarOverHdmi()
+            else if (dp.sonosIp != null) saveStartLog(dp, "${clock()} Skipped: the TV already looked on")
+            sonos.refresh()
+        }
     }
 
     fun allOff() = act {
@@ -880,6 +1234,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun tvInput(input: String) = act { noteInput(_activeTvId.value, input); smart?.goTo(input) ?: tv.setInput(input) }
     fun tvKey(key: String) = act { smart?.tvKey(key) ?: tv.key(key) }
+    /** Types [text] into the search box open on the room's Roku or Fire TV. */
+    fun typeOnTv(text: String) = act { smart?.typeText(text) }
 
     /** Volume from the TV remote page: the Sonos if there is one, otherwise the TV's own volume keys. */
     fun tvVolume(steps: Int) {
@@ -890,14 +1246,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             else repeat(kotlin.math.abs(steps)) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
         }
     }
-    fun tvPower(on: Boolean) = act {
+    fun tvPower(on: Boolean) = run { if (on) notePoweringOn(); tvPowerNow(on) }
+    private fun tvPowerNow(on: Boolean) = act {
         smart?.let { st -> if (on) st.powerOn() else { st.powerOff(); tvStaysOnNote() }; delay(3000); runCatching { st.refreshState() }; return@act }
         if (on) tv.powerOn() else tv.powerOff(); delay(3000); runCatching { tv.refreshPower() } }
     /** A TV that ignores the Fire TV's "off" (it just shows No Signal): say so plainly after sleeping the Fire TV. */
     private fun tvStaysOnNote() {
         if (smart === fireTv && fireTv.entry?.cecPowerOff == false) say("The Fire TV is asleep. This TV doesn't turn off with it, so turn the TV off with its own remote.")
     }
-    fun appleTvPower(on: Boolean) = act {
+    fun appleTvPower(on: Boolean) = run { if (on) notePoweringOn(); appleTvPowerNow(on) }
+    private fun appleTvPowerNow(on: Boolean) = act {
         if (!on) atvOffAt = System.currentTimeMillis()
         appleTv.withClient { if (on) it.wake() else it.sleep() }; appleTv.setAwake(on)
     }
@@ -940,7 +1298,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val bundle = Services.resolveBundle(service, installedApps())
             ?: Services.resolveBundle(service, installedApps(refresh = true))
             ?: throw IOException("${service.displayName} isn't installed on the Apple TV")
-        appleTv.withClient { it.launchApp(bundle) }
+        appleTv.launchApp(bundle)
     }
 
     fun launchBundle(bundleId: String) = act {
@@ -952,7 +1310,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             return@act
         }
         ensureWatching()
-        appleTv.withClient { it.launchApp(bundleId) }
+        appleTv.launchApp(bundleId)
     }
 
     /**
@@ -966,10 +1324,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** [ep]: the episode's season and number, when playing one episode of a show. */
     fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null) {
         val name = if (picked.viaHulu) "Disney+" else picked.serviceName
+        // A saved show or movie you just played moves to the front of Continue watching.
+        title?.let { library.touchByTitle(it) }
         val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
         act {
             runCatching {
                 when {
+                    // A YouTube TV recording, or YouTube TV's own on-demand: there's no link to
+                    // either, so YouTube TV opens and you pick it from your Library.
+                    picked.serviceId == "youtubetv" && picked.url.isBlank() -> watchOnYouTubeTv(title, id)
                     isRoku -> watchOnRoku(picked, title, series, episode, id)
                     isGoogleTv -> watchOnGoogleTv(picked, title, id, ep)
                     isFireTv -> watchOnFireTv(picked, title, id, ep)
@@ -977,6 +1340,37 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 }
             }.onFailure { launches.failed(id); if (it is kotlinx.coroutines.CancellationException) throw it; report(it) }
         }
+    }
+
+    /** Opens YouTube TV on this room's TV (each device's usual way to open an app). */
+    private suspend fun watchOnYouTubeTv(title: String?, id: Long) {
+        val service = Services.byApiId("youtubetv") ?: throw IOException("YouTube TV isn't set up")
+        val target = when {
+            isRoku -> {
+                ensureSmartOn()
+                val app = RokuLinks.resolveApp(service, runCatching { roku.apps() }.getOrDefault(emptyMap()))
+                    ?: RokuLinks.resolveApp(service, roku.apps(refresh = true))
+                    ?: throw IOException("YouTube TV isn't installed on ${activeName}")
+                roku.launch(app)
+                Launches.Target(appId = app)
+            }
+            isFireTv -> { ensureSmartOn(); Launches.Target(appId = fireTv.launchService("youtubetv")) }
+            isGoogleTv -> {
+                ensureSmartOn()
+                googleTv.openLink(GoogleTvLinks.appLinks["youtubetv"] ?: throw IOException("YouTube TV can't be opened on ${activeName} yet"))
+                Launches.Target(appId = "YouTube TV")
+            }
+            else -> {
+                ensureWatching()
+                val bundle = Services.resolveBundle(service, installedApps())
+                    ?: Services.resolveBundle(service, installedApps(refresh = true))
+                    ?: throw IOException("YouTube TV isn't installed on the Apple TV")
+                appleTv.launchApp(bundle)
+                Launches.Target()
+            }
+        }
+        // The Starting card says to find it with the remote: there's no link to a recording.
+        launches.sent(id, Launches.Landing.APP, target)
     }
 
     private fun launchPoster(title: String): String? =
@@ -993,16 +1387,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val route = routeFor(option)
         // 1. Direct link, for apps known to honor it.
         val t0 = System.currentTimeMillis()
-        if (route == Route.DIRECT && option.url.isNotBlank() && runCatching { appleTv.withClient { it.openUrl(option.url) } }.isSuccess) {
+        if (route == Route.DIRECT && option.url.isNotBlank() && runCatching { appleTv.openUrl(option.url) }.isSuccess) {
             // Apps can drop a link while starting up (profile picker); sending it again goes straight there.
-            launches.sent(id, Launches.Landing.TITLE, again = { appleTv.withClient { it.openUrl(option.url) } }, sentAtMs = t0)
+            launches.sent(id, Launches.Landing.TITLE, again = { appleTv.openUrl(option.url) }, sentAtMs = t0)
             return
         }
 
         // 2. The Apple TV app's page for it, which hands off to the service at the right title.
         val t1 = System.currentTimeMillis()
         if (route != Route.SEARCH && option.serviceId != "apple" && appleUrl != null &&
-            runCatching { appleTv.withClient { it.openUrl(appleUrl) } }.isSuccess
+            runCatching { appleTv.openUrl(appleUrl) }.isSuccess
         ) {
             // The Apple TV app's page: its Play button hands off to the service. Learned apart from
             // the service's own links, since it's a different screen.
@@ -1013,7 +1407,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // 3. Open the app. Searching in it is the plan only for apps that can't take links
         // (Netflix, Hulu inside Disney+); for the rest, say why the link didn't work.
         bundle ?: throw IOException("${option.serviceName} isn't installed on the Apple TV")
-        appleTv.withClient { it.launchApp(bundle) }
+        appleTv.launchApp(bundle)
         // Search is for apps that aren't in the Apple TV app (Netflix), or when the Apple TV app
         // route was the plan but there was no page for it.
         if ((route == Route.SEARCH || route == Route.APPLE_TV_APP) && title != null) {
@@ -1031,16 +1425,31 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val text: String, val service: String, val stage: Stage, val serviceId: String = "",
         /** The TV can't tell when a search box is open (Roku): the title is typed when you tap Type it. */
         val typeOnTap: Boolean = false,
+        /** What started playing instead of the title, when Now Playing says it's another one. */
+        val playingInstead: String? = null,
     ) {
         /** Only Netflix's layout is known well enough to walk to Search automatically. */
         val canNavigate: Boolean get() = serviceId == "netflix" && !typeOnTap
-        enum class Stage { WAITING, NAVIGATING, TYPED, NOT_FOUND }
+        /** Netflix on the Apple TV: once typed, the top result's page is opened for you (never played). */
+        val picksTop: Boolean get() = serviceId == "netflix" && !typeOnTap
+        enum class Stage {
+            WAITING, NAVIGATING, TYPED, NOT_FOUND,
+            /** Moving from the search box to the top result and opening it. */
+            OPENING,
+            /** The top result's page is open: Press Play, or go back to the results. */
+            RESULT,
+            /** Play was pressed on that page; waiting for it to start. */
+            PRESSED,
+            /** Something else started playing ([playingInstead]). */
+            WRONG,
+        }
     }
     private val _assist = kotlinx.coroutines.flow.MutableStateFlow<SearchAssist?>(null)
     val assist: kotlinx.coroutines.flow.StateFlow<SearchAssist?> = _assist
 
     private var typingJob: kotlinx.coroutines.Job? = null
     private var navJob: kotlinx.coroutines.Job? = null
+    private var pickJob: kotlinx.coroutines.Job? = null
 
     private fun setStage(stage: SearchAssist.Stage) { _assist.value = _assist.value?.copy(stage = stage) }
 
@@ -1052,13 +1461,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * Apple TV (opened by "Search for me" or by hand), the title is typed into it.
      */
     private fun typeWhenSearchOpens(text: String, serviceName: String, serviceId: String) {
-        typingJob?.cancel(); navJob?.cancel()
+        typingJob?.cancel(); navJob?.cancel(); pickJob?.cancel()
         _assist.value = SearchAssist(text, serviceName, SearchAssist.Stage.WAITING, serviceId)
         typingJob = scope.launch {
             val end = System.currentTimeMillis() + 180_000
             delay(2500)
             while (System.currentTimeMillis() < end && _assist.value?.text == text) {
-                if (tryType(text)) { navJob?.cancel(); setStage(SearchAssist.Stage.TYPED); return@launch }
+                if (tryType(text)) { navJob?.cancel(); typed(text); return@launch }
                 delay(1200)
             }
         }
@@ -1071,7 +1480,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     fun assistGoToSearch() {
         val a = _assist.value ?: return
-        navJob?.cancel()
+        navJob?.cancel(); pickJob?.cancel()
         setStage(SearchAssist.Stage.NAVIGATING)
         navJob = scope.launch {
             suspend fun keys(vararg b: AtvButton) = b.forEach { appleTv.withClient { c -> c.press(it) }; delay(280) }
@@ -1091,12 +1500,93 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 },
             )
             for (route in routes) {
-                if (tryType(a.text)) break
+                if (tryType(a.text)) { typingJob?.cancel(); typed(a.text); return@launch }
                 runCatching { route() }
-                if (landed()) { setStage(SearchAssist.Stage.TYPED); return@launch }
+                if (landed()) { typingJob?.cancel(); typed(a.text); return@launch }
             }
-            if (_assist.value?.stage != SearchAssist.Stage.TYPED) setStage(SearchAssist.Stage.NOT_FOUND)
+            if (_assist.value?.stage == SearchAssist.Stage.NAVIGATING) setStage(SearchAssist.Stage.NOT_FOUND)
         }
+    }
+
+    /** The title is in the search box: Netflix on the Apple TV goes on to open the top result. */
+    private fun typed(text: String) {
+        setStage(SearchAssist.Stage.TYPED)
+        if (_assist.value?.picksTop == true) openTopResult(text)
+    }
+
+    /**
+     * Opens the top search result's page with remote presses (Apple TV, Netflix). The Apple TV
+     * can't show us the screen, so each step is checked the one way it can be: the keyboard loses
+     * focus when Down reaches the results. If it doesn't, nothing is selected and you pick the
+     * result yourself. Nothing plays here: the page's Play is yours to press.
+     */
+    private fun openTopResult(text: String) {
+        pickJob?.cancel()
+        pickJob = scope.launch {
+            fun still() = _assist.value?.text == text
+            suspend fun key(b: AtvButton, wait: Long) { appleTv.withClient { it.press(b) }; delay(wait) }
+            suspend fun inBox() = runCatching { appleTv.withClient { it.textFieldFocused() } }.getOrDefault(true)
+            setStage(SearchAssist.Stage.OPENING)
+            delay(2500) // Netflix fills in the results as the title goes in
+            var out = false
+            for (attempt in 0 until 2) {
+                if (!still()) return@launch
+                // A second try waits longer: the results may still have been loading.
+                if (attempt > 0) delay(1500)
+                runCatching { key(AtvButton.DOWN, 800) }
+                out = !inBox()
+                if (out) break
+            }
+            if (!still()) return@launch
+            if (!out) { setStage(SearchAssist.Stage.TYPED); return@launch }
+            // Onto the first poster in the row (Netflix's 2025 layout has no side menu to open here).
+            runCatching { repeat(3) { key(AtvButton.LEFT, 250) } }
+            if (!still()) return@launch
+            runCatching { key(AtvButton.SELECT, 0) }.onFailure { setStage(SearchAssist.Stage.TYPED); return@launch }
+            setStage(SearchAssist.Stage.RESULT)
+        }
+    }
+
+    /** The card's Press Play on the opened result's page. Launches watches for it to start. */
+    fun assistPlayResult() {
+        val a = _assist.value ?: return
+        if (a.stage != SearchAssist.Stage.RESULT) return
+        pickJob?.cancel()
+        setStage(SearchAssist.Stage.PRESSED)
+        press(AtvButton.SELECT, fromLaunch = true)
+        pickJob = scope.launch {
+            delay(12_000)
+            // Nothing started (or it couldn't be seen): back to offering Play.
+            if (_assist.value?.text == a.text && _assist.value?.stage == SearchAssist.Stage.PRESSED) setStage(SearchAssist.Stage.RESULT)
+        }
+    }
+
+    /** Wrong title: Back once, to the results (or out of the player), and you pick it. */
+    fun assistBackToResults() {
+        val a = _assist.value ?: return
+        pickJob?.cancel()
+        press(AtvButton.MENU, fromLaunch = true)
+        _assist.value = a.copy(stage = SearchAssist.Stage.TYPED, playingInstead = null)
+    }
+
+    /**
+     * Something started after the search helper opened a result: true when it's [wanted] or Now
+     * Playing names nothing to compare (then the helper closes as usual). False when it's another
+     * title: the helper stays, saying what's playing, with Back to results.
+     */
+    internal suspend fun checkSearchPick(wanted: String): Boolean {
+        val a = _assist.value ?: return true
+        if (!a.picksTop || a.stage !in setOf(SearchAssist.Stage.RESULT, SearchAssist.Stage.PRESSED, SearchAssist.Stage.OPENING)) return true
+        // Metadata can arrive a moment after the play state.
+        var np = airplay.nowPlaying.value
+        val end = System.currentTimeMillis() + 3000
+        while (np?.title.isNullOrBlank() && np?.series.isNullOrBlank() && System.currentTimeMillis() < end) { delay(400); np = airplay.nowPlaying.value }
+        if (np == null || np.bundleId?.startsWith("com.netflix") == false) return true
+        val ok = SearchPick.matches(wanted, np.title, np.series, np.subtitle) ?: return true
+        if (ok) return true
+        pickJob?.cancel()
+        _assist.value = _assist.value?.copy(stage = SearchAssist.Stage.WRONG, playingInstead = np.series ?: np.title)
+        return false
     }
 
     /** Roku: types the title into the search box you've opened on the TV. */
@@ -1252,7 +1742,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (url != null) {
             // Was the app already on screen? Started cold, some apps (Disney+) drop the link.
             runCatching { fireTv.refresh() }
-            val cold = fireTv.frontApp != pkg
+            val cold = fireTv.frontPackageName != pkg
             val t0 = System.currentTimeMillis()
             if (runCatching { fireTv.openLink(url, pkg) }.getOrDefault(false)) {
                 if (serviceId in FireTv.titleLinksWork || title == null) {
@@ -1355,7 +1845,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (isFireTv) {
             if (fireTv.status.value != LinkStatus.CONNECTED) return Launches.Probe(null, null)
             runCatching { fireTv.refresh() }
-            val front = fireTv.frontApp
+            val front = fireTv.frontPackageName
             val opened = when {
                 front == null -> null
                 front.startsWith("com.amazon.tv.launcher") -> false
@@ -1390,11 +1880,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     private fun startRokuSearch(title: String, serviceName: String, serviceId: String) {
-        typingJob?.cancel(); navJob?.cancel()
+        typingJob?.cancel(); navJob?.cancel(); pickJob?.cancel()
         _assist.value = SearchAssist(title, serviceName, SearchAssist.Stage.WAITING, serviceId, typeOnTap = true)
     }
 
-    fun assistDismiss() { typingJob?.cancel(); navJob?.cancel(); _assist.value = null }
+    fun assistDismiss() { typingJob?.cancel(); navJob?.cancel(); pickJob?.cancel(); _assist.value = null }
 
     /**
      * Gets everything ready to watch on the Apple TV: wakes it, and if the TV is off turns it
@@ -1473,22 +1963,71 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     sealed interface Availability {
         data class Streaming(val options: List<WatchOption>) : Availability
-        data class Coming(val date: java.time.LocalDate, val option: WatchOption?) : Availability
+        /** [tvChannel]/[tvDate]: it airs sooner on one of your YouTube TV channels (a movie's TV premiere). */
+        data class Coming(
+            val date: java.time.LocalDate, val option: WatchOption?,
+            val tvChannel: String? = null, val tvDate: java.time.LocalDate? = null,
+            /** Out now only to rent or buy; [option] is one of your apps it streams on from [date]. */
+            val paidNow: List<WatchOption> = emptyList(),
+            /** A movie coming out to rent or buy (after theaters), not to any app. */
+            val paidOnly: Boolean = false,
+        ) : Availability
         data object Unavailable : Availability
     }
     private val availabilityCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Availability>>()
+    /** A saved answer that changes at a known moment (a movie out tonight) is only good until then. */
+    private val availabilityUntil = java.util.concurrent.ConcurrentHashMap<String, java.time.Instant>()
+
+    /** When a movie's TV premiere on [date] counts as aired: TMDB has no time, so 9 PM local. */
+    private fun tvPremiereAt(date: java.time.LocalDate) = AirTimes.tvAt(date, null, null, false)
+
+    /** The title record if it's already loaded (no network), so a page can draw it at once. */
+    fun knownTitleInfo(showId: String): app.tvremote.core.search.Show? = titleCache[showId]
+
+    /** The shared availability answer if one was worked out in the last few hours (no network). */
+    fun knownAvailability(showId: String): Availability? =
+        availabilityCache[showId]?.takeIf {
+            System.currentTimeMillis() - it.first < 6 * 3600_000L && availabilityUntil[showId]?.let { u -> java.time.Instant.now().isBefore(u) } != false
+        }?.second
+
+    companion object {
+        /**
+         * Paying is a way to watch it: out to rent or buy with none of your apps, out to rent or
+         * buy while it's on its way to one of yours, or coming only to rent or buy. The $ stamp.
+         */
+        fun isPaid(a: Availability): Boolean = when (a) {
+            is Availability.Streaming -> a.options.isNotEmpty() && a.options.none { it.included }
+            is Availability.Coming -> a.paidOnly || a.paidNow.isNotEmpty()
+            Availability.Unavailable -> false
+        }
+    }
+
+    /** Drops the saved availability answer for a title, so the next ask is fresh. */
+    fun forgetAvailability(id: String?) { if (id == null) availabilityCache.clear() else availabilityCache.remove(id) }
 
     /** [showId] is TMDB's ("movie/1", "tv/2"); other ids are matched through [imdbId]. Null if TMDB couldn't be reached. */
     suspend fun availability(showId: String, imdbId: String? = null): Availability? {
         val t = tmdb ?: return null
-        availabilityCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
+        availabilityCache[showId]?.takeIf {
+            System.currentTimeMillis() - it.first < 6 * 3600_000L && availabilityUntil[showId]?.let { u -> java.time.Instant.now().isBefore(u) } != false
+        }?.let { return it.second }
+        availabilityUntil.remove(showId)
         val tmdbId = if (showId.startsWith("movie/") || showId.startsWith("tv/")) showId
             else (imdbId ?: showId.takeIf { it.startsWith("tt") })?.let { tmdbCall { t.findByImdb(it) ?: "" } }?.ifBlank { null } ?: return null
         val type = tmdbId.substringBefore('/')
         val num = tmdbId.substringAfter('/').toIntOrNull() ?: return null
         val a: Availability = run {
             val opts = tmdbOptions(tmdbId)
-            if (opts.isNotEmpty()) return@run Availability.Streaming(opts)
+            if (opts.isNotEmpty()) {
+                // Only to rent or buy today, but on its way to one of your apps (a theatrical movie
+                // landing on Peacock): it's coming, on that day, and the paid ways show until then.
+                if (type == "movie" && opts.none { it.included }) {
+                    val later = tmdbCall { t.streamingLater(num) }.orEmpty()
+                        .firstNotNullOfOrNull { r -> serviceFromNote(r.note, tmdbId)?.takeIf { it.included }?.let { r.date to it } }
+                    if (later != null) return@run Availability.Coming(later.first, later.second, paidNow = opts)
+                }
+                return@run Availability.Streaming(opts)
+            }
             // Nothing the remote can open. Coming only if it's watchable nowhere at all and has a date.
             val rel = tmdbCall { listOfNotNull(t.upcoming(TmdbItem(id = num, mediaType = type))) } ?: return null
             val r = rel.firstOrNull()
@@ -1498,15 +2037,77 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 // play, falling back to the Apple TV app or the app's search like any other title).
                 val recent = if (type == "movie") tmdbCall { listOfNotNull(t.justReleased(num)) }?.firstOrNull() else null
                 val opt = recent?.let { serviceFromNote(it.note, tmdbId) }
-                if (opt != null && opt.included) Availability.Streaming(listOf(opt)) else Availability.Unavailable
+                // Out today, but not until the app's usual drop time (midnight Eastern for most).
+                val dropsAt = if (recent != null && opt != null) AirTimes.serviceDefault(recent.date, opt.serviceId) else null
+                when {
+                    opt == null || !opt.included -> Availability.Unavailable
+                    dropsAt != null && java.time.Instant.now().isBefore(dropsAt) -> {
+                        availabilityUntil[showId] = dropsAt
+                        Availability.Coming(recent!!.date, opt)
+                    }
+                    else -> Availability.Streaming(listOf(opt))
+                }
             } else {
                 // A series' date: the episode data's (what My Shows and its page show), when loaded.
                 val episodeDate = if (type == "tv") library.cached(showId)?.episodes?.firstOrNull { !it.aired }?.airDate else null
-                Availability.Coming(episodeDate ?: r.date, serviceFromNote(r.note, tmdbId))
+                // Not in My List: the streaming day when the show streams before its TV broadcast.
+                val date = episodeDate ?: if (type == "tv" && StreamingDates.worthChecking(r.networks))
+                    runCatching { library.streamingDate(tmdbId, imdbId, r.date) }.getOrDefault(r.date) else r.date
+                Availability.Coming(date, serviceFromNote(r.note, tmdbId), paidOnly = type == "movie" && r.theatrical)
             }
         }
-        availabilityCache[showId] = System.currentTimeMillis() to a
-        return a
+        val final = when {
+            type != "movie" || !prefs.hasYttv -> a
+            a !is Availability.Streaming -> withTvPremiere(t, num, showId, a)
+            // Streaming and recorded too: YouTube TV is one more way to watch it (you pick), but
+            // only when it aired on one of your channels since you started recording it.
+            library.byId(showId)?.recordsOnYttv == true && a.options.none { it.serviceId == "youtubetv" } &&
+                recordedAiring(t, num, showId) -> Availability.Streaming(a.options + library.yttvOption())
+            else -> a
+        }
+        availabilityCache[showId] = System.currentTimeMillis() to final
+        return final
+    }
+
+    /**
+     * A movie that premieres on TV, on one of your YouTube TV channels, before it streams: shown
+     * with that channel and date. Once it has aired, a movie you record plays on YouTube TV.
+     */
+    private val tvPremieres = java.util.concurrent.ConcurrentHashMap<String, Pair<String, java.time.LocalDate>>()
+
+    /** A movie's coming TV premiere on one of your channels that it isn't "coming" by (not recorded, not streaming). */
+    fun tvPremiere(showId: String): Pair<String, java.time.LocalDate>? = tvPremieres[showId]
+
+    /** The movie's TV premiere was on one of your channels, on or after the day you started recording it, and has aired. */
+    private suspend fun recordedAiring(t: Tmdb, num: Int, showId: String): Boolean {
+        val since = library.byId(showId)?.recordingSince ?: return false
+        val tv = tmdbCall { listOfNotNull(t.tvPremiere(num)) }?.firstOrNull() ?: return false
+        if (TvAirings.channelFor(listOfNotNull(tv.note), prefs.yttvChannels) == null) return false
+        return !tv.date.isBefore(since) && !java.time.Instant.now().isBefore(tvPremiereAt(tv.date))
+    }
+
+    private suspend fun withTvPremiere(t: Tmdb, num: Int, showId: String, a: Availability): Availability {
+        val tv = tmdbCall { listOfNotNull(t.tvPremiere(num)) }?.firstOrNull() ?: return a
+        val channel = TvAirings.channelFor(listOfNotNull(tv.note), prefs.yttvChannels) ?: return a
+        val coming = a as? Availability.Coming
+        if (coming != null && !tv.date.isBefore(coming.date)) return a
+        // Recorded only counts for an airing on or after the day you started recording it.
+        val recorded = library.byId(showId)?.let { it.recordsOnYttv && !tv.date.isBefore(it.recordingSince) } == true
+        val today = java.time.LocalDate.now()
+        val premiereAt = tvPremiereAt(tv.date)
+        if (recorded && !java.time.Instant.now().isBefore(premiereAt)) return Availability.Streaming(listOf(library.yttvOption()))
+        if (recorded && !tv.date.isAfter(today)) availabilityUntil[showId] = premiereAt
+        if (tv.date.isBefore(today)) return a
+        // Only on TV and you don't record it: nothing you could watch then, so it isn't "coming".
+        // The title page still shows the channel and date (with "I record this") from [tvPremiere].
+        if (!recorded && coming == null) { tvPremieres[showId] = channel to tv.date; return a }
+        tvPremieres.remove(showId)
+        return Availability.Coming(
+            if (recorded) tv.date else coming?.date ?: tv.date,
+            if (recorded || coming == null) library.yttvOption() else coming.option,
+            tvChannel = channel, tvDate = tv.date,
+            paidNow = coming?.paidNow.orEmpty(), paidOnly = !recorded && coming?.paidOnly == true,
+        )
     }
 
     /** The app a release note names ("Netflix"), when it's one the remote opens. Hulu means Disney+. */
@@ -1519,14 +2120,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             included = sid in prefs.myServices || (named == "hulu" && "hulu" in prefs.myServices), viaHulu = named == "hulu", showId = showId,
         )
     }
-    private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(4)
+    // TMDB allows about 40 requests a second; 8 at once stays well under that while a page's
+    // own requests don't queue long behind My List's background checks.
+    private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(8)
 
     /** Where a TMDB title streams, as options whose link is looked up when played. */
     private suspend fun tmdbOptions(showId: String): List<WatchOption> {
         val t = tmdb ?: return emptyList()
         providerCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L }?.let { return it.second }
-        val mine = prefs.myServices
-        val rank = mapOf("subscription" to 0, "free" to 0, "rent" to 3, "buy" to 4)
         // TMDB allows bursts of about 40 a second; back off and retry instead of treating a
         // throttled answer as "not streaming anywhere".
         var raw: List<Pair<app.tvremote.core.search.TmdbProvider, String>>? = null
@@ -1536,8 +2137,27 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             delay(400L * (attempt + 1))
         }
         val fetched = raw ?: return emptyList()
-        val list = fetched
+        val list = providerOptions(fetched, showId)
+        providerCache[showId] = System.currentTimeMillis() to list
+        return list
+    }
+
+    /** TMDB's providers as options (your apps in your order first), each with its link left to be looked up on play. */
+    private fun providerOptions(fetched: List<Pair<app.tvremote.core.search.TmdbProvider, String>>, showId: String): List<WatchOption> {
+        val apps = myApps
+        val mine = apps.services
+        val rank = mapOf("subscription" to 0, "free" to 0, "rent" to 3, "buy" to 4)
+        return fetched
             .mapNotNull { (p, kind) ->
+                // A channel inside Prime Video (MGM+): yours when you ticked it, and it plays in Prime Video.
+                val channel = MyApps.primeChannelName(p.name)
+                if (channel != null) {
+                    if (kind != "subscription" || !apps.hasPrimeChannel(channel)) return@mapNotNull null
+                    return@mapNotNull WatchOption(
+                        serviceId = "prime", serviceName = Services.byApiId("prime")!!.displayName, service = Services.byApiId("prime"),
+                        url = "", kind = "subscription", price = null, included = true, showId = showId, channel = channel,
+                    )
+                }
                 val sid = Tmdb.serviceId(p.name) ?: return@mapNotNull null
                 // Hulu titles are always opened in Disney+.
                 val huluInDisney = sid == "hulu"
@@ -1549,10 +2169,46 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     viaHulu = huluInDisney, showId = showId,
                 )
             }
+            // The plain app before a channel inside it, then one of each.
+            .sortedBy { if (it.channel != null) 1 else 0 }
             .distinctBy { it.serviceId to it.kind }
-            .sortedWith(compareBy<WatchOption> { if (it.included) 0 else 1 }.thenBy { rank[it.kind] ?: 9 })
-        providerCache[showId] = System.currentTimeMillis() to list
-        return list
+            .sortedWith(
+                compareBy<WatchOption> { if (it.included) 0 else 1 }
+                    // Your apps in your order; Hulu-in-Disney+ only after a title's own app.
+                    .thenBy { if (it.viaHulu) 1 else 0 }
+                    .thenBy { if (it.included) apps.rank(it.serviceId) else 0 }
+                    .thenBy { rank[it.kind] ?: 9 },
+            )
+    }
+
+    private val seasonAppsCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Map<Int, List<WatchOption>>>>()
+
+    /**
+     * Which of your apps has each season of a series, from TMDB's where-to-watch by season (free):
+     * a show can stream on an app for only some seasons (From's first three on Netflix, its newest
+     * only on MGM+). A season TMDB couldn't answer for is left out (not "on none of your apps").
+     */
+    suspend fun seasonApps(showId: String, seasons: Collection<Int>): Map<Int, List<WatchOption>> {
+        val t = tmdb ?: return emptyMap()
+        val wanted = seasons.distinct().sorted().takeLast(40)
+        seasonAppsCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 6 * 3600_000L && it.second.keys.containsAll(wanted) }
+            ?.let { return it.second }
+        val got = coroutineScope {
+            wanted.map { n ->
+                async {
+                    var raw: List<Pair<app.tvremote.core.search.TmdbProvider, String>>? = null
+                    for (attempt in 0 until 3) {
+                        raw = tmdbLimit.withPermit { runCatching { t.seasonProviders(showId, n) }.getOrNull() }
+                        if (raw != null) break
+                        delay(400L * (attempt + 1))
+                    }
+                    raw?.let { n to providerOptions(it, showId).filter { o -> o.included } }
+                }
+            }.awaitAll().filterNotNull().toMap()
+        }
+        // Only kept when every season answered, so a throttled season is asked again next time.
+        if (got.keys.containsAll(wanted)) seasonAppsCache[showId] = System.currentTimeMillis() to got
+        return got
     }
 
     private val tmdbIdCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -1573,25 +2229,75 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return opts.firstOrNull { it.included } ?: opts.firstOrNull()
     }
 
-    /** The IMDb id for a TMDB title ("tv/1399"), for matching it on TVmaze. Null for other ids. */
+    private var logos: Map<String, String>? = null
+    private val logoLock = kotlinx.coroutines.sync.Mutex()
+
+    /** A service's app icon, from TMDB's logo for it (looked up once, then kept). */
+    suspend fun serviceLogo(serviceId: String): String? = logoLock.withLock {
+        logos?.let { return@withLock it[serviceId] }
+        val t = tmdb ?: return@withLock null
+        val got = tmdbCall { t.serviceLogos().takeIf { it.isNotEmpty() } } ?: return@withLock null
+        logos = got
+        got[serviceId]
+    }
+
+    /** TMDB's series id ("tv/1399") for a saved show's id, matched through its IMDb id when it isn't TMDB's. */
+    suspend fun tmdbSeriesId(showId: String, imdbId: String?): String? {
+        if (showId.startsWith("tv/")) return showId
+        if (showId.startsWith("movie/")) return null
+        val imdb = imdbId ?: showId.takeIf { it.startsWith("tt") } ?: cachedDetails(showId)?.imdbId ?: return null
+        return tmdbIdForImdb(imdb)?.takeIf { it.startsWith("tv/") }
+    }
+
+    /** A series and all its episodes from TMDB ("tv/1399"), or null if TMDB can't be reached. */
+    suspend fun tmdbSeries(id: String): app.tvremote.core.search.TmdbSeries? {
+        val t = tmdb ?: return null
+        val n = id.removePrefix("tv/").toIntOrNull() ?: return null
+        // A show's whole episode list is several large calls. Its page, My List and the shared
+        // availability answer all ask for it within moments of each other: one fetch serves them
+        // all (kept a few minutes), and a second ask while it's loading waits for the first.
+        seriesMem[id]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.let { return it.second }
+        val job = synchronized(seriesLoading) {
+            seriesLoading[id]?.takeIf { it.isActive } ?: scope.async { tmdbCall { t.series(n) } }.also { d ->
+                seriesLoading[id] = d
+                d.invokeOnCompletion { synchronized(seriesLoading) { if (seriesLoading[id] === d) seriesLoading.remove(id) } }
+            }
+        }
+        return job.await()?.also { seriesMem[id] = System.currentTimeMillis() to it }
+    }
+    private val seriesMem = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, app.tvremote.core.search.TmdbSeries>>()
+    private val seriesLoading = HashMap<String, kotlinx.coroutines.Deferred<app.tvremote.core.search.TmdbSeries?>>()
+
+    /** TMDB's series id for a title (and year), only when exactly one series has that title. */
+    suspend fun tmdbSeriesIdByTitle(title: String, year: Int?): String? {
+        val t = tmdb ?: return null
+        return tmdbCall { t.seriesIdByTitle(title, year) ?: -1 }?.takeIf { it > 0 }?.let { "tv/$it" }
+    }
+
+    /** The IMDb id for a TMDB title ("tv/1399"). Null for other ids. */
     suspend fun tmdbImdb(showId: String): String? {
         val t = tmdb ?: return null
         if (!showId.startsWith("tv/") && !showId.startsWith("movie/")) return null
         return runCatching { t.imdbId(showId) }.getOrNull()
     }
 
-    private var providerIdsFor: Pair<Set<String>, Map<String, List<Int>>>? = null
+    private var providerIdsFor: Pair<MyApps, Map<String, List<Int>>>? = null
 
     /** TMDB's provider ids for each of your services (Hulu counts when you watch it inside Disney+). */
     private suspend fun myProviderIds(t: Tmdb): Map<String, List<Int>> {
-        val mine = prefs.myServices
-        providerIdsFor?.takeIf { it.first == mine }?.let { return it.second }
+        val apps = myApps
+        val mine = apps.services
+        providerIdsFor?.takeIf { it.first == apps }?.let { return it.second }
         val all = coroutineScope { listOf("tv", "movie").map { async { runCatching { t.allProviders(it) }.getOrDefault(emptyList()) } }.awaitAll() }
             .flatten().distinctBy { it.id }
-        val ids = all.mapNotNull { p -> Tmdb.serviceId(p.name)?.let { it to p.id } }
+        val ids = all.mapNotNull { p ->
+            // Your Prime Video channels (MGM+) are found with Prime Video.
+            MyApps.primeChannelName(p.name)?.let { ch -> return@mapNotNull if (apps.hasPrimeChannel(ch)) "prime" to p.id else null }
+            Tmdb.serviceId(p.name)?.let { it to p.id }
+        }
             .filter { (sid, _) -> sid in mine || (sid == "hulu" && ("disney" in mine || "hulu" in mine)) }
             .groupBy({ it.first }, { it.second })
-        if (ids.isNotEmpty()) providerIdsFor = mine to ids
+        if (ids.isNotEmpty()) providerIdsFor = apps to ids
         return ids
     }
 
@@ -1618,9 +2324,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * "soon"; [type] is "all", "tv" or "movie"; [genre] narrows it. With [more], loads the next
      * batch and returns the longer list. Only titles included with your apps.
      */
-    suspend fun browse(mode: String, type: String, genre: app.tvremote.core.search.Genre?, more: Boolean = false): List<SearchHit> = browseLock.withLock {
+    suspend fun browse(mode: String, type: String, genre: app.tvremote.core.search.Genre?, more: Boolean = false, fresh: Boolean = false): List<SearchHit> = browseLock.withLock {
         val t = tmdb ?: throw IOException("Browsing needs the free TMDB key.")
-        val key = "$mode|$type|${genre?.label}|${prefs.myServices.sorted()}"
+        val key = browseKey(mode, type, genre)
+        // Swiped down: start the list over from TMDB.
+        if (fresh) browseLists.remove(key)
         var list = browseLists[key]?.takeIf { System.currentTimeMillis() - it.at < 3 * 3600_000L }
         if (list == null) { list = BrowseList(System.currentTimeMillis()); browseLists[key] = list }
         if (list.hits.isNotEmpty() && !more) return@withLock list.hits.toList()
@@ -1634,12 +2342,62 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (raw == 0 || list.batch >= 25) list.done = true
             hits.forEach { h -> if (list.seen.add(h.show.id)) list.hits += h }
         }
+        if (before == 0 && list.hits.isNotEmpty()) list.hits.toList().let { first -> kotlinx.coroutines.withContext(Dispatchers.IO) { saveBrowse(key, first) } }
         list.hits.toList()
+    }
+
+    // Discover and Coming soon as they last looked, kept on the phone, so the pages draw at once
+    // (even right after the app starts) while a fresh list loads behind them.
+    @kotlinx.serialization.Serializable
+    private data class BrowseSnapHit(val show: app.tvremote.core.search.Show, val options: List<SnapOption> = emptyList(), val releaseDate: String? = null)
+    private val browseJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val browseDir by lazy { java.io.File(app.cacheDir, "browse") }
+    private fun browseKey(mode: String, type: String, genre: app.tvremote.core.search.Genre?) = "$mode|$type|${genre?.label}|${prefs.myServices.sorted()}"
+    private fun browseFile(key: String) = java.io.File(browseDir, key.replace(Regex("[^A-Za-z0-9]"), "_") + ".json")
+
+    /**
+     * What the list for these filters showed last (this run, or saved from a recent one), with no
+     * network; null when there's nothing. Coming soon leaves out anything whose date has passed.
+     */
+    fun knownBrowse(mode: String, type: String, genre: app.tvremote.core.search.Genre?): List<SearchHit>? {
+        val key = browseKey(mode, type, genre)
+        browseLists[key]?.takeIf { it.hits.isNotEmpty() }?.let { return it.hits.toList() }
+        val f = browseFile(key)
+        if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 3 * 24 * 3600_000L) return null
+        val today = java.time.LocalDate.now().toString()
+        return runCatching {
+            browseJson.decodeFromString<List<BrowseSnapHit>>(f.readText())
+                .filter { mode != "soon" || (it.releaseDate ?: "") >= today }
+                .map { SearchHit(it.show, it.options.map(SnapOption::toOption), it.releaseDate) }
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun saveBrowse(key: String, hits: List<SearchHit>) {
+        runCatching {
+            browseDir.mkdirs()
+            val tmp = java.io.File(browseDir, browseFile(key).name + ".tmp")
+            tmp.writeText(browseJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(BrowseSnapHit.serializer()),
+                hits.take(60).map { BrowseSnapHit(it.show.copy(seasons = null), it.options.map(SnapOption::of), it.releaseDate) }))
+            tmp.renameTo(browseFile(key))
+        }
+    }
+
+    /** Loads Discover's and Coming soon's first lists in the background, so they're ready when opened. */
+    fun warmBrowse() {
+        if (tmdb == null) return
+        scope.launch {
+            // After My List's own start, which matters more.
+            delay(2500)
+            for (mode in listOf("trending", "soon")) {
+                val hits = runCatching { browse(mode, "all", null) }.getOrNull().orEmpty()
+                Prefetch.images(app, hits.take(18).map { it.show.poster })
+            }
+        }
     }
 
     /** Whether the list for these filters has more to load. */
     fun browseHasMore(mode: String, type: String, genre: app.tvremote.core.search.Genre?): Boolean =
-        browseLists["$mode|$type|${genre?.label}|${prefs.myServices.sorted()}"]?.done != true
+        browseLists[browseKey(mode, type, genre)]?.done != true
 
     /** One batch: how many titles TMDB returned (0 = the end), and those on your apps. */
     private suspend fun browseBatch(t: Tmdb, mode: String, type: String, genre: app.tvremote.core.search.Genre?, batch: Int): Pair<Int, List<SearchHit>> {
@@ -1718,7 +2476,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                         // Anything watchable anywhere, or with an episode out, isn't "soon",
                         // whatever its listed premiere date says. Unknown also stays out.
                         val coming = availability("tv/${item.id}") as? Availability.Coming ?: return@async null
-                        SearchHit(item.toShow(), opts, coming.date.toString())
+                        SearchHit(item.toShow(), opts.sortedBy { myApps.rank(it.serviceId) }, coming.date.toString())
                     }
                 }.awaitAll().filterNotNull()
             }
@@ -1726,7 +2484,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
         val hits = merged.values
             .sortedByDescending { (item, _) -> if (mode == "new") (item.firstAirDate ?: item.releaseDate ?: "") else "%012.3f".format(item.popularity) }
-            .map { (item, opts) -> SearchHit(item.toShow(), opts) }
+            .map { (item, opts) -> SearchHit(item.toShow(), opts.sortedBy { myApps.rank(it.serviceId) }) }
         return raw to hits
     }
 
@@ -1780,6 +2538,28 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
+    /**
+     * Rent, buy and add-on prices for options from TMDB's where-to-watch list, which has none.
+     * Looked up in Streaming Availability (the same saved title details Play uses for links), and
+     * only when a paid list is actually on screen. Options it has no price for stay as they were.
+     */
+    suspend fun withPrices(options: List<WatchOption>): List<WatchOption> {
+        val need = options.filter { !it.included && it.price == null && it.url.isBlank() && it.showId != null }
+        if (need.isEmpty() || prefs.searchApiKey.isNullOrBlank()) return options
+        val id = need.first().showId!!
+        val details = try {
+            seriesDetails(id, maxAgeMs = 7L * 24 * 3600_000)
+        } catch (e: IOException) {
+            val imdb = runCatching { tmdbImdb(id) }.getOrNull() ?: return options
+            runCatching { seriesDetails(imdb, maxAgeMs = 7L * 24 * 3600_000) }.getOrNull() ?: return options
+        }
+        val sa = watchOptions(details.streamingOptions).filter { it.price != null }
+        return options.map { o ->
+            if (o !in need) o
+            else sa.firstOrNull { it.serviceId == o.serviceId && it.kind == o.kind }?.let { o.copy(price = it.price) } ?: o
+        }
+    }
+
     /** Fills in the link of an option that came from TMDB's where-to-watch list. */
     private suspend fun resolve(option: WatchOption): WatchOption {
         if (option.url.isNotBlank()) return option
@@ -1803,16 +2583,56 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<SearchHit>>>) = size > 40
     }
 
+    private val peopleCache = HashMap<String, List<app.tvremote.core.search.Person>>()
+
+    /** Actors whose name matches the last search for this query (empty without TMDB). */
+    fun searchPeople(query: String): List<app.tvremote.core.search.Person> =
+        synchronized(searchCache) { if (searchCache.containsKey(query.lowercase())) peopleCache[query.lowercase()].orEmpty() else emptyList() }
+
+    private val filmographyCache = java.util.concurrent.ConcurrentHashMap<Int, Pair<Long, app.tvremote.core.search.Filmography>>()
+    private val castCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<app.tvremote.core.search.Person>>>()
+
+    /** An actor's filmography seen in the last day, so their page draws at once. */
+    fun knownFilmography(personId: Int) = filmographyCache[personId]?.takeIf { System.currentTimeMillis() - it.first < 24 * 3_600_000L }?.second
+
+    /** An actor's shows and movies from TMDB (kept a day). Null when TMDB can't be reached. */
+    suspend fun filmography(personId: Int): app.tvremote.core.search.Filmography? {
+        knownFilmography(personId)?.let { return it }
+        val t = tmdb ?: return null
+        return tmdbCall { t.filmography(personId) }?.also { filmographyCache[personId] = System.currentTimeMillis() to it }
+    }
+
+    private val runYearsCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** A series' years as "2017–2022" (ended) or "2023–" (running), from TMDB, kept for the session. */
+    fun knownRunYears(showId: String): String? = runYearsCache[showId]
+
+    suspend fun runYears(showId: String): String? {
+        runYearsCache[showId]?.let { return it }
+        if (!showId.startsWith("tv/")) return null
+        val t = tmdb ?: return null
+        return tmdbCall { t.details(showId) }?.runYears()?.also { runYearsCache[showId] = it }
+    }
+
+    /** A title's main cast seen in the last day, so the row draws at once. */
+    fun knownCast(showId: String) = castCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 24 * 3_600_000L }?.second
+
+    /** A title's main cast from TMDB (kept a day). Empty for titles TMDB doesn't own. */
+    suspend fun cast(showId: String): List<app.tvremote.core.search.Person> {
+        if (!(showId.startsWith("tv/") || showId.startsWith("movie/"))) return emptyList()
+        knownCast(showId)?.let { return it }
+        val t = tmdb ?: return emptyList()
+        return tmdbCall { t.cast(showId) }?.also { castCache[showId] = System.currentTimeMillis() to it }.orEmpty()
+    }
+
     /** A recent result for this query, if there is one (kept 30 minutes). */
     fun cachedSearch(query: String): List<SearchHit>? = synchronized(searchCache) {
         searchCache[query.lowercase()]?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000L }?.second
     }
 
-    private val tvMaze = TvMaze()
-
     /**
-     * Searches TMDB (free) and TVmaze together. TVmaze adds shows not out yet, so they can
-     * still be saved to My Shows. Without a TMDB key it falls back to one paid title search.
+     * Searches TMDB (free), which also lists shows and movies that aren't out yet, so they can be
+     * saved to My List. Without a TMDB key it falls back to one paid title search.
      */
     suspend fun search(query: String): List<SearchHit> {
         cachedSearch(query)?.let { return it }
@@ -1821,32 +2641,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             val api = async {
                 runCatching {
                     if (t != null) {
-                        Tmdb.rank(query, t.search(query)).take(12)
+                        // The same search call lists matching actors too (shown above the titles).
+                        val (titles, people) = t.searchWithPeople(query)
+                        synchronized(searchCache) { if (peopleCache.size > 60) peopleCache.clear(); peopleCache[query.lowercase()] = people }
+                        Tmdb.rank(query, titles).take(12)
                             .map { item -> async { item.toShow().let { s -> SearchHit(s, tmdbOptions(s.id)) } } }.awaitAll()
-                    } else searchClient().searchTitle(query, prefs.myServices)
+                    } else searchClient().searchTitle(query, myApps)
                 }
             }
-            val maze = async { runCatching { tvMaze.search(query) }.getOrDefault(emptyList()) }
-            val fromApi = api.await()
-            val apiHits = fromApi.getOrDefault(emptyList())
-            val today = java.time.LocalDate.now()
-            fun norm(t: String) = t.lowercase().filter { it.isLetterOrDigit() }
-            val extras = maze.await().filter { m ->
-                val premiered = m.premiered?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
-                val upcoming = premiered == null || premiered.isAfter(today.minusMonths(6))
-                upcoming && Ranking.match(query, m.name) >= 55 && apiHits.none { h ->
-                    (m.imdbId != null && h.show.imdbId == m.imdbId) || norm(h.show.title) == norm(m.name)
-                }
-            }.take(5).map { SearchHit(it.toShow(), emptyList()) }
-            if (apiHits.isEmpty() && extras.isEmpty()) fromApi.getOrThrow()
-            // Slot each extra in by how well its title matches, so an exact match isn't at the bottom.
-            val merged = apiHits.toMutableList()
-            extras.forEach { e ->
-                val m = Ranking.match(query, e.show.title)
-                val at = merged.indexOfFirst { Ranking.match(query, it.show.title) < m }.let { if (it < 0) merged.size else it }
-                merged.add(at, e)
-            }
-            merged
+            api.await().getOrThrow()
         }
         synchronized(searchCache) { searchCache[query.lowercase()] = System.currentTimeMillis() to hits }
         return hits
@@ -1855,10 +2658,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val posterCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val posterLimit = kotlinx.coroutines.sync.Semaphore(3)
 
-    /**
-     * The catalog's poster for some series is missing or belongs to another show; TVmaze's,
-     * matched by IMDb id, is reliable. Movies and unmatched shows keep the catalog's poster.
-     */
     private val titleCache = java.util.concurrent.ConcurrentHashMap<String, app.tvremote.core.search.Show>()
 
     /**
@@ -1876,14 +2675,52 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     suspend fun posterFor(show: app.tvremote.core.search.Show): String? {
         // Titles with a TMDB id use TMDB's poster everywhere, so a show looks the same on every screen.
         if (show.id.startsWith("tv/") || show.id.startsWith("movie/")) return show.poster ?: titleInfo(show.id)?.poster
-        val imdb = show.imdbId
-        if (!show.isSeries || imdb == null) return show.poster
-        posterCache[imdb]?.let { return it }
-        val url = posterLimit.withPermit { tvMaze.byImdb(imdb)?.poster }
-        if (url != null) posterCache[imdb] = url
+        // Other catalogs' posters for some titles are missing or belong to another title: TMDB's,
+        // matched by IMDb id, is reliable. Titles TMDB can't place keep the poster they have.
+        val imdb = show.imdbId ?: return show.poster
+        posterCache[imdb]?.let { return it.ifBlank { null } ?: show.poster }
+        val url = posterLimit.withPermit { tmdbIdForImdb(imdb)?.let { titleInfo(it)?.poster } }
+        posterCache[imdb] = url.orEmpty()
         return url ?: show.poster
     }
 
+    /** Sorts saved options for your apps. No network, so it never needs the search key. */
     fun watchOptions(byCountry: Map<String, List<app.tvremote.core.search.StreamingOption>>) =
-        searchClient().options(byCountry, prefs.myServices)
+        StreamingSearch(prefs.searchApiKey.orEmpty()).options(byCountry, myApps)
+
+    /** Your apps, your order for them, and the channels you get inside Prime Video. */
+    val myApps: MyApps
+        get() = MyApps(prefs.myServices, prefs.appOrder, prefs.primeChannels)
+
+    /**
+     * Your apps, their order or your Prime channels changed: every answer about where titles play
+     * is worked out again (title pages, My List, Discover, alerts).
+     */
+    fun myAppsChanged() {
+        providerCache.clear(); seasonAppsCache.clear()
+        providerIdsFor = null
+        browseLists.clear()
+        library.reloadAll()
+    }
+
+    private var primeChannelList: List<PrimeChannel>? = null
+
+    /** The channels sold inside Prime Video, most watched first, with their logos (looked up once). */
+    suspend fun primeChannels(): List<PrimeChannel> {
+        primeChannelList?.let { return it }
+        val t = tmdb ?: return emptyList()
+        return tmdbCall { t.primeChannels().takeIf { it.isNotEmpty() } }?.also { list ->
+            primeChannelList = list
+            list.forEach { c -> c.logo?.let { prefs.setIconUrl(channelIconKey(c.name), it) } }
+        }.orEmpty()
+    }
+
+    /** The key a channel's logo is kept under, beside the apps' logos. */
+    fun channelIconKey(channel: String) = "channel_" + MyApps.channelKey(channel)
 }
+
+/** A show paused this long, with nothing new from it, is treated as left over (see playingNow). */
+private const val STALE_PAUSE_MS = 20 * 60_000L
+
+/** How long AirPlay gets to confirm a resume Companion reported before its paused item is set aside. */
+private const val OTHER_APP_GRACE_MS = 3_000L

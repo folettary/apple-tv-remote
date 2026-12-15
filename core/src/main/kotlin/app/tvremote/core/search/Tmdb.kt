@@ -26,8 +26,26 @@ data class TmdbItem(
     @SerialName("vote_average") val voteAverage: Double = 0.0,
     @SerialName("vote_count") val voteCount: Int = 0,
     @SerialName("genre_ids") val genreIds: List<Int> = emptyList(),
+    /** Series details only: "Ended", "Canceled", "Returning Series"... */
+    val status: String? = null,
+    @SerialName("last_air_date") val lastAirDate: String? = null,
 ) {
     fun isSeries(fallbackType: String? = null) = (mediaType ?: fallbackType) == "tv"
+
+    /**
+     * A series' run from its details: "2017–2022" once it has ended, "2023–" while it runs,
+     * "2009" for one that ended the year it began. Null without a first air date.
+     */
+    fun runYears(): String? {
+        val from = firstAirDate?.take(4)?.toIntOrNull() ?: return null
+        val ended = status == "Ended" || status == "Canceled"
+        val to = lastAirDate?.take(4)?.toIntOrNull()
+        return when {
+            !ended || to == null -> "$from–"
+            to <= from -> "$from"
+            else -> "$from–$to"
+        }
+    }
 
     /**
      * As a catalog [Show]. Its id is TMDB's ("tv/1399", "movie/603"), which the Streaming
@@ -59,10 +77,15 @@ data class TmdbItem(
 @Serializable
 internal data class TmdbPage(val results: List<TmdbItem> = emptyList())
 
+/** A channel sold inside Prime Video: its name ("MGM+"), TMDB's provider id for it, and its logo. */
+data class PrimeChannel(val name: String, val providerId: Int, val logo: String?)
+
 @Serializable
 data class TmdbProvider(
     @SerialName("provider_id") val id: Int,
     @SerialName("provider_name") val name: String,
+    @SerialName("logo_path") val logoPath: String? = null,
+    @SerialName("display_priority") val displayPriority: Int = 999,
 )
 
 @Serializable
@@ -115,10 +138,71 @@ internal data class TmdbTvDetails(
     @SerialName("first_air_date") val firstAirDate: String? = null,
     @SerialName("last_episode_to_air") val lastEpisodeToAir: TmdbEpisodeRef? = null,
     @SerialName("next_episode_to_air") val nextEpisodeToAir: TmdbEpisodeRef? = null,
+    val networks: List<TmdbNetwork> = emptyList(),
 )
 
+@Serializable
+data class TmdbEpisode(
+    @SerialName("season_number") val season: Int = 0,
+    @SerialName("episode_number") val number: Int = 0,
+    val name: String? = null,
+    val overview: String? = null,
+    @SerialName("air_date") val airDate: String? = null,
+    @SerialName("still_path") val stillPath: String? = null,
+) {
+    /** The episode's still, sharp at phone width. */
+    val still: String? get() = stillPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" }
+}
+
+@Serializable
+internal data class TmdbRuntime(val runtime: Int? = null)
+
+@Serializable
+internal data class TmdbSeasonRef(@SerialName("season_number") val number: Int = 0)
+
+@Serializable
+internal data class TmdbSeasonDetail(val episodes: List<TmdbEpisode> = emptyList())
+
+@Serializable
+internal data class TmdbNetwork(val name: String? = null)
+
+@Serializable
+internal data class TmdbSeriesBase(
+    val name: String? = null,
+    val status: String? = null,
+    val overview: String? = null,
+    @SerialName("first_air_date") val firstAirDate: String? = null,
+    @SerialName("poster_path") val posterPath: String? = null,
+    val networks: List<TmdbNetwork> = emptyList(),
+    val seasons: List<TmdbSeasonRef> = emptyList(),
+    @SerialName("external_ids") val externalIds: TmdbExternalIds? = null,
+)
+
+/** A series and all its episodes, from TMDB. */
+data class TmdbSeries(
+    val id: Int,
+    val name: String,
+    /** "Returning Series", "Ended", "Canceled", "In Production", "Planned" or "Pilot". */
+    val status: String?,
+    val firstAirDate: String?,
+    val posterPath: String?,
+    val overview: String?,
+    /** Where it airs or streams, e.g. "Netflix" or "HBO". */
+    val networks: List<String>,
+    val imdbId: String?,
+    val episodes: List<TmdbEpisode>,
+) {
+    val ended: Boolean get() = status == "Ended" || status == "Canceled"
+    val poster: String? get() = posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w342$it" }
+}
+
 /** A coming release: the date, and the app when TMDB's note names one (movies only). */
-data class DigitalRelease(val date: java.time.LocalDate, val note: String?)
+/** [networks]: for a series, where TMDB says it airs (its date is that network's). */
+/**
+ * [theatrical]: a movie that opened in theaters and whose digital release names no app, so it
+ * comes out to rent or buy (premium on demand), not on a streaming app.
+ */
+data class DigitalRelease(val date: java.time.LocalDate, val note: String?, val networks: List<String> = emptyList(), val theatrical: Boolean = false)
 
 @Serializable
 internal data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
@@ -155,6 +239,26 @@ class Tmdb(
         json.decodeFromString<TmdbPage>(
             get("search/multi", mapOf("query" to query, "include_adult" to "false", "language" to "en-US", "page" to "1")),
         ).results.filter { it.mediaType == "tv" || it.mediaType == "movie" }
+    }
+
+    /** Titles that match, plus up to three actors whose name matches: one search for both. */
+    suspend fun searchWithPeople(query: String): Pair<List<TmdbItem>, List<Person>> = withContext(Dispatchers.IO) {
+        val body = get("search/multi", mapOf("query" to query, "include_adult" to "false", "language" to "en-US", "page" to "1"))
+        val titles = json.decodeFromString<TmdbPage>(body).results.filter { it.mediaType == "tv" || it.mediaType == "movie" }
+        titles to People.actors(json.decodeFromString<TmdbPeoplePage>(body).results)
+    }
+
+    /** An actor and their acting roles in shows and movies, newest first. */
+    suspend fun filmography(personId: Int): Filmography = withContext(Dispatchers.IO) {
+        val p = json.decodeFromString<TmdbPersonDetails>(get("person/$personId", mapOf("language" to "en-US", "append_to_response" to "combined_credits")))
+        Filmography(Person(p.id, p.name.orEmpty(), People.photo(p.profilePath)), People.filmography(p.credits.cast))
+    }
+
+    /** A title's main cast ("tv/1399" or "movie/603"); a series counts every season, not just the latest. */
+    suspend fun cast(showId: String, max: Int = 10): List<Person> = withContext(Dispatchers.IO) {
+        val series = showId.startsWith("tv/")
+        val path = if (series) "$showId/aggregate_credits" else "$showId/credits"
+        People.cast(json.decodeFromString<TmdbCast>(get(path, mapOf("language" to "en-US"))).cast, series, max)
     }
 
     /** What's trending this week: [type] is "all", "tv" or "movie". */
@@ -254,7 +358,22 @@ class Tmdb(
         val d = withContext(Dispatchers.IO) { json.decodeFromString<TmdbTvDetails>(get("tv/${item.id}")) }
         if (d.lastEpisodeToAir != null) return null
         val date = (d.nextEpisodeToAir?.airDate ?: d.firstAirDate)?.let { runCatching { java.time.LocalDate.parse(it.take(10)) }.getOrNull() } ?: return null
-        return DigitalRelease(date, null).takeIf { !date.isBefore(today) }
+        return DigitalRelease(date, null, d.networks.mapNotNull { it.name }).takeIf { !date.isBefore(today) }
+    }
+
+    /**
+     * A movie's TV premiere (TMDB release type 6) from three days ago on, whose note names the
+     * channel ("Hallmark Channel"), or null. For recording on YouTube TV.
+     */
+    suspend fun tvPremiere(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): DigitalRelease? = withContext(Dispatchers.IO) {
+        val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
+        Tmdb.nextTv(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
+    }
+
+    /** See [laterOnApps]. */
+    suspend fun streamingLater(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): List<DigitalRelease> = withContext(Dispatchers.IO) {
+        val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
+        Tmdb.laterOnApps(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
     }
 
     /** A movie's digital release in the last two weeks (TMDB's where-to-watch can lag behind it), or null. */
@@ -268,16 +387,62 @@ class Tmdb(
         json.decodeFromString<TmdbProviderList>(get("watch/providers/$type", mapOf("watch_region" to country))).results
     }
 
+    /**
+     * Each service's logo (its app icon), by the app's service id: the service's main entry, not
+     * its "with Ads", Kids or channel variants.
+     */
+    suspend fun serviceLogos(): Map<String, String> = withContext(Dispatchers.IO) {
+        val all = listOf("tv", "movie").flatMap { runCatching { allProviders(it) }.getOrDefault(emptyList()) }.distinctBy { it.id }
+        all.filter { !it.logoPath.isNullOrBlank() }
+            .mapNotNull { p -> serviceId(p.name)?.let { it to p } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (sid, ps) ->
+                val main = mainProviderNames[sid].orEmpty()
+                val best = ps.minWith(compareBy<TmdbProvider>({ main.indexOf(it.name).let { i -> if (i < 0) 99 else i } }, { it.displayPriority }, { it.name.length }))
+                "https://image.tmdb.org/t/p/original${best.logoPath}"
+            }
+    }
+
+    /**
+     * The channels sold inside Prime Video ("MGM Plus Amazon Channel" is MGM+), most watched first,
+     * each with its logo: the channel's own entry when TMDB has one (MGM+), else the Prime channel's.
+     */
+    suspend fun primeChannels(): List<PrimeChannel> = withContext(Dispatchers.IO) {
+        val all = listOf("tv", "movie").flatMap { runCatching { allProviders(it) }.getOrDefault(emptyList()) }.distinctBy { it.id }
+        primeChannelsOf(all)
+    }
+
     /** Where a title streams in the country: (provider, kind) with kind subscription, free, rent or buy. */
     suspend fun providers(showId: String): List<Pair<TmdbProvider, String>> = withContext(Dispatchers.IO) {
-        val r = json.decodeFromString<TmdbProviders>(get("$showId/watch/providers")).results[country] ?: return@withContext emptyList()
-        r.flatrate.map { it to "subscription" } + r.free.map { it to "free" } + r.ads.map { it to "free" } +
+        providersIn(get("$showId/watch/providers"))
+    }
+
+    /**
+     * Where one season of a series streams ("tv/1399", 2): a show can be on an app for only some
+     * seasons (From's first three on Netflix, its newest only on MGM+). Same kinds as [providers].
+     */
+    suspend fun seasonProviders(showId: String, season: Int): List<Pair<TmdbProvider, String>> = withContext(Dispatchers.IO) {
+        providersIn(get("$showId/season/$season/watch/providers"))
+    }
+
+    internal fun providersIn(body: String): List<Pair<TmdbProvider, String>> {
+        val r = json.decodeFromString<TmdbProviders>(body).results[country] ?: return emptyList()
+        return r.flatrate.map { it to "subscription" } + r.free.map { it to "free" } + r.ads.map { it to "free" } +
             r.rent.map { it to "rent" } + r.buy.map { it to "buy" }
     }
 
     /** A title's own record ("tv/1399" or "movie/603"): name, year, poster, overview. */
     suspend fun details(showId: String): TmdbItem = withContext(Dispatchers.IO) {
         json.decodeFromString<TmdbItem>(get(showId, mapOf("language" to "en-US"))).copy(mediaType = showId.substringBefore('/'))
+    }
+
+    /**
+     * How long a movie ("movie/603") or one episode of a show ("tv/1399", [season], [episode])
+     * runs, in minutes, or null when TMDB doesn't say.
+     */
+    suspend fun runtimeMinutes(showId: String, season: Int? = null, episode: Int? = null): Int? = withContext(Dispatchers.IO) {
+        val path = if (showId.startsWith("tv/") && season != null && episode != null) "$showId/season/$season/episode/$episode" else showId
+        json.decodeFromString<TmdbRuntime>(get(path)).runtime?.takeIf { it > 0 }
     }
 
     /** TMDB's id ("tv/1399") for an IMDb id, or null. */
@@ -291,7 +456,60 @@ class Tmdb(
         json.decodeFromString<TmdbExternalIds>(get("$showId/external_ids")).imdbId?.takeIf { it.startsWith("tt") }
     }
 
+    /**
+     * A series with every episode of every season (specials left out), in two calls for most
+     * shows: the show itself, then up to 20 seasons at once via append_to_response.
+     */
+    suspend fun series(tvId: Int): TmdbSeries = withContext(Dispatchers.IO) {
+        val base = json.decodeFromString<TmdbSeriesBase>(get("tv/$tvId", mapOf("language" to "en-US", "append_to_response" to "external_ids")))
+        val numbers = base.seasons.map { it.number }.filter { it > 0 }.distinct().sorted()
+        val episodes = numbers.chunked(20).flatMap { chunk ->
+            val body = json.parseToJsonElement(get("tv/$tvId", mapOf("language" to "en-US", "append_to_response" to chunk.joinToString(",") { "season/$it" })))
+                as? kotlinx.serialization.json.JsonObject ?: throw IOException("TMDB sent an unexpected reply")
+            chunk.flatMap { n ->
+                val season = body["season/$n"] ?: return@flatMap emptyList<TmdbEpisode>()
+                json.decodeFromJsonElement(TmdbSeasonDetail.serializer(), season).episodes
+            }
+        }.filter { it.season > 0 && it.number > 0 }.distinctBy { it.season to it.number }.sortedWith(compareBy({ it.season }, { it.number }))
+        TmdbSeries(
+            id = tvId, name = base.name.orEmpty(), status = base.status, firstAirDate = base.firstAirDate?.takeIf { it.isNotBlank() },
+            posterPath = base.posterPath, overview = base.overview, networks = base.networks.mapNotNull { it.name },
+            imdbId = base.externalIds?.imdbId?.takeIf { it.startsWith("tt") }, episodes = episodes,
+        )
+    }
+
+    /** TMDB's series id for an exact title (and year, when known): only when exactly one fits. */
+    suspend fun seriesIdByTitle(title: String, year: Int?): Int? = withContext(Dispatchers.IO) {
+        fun norm(t: String) = t.lowercase().replace("&", "and").filter { it.isLetterOrDigit() }
+        val want = norm(title).ifEmpty { return@withContext null }
+        val hits = json.decodeFromString<TmdbPage>(get("search/tv", mapOf("query" to title, "language" to "en-US"))).results
+            .filter { norm(it.name ?: "") == want }
+            .filter { h -> year == null || h.firstAirDate.isNullOrBlank() || (h.firstAirDate.take(4).toIntOrNull()?.let { kotlin.math.abs(it - year) <= 1 } ?: true) }
+        hits.singleOrNull()?.id
+    }
+
     companion object {
+        /** [primeChannels] from TMDB's provider list. */
+        fun primeChannelsOf(all: List<TmdbProvider>): List<PrimeChannel> {
+            val own = all.filter { MyApps.primeChannelName(it.name) == null && !it.logoPath.isNullOrBlank() }
+                .groupBy { MyApps.channelKey(it.name) }
+            return all.mapNotNull { p -> MyApps.primeChannelName(p.name)?.let { it to p } }
+                .distinctBy { MyApps.channelKey(it.first) }
+                .sortedBy { it.second.displayPriority }
+                .map { (name, p) ->
+                    val logo = own[MyApps.channelKey(name)]?.minByOrNull { it.displayPriority }?.logoPath ?: p.logoPath
+                    PrimeChannel(name, p.id, logo?.let { "https://image.tmdb.org/t/p/w154$it" })
+                }
+        }
+
+        /** TMDB's name for each service's main entry, best first. */
+        val mainProviderNames = mapOf(
+            "netflix" to listOf("Netflix"), "hbo" to listOf("HBO Max", "Max"), "apple" to listOf("Apple TV", "Apple TV Plus", "Apple TV+"),
+            "disney" to listOf("Disney Plus", "Disney+"), "paramount" to listOf("Paramount Plus", "Paramount+", "Paramount Plus Premium", "Paramount Plus Essential"),
+            "peacock" to listOf("Peacock", "Peacock Premium", "Peacock Premium Plus"), "prime" to listOf("Amazon Prime Video", "Prime Video"),
+            "hulu" to listOf("Hulu"), "youtubetv" to listOf("YouTube TV"), "youtube" to listOf("YouTube", "YouTube Premium"),
+        )
+
         /** TMDB network ids of each service's own originals, for what's premiering there. */
         val networkIds = mapOf(
             "netflix" to listOf(213), "hbo" to listOf(49, 3186), "apple" to listOf(2552), "disney" to listOf(2739),
@@ -319,8 +537,27 @@ class Tmdb(
                 d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { it to d.note }
             }
             if (digital.any { !it.first.isAfter(today) }) return null
-            return digital.minByOrNull { it.first }?.let { DigitalRelease(it.first, it.second?.takeIf { n -> n.isNotBlank() }) }
+            val inTheaters = dates.any { it.type == 2 || it.type == 3 }
+            return digital.minByOrNull { it.first }?.let {
+                val note = it.second?.takeIf { n -> n.isNotBlank() }
+                DigitalRelease(it.first, note, theatrical = note == null && inTheaters)
+            }
         }
+
+        /**
+         * A movie's coming digital releases (after [today]) whose note names an app the remote
+         * opens ("Peacock"): out to rent or buy now, streaming on that app later. Soonest first.
+         */
+        internal fun laterOnApps(dates: List<TmdbReleaseDate>, today: java.time.LocalDate): List<DigitalRelease> =
+            dates.filter { it.type == 4 && !it.note.isNullOrBlank() && serviceId(it.note) != null }.mapNotNull { d ->
+                d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { DigitalRelease(it, d.note!!.trim()) }
+            }.filter { it.date.isAfter(today) }.sortedBy { it.date }
+
+        /** The earliest TV (type 6) release from three days before [today] on that names its channel. */
+        internal fun nextTv(dates: List<TmdbReleaseDate>, today: java.time.LocalDate): DigitalRelease? =
+            dates.filter { it.type == 6 && !it.note.isNullOrBlank() }.mapNotNull { d ->
+                d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { DigitalRelease(it, d.note!!.trim()) }
+            }.filter { !it.date.isBefore(today.minusDays(3)) }.minByOrNull { it.date }
 
         /** The latest digital (type 4) release on or before [today], within [days] days. */
         internal fun recentDigital(dates: List<TmdbReleaseDate>, today: java.time.LocalDate, days: Long = 14): DigitalRelease? =

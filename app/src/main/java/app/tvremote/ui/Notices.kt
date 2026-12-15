@@ -1,0 +1,169 @@
+package app.tvremote.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.tvremote.devices.DeviceHub
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** One message on screen: what it says, how many times in a row it came, and its button if any. */
+private class Notice(
+    val text: String,
+    val count: Int,
+    val error: Boolean,
+    val actionLabel: String? = null,
+    val action: (() -> Unit)? = null,
+    val id: Long = System.nanoTime(),
+)
+
+/**
+ * The app's messages: one dark pill near the top, never a queue. A new message replaces the one
+ * showing; the same message again adds a count ("×3") instead of waiting its turn, so taps on a
+ * device that can't be reached don't leave half a minute of old errors behind. Errors carry a red
+ * dot. A message with a button (Undo) stays a little longer. Tap the pill to put it away.
+ */
+@Composable
+fun NoticeHost(hub: DeviceHub, modifier: Modifier = Modifier) {
+    var current by remember { mutableStateOf<Notice?>(null) }
+    // What the pill shows while it slides away (current is already null by then).
+    var last by remember { mutableStateOf<Notice?>(null) }
+    LaunchedEffect(Unit) {
+        launch {
+            hub.messages.collect { msg ->
+                val c = current
+                current = if (c != null && c.text == msg && c.action == null) Notice(msg, c.count + 1, c.error)
+                else Notice(msg, 1, hub.isError(msg))
+            }
+        }
+        launch {
+            hub.offers.collect { o -> current = Notice(o.text, 1, false, o.actionLabel, o.action) }
+        }
+    }
+    val n = current
+    if (n != null) last = n
+    LaunchedEffect(n?.id) {
+        if (n == null) return@LaunchedEffect
+        delay(if (n.action != null) 6000 else 3500)
+        if (current?.id == n.id) current = null
+    }
+    AnimatedVisibility(
+        visible = n != null,
+        modifier = modifier,
+        enter = fadeIn() + slideInVertically { -it / 2 },
+        exit = fadeOut() + slideOutVertically { -it / 2 },
+    ) {
+        val shown = n ?: last ?: return@AnimatedVisibility
+        val shape = RoundedCornerShape(22.dp)
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 520.dp)
+                .clip(shape).background(Palette.SurfaceHighest).border(1.dp, Palette.Outline, shape)
+                .clickable(remember { MutableInteractionSource() }, indication = null) { current = null }
+                .padding(start = 16.dp, end = if (shown.actionLabel != null) 6.dp else 16.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (shown.error) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Palette.Red))
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                shown.text, color = Palette.Text, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (shown.count > 1) {
+                Spacer(Modifier.width(8.dp))
+                Text("×${shown.count}", color = Palette.TextDim, style = MaterialTheme.typography.labelMedium)
+            }
+            val label = shown.actionLabel
+            val action = shown.action
+            if (label != null && action != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    label, color = Palette.Accent, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clip(RoundedCornerShape(14.dp))
+                        .clickable { Haptics.click(); current = null; action() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+/** One tab of [TabBar]. */
+class TabItem(val label: String, val icon: ImageVector, val index: Int)
+
+/**
+ * The bottom tabs, in the app's own style: a hairline on top, the app's line icons, the selected
+ * tab lit in the accent color with a soft pill behind its icon, and shorter than Android's stock bar.
+ */
+@Composable
+fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().background(Palette.Background).navigationBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Outline))
+        Row(Modifier.fillMaxWidth().height(58.dp)) {
+            items.forEach { item ->
+                val on = item.index == selected
+                Column(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .clickable(remember { MutableInteractionSource() }, indication = null) { Haptics.tick(); onSelect(item.index) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                ) {
+                    // The selected tab's icon sits in a soft blue pill that fades in.
+                    val pill by androidx.compose.animation.animateColorAsState(
+                        if (on) Palette.Accent.copy(alpha = 0.16f) else Palette.Accent.copy(alpha = 0f), label = "tabPill",
+                    )
+                    val tint by androidx.compose.animation.animateColorAsState(if (on) Palette.Accent else Palette.TextDim, label = "tabTint")
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).background(pill).padding(horizontal = 16.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(item.icon, null, tint = tint, modifier = Modifier.size(23.dp))
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        item.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (on) Palette.Text else Palette.TextDim, maxLines = 1, softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}

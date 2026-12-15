@@ -13,9 +13,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class TvRemoteApp : Application(), coil.ImageLoaderFactory {
-    /** Every poster and logo fades in instead of popping. */
-    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this).crossfade(220).build()
+open class TvRemoteApp : Application(), coil.ImageLoaderFactory {
+    /**
+     * Posters, stills and logos: kept in memory and on the phone (TMDB's pictures never change at
+     * a given address), so anything seen before draws at once, even after the app restarts.
+     * A short fade only for pictures that weren't already in memory.
+     */
+    override fun newImageLoader(): coil.ImageLoader = coil.ImageLoader.Builder(this)
+        .crossfade(120)
+        .respectCacheHeaders(false)
+        .memoryCache { coil.memory.MemoryCache.Builder(this).maxSizePercent(0.30).build() }
+        .diskCache { coil.disk.DiskCache.Builder().directory(cacheDir.resolve("images")).maxSizeBytes(300L * 1024 * 1024).build() }
+        .build()
 
     lateinit var prefs: Prefs
         private set
@@ -28,6 +37,7 @@ class TvRemoteApp : Application(), coil.ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        CrashLog.install(this)
         prefs = Prefs(this)
         hub = DeviceHub(this, prefs)
 
@@ -36,6 +46,7 @@ class TvRemoteApp : Application(), coil.ImageLoaderFactory {
                 inForeground = true
                 hub.inForeground = true // keep reconnecting on its own while you're in the app
                 hub.wake() // coming back to the app: check every link and fix any that died
+                hub.warmBrowse() // Discover and Coming soon ready before you open them
             }
             override fun onStop(owner: LifecycleOwner) {
                 inForeground = false
@@ -45,12 +56,20 @@ class TvRemoteApp : Application(), coil.ImageLoaderFactory {
 
         // Errors from notification buttons and tiles show as a toast, since no screen is open.
         CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+            // The same message again within a few seconds isn't shown twice.
+            var lastMsg = ""
+            var lastAt = 0L
             hub.messages.collect { msg ->
+                val now = System.currentTimeMillis()
+                if (msg == lastMsg && now - lastAt < 5000) return@collect
+                lastMsg = msg; lastAt = now
                 if (!inForeground) Toast.makeText(this@TvRemoteApp, msg, Toast.LENGTH_SHORT).show()
             }
         }
 
-        if (prefs.keepRunning) RemoteService.start(this)
+        // The notification remote shows only on a Wi-Fi network with your devices.
+        app.tvremote.service.HomeNetwork.watch(this)
+        app.tvremote.service.HomeNetwork.check(this)
         // The remote's background service keeps the app alive, so this keeps checking.
         // One id per title everywhere: move any older saves to their TMDB id (once; keeps everything).
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch { runCatching { hub.library.migrateIds() } }

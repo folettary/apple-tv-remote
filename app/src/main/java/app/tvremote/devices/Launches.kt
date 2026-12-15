@@ -93,6 +93,16 @@ class Launches(private val hub: DeviceHub) {
 
     private val current: Long get() = _launch.value?.id ?: -1
 
+    /** The last thing Play sent, and where: Now Playing's stand-in for apps that name nothing. */
+    data class Recent(
+        val title: String, val service: String, val room: String, val at: Long, val poster: String?,
+        /** The app's id on the device it went to (Roku channel id), once the link is sent. */
+        val appId: String? = null,
+    )
+
+    @Volatile var recent: Recent? = null
+        private set
+
     /** Play was tapped: the card appears right away while the devices wake and the link is found. */
     fun begin(title: String, service: String, serviceId: String, poster: String?): Long {
         watcher?.cancel(); countdownJob?.cancel()
@@ -103,6 +113,7 @@ class Launches(private val hub: DeviceHub) {
         lastSelectAt = 0; selectStage = null; touchedAt = 0; resent = false; autoPressedAt = 0
         coldStart = false; coldResent = false
         _launch.value = Launch(id, title, service, Stage.STARTING, "Opening $service…", poster = poster)
+        recent = Recent(title, service, hub.activeTvId.value, System.currentTimeMillis(), poster)
         _started.tryEmit(Unit)
         return id
     }
@@ -130,6 +141,7 @@ class Launches(private val hub: DeviceHub) {
         coldStart: Boolean = false,
     ) {
         if (current != id) return
+        target.appId?.let { app -> recent = recent?.copy(appId = app) }
         this.coldStart = coldStart && again != null && landing == Landing.TITLE
         this.target = target; this.again = again; this.search = search; sentAt = sentAtMs; firstSentAt = sentAtMs
         serviceId = serviceKey
@@ -254,6 +266,9 @@ class Launches(private val hub: DeviceHub) {
                 if (selectStage == Stage.TITLE_PAGE && now - lastSelectAt < 15_000 && mayAutoPress && landing == Landing.TITLE) {
                     hub.prefs.setPressPlayLearned(learnKey, true)
                 }
+                // The search helper opened a result for you: if Now Playing names another title,
+                // the helper stays to say so (with Back to results) and this card steps aside.
+                if (landing == Landing.SEARCH && !hub.checkSearchPick(hub.assist.value?.text ?: l.title)) { _launch.value = null; return }
                 hub.assistDismiss()
                 update(id) { it.copy(stage = Stage.PLAYING, status = "Playing", countdown = null, canOpenAgain = false, canSearch = false) }
                 delay(1800)

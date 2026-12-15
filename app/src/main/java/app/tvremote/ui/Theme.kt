@@ -10,7 +10,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import app.tvremote.R
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -51,16 +54,38 @@ private val Colors = darkColorScheme(
     error = Palette.Red,
 )
 
+/** Inter (bundled, SIL Open Font License): close to Apple's San Francisco, less "Android" than Roboto. */
+val Inter = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+    Font(R.font.inter_extrabold, FontWeight.ExtraBold),
+)
+
+private fun TextStyle.inter() = copy(fontFamily = Inter)
+
 private val Type = Typography().run {
     copy(
-        displaySmall = displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
-        headlineMedium = headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
-        titleLarge = titleLarge.copy(fontWeight = FontWeight.SemiBold),
-        titleMedium = titleMedium.copy(fontWeight = FontWeight.SemiBold),
-        labelLarge = labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        displayLarge = displayLarge.inter(),
+        displayMedium = displayMedium.inter(),
+        displaySmall = displaySmall.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+        headlineLarge = headlineLarge.inter(),
+        headlineMedium = headlineMedium.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+        headlineSmall = headlineSmall.inter(),
+        titleLarge = titleLarge.inter().copy(fontWeight = FontWeight.SemiBold),
+        titleMedium = titleMedium.inter().copy(fontWeight = FontWeight.SemiBold),
+        titleSmall = titleSmall.inter(),
+        bodyLarge = bodyLarge.inter(),
+        bodyMedium = bodyMedium.inter(),
+        bodySmall = bodySmall.inter(),
+        labelLarge = labelLarge.inter().copy(fontWeight = FontWeight.SemiBold),
+        labelMedium = labelMedium.inter(),
+        labelSmall = labelSmall.inter(),
     )
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun TvRemoteTheme(content: @Composable () -> Unit) {
     MaterialTheme(
@@ -74,9 +99,22 @@ fun TvRemoteTheme(content: @Composable () -> Unit) {
     ) {
         // Default text/icon color for every screen, including ones not inside a Scaffold
         // (setup wizard, quick remote); without this, plain Text falls back to black.
-        CompositionLocalProvider(LocalContentColor provides Palette.Text, content = content)
+        // No ripple anywhere: Material's ripple is switched off and every plain clickable gets the
+        // app's own soft press wash instead (see PressIndication).
+        CompositionLocalProvider(
+            LocalContentColor provides Palette.Text,
+            androidx.compose.material3.LocalRippleConfiguration provides null,
+            androidx.compose.foundation.LocalIndication provides PressIndication,
+            content = content,
+        )
     }
 }
+
+/**
+ * The one style for small tags and strips: NEW, 3 TO WATCH, dates on posters, LIVE TV. Never
+ * smaller than this, so a tag is always readable at a glance.
+ */
+val TagText = TextStyle(fontFamily = Inter, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
 
 val SectionLabel: TextStyle
     @Composable get() = MaterialTheme.typography.labelMedium.copy(color = Palette.TextDim, letterSpacing = 0.8.sp)

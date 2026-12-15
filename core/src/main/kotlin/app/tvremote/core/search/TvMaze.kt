@@ -22,6 +22,8 @@ data class TvMazeShow(
     val network: TvMazeNamed? = null,
     val webChannel: TvMazeNamed? = null,
     val externals: TvMazeExternals? = null,
+    /** Its usual slot, e.g. "23:29" on Saturday, in its network's time zone. */
+    val schedule: TvMazeSchedule? = null,
 ) {
     val poster: String? get() = image?.medium ?: image?.original
     /** Where it airs or streams, e.g. "Prime Video" or "HBO". */
@@ -34,13 +36,16 @@ data class TvMazeShow(
 data class TvMazeImage(val medium: String? = null, val original: String? = null)
 
 @Serializable
-data class TvMazeNamed(val name: String? = null)
+data class TvMazeNamed(val name: String? = null, val country: TvMazeCountry? = null)
+
+@Serializable
+data class TvMazeCountry(val code: String? = null, val timezone: String? = null)
+
+@Serializable
+data class TvMazeSchedule(val time: String? = null, val days: List<String> = emptyList())
 
 @Serializable
 data class TvMazeExternals(val imdb: String? = null)
-
-@Serializable
-data class TvMazeHit(val score: Double = 0.0, val show: TvMazeShow)
 
 /** A series as TVmaze knows it: its status and every episode it has listed, aired or not. */
 data class TvMazeSeries(val show: TvMazeShow, val episodes: List<TvMazeEpisode>)
@@ -52,6 +57,10 @@ data class TvMazeEpisode(
     val season: Int = 0,
     val number: Int? = null,
     val airdate: String? = null, // "2024-03-08"
+    /** Start time in the network's time zone ("21:00"); blank for streaming-only shows. */
+    val airtime: String? = null,
+    /** The East Coast start as an instant ("2026-12-13T04:29:00+00:00"). */
+    val airstamp: String? = null,
     val summary: String? = null, // HTML
     val runtime: Int? = null,
     /** A still from the episode, when TVmaze has one. */
@@ -62,16 +71,12 @@ data class TvMazeEpisode(
 }
 
 /**
- * Episode air dates from TVmaze (https://www.tvmaze.com/api), a free public API with no key.
- * The streaming API only knows the year an episode aired; this fills in the exact day.
+ * TVmaze (https://www.tvmaze.com/api), a free public API with no key. TMDB is the source of show
+ * data; TVmaze gives the streaming day for shows that stream before their TV broadcast (see
+ * [StreamingDates]), and matches watched marks and shows saved before the move to TMDB once.
  */
 class TvMaze(private val http: OkHttpClient = LanHttp.client, private val base: String = "https://api.tvmaze.com") {
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-
-    suspend fun episodesByImdb(imdbId: String): List<TvMazeEpisode> = withContext(Dispatchers.IO) {
-        val show = json.decodeFromString<TvMazeShow>(get("$base/lookup/shows?imdb=$imdbId"))
-        json.decodeFromString<List<TvMazeEpisode>>(get("$base/shows/${show.id}/episodes"))
-    }
 
     /**
      * Looks a series up by IMDb id, or by exact name when TVmaze has no IMDb id for it yet
@@ -100,17 +105,6 @@ class TvMaze(private val http: OkHttpClient = LanHttp.client, private val base: 
             json.decodeFromString<List<TvMazeEpisode>>(get("$base/shows/${show.id}/episodes"))
         }.getOrDefault(emptyList())
         TvMazeSeries(show, eps)
-    }
-
-    /** Series whose name matches, best first. Includes shows that haven't premiered. */
-    suspend fun search(query: String): List<TvMazeShow> = withContext(Dispatchers.IO) {
-        val q = java.net.URLEncoder.encode(query, "UTF-8")
-        json.decodeFromString<List<TvMazeHit>>(get("$base/search/shows?q=$q")).map { it.show }
-    }
-
-    /** The show TVmaze has for an IMDb id, or null. */
-    suspend fun byImdb(imdbId: String): TvMazeShow? = withContext(Dispatchers.IO) {
-        runCatching { json.decodeFromString<TvMazeShow>(get("$base/lookup/shows?imdb=$imdbId")) }.getOrNull()
     }
 
     /**
@@ -163,24 +157,14 @@ private data class TvMazeShowWithEpisodes(
     val network: TvMazeNamed? = null,
     val webChannel: TvMazeNamed? = null,
     val externals: TvMazeExternals? = null,
+    val schedule: TvMazeSchedule? = null,
     @kotlinx.serialization.SerialName("_embedded") val embedded: TvMazeEmbedded? = null,
 ) {
-    fun toShow() = TvMazeShow(id, name, status, premiered, type, summary, image, network, webChannel, externals)
+    fun toShow() = TvMazeShow(id, name, status, premiered, type, summary, image, network, webChannel, externals, schedule)
 }
 
-/** Ids of titles found only on TVmaze (not streaming yet) look like "tvmaze:12345". */
+/** Ids of titles saved from TVmaze search in earlier versions look like "tvmaze:12345". */
 object TvMazeIds {
     const val PREFIX = "tvmaze:"
     fun of(id: String): Int? = id.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)?.toIntOrNull()
 }
-
-/** A placeholder show for a series the streaming catalog doesn't have yet. */
-fun TvMazeShow.toShow(): Show = Show(
-    id = TvMazeIds.PREFIX + id,
-    title = name,
-    imdbId = imdbId,
-    showType = "series",
-    overview = plainSummary,
-    firstAirYear = premiered?.take(4)?.toIntOrNull(),
-    imageSet = poster?.let { ImageSet(verticalPoster = VerticalImage(w360 = it)) },
-)

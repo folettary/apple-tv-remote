@@ -13,6 +13,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -30,15 +33,44 @@ import coil.compose.AsyncImage
  */
 @Composable
 fun PosterArt(url: String?, title: String, modifier: Modifier = Modifier, alpha: Float = 1f) {
+    FadeImage(url, title, modifier, alpha) { PosterFallback(title, Modifier.fillMaxSize().alpha(alpha)) }
+}
+
+/**
+ * A picture that never pops: the shared loading shimmer holds its spot, then it fades in. Art
+ * already in memory shows at once. [fallback] draws when there's no address or it fails.
+ */
+@Composable
+fun FadeImage(url: String?, description: String?, modifier: Modifier = Modifier, alpha: Float = 1f, fallback: @Composable () -> Unit) {
     var failed by remember(url) { mutableStateOf(url.isNullOrBlank()) }
-    Box(modifier) {
-        if (failed) PosterFallback(title, Modifier.fillMaxSize().alpha(alpha))
-        else AsyncImage(
-            model = url, contentDescription = title, contentScale = ContentScale.Crop, alpha = alpha,
-            modifier = Modifier.fillMaxSize(),
-            onError = { failed = true },
-        )
+    // 0 while loading, 1 once the art is in. Art from disk or the network fades in.
+    val shown = remember(url) { androidx.compose.animation.core.Animatable(0f) }
+    var loaded by remember(url) { mutableStateOf<Boolean?>(null) }
+    androidx.compose.runtime.LaunchedEffect(url, loaded) {
+        when (loaded) {
+            true -> shown.animateTo(1f, androidx.compose.animation.core.tween(220))
+            false -> shown.snapTo(1f)
+            null -> Unit
+        }
     }
+    Box(modifier) {
+        if (failed) fallback()
+        else {
+            if (shown.value < 1f) Shimmer(Modifier.fillMaxSize())
+            AsyncImage(
+                model = url, contentDescription = description, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha * shown.value },
+                onSuccess = { s -> loaded = s.result.dataSource != coil.decode.DataSource.MEMORY_CACHE },
+                onError = { failed = true },
+            )
+        }
+    }
+}
+
+/** The loading shimmer over a picture's spot; sweeps in step with every other skeleton on screen. */
+@Composable
+fun Shimmer(modifier: Modifier) {
+    Box(modifier.skeleton(androidx.compose.ui.graphics.RectangleShape))
 }
 
 @Composable

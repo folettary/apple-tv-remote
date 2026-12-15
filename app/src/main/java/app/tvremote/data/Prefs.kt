@@ -103,6 +103,31 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("my_services", null)
             ?: setOf("hbo", "netflix", "apple", "disney", "paramount", "peacock", "youtubetv", "prime")
         set(v) = edit { putStringSet("my_services", v) }
+    /** Your apps, best first (service ids). Apps it doesn't name come after, in the usual order. */
+    var appOrder: List<String>
+        get() = str("app_order")?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+        set(v) = edit { putString("app_order", v.joinToString(",")) }
+    /** Channels you pay for inside Prime Video, by name ("MGM+"). Their titles count as yours and play in Prime Video. */
+    var primeChannels: Set<String>
+        get() = sp.getStringSet("prime_channels", null) ?: emptySet()
+        set(v) = edit { putStringSet("prime_channels", v) }
+    /**
+     * Your YouTube TV channels (network names as TMDB gives them). YouTube TV doesn't share your
+     * plan, so it starts as the base plan and you edit it. Shows on these can be recorded.
+     */
+    var yttvChannels: Set<String>
+        get() = sp.getStringSet("yttv_channels", null) ?: app.tvremote.core.search.TvAirings.baseChannels.toSet()
+        set(v) = edit { putStringSet("yttv_channels", v) }
+    /** Play goes to a YouTube TV recording first when it's out sooner than streaming (for shows you record). */
+    var preferYttv: Boolean
+        get() = sp.getBoolean("prefer_yttv", true)
+        set(v) = edit { putBoolean("prefer_yttv", v) }
+    /** Title pages leave out rent, buy and add-ons when one of your apps has the title (or episode). */
+    var hidePaidWhenMine: Boolean
+        get() = sp.getBoolean("hide_paid_when_mine", true)
+        set(v) = edit { putBoolean("hide_paid_when_mine", v) }
+    /** YouTube TV is one of your apps, so its channel list counts. */
+    val hasYttv: Boolean get() = "youtubetv" in myServices
 
     // ----------------------------------------------------------------- TVs
     /**
@@ -116,6 +141,24 @@ class Prefs(context: Context) {
     fun updateTv(id: String, change: (TvEntry) -> TvEntry) {
         extraTvs = extraTvs.map { if (it.id == id) change(it) else it }
     }
+
+    /**
+     * Houses: groups of rooms, each on its own Wi-Fi. Before any were added, every room is in
+     * [HOME] ("Home"), so existing setups need nothing.
+     */
+    var houses: List<House>
+        get() = str("houses")?.let { runCatching { tvJson.decodeFromString<List<House>>(it) }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() } ?: listOf(House(HOME, "Home"))
+        set(v) = edit { putString("houses", tvJson.encodeToString(v)) }
+
+    fun updateHouse(id: String, change: (House) -> House) {
+        houses = houses.map { if (it.id == id) change(it) else it }
+    }
+
+    /** The Living Room's house (other rooms keep theirs in [TvEntry.house]). */
+    var livingHouse: String
+        get() = str("living_house") ?: HOME
+        set(v) = edit { putString("living_house", v) }
 
     /** Which TV the remote, Apps and Play go to. */
     var activeTvId: String
@@ -135,6 +178,14 @@ class Prefs(context: Context) {
     var keepRunning: Boolean
         get() = sp.getBoolean("keep_running", true)
         set(v) = edit { putBoolean("keep_running", v) }
+    /** Wi-Fi networks where one of your devices has answered (subnet, gateway and DNS), so home counts even with everything off. */
+    var homeNetworks: Set<String>
+        get() = sp.getStringSet("home_networks", null) ?: emptySet()
+        set(v) = sp.edit().putStringSet("home_networks", v).apply()
+    /** Whether the last check found the phone on a network with your devices (arriving says "Remote ready"). */
+    var wasHome: Boolean
+        get() = sp.getBoolean("was_home", true)
+        set(v) = sp.edit().putBoolean("was_home", v).apply()
     /** Phone volume keys control the Sonos while the app is open. */
     var volumeKeys: Boolean
         get() = sp.getBoolean("volume_keys", true)
@@ -170,14 +221,21 @@ class Prefs(context: Context) {
     /** The app drops a link on a cold start on this device, so it's sent again without waiting long. */
     fun resendNeeded(key: String): Boolean = sp.getBoolean("resend_$key", false)
     fun setResendNeeded(key: String, needed: Boolean) = sp.edit().putBoolean("resend_$key", needed).apply()
-    fun iconUrl(serviceId: String): String? = str("icon_$serviceId")
-    fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("icon_$serviceId", url).apply()
+    /** A service's app icon URL (TMDB's logo), kept once found. */
+    fun iconUrl(serviceId: String): String? = str("logo_$serviceId")
+    fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("logo_$serviceId", url).apply()
 
     /** The Living Room Apple TV's cached app list. */
     var cachedApps by living::cachedApps
 }
 
 const val LIVING_ROOM = "living"
+/** The house every room starts in. */
+const val HOME = "home"
+
+/** A house: a group of rooms on one Wi-Fi. [networks] are fingerprints of the Wi-Fi where its devices answered. */
+@Serializable
+data class House(val id: String, val name: String, val networks: Set<String> = emptySet())
 
 private val tvJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -209,6 +267,8 @@ data class TvEntry(
     val cecPowerOn: Boolean? = null,
     /** Roku: true for a Roku TV, false for a Roku player plugged into another TV (null: not known yet). */
     val isTv: Boolean? = null,
+    /** The house this room is in. */
+    val house: String = HOME,
 ) {
     fun inputLabel(input: String): String = inputLabels[input] ?: input.removePrefix("Input").replace("HDMI", "HDMI ")
 }
@@ -285,6 +345,10 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
     var startVolume: Int?
         get() = global.getInt(prefix + "start_vol", -1).takeIf { it in 0..100 }
         set(v) = global.putInt(prefix + "start_vol", v ?: -1)
+    /** What happened the last time the app set the start volume (shown in Settings). */
+    var startVolumeLog: String?
+        get() = str("start_vol_log")
+        set(v) = put("start_vol_log", v)
 
     /** Cached Apple TV app list as "bundle\tname" lines. */
     var cachedApps: Map<String, String>
@@ -295,7 +359,7 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
     /** Forgets every device of this room (removing a room). */
     fun clear() {
         listOf("atv_name", "atv_host", "atv_service", "atv_creds", "atv_airplay_creds", "tv_ip", "tv_name", "tv_mac",
-            "tv_ws_token", "tv_ipc_token", "atv_input", "input_method", "sonos_ip", "sonos_name", "apps").forEach { put(it, null) }
+            "tv_ws_token", "tv_ipc_token", "atv_input", "input_method", "sonos_ip", "sonos_name", "apps", "start_vol_log").forEach { put(it, null) }
         startVolume = null
     }
 }

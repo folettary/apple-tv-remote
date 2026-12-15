@@ -306,6 +306,14 @@ class AppleTvClient(
         return true
     }
 
+    /** True when a text field (a search box's keyboard) has focus on the Apple TV right now. Types nothing. */
+    suspend fun textFieldFocused(): Boolean {
+        runCatching { conn.request("_tiStop", emptyMap()) }
+        val resp = conn.request("_tiStart", emptyMap())
+        val tiD = (resp["_c"] as? Map<*, *>)?.get("_tiD") as? ByteArray ?: return false
+        return Rti.sessionUuid(tiD) != null
+    }
+
     suspend fun openUrl(url: String) {
         conn.request("_launchApp", mapOf("_urlS" to url))
     }

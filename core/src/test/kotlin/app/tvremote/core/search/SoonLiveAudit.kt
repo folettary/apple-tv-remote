@@ -7,15 +7,14 @@ import kotlin.test.assertTrue
 
 /**
  * Checks the Soon list against live data. Runs only where TMDB_TOKEN is set (the "Soon audit"
- * workflow); skipped in normal test runs. For every candidate Soon would show, it asks TVmaze
- * (where the show page gets its episodes) whether anything has aired, and fails if so.
+ * workflow); skipped in normal test runs. For every candidate Soon would show, it asks TMDB's
+ * episode list (where the show page gets its episodes) whether anything has aired, and fails if so.
  */
 class SoonLiveAudit {
     @Test
     fun soonNeverListsAnythingAlreadyOut() = runBlocking {
         val token = System.getenv("TMDB_TOKEN")?.takeIf { it.isNotBlank() } ?: return@runBlocking
         val t = Tmdb(token)
-        val maze = TvMaze()
         val today = LocalDate.now()
         val report = StringBuilder()
         val offenders = mutableListOf<String>()
@@ -39,15 +38,13 @@ class SoonLiveAudit {
                 continue
             }
             shown++
-            // Cross-check with TVmaze, which the show page uses for episodes.
+            // Cross-check with the episode list the show page uses.
             var aired = 0
             if (item.mediaType == "tv") {
-                val imdb = runCatching { t.imdbId(id) }.getOrNull()
-                val series = runCatching { maze.series(imdb, name ?: "") }.getOrNull()
-                aired = series?.episodes?.count { e -> e.airdate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let { !it.isAfter(today.minusDays(1)) } == true } ?: 0
-                Thread.sleep(600) // TVmaze allows 20 calls per 10 seconds
+                val series = runCatching { t.series(item.id) }.getOrNull()
+                aired = series?.episodes?.count { e -> e.airDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }?.let { !it.isAfter(today.minusDays(1)) } == true } ?: 0
             }
-            val line = "SHOW  [$sid] $name date=${up.date} note=${up.note} listed=$listed providers=$providers tvmazeAired=$aired"
+            val line = "SHOW  [$sid] $name date=${up.date} note=${up.note} listed=$listed providers=$providers episodesAired=$aired"
             report.appendLine(line)
             if (providers.isNotEmpty() || aired > 0) offenders += line
         }
@@ -59,13 +56,15 @@ class SoonLiveAudit {
 
     @Test
     fun printSeasonsForSpotChecks() = runBlocking {
-        if (System.getenv("TMDB_TOKEN").isNullOrBlank()) return@runBlocking
+        val token = System.getenv("TMDB_TOKEN")?.takeIf { it.isNotBlank() } ?: return@runBlocking
+        val t = Tmdb(token)
         val out = StringBuilder()
         for (name in listOf("Futurama", "South Park", "Saturday Night Live")) {
-            val s = TvMaze().series(null, name) ?: continue
-            if (name == "Saturday Night Live") s.episodes.filter { it.season >= 51 && (it.airdate.isNullOrBlank() || it.airdate!! >= java.time.LocalDate.now().minusDays(20).toString()) }
-                .forEach { out.appendLine("SNLEP S${it.season}E${it.number} airdate='${it.airdate}' name=${it.name}") }
-            out.appendLine("SEASONS $name (${s.show.outlet}): " + s.episodes.groupBy { it.season }.map { (k, v) -> "S$k=${v.size}(${v.first().airdate?.take(4)})" }.joinToString(" "))
+            val id = t.seriesIdByTitle(name, null) ?: continue
+            val s = t.series(id)
+            if (name == "Saturday Night Live") s.episodes.filter { it.season >= 51 && (it.airDate.isNullOrBlank() || it.airDate >= java.time.LocalDate.now().minusDays(20).toString()) }
+                .forEach { out.appendLine("SNLEP S${it.season}E${it.number} airdate='${it.airDate}' name=${it.name}") }
+            out.appendLine("SEASONS $name (${s.networks.lastOrNull()}): " + s.episodes.groupBy { it.season }.map { (k, v) -> "S$k=${v.size}(${v.first().airDate?.take(4)})" }.joinToString(" "))
         }
         println(out)
         java.io.File(System.getProperty("user.dir"), "build/soon-audit-seasons.txt").apply { parentFile.mkdirs() }.writeText(out.toString())

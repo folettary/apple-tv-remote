@@ -109,6 +109,17 @@ class RokuTest {
         kotlin.test.assertTrue(p.paused)
         kotlin.test.assertEquals(1394000L, p.positionMs)
         kotlin.test.assertEquals(3120000L, p.durationMs)
+        kotlin.test.assertEquals("12", p.appId)
         kotlin.test.assertFalse(RokuClient.parsePlayer("""<player error="false" state="close"/>""").playing)
+    }
+
+    @Test
+    fun netflixWithoutLength() {
+        // What Netflix on a Roku can send: a position, no length (or 0), and never a title.
+        val p = RokuClient.parsePlayer("""<player error="false" state="play"><plugin id="12" name="Netflix" bandwidth="1 bps"/><position>61000 ms</position><duration>0 ms</duration></player>""")
+        kotlin.test.assertTrue(p.playing)
+        kotlin.test.assertEquals(61000L, p.positionMs)
+        kotlin.test.assertNull(p.durationMs)
+        kotlin.test.assertEquals("12", p.appId)
     }
 }

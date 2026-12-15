@@ -22,22 +22,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.automirrored.rounded.Input
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -74,10 +58,20 @@ fun RemotePager(hub: DeviceHub) {
     key(activeId, pages) {
         val pager = rememberPagerState { pages.size.coerceAtLeast(1) } // saveable, so the tab comes back on the same page
         Column(Modifier.fillMaxSize()) {
-            // Same big sliding titles as Discover and My List; the room is a small picker on the right.
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Which room these remotes control, in small grey caps over the titles. Tap it to pick
+            // another room (the same picker as the TV button).
+            val pickRoom = remember { androidx.compose.runtime.mutableStateOf(false) }
+            if (pages.isNotEmpty()) Text(
+                hub.activeName.uppercase(), style = SectionLabel, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.mayShorten().padding(start = 16.dp, top = 6.dp, end = 80.dp)
+                    .clip(RoundedCornerShape(8.dp)).clickable { Haptics.tick(); pickRoom.value = true }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+            // Same big sliding titles as Discover and My List, and the same TV button (house under it) on the right.
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = if (pages.isNotEmpty()) 0.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PageTabs(labels.ifEmpty { listOf(hub.activeName) }, pager, Modifier.weight(1f))
-                RoomPicker(hub)
+                RoomPicker(hub, pickRoom)
             }
             if (pages.isEmpty()) {
                 EmptyRoom(hub)
@@ -118,11 +112,11 @@ fun TvRemoteScreen(hub: DeviceHub) {
         // Status row: this TV's state and its own power (the TV only), sliding in with the page.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f)) {
-                when (isOn) {
-                    true -> DeviceChip("TV", Palette.Green, "On")
-                    false -> DeviceChip("TV", Palette.TextDim, "Off")
-                    null -> DeviceChip("TV", Palette.Amber, "Checking")
-                }
+                // The same words as everywhere else: "On · HDMI 2", "Standby", "Off", "Turning on…".
+                val st = hub.smart
+                val state = if (st != null) smartState(hub) else samsungState(hub)
+                if (state != null) DeviceStatusChip(hub, st?.kindName ?: "TV", state)
+                else DeviceChip("TV", Palette.TextDim, "Not set up")
             }
             PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn the TV off") { hub.tvPower(false) } else hub.tvPower(true) }
         }
@@ -142,28 +136,29 @@ fun TvRemoteScreen(hub: DeviceHub) {
 
         // Back / Home / Settings
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            RemoteButton(Icons.AutoMirrored.Rounded.ArrowBackIos, "Back", size = 60.dp, onLongClick = { hub.tvKey("KEY_EXIT") }) { hub.tvKey("KEY_RETURN") }
-            RemoteButton(Icons.Rounded.Home, "Home", size = 60.dp) { hub.tvKey("KEY_HOME") }
-            RemoteButton(Icons.Rounded.Settings, "Settings", size = 60.dp) { hub.tvKey("KEY_MENU") }
+            RemoteButton(AppIcons.ArrowBackIos, "Back", size = 60.dp, onLongClick = { hub.tvKey("KEY_EXIT") }) { hub.tvKey("KEY_RETURN") }
+            RemoteButton(AppIcons.Home, "Home", size = 60.dp) { hub.tvKey("KEY_HOME") }
+            RemoteButton(AppIcons.Settings, "Settings", size = 60.dp) { hub.tvKey("KEY_MENU") }
         }
 
         // Volume rocker, mute + playback, channel rocker.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             Rocker("VOL", { hub.tvVolume(+1) }, { hub.tvVolume(-1) })
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                RemoteButton(Icons.AutoMirrored.Rounded.VolumeOff, "Mute", size = 52.dp) { hub.toggleMute() }
+                RemoteButton(AppIcons.VolumeOff, "Mute", size = 52.dp) { hub.toggleMute() }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RemoteButton(Icons.Rounded.FastRewind, "Rewind", size = 44.dp) { hub.tvKey("KEY_REWIND") }
+                    RemoteButton(AppIcons.FastRewind, "Rewind", size = 44.dp) { hub.tvKey("KEY_REWIND") }
                     RemoteButtonContent("Play/Pause", 44.dp, onClick = { hub.tvKey("KEY_PLAY") }, onLongClick = { hub.tvKey("KEY_PAUSE") }) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(16.dp))
-                            Icon(Icons.Rounded.Pause, null, tint = Palette.Text, modifier = Modifier.size(14.dp))
+                            Icon(AppIcons.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(16.dp))
+                            Icon(AppIcons.Pause, null, tint = Palette.Text, modifier = Modifier.size(14.dp))
                         }
                     }
-                    RemoteButton(Icons.Rounded.FastForward, "Fast forward", size = 44.dp) { hub.tvKey("KEY_FF") }
+                    RemoteButton(AppIcons.FastForward, "Fast forward", size = 44.dp) { hub.tvKey("KEY_FF") }
                 }
             }
-            Rocker("CH", { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") })
+            // A Fire TV has no channels (the keys do nothing there), so no channel rocker.
+            if (!hub.tvIsFire) Rocker("CH", { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") })
         }
     }
 }
@@ -176,9 +171,9 @@ private fun Rocker(label: String, up: () -> Unit, down: () -> Unit, width: Dp = 
             .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(50)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        RepeatButton(Icons.Rounded.Add, "$label up", Modifier.fillMaxWidth().weight(1f), up)
+        RepeatButton(AppIcons.Add, "$label up", Modifier.fillMaxWidth().weight(1f), up)
         Text(label, color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        RepeatButton(Icons.Rounded.Remove, "$label down", Modifier.fillMaxWidth().weight(1f), down)
+        RepeatButton(AppIcons.Remove, "$label down", Modifier.fillMaxWidth().weight(1f), down)
     }
 }
 
@@ -191,10 +186,10 @@ private fun DPad(side: Dp, key: (String) -> Unit) {
             .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
             .border(1.dp, Color.White.copy(alpha = 0.06f), CircleShape),
     ) {
-        RepeatButton(Icons.Rounded.KeyboardArrowUp, "Up", Modifier.align(Alignment.TopCenter).size(arrow).clip(CircleShape)) { key("KEY_UP") }
-        RepeatButton(Icons.Rounded.KeyboardArrowDown, "Down", Modifier.align(Alignment.BottomCenter).size(arrow).clip(CircleShape)) { key("KEY_DOWN") }
-        RepeatButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Left", Modifier.align(Alignment.CenterStart).size(arrow).clip(CircleShape)) { key("KEY_LEFT") }
-        RepeatButton(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Right", Modifier.align(Alignment.CenterEnd).size(arrow).clip(CircleShape)) { key("KEY_RIGHT") }
+        RepeatButton(AppIcons.KeyboardArrowUp, "Up", Modifier.align(Alignment.TopCenter).size(arrow).clip(CircleShape)) { key("KEY_UP") }
+        RepeatButton(AppIcons.KeyboardArrowDown, "Down", Modifier.align(Alignment.BottomCenter).size(arrow).clip(CircleShape)) { key("KEY_DOWN") }
+        RepeatButton(AppIcons.KeyboardArrowLeft, "Left", Modifier.align(Alignment.CenterStart).size(arrow).clip(CircleShape)) { key("KEY_LEFT") }
+        RepeatButton(AppIcons.KeyboardArrowRight, "Right", Modifier.align(Alignment.CenterEnd).size(arrow).clip(CircleShape)) { key("KEY_RIGHT") }
         RemoteButtonContent("OK", side * 0.36f, Modifier.align(Alignment.Center), background = Palette.SurfaceHighest, onClick = { key("KEY_ENTER") }) {
             Text("OK", color = Palette.Text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         }

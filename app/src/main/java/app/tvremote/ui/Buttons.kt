@@ -35,6 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -114,10 +118,12 @@ fun AppButton(
     val fill = if (slot != null) Modifier.fillMaxWidth() else Modifier
     val p = rememberPress()
     Row(
-        modifier.then(fill).press(p).heightIn(min = if (small) 38.dp else 50.dp).clip(shape).background(bg)
+        // Disabled dims the whole button (fill and label together), so a button is either plainly
+        // there or plainly waiting; a bright fill with a faded label read as a broken button.
+        modifier.then(fill).press(p).alpha(if (enabled) 1f else 0.4f)
+            .heightIn(min = if (small) 38.dp else 50.dp).clip(shape).background(bg)
             .then(if (s == ButtonStyle.Quiet && colors == null) Modifier.border(1.dp, Palette.Outline, shape) else Modifier)
             .pressClick(p, enabled, onClick)
-            .alpha(if (enabled) 1f else 0.4f)
             .padding(horizontal = if (small) 14.dp else 18.dp, vertical = if (small) 8.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -146,7 +152,8 @@ fun AppButton(
         Icon(icon, null, Modifier.size(if (small) 16.dp else 18.dp))
         Spacer(Modifier.width(if (small) 6.dp else 8.dp))
     }
-    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // Wraps to a second line with large text rather than ending in "…".
+    Text(label, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f, fill = false))
 }
 
 /**
@@ -164,6 +171,13 @@ fun AppDialog(
     @Suppress("UNUSED_PARAMETER") containerColor: Color = Palette.SurfaceHigh,
 ) {
     Dialog(onDismissRequest = onDismissRequest) {
+        // Eases in (a slight grow and fade) instead of Android's plain pop.
+        val shown = remember { androidx.compose.animation.core.MutableTransitionState(false) }.apply { targetState = true }
+        androidx.compose.animation.AnimatedVisibility(
+            visibleState = shown,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) +
+                androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 700f), initialScale = 0.92f),
+        ) {
         Column(
             modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Palette.Surface)
                 .border(1.dp, Palette.Outline, RoundedCornerShape(28.dp)).padding(22.dp),
@@ -188,5 +202,47 @@ fun AppDialog(
                 }
             }
         }
+        }
     }
 }
+
+/** Frosted dark glass, for round buttons that sit over artwork (the title page's poster art). */
+val GlassFill = Color(0xC21E1E22)
+
+/**
+ * The app's icon-only button: a round chip with a hairline edge that shrinks a little and
+ * clicks when pressed, the same feel as [AppButton]. Replaces Material's bare IconButton and its
+ * grey ripple circle everywhere (back, close, clear, mic, edit, expand, add).
+ */
+@Composable
+fun AppIconButton(
+    icon: ImageVector,
+    label: String?,
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 40.dp,
+    iconSize: androidx.compose.ui.unit.Dp = 20.dp,
+    tint: Color = Palette.Text,
+    background: Color = Palette.SurfaceHigh,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val p = rememberPress()
+    val shape = androidx.compose.foundation.shape.CircleShape
+    Box(
+        modifier.press(p).alpha(if (enabled) 1f else 0.4f).size(size).clip(shape).background(background)
+            .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
+            .pressClick(p, enabled, onClick)
+            .then(
+                if (label != null) Modifier.semantics { contentDescription = label; role = Role.Button }
+                else Modifier,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize))
+    }
+}
+
+/** The one Back button: top left of every page that has one (title pages, Settings pages, setup). */
+@Composable
+fun BackButton(modifier: Modifier = Modifier, overArt: Boolean = false, onClick: () -> Unit) =
+    AppIconButton(AppIcons.ArrowBack, "Back", modifier, background = if (overArt) GlassFill else Palette.SurfaceHigh, onClick = onClick)
