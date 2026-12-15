@@ -155,6 +155,9 @@ data class TmdbEpisode(
 }
 
 @Serializable
+internal data class TmdbRuntime(val runtime: Int? = null)
+
+@Serializable
 internal data class TmdbSeasonRef(@SerialName("season_number") val number: Int = 0)
 
 @Serializable
@@ -431,6 +434,15 @@ class Tmdb(
     /** A title's own record ("tv/1399" or "movie/603"): name, year, poster, overview. */
     suspend fun details(showId: String): TmdbItem = withContext(Dispatchers.IO) {
         json.decodeFromString<TmdbItem>(get(showId, mapOf("language" to "en-US"))).copy(mediaType = showId.substringBefore('/'))
+    }
+
+    /**
+     * How long a movie ("movie/603") or one episode of a show ("tv/1399", [season], [episode])
+     * runs, in minutes, or null when TMDB doesn't say.
+     */
+    suspend fun runtimeMinutes(showId: String, season: Int? = null, episode: Int? = null): Int? = withContext(Dispatchers.IO) {
+        val path = if (showId.startsWith("tv/") && season != null && episode != null) "$showId/season/$season/episode/$episode" else showId
+        json.decodeFromString<TmdbRuntime>(get(path)).runtime?.takeIf { it > 0 }
     }
 
     /** TMDB's id ("tv/1399") for an IMDb id, or null. */
