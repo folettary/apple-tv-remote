@@ -2267,7 +2267,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /**
      * Which of your apps has each season of a series, from TMDB's where-to-watch by season (free):
      * a show can stream on an app for only some seasons (From's first three on Netflix, its newest
-     * only on MGM+). A season TMDB couldn't answer for is left out (not "on none of your apps").
+     * only on MGM+). Every way TMDB lists for the season, yours (included) and paid (rent, buy, apps
+     * you lack), so a season listed only to buy reads as "not on your apps" (SpongeBob's newest).
+     * A season TMDB couldn't answer for is left out; one it lists nothing for maps to an empty list
+     * (unknown, not "on none of your apps").
      */
     suspend fun seasonApps(showId: String, seasons: Collection<Int>): Map<Int, List<WatchOption>> {
         val t = tmdb ?: return emptyMap()
@@ -2283,7 +2286,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                         if (raw != null) break
                         delay(400L * (attempt + 1))
                     }
-                    raw?.let { n to providerOptions(it, showId).filter { o -> o.included } }
+                    raw?.let { n to providerOptions(it, showId) }
                 }
             }.awaitAll().filterNotNull().toMap()
         }
