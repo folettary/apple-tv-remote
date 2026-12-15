@@ -203,10 +203,10 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         st(t)?.nextUp?.options?.none { it.included } != false
     val showsOff = series.filter { st(it)?.phase == Phase.READY && showNotOnApps(it) }.sortedBy { it.title.lowercase() }
     // Newest out first: the latest episode that has come out (Start watching, and the fallback below).
-    fun newestOut(t: SavedTitle): LocalDate {
-        val today = LocalDate.now()
-        return st(t)?.episodes?.mapNotNull { it.airDate }?.filter { !it.isAfter(today) }?.maxOrNull() ?: LocalDate.MIN
-    }
+    // Counted by when it's really out (a Tuesday-listed episode out 9 PM Monday is out Monday), never
+    // by its listed day, which can still be tomorrow for an episode you can watch now.
+    fun newestOut(t: SavedTitle): LocalDate = ArrivalOrder.newestOutDay(st(t)?.episodes.orEmpty())
+    fun newestOutAt(t: SavedTitle): java.time.Instant? = ArrivalOrder.newestOutAt(st(t)?.episodes.orEmpty())
     val ready = series.filter { st(it)?.phase == Phase.READY && it !in showsOff }
         .sortedByDescending { newestOut(it) }
     // Grouped by what you can do, never by how a season is released (that's a line on the card):
@@ -242,7 +242,16 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         else movieState[t.id]?.let(DeviceHub::isPaid) == true
     fun playable(t: SavedTitle) = (movieState[t.id] as? DeviceHub.Availability.Streaming)?.options?.firstOrNull { it.included }
     fun watchedMovie(t: SavedTitle) = MOVIE_KEY in t.watched
-    val moviesReady = allMovies.filter { playable(it) != null && !watchedMovie(it) && it !in moviesComing }.sortedByDescending { it.addedAt }
+    // When a title just arrived (moved over from This week or Coming up), for putting it first: a show
+    // when its newest episode came out, a movie when it showed up on your apps. Null once you've
+    // watched it since, or after a week.
+    fun arrivedAt(t: SavedTitle): java.time.Instant? =
+        if (t.isSeries) ArrivalOrder.arrivedAt(newestOutAt(t), t.lastWatchedAt)
+        else ArrivalOrder.arrivedAt(t.readyAt?.let(java.time.Instant::ofEpochMilli), t.lastWatchedAt)
+    val moviesReady = ArrivalOrder.arrivalsFirst(
+        allMovies.filter { playable(it) != null && !watchedMovie(it) && it !in moviesComing }, ::arrivedAt,
+        compareByDescending { it.addedAt },
+    )
     val moviesWatched = allMovies.filter { watchedMovie(it) && it !in moviesComing }.sortedBy { it.title.lowercase() }
     val movies = allMovies.filter { it !in moviesComing && it !in moviesReady && it !in moviesWatched }.sortedBy { it.title.lowercase() }
     // All, Shows and Movies are pages you swipe between, under the same big titles as Discover.
@@ -266,25 +275,20 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             fun started(t: SavedTitle) = t.watched.any { it != MOVIE_KEY }
             // Continue watching, in three groups:
             //  1. Just arrived: a new episode came out in the last 7 days and you haven't watched
-            //     since (what just moved over from This week), newest first. It stays up front
-            //     until you play or mark something in it, or the week is over.
+            //     since (what just moved over from This week), the one that came out last first.
+            //     It stays up front until you play or mark something in it, or the week is over.
             //  2. What you watched most recently (Play here, a watched mark, or the Apple TV playing it).
             //  3. The rest, newest out first.
-            val today = LocalDate.now()
-            fun justArrived(t: SavedTitle): Boolean {
-                val out = newestOut(t)
-                if (out == LocalDate.MIN || ChronoUnit.DAYS.between(out, today) > 6) return false
-                val outAt = out.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-                return (t.lastWatchedAt ?: Long.MIN_VALUE) < outAt
-            }
-            val readyNow = if (showShows) ready.filter { started(it) }
-                .sortedWith(
-                    compareBy<SavedTitle> { if (justArrived(it)) 0 else if (it.lastWatchedAt != null) 1 else 2 }
-                        .thenByDescending { if (justArrived(it)) 0L else it.lastWatchedAt ?: 0L }
-                        .thenByDescending { newestOut(it) },
-                )
+            val readyNow = if (showShows) ArrivalOrder.arrivalsFirst(
+                ready.filter { started(it) }, ::arrivedAt,
+                compareBy<SavedTitle> { if (it.lastWatchedAt != null) 0 else 1 }
+                    .thenByDescending { it.lastWatchedAt ?: 0L }
+                    .thenByDescending { newestOut(it) },
+            )
                 else emptyList()
-            val startNow = (if (showShows) ready.filterNot { started(it) } else emptyList()) + (if (showMovies) moviesReady else emptyList())
+            // Start watching: shows, then movies, as before; but a premiere or movie that just arrived goes first.
+            val startNow = ((if (showShows) ready.filterNot { started(it) } else emptyList()) + (if (showMovies) moviesReady else emptyList()))
+                .let { l -> val at = l.withIndex().associate { it.value.id to it.index }; ArrivalOrder.arrivalsFirst(l, ::arrivedAt, compareBy { at[it.id] ?: 0 }) }
             // Everything with a date that you have nothing waiting on, shows and movies alike. Within a week
             // it's "This week" (soonest first); later dates wait in Coming up and slide over as they near.
             fun dateOf(t: SavedTitle) = if (t.isSeries) st(t)?.nextDate else coming(t)?.date
