@@ -65,7 +65,7 @@ fun RemotePager(hub: DeviceHub) {
                 hub.activeName.uppercase(), style = SectionLabel, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.mayShorten().padding(start = 16.dp, top = 6.dp, end = 80.dp)
-                    .clip(RoundedCornerShape(8.dp)).clickable { Haptics.tick(); pickRoom.value = true }
+                    .clip(Corners.Small).clickable { Haptics.tick(); pickRoom.value = true }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             )
             // Same big sliding titles as Discover and My List, and the same TV button (house under it) on the right.
@@ -90,14 +90,12 @@ fun RemotePager(hub: DeviceHub) {
 /** A room with nothing set up yet: one clear way forward. */
 @Composable
 private fun EmptyRoom(hub: DeviceHub) {
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("No devices in ${hub.activeName} yet", style = MaterialTheme.typography.titleMedium, color = Palette.Text)
-        Text("Add an Apple TV, a TV or a Sonos to control them here.", style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
-        AppButton(onClick = { AddTv.open(hub, hub.activeTvId.value) }) { Text("Add a device") }
+    Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+        EmptyState(
+            "No devices in ${hub.activeName} yet",
+            "Add an Apple TV, Roku, Fire TV, Google TV, Samsung TV or Sonos to control it here.",
+            icon = AppIcons.SettingsRemote, action = "Add a device",
+        ) { AddTv.open(hub, hub.activeTvId.value) }
     }
 }
 

@@ -140,7 +140,7 @@ internal fun Secondary(text: String, onClick: () -> Unit) {
 @Composable
 internal fun Working(text: String) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(18.dp),
+        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BusyDot(11.dp)
@@ -152,7 +152,7 @@ internal fun Working(text: String) {
 @Composable
 internal fun Success(text: String) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Green.copy(alpha = 0.12f)).padding(18.dp),
+        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Green.copy(alpha = 0.12f)).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(AppIcons.CheckCircle, null, tint = Palette.Green)
@@ -165,15 +165,15 @@ internal fun Success(text: String) {
 internal fun Problem(text: String) {
     Text(
         text,
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Red.copy(alpha = 0.12f)).padding(18.dp),
+        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Red.copy(alpha = 0.12f)).padding(18.dp),
     )
 }
 
 @Composable
 internal fun Choice(title: String, subtitle: String, onClick: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface)
-            .border(1.dp, Palette.Outline, RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(18.dp),
+        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Card).clickable(onClick = onClick).padding(18.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
@@ -183,7 +183,7 @@ internal fun Choice(title: String, subtitle: String, onClick: () -> Unit) {
 @Composable
 internal fun Numbered(vararg lines: String) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(18.dp),
+        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         lines.forEachIndexed { i, line ->
@@ -201,7 +201,7 @@ internal fun Numbered(vararg lines: String) {
 @Composable
 internal fun TextInput(value: String, onChange: (String) -> Unit, placeholder: String, keyboard: KeyboardType = KeyboardType.Text) {
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(18.dp)) {
+    Box(Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.SurfaceHigh).padding(18.dp)) {
         if (value.isEmpty()) Text(placeholder, color = Palette.TextDim)
         BasicTextField(
             value, onChange, singleLine = true,
@@ -219,7 +219,7 @@ internal fun TextInput(value: String, onChange: (String) -> Unit, placeholder: S
 @Composable
 private fun Welcome(onSkip: () -> Unit, onStart: () -> Unit) {
     Spacer(Modifier.height(48.dp))
-    Box(Modifier.size(72.dp).clip(RoundedCornerShape(20.dp)).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(72.dp).clip(Corners.Large).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
         Icon(AppIcons.Tv, null, tint = Palette.Text, modifier = Modifier.size(36.dp))
     }
     Title("Let's set up your remote", "Takes about two minutes. The app finds everything for you; you'll just confirm a couple of things on the TV.")
@@ -331,8 +331,8 @@ private fun PinBoxes(pin: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
         repeat(4) { i ->
             Box(
-                Modifier.size(width = 60.dp, height = 72.dp).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh)
-                    .border(1.dp, if (i == pin.length) Palette.Text else Palette.Outline, RoundedCornerShape(16.dp)),
+                Modifier.size(width = 60.dp, height = 72.dp).clip(Corners.Card).background(Palette.SurfaceHigh)
+                    .border(1.dp, if (i == pin.length) Palette.Text else Palette.Outline, Corners.Card),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(pin.getOrNull(i)?.toString() ?: "", fontSize = 30.sp, fontWeight = FontWeight.SemiBold)

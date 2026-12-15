@@ -73,7 +73,7 @@ private fun sweepPhase(): State<Float> = produceState(0f) {
  * Fills a spot with the loading shimmer. The sweep is laid across the whole screen, not each
  * piece, so a page of skeletons reads as one surface with one light passing over it.
  */
-fun Modifier.skeleton(shape: Shape = RoundedCornerShape(8.dp)): Modifier = composed {
+fun Modifier.skeleton(shape: Shape = Corners.Small): Modifier = composed {
     val phase = sweepPhase()
     val w = LocalConfiguration.current.screenWidthDp * LocalDensity.current.density
     val origin = remember { mutableStateOf(Offset.Zero) }

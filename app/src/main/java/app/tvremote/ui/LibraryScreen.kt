@@ -75,7 +75,7 @@ import java.time.temporal.ChronoUnit
  * then shows that aren't out yet, then everything you're caught up on, then movies.
  */
 @Composable
-fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
+fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (TitleRef) -> Unit) {
     val items by hub.library.items.collectAsState()
     // Watched marks moved to TMDB's episode numbers: say what changed, once.
     val numberingReport by hub.library.numberingReport.collectAsState()
@@ -302,6 +302,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
 
             PullRefresh(refreshing, { refresh() }, Modifier.fillMaxSize()) {
+            // One wording per poster row (see RowTags): kept per page.
+            val rowTags = remember(filter) { RowTags() }
+            androidx.compose.runtime.CompositionLocalProvider(LocalRowTags provides rowTags) {
             // Side margins as content padding (not a clip), so swipe rows can run to the screen's edges.
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (items.isNotEmpty() && ((filter == "tv" && series.isEmpty()) || (filter == "movie" && allMovies.isEmpty()))) item {
@@ -311,16 +314,12 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     )
                 }
                 if (items.isEmpty()) item {
-                    Column(
-                        Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Search in Discover and tap + on a show or movie. New episodes and air dates will show up here.",
-                            color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                    EmptyState(
+                        "Nothing saved yet",
+                        "Tap + on any show or movie in Discover. New episodes and air dates will show up here.",
+                        Modifier.padding(top = 40.dp), icon = AppIcons.VideoLibrary,
+                        action = if (onDiscover != null) "Open Discover" else null, onAction = onDiscover,
+                    )
                 }
 
                 // Every section is a row of posters, like the Apple TV app: what it is at a glance,
@@ -328,7 +327,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 // Ready to watch: shows with a batch waiting and movies on your apps, side by side.
                 if (readyNow.isNotEmpty()) {
                     item { Header(if (filter == "movie") "READY TO WATCH" else "CONTINUE WATCHING") }
-                    posterStrip("readyNow", readyNow) { t, m ->
+                    val readyMost = readyNow.filter { it.isSeries }.maxOfOrNull { st(it)?.unwatched?.size ?: 0 }
+                    posterStrip("readyNow", readyNow, widest = readyMost?.let { "$it TO WATCH" }) { t, m ->
                         if (!t.isSeries) {
                             val opt = playable(t) ?: return@posterStrip
                             // Same shape as a show's card: the app in the strip, one caption line.
@@ -419,8 +419,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             onClick = { onOpen(t.toRef()) },
                         )
                     }
-                    if (filter == "movie") posterRows("startNow", startNow, startCard)
-                    else posterStrip("startNow", startNow, startCard)
+                    val startMost = startNow.filter { it.isSeries }.maxOfOrNull { st(it)?.unwatched?.size ?: 0 }?.let { "$it TO WATCH" }
+                    if (filter == "movie") posterRows("startNow", startNow, startMost, startCard)
+                    else posterStrip("startNow", startNow, startMost, startCard)
                 }
                 // Coming up: show premieres and movies on their way, in one swipeable row by date.
                 // Nothing here can be played yet, so it doesn't get a grid that pushes the page down.
@@ -494,6 +495,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             }
             }
             }
+            }
         }
     }
 }
@@ -542,11 +544,11 @@ private fun Header(text: String, quiet: Boolean = false) {
     // Quiet ones (the end of the page: watched, not on your apps) are smaller and dim.
     val title = text.lowercase().replaceFirstChar { it.uppercase() }
     Row(Modifier.testTag("section:$text").padding(top = if (quiet) 14.dp else 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 4.dp, height = if (quiet) 14.dp else 20.dp).clip(RoundedCornerShape(2.dp))
+        Box(Modifier.size(width = 4.dp, height = if (quiet) 14.dp else 20.dp).clip(Corners.Pill)
             .background(if (quiet) Palette.SurfaceHighest else Palette.Accent))
         Spacer(Modifier.width(10.dp))
-        if (quiet) Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim)
-        else Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.Text, letterSpacing = (-0.2).sp)
+        if (quiet) Text(title, style = QuietSectionTitle, color = Palette.TextDim)
+        else Text(title, style = SectionTitle, color = Palette.Text)
     }
 }
 
@@ -568,7 +570,7 @@ fun ReleaseTag(release: Release?) {
     ) {
         Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(color))
         Spacer(Modifier.width(5.dp))
-        Text(release.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+        Text(release.label, style = TagText, color = color, maxLines = 1)
     }
 }
 
@@ -578,7 +580,7 @@ fun ScheduleTag(schedule: Schedule?) {
     schedule ?: return
     val color = if (schedule == Schedule.TBA) Palette.TextDim else Palette.Text
     Text(
-        schedule.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, softWrap = false,
+        schedule.label, style = TagText, color = color, maxLines = 1, softWrap = false,
         modifier = Modifier.border(1.dp, Palette.Outline, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }
@@ -609,13 +611,16 @@ internal fun dateBadge(d: LocalDate): String {
  * is its own list item, so only the rows on screen are drawn (a long My List stays quick).
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
-    section: String, titles: List<SavedTitle>, card: @Composable (SavedTitle, Modifier) -> Unit,
+    section: String, titles: List<SavedTitle>, widest: String? = null, card: @Composable (SavedTitle, Modifier) -> Unit,
 ) {
     val rows = titles.chunked(3)
     items(rows.size, key = { "$section-${rows[it].first().id}" }) { i ->
-        Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            rows[i].forEach { t -> Box(Modifier.weight(1f)) { card(t, Modifier.fillMaxWidth()) } }
-            repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+        // The whole grid is one "row" for tag wording: every count says TO WATCH, or every one LEFT.
+        androidx.compose.runtime.CompositionLocalProvider(LocalRowKey provides section, LocalRowWidest provides widest) {
+            Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows[i].forEach { t -> Box(Modifier.weight(1f)) { card(t, Modifier.fillMaxWidth()) } }
+                repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
 }
@@ -625,7 +630,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
  * sideways, so a long list never pushes the rest of the page down.
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
-    section: String, titles: List<SavedTitle>, card: @Composable (SavedTitle, Modifier) -> Unit,
+    section: String, titles: List<SavedTitle>, widest: String? = null, card: @Composable (SavedTitle, Modifier) -> Unit,
 ) {
     item(key = "$section-strip") {
         // Three posters and a quarter of a fourth fit before the screen's edge, so the row
@@ -644,7 +649,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
             // Every card in a row takes the same height (strip and one caption line, kept even when
             // empty), so the row never changes height as cards swipe out of view.
             items(titles, key = { it.id }) { t ->
-                androidx.compose.runtime.CompositionLocalProvider(LocalSameHeight provides true) { card(t, Modifier.width(cardWidth)) }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalSameHeight provides true, LocalRowKey provides section, LocalRowWidest provides widest,
+                ) { card(t, Modifier.width(cardWidth)) }
             }
         }
         }
@@ -713,7 +720,7 @@ private fun PosterCard(
     modifier: Modifier = Modifier.width(124.dp),
     onClick: () -> Unit,
 ) {
-    val corners = RoundedCornerShape(if (compact) 10.dp else 14.dp)
+    val corners = if (compact) Corners.Small else Corners.Control
     Column(modifier.clip(corners).clickable(onClick = onClick)) {
         // Badges sit in a solid strip attached under the art, so they never cover the poster's title.
         Column(Modifier.fillMaxWidth().clip(corners)) {
@@ -751,21 +758,21 @@ private fun PosterCard(
         Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
         // The poster already shows the title; only the small strips repeat it as text.
         if (compact) {
-            Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+            Text(title, style = TagText.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp), color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
             return@Column
         }
         if (line1 != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(line1, color = line1Color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).mayShorten())
+            Text(line1, color = line1Color, style = CaptionStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).mayShorten())
             if (dot) {
                 Spacer(Modifier.width(6.dp))
                 Box(Modifier.size(6.dp).clip(CircleShape).background(Palette.Red))
             }
         }
-        if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+        if (line2 != null) Text(line2, color = line2Color, style = CaptionText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
         if (LocalSameHeight.current) {
             // Cards in a row are all poster + strip + one line (extras go on the poster as a flag).
             // Should one lack its line or strip, the room is still kept, at the bottom.
-            if (line1 == null) Text(" ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (line1 == null) Text(" ", style = CaptionStrong, maxLines = 1)
             if (compact && badge == null) PosterStrip(" ", Color.Transparent, compact)
         }
     }
@@ -848,9 +855,9 @@ private fun LibrarySkeleton(hub: DeviceHub) {
 @Composable
 private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
     Row(Modifier.padding(top = 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 4.dp, height = 20.dp).skeleton(RoundedCornerShape(2.dp)))
+        Box(Modifier.size(width = 4.dp, height = 20.dp).skeleton(Corners.Pill))
         Spacer(Modifier.width(10.dp))
-        SkeletonLines(androidx.compose.ui.text.TextStyle(fontSize = 20.sp), Modifier.width(width))
+        SkeletonLines(SectionTitle, Modifier.width(width))
     }
 }
 
@@ -858,12 +865,12 @@ private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
 @Composable
 private fun CardSkeleton(modifier: Modifier) {
     Column(modifier) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
+        Column(Modifier.fillMaxWidth().clip(Corners.Control)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
             Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
         }
         Spacer(Modifier.height(6.dp))
-        SkeletonLines(androidx.compose.ui.text.TextStyle(fontSize = 13.sp), width = 0.6f)
+        SkeletonLines(CaptionStrong, width = 0.6f)
     }
 }
 

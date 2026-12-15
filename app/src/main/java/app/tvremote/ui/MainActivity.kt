@@ -167,7 +167,7 @@ class MainActivity : ComponentActivity() {
                                 when (t) {
                                     0 -> RemotePager(hub)
                                     1 -> WatchScreen(hub, onPerson = { pages = listOf(Page.Actor(it)) }) { openTitle(it) }
-                                    4 -> LibraryScreen(hub) { openTitle(it) }
+                                    4 -> LibraryScreen(hub, onDiscover = { tab = 1 }) { openTitle(it) }
                                     else -> SettingsScreen(hub)
                                 }
                             }
