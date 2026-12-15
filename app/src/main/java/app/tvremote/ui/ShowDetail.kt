@@ -586,12 +586,8 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
             pill = if (left > 0) ({ Badge("$left TO WATCH") }) else if (ep.isNew && note == null) ({ Badge("NEW") }) else null,
             modifier = Modifier.fillMaxWidth(),
         )
-        // One line, so the card is the height its skeleton kept ("Chapter One: The Vanishing of
-        // Will Byers" would wrap); the full title is in the episode's row below, open on this one.
-        Text(
-            "${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
-        )
+        // In full: a long title wraps ("S1 E1 · Chapter One: The Vanishing of Will Byers").
+        Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium)
         if (progress != null && progress.airedCount > 0) {
             // How far behind: a bar and "3 of 15 watched · newest out is S2 E5".
             val done = (progress.watchedCount.toFloat() / progress.airedCount).coerceIn(0f, 1f)
@@ -636,6 +632,9 @@ private fun HeroEpisodeSkeleton(withProgress: Boolean) {
     ) {
         SkeletonLines(SectionLabel, Modifier.width(120.dp))
         SkeletonLines(MaterialTheme.typography.titleMedium, width = 0.75f)
+        // Half a title line more: the title wraps when it's long, so the real card lands within
+        // half a line of this either way.
+        Spacer(Modifier.height(lineHeightOf(MaterialTheme.typography.titleMedium) / 2))
         // Progress bar when you've started it; the line under the title either way
         // ("3 of 15 watched" or "Latest: S2 E8 · Dec 10").
         if (withProgress) Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).skeleton(RoundedCornerShape(50)))

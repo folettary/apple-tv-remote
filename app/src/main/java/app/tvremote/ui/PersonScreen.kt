@@ -137,6 +137,9 @@ fun CastRowSkeleton() {
                     // ("Millie Bobby / Brown"), the longest parts three ("Eleven / Jane / Hopper").
                     SkeletonLines(MaterialTheme.typography.labelMedium, lines = 2, width = 0.9f, lastWidth = 0.6f)
                     SkeletonLines(MaterialTheme.typography.bodySmall, lines = 3, width = 0.8f, lastWidth = 0.5f)
+                    // Half a line more: some parts take four (Stranger Things' cast card is a line
+                    // taller than three), so either way it lands within half a line.
+                    Spacer(Modifier.height(lineHeightOf(MaterialTheme.typography.bodySmall) / 2))
                 }
             }
         }
