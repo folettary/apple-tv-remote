@@ -328,7 +328,8 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
     // live in the big titles above the pages. The compact quick remote keeps its own name row.
     if (!compact) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
+            val chipScroll = rememberScrollState()
+            Row(Modifier.weight(1f).keepsSideSwipes(chipScroll).horizontalScroll(chipScroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
             Spacer(Modifier.width(8.dp))
             AppsButton(hub); Spacer(Modifier.width(8.dp))
             PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
@@ -342,7 +343,8 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
             PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
         }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
+        val chipScroll = rememberScrollState()
+        Row(Modifier.keepsSideSwipes(chipScroll).horizontalScroll(chipScroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
     }
 }
 
@@ -608,8 +610,9 @@ internal fun InputBar(hub: DeviceHub, inputs: List<Pair<String, String>>, pinned
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val inputScroll = rememberScrollState()
         Row(
-            Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).horizontalScroll(rememberScrollState()),
+            Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).keepsSideSwipes(inputScroll).horizontalScroll(inputScroll),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             inputs.forEach { (input, label) ->

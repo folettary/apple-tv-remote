@@ -268,6 +268,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             Modifier.fillMaxSize().testTag("reveal:open").graphicsLayer { alpha = entrance.value; translationY = (1f - entrance.value) * 8.dp.toPx() },
             beyondViewportPageCount = 2, key = { it },
         ) { page ->
+            // Swipe rows keep their own swipes, and a mostly up/down drag never turns the page (SwipeRows.kt).
+            DirectionLockedPage {
             val filter = filters[page]
             val showShows = filter != "movie"
             val showMovies = filter != "tv"
@@ -491,6 +493,7 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 item { Spacer(Modifier.height(24.dp)) }
             }
             }
+            }
         }
     }
 }
@@ -629,10 +632,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
         // clearly swipes (see [stripCardWidth]).
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cardWidth = stripCardWidth(maxWidth)
+        val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
         LazyRow(
             // Runs past the page's side margins to the screen's edges; the first poster still
-            // lines up with the page.
-            Modifier.requiredWidth(maxWidth + 40.dp),
+            // lines up with the page. Keeps its swipes, even at its ends (never turns the page).
+            Modifier.requiredWidth(maxWidth + 40.dp).keepsSideSwipes(rowState).testTag("strip:$section"),
+            state = rowState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(StripGap), verticalAlignment = Alignment.Top,
         ) {
@@ -669,7 +674,8 @@ private fun SmallPosterStrip(
     retry: (SavedTitle) -> Boolean = { false },
     onOpen: (SavedTitle) -> Unit,
 ) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LazyRow(Modifier.keepsSideSwipes(rowState), state = rowState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(titles, key = { it.id }) { t ->
             PosterCard(t.poster, t.title, compact = true, dim = true, paid = paid(t), retry = retry(t), modifier = Modifier.width(76.dp)) { onOpen(t) }
         }
