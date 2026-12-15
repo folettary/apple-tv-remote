@@ -367,20 +367,111 @@ class StreamingSearch(
 
 /** How well a title matches what was typed, 0-100. */
 object Ranking {
-    private fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+    private val small = setOf("of", "the", "and", "a", "an", "in", "on", "to", "for", "at", "with")
+
+    /** Lowercase words with punctuation gone, "&" read as "and", and a leading "the"/"a" dropped. */
+    internal fun norm(s: String) = s.lowercase().replace("&", " and ").replace("+", " plus ")
+        .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
         .removePrefix("the ").removePrefix("a ")
 
+    /**
+     * How well [query] names [title], 0-100: exact 100, abbreviation of it ("SVU" for "Law & Order:
+     * Special Victims Unit", "GOT", "HIMYM") 80, start of it 75, the title with a typo or two 70,
+     * every typed word found (as a word start, a typo of one or an abbreviation of a run of words)
+     * 55, or 50 when a typo was needed, a piece of it 45, else 10.
+     */
     fun match(query: String, title: String): Int {
         val q = norm(query)
         val t = norm(title)
         if (q.isEmpty()) return 0
         val words = t.split(' ')
+        val qWords = q.split(' ')
         return when {
             t == q -> 100
+            q.length >= 3 && ' ' !in q && isAbbreviation(q, title) -> 80
             t.startsWith(q) -> 75
-            q.split(' ').all { qw -> words.any { it.startsWith(qw) } } -> 55
+            q.length >= 5 && close(q, t, if (q.length >= 8) 2 else 1) -> 70
+            qWords.all { qw -> words.any { it.startsWith(qw) } || initialsOfRun(qw, words) } -> 55
+            qWords.all { qw -> words.any { it.startsWith(qw) || typo(qw, it) } || initialsOfRun(qw, words) } -> 50
             t.contains(q) -> 45
             else -> 10
         }
+    }
+
+    /** [q] is the initials of the whole title, or of the part before or after a colon or dash. */
+    private fun isAbbreviation(q: String, title: String): Boolean {
+        if (q.length > 8) return false
+        val parts = listOf(title) + title.split(':', '-', '\u2013', '\u2014').let { if (it.size > 1) it else emptyList() }
+        return parts.any { part ->
+            // Here a leading "the" counts: "TWD" is The Walking Dead.
+            val w = part.lowercase().replace("&", " and ").replace(Regex("[^a-z0-9 ]"), " ").split(' ').filter { it.isNotEmpty() }
+            if (w.size < 2) return@any false
+            val all = w.joinToString("") { it.take(1) }
+            val big = w.filter { it !in small }.joinToString("") { it.take(1) }
+            q == all || q == big || (w.first() == "the" && q == all.drop(1))
+        }
+    }
+
+    /** [qw] spells the first letters of 2+ title words in a row ("svu" in "law and order special victims unit"). */
+    private fun initialsOfRun(qw: String, words: List<String>): Boolean {
+        if (qw.length < 3 || qw.length > 6 || qw.any { it.isDigit() }) return false
+        val firsts = words.joinToString("") { it.take(1) }
+        return words.size >= qw.length && firsts.contains(qw)
+    }
+
+    /** One wrong, missing, extra or swapped letter in a word of 4+ letters (two from 8). */
+    private fun typo(qw: String, word: String): Boolean {
+        if (qw.length < 4) return false
+        val max = if (qw.length >= 8) 2 else 1
+        // The word may still be being typed: compare with the start of the title word too.
+        return close(qw, word, max) || (word.length > qw.length && close(qw, word.take(qw.length), max))
+    }
+
+    /** Damerau-Levenshtein distance of [a] and [b] is at most [max]. */
+    internal fun close(a: String, b: String, max: Int): Boolean {
+        if (kotlin.math.abs(a.length - b.length) > max) return false
+        val d = Array(a.length + 1) { IntArray(b.length + 1) }
+        for (i in 0..a.length) d[i][0] = i
+        for (j in 0..b.length) d[0][j] = j
+        for (i in 1..a.length) for (j in 1..b.length) {
+            val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+            d[i][j] = minOf(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+            if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d[i][j] = minOf(d[i][j], d[i - 2][j - 2] + 1)
+        }
+        return d[a.length][b.length] <= max
+    }
+
+    /**
+     * Abbreviations people type that TMDB doesn't know: what to search for instead (as well).
+     * Ones TMDB finds on its own, or that are a title's initials (SVU, TWD, HIMYM, LOTR), need no entry.
+     */
+    private val aliases = mapOf(
+        "got" to "game of thrones", "hotd" to "house of the dragon", "tlou" to "the last of us",
+        "bcs" to "better call saul", "iasip" to "always sunny in philadelphia", "oitnb" to "orange is the new black",
+        "ahs" to "american horror story", "tbbt" to "the big bang theory", "snl" to "saturday night live",
+        "gbbo" to "great british bake off", "rop" to "the rings of power", "aot" to "attack on titan",
+        "tng" to "star trek the next generation", "ds9" to "star trek deep space nine", "b99" to "brooklyn nine-nine",
+        "hp" to "harry potter", "sw" to "star wars", "mcu" to "marvel",
+    )
+
+    /** What [query] is short for, if it's a known abbreviation ("got" is "game of thrones"). */
+    fun alias(query: String): String? = aliases[norm(query).replace(" ", "")]
+
+    /**
+     * A second, looser search to try when the first found nothing that matches well: "&" for
+     * "and", without a trailing abbreviation or the word most likely mistyped. Null when there's
+     * nothing looser to try.
+     */
+    fun loosen(query: String): String? {
+        val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val out = when {
+            words.size >= 3 && words.last().length <= 5 -> words.dropLast(1)
+            // Two or more words: drop the longest (the later one on a tie), where a typo most likely is.
+            words.size >= 2 -> words.toMutableList().also { it.removeAt(it.indices.last { i -> it[i].length == it.maxOf { w -> w.length } }) }
+            // One word: its start, where typos are rare (TMDB matches the start of a word).
+            words.size == 1 && words[0].length >= 5 -> listOf(words[0].take(maxOf(4, (words[0].length * 3 + 4) / 5)))
+            else -> return null
+        }.joinToString(" ") { if (it.equals("and", true)) "&" else it }
+        return out.takeIf { it.length >= 2 && !it.equals(query.trim(), true) }
     }
 }
