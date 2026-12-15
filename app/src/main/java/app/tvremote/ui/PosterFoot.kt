@@ -56,21 +56,36 @@ fun PosterFoot(
         )
         // Dims the blur so the logos stand out; without a blur (old Android) it's darker still.
         Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = if (blurs) 0.36f else 0.68f)))
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = if (compact) 4.dp else 5.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // The tag takes what the logos leave; a long one shortens ("FRI · 4 DAYS" to "FRI").
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (tag != null && tag.isNotBlank()) FootTag(tag, tagColor, compact = compact)
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val pad = if (compact) 4.dp else 5.dp
+            // The words come first: logos only take the room the words can spare at their
+            // smallest (short form, smallest size), so a count or date is never cut short.
+            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val logo = (if (compact) 14 else 16).dp
+            val most = if (compact) 1 else 3
+            val shown = if (tag.isNullOrBlank()) most else with(density) {
+                val base = if (compact) 9.5f else 10.5f
+                val small = (base * 0.85f / density.fontScale.coerceAtLeast(1f)).sp
+                val words = shorterTag(tag) ?: tag
+                val tagW = measurer.measure(words, TagText.copy(fontSize = small), softWrap = false, maxLines = 1).size.width.toDp() +
+                    (if (compact) 8.dp else 12.dp) + 2.dp
+                val room = maxWidth - pad * 2 - tagW - (if (paid != null) logo + 3.dp else 0.dp)
+                (room / (logo + 3.dp)).toInt().coerceIn(0, most)
             }
-            if (paid != null) { Spacer(Modifier.width(3.dp)); paid() }
-            // With words to show, one logo, so the words keep room (the title page lists every
-            // app); with none, up to three.
-            val most = if (compact || !tag.isNullOrBlank()) 1 else 3
-            options.distinctBy { it.serviceName }.take(most).forEach { o ->
-                Spacer(Modifier.width(3.dp))
-                ServiceBadge(o, if (compact) 14 else 16)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // The tag takes what the logos leave; a long one shortens ("FRI · 4 DAYS" to "FRI").
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (tag != null && tag.isNotBlank()) FootTag(tag, tagColor, compact = compact)
+                }
+                if (paid != null) { Spacer(Modifier.width(3.dp)); paid() }
+                options.distinctBy { it.serviceName }.take(shown).forEach { o ->
+                    Spacer(Modifier.width(3.dp))
+                    ServiceBadge(o, if (compact) 14 else 16)
+                }
             }
         }
     }
