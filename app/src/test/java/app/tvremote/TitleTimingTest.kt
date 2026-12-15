@@ -77,9 +77,8 @@ class TitleTimingTest {
         time("cached Yellowstone episodes()") { hub.library.episodes("tv/73586", null, "Yellowstone") }
 
         // Pictures: a poster and a cast headshot straight from TMDB's image server.
-        val http = okhttp3.OkHttpClient()
         for (u in listOf("https://image.tmdb.org/t/p/w342/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", "https://image.tmdb.org/t/p/w185/rweIrveL43TaxUN0akQEaAXL6x0.jpg")) {
-            time("image GET ${u.takeLast(12)}") { http.newCall(okhttp3.Request.Builder().url(u).build()).execute().use { it.body?.bytes()?.size } }
+            time("image GET ${u.takeLast(12)}") { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { java.net.URL(u).openStream().use { it.readBytes().size } } }
         }
     }
 }
