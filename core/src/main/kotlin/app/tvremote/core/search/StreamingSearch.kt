@@ -350,6 +350,7 @@ class StreamingSearch(
                 )
             }
             .distinctBy { Triple(it.serviceId, it.kind, it.channel) }
+            .let(::oneEachApp)
             .sortedWith(
                 compareBy<WatchOption> { if (it.included) 0 else 1 }
                     // A title's own app beats reaching it through Hulu in Disney+.

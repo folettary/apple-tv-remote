@@ -67,3 +67,23 @@ data class MyApps(
             .replace(Regex("\\s+"), " ")
     }
 }
+
+/**
+ * One Play per app: two ways into the same app of yours (Prime Video and "Prime Video with Ads",
+ * or a subscription and a free listing of the same title) are one button. The one with a link
+ * is kept, in the place of the first. A channel inside the app (MGM+ in Prime Video), a Hulu title
+ * in Disney+, a YouTube TV recording and anything you'd pay for stay separate, since they're
+ * labelled differently. Shows, movies and episodes alike.
+ */
+fun oneEachApp(options: List<WatchOption>): List<WatchOption> {
+    if (options.size < 2) return options
+    fun key(o: WatchOption) = Triple(o.serviceId, o.channel, o.viaHulu || o.throughHulu)
+    val mine = options.filter { it.included && !it.recording }
+    if (mine.distinctBy(::key).size == mine.size) return options
+    val best = mine.groupBy(::key).mapValues { (_, l) -> l.firstOrNull { it.url.isNotBlank() } ?: l.first() }
+    val seen = HashSet<Triple<String, String?, Boolean>>()
+    return options.mapNotNull { o ->
+        if (!o.included || o.recording) o
+        else if (seen.add(key(o))) best.getValue(key(o)) else null
+    }
+}

@@ -1,5 +1,6 @@
 package app.tvremote.devices
 
+import app.tvremote.core.search.oneEachApp
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -2250,6 +2251,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             // The plain app before a channel inside it, then one of each.
             .sortedBy { if (it.channel != null) 1 else 0 }
             .distinctBy { it.serviceId to it.kind }
+            // Prime Video and "Prime Video with Ads" are one app of yours: one Play.
+            .let(::oneEachApp)
             .sortedWith(
                 compareBy<WatchOption> { if (it.included) 0 else 1 }
                     // Your apps in your order; Hulu-in-Disney+ only after a title's own app.
