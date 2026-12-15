@@ -103,10 +103,16 @@ object People {
             c.contains("archive footage") || c == "host" || c.startsWith("host ")
     }
 
-    /** People from a search: actors only, the best-known first, at most [max]. */
-    fun actors(hits: List<TmdbPersonHit>, max: Int = 3): List<Person> =
+    /**
+     * People from a search: actors only, at most [max]. With the typed [query], only names that
+     * really match it (every word, a typo allowed) are kept, closest and best-known first.
+     */
+    fun actors(hits: List<TmdbPersonHit>, max: Int = 3, query: String? = null): List<Person> =
         hits.filter { it.mediaType == "person" && !it.adult && it.department == "Acting" && !it.name.isNullOrBlank() }
-            .sortedByDescending { it.popularity }
+            .map { it to (query?.let { q -> Ranking.match(q, it.name!!) } ?: 0) }
+            .filter { (_, m) -> query == null || m >= 50 }
+            .sortedByDescending { (h, m) -> m + minOf(60.0, kotlin.math.ln(1 + h.popularity) * 12.0) }
+            .map { it.first }
             .take(max)
             .map { h ->
                 Person(

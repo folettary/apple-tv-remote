@@ -2726,9 +2726,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 runCatching {
                     if (t != null) {
                         // The same search call lists matching actors too (shown above the titles).
-                        val (titles, people) = t.searchWithPeople(query)
+                        val saved = library.items.value.map { it.id }.toSet()
+                        val (titles, people) = t.smartSearch(query, saved)
                         synchronized(searchCache) { if (peopleCache.size > 60) peopleCache.clear(); peopleCache[query.lowercase()] = people }
-                        Tmdb.rank(query, titles).take(12)
+                        titles.take(12)
                             .map { item -> async { item.toShow().let { s -> SearchHit(s, tmdbOptions(s.id)) } } }.awaitAll()
                     } else searchClient().searchTitle(query, myApps)
                 }

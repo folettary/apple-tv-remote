@@ -245,7 +245,22 @@ class Tmdb(
     suspend fun searchWithPeople(query: String): Pair<List<TmdbItem>, List<Person>> = withContext(Dispatchers.IO) {
         val body = get("search/multi", mapOf("query" to query, "include_adult" to "false", "language" to "en-US", "page" to "1"))
         val titles = json.decodeFromString<TmdbPage>(body).results.filter { it.mediaType == "tv" || it.mediaType == "movie" }
-        titles to People.actors(json.decodeFromString<TmdbPeoplePage>(body).results)
+        titles to People.actors(json.decodeFromString<TmdbPeoplePage>(body).results, query = query)
+    }
+
+    /**
+     * Discover's search: titles ranked best first (see [rank]; [saved] ids get a nudge) and matching
+     * actors. When nothing matches well (a typo, "and" for "&", a trailing abbreviation) it makes one
+     * looser search and merges it in, still ranked against what was typed. Only free TMDB calls.
+     */
+    suspend fun smartSearch(query: String, saved: Set<String> = emptySet()): Pair<List<TmdbItem>, List<Person>> {
+        var (titles, people) = searchWithPeople(query)
+        val weak = people.isEmpty() && titles.none { Ranking.match(query, it.name ?: it.title ?: "") >= 50 }
+        val looser = if (weak) Ranking.loosen(query) else null
+        if (looser != null) runCatching { searchWithPeople(looser) }.getOrNull()?.let { (more, _) ->
+            titles = titles + more.filter { m -> titles.none { it.id == m.id && it.mediaType == m.mediaType } }
+        }
+        return rank(query, titles, saved) to people
     }
 
     /** An actor and their acting roles in shows and movies, newest first. */
@@ -585,23 +600,27 @@ class Tmdb(
         }
 
         /**
-         * Ranks title-search results: how well the title matches what was typed, how popular it is
-         * right now, its rating and how recent it is.
+         * Best first. How well the title matches counts most, but popularity counts enough that a
+         * famous show found by its abbreviation or a typo beats an obscure title that happens to
+         * contain the typed letters. Titles on My List ([saved] ids like "tv/2734") get a nudge.
          */
-        fun rank(query: String, items: List<TmdbItem>): List<TmdbItem> {
+        fun rank(query: String, items: List<TmdbItem>, saved: Set<String> = emptySet()): List<TmdbItem> {
             val nowYear = java.time.Year.now().value
             return items.withIndex().sortedByDescending { (i, it) ->
                 val title = it.name ?: it.title ?: ""
                 var score = Ranking.match(query, title).toDouble()
-                score += minOf(40.0, kotlin.math.ln(1 + it.popularity) * 7.0)
+                score += minOf(60.0, kotlin.math.ln(1 + it.popularity) * 12.0)
                 if (it.voteCount >= 20) score += (it.voteAverage - 6.0) * 3.0
                 val year = (it.firstAirDate ?: it.releaseDate)?.take(4)?.toIntOrNull()
+                // Out for a while and hardly anyone rated it: a home video, a short or a stub entry.
+                if (it.voteCount < 5 && (year == null || year < nowYear)) score -= 10.0
                 if (year != null) score += when {
                     year > nowYear -> 4.0
                     year >= nowYear - 2 -> 8.0
                     year >= nowYear - 10 -> 3.0
                     else -> 0.0
                 }
+                if ("${if (it.isSeries()) "tv" else "movie"}/${it.id}" in saved) score += 15.0
                 score - i * 0.5
             }.map { it.value }
         }
