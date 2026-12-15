@@ -598,8 +598,6 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
             // Only a recent date says something; "Released Mar 9" on a backlog episode doesn't.
             ep.airDate?.takeIf { !it.isBefore(LocalDate.now().minusDays(7)) }?.let { Text(friendlyDate(it), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
         }
-        // None of your apps has it (SpongeBob's newest season, only to buy): say so, not just "Buy".
-        if (!best.included) Text(notOnYourAppsNote(ep.options), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(6.dp))
         var choosing by remember(ep.key) { mutableStateOf(false) }
         PlayPill(best) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) }
@@ -755,7 +753,9 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
             // Paying says so on the button: "Buy on Prime Video" with its price, never "Play on".
             val verb = when (opt.kind) { "buy" -> "Buy"; "rent" -> "Rent"; else -> "Play" }
             Text("$verb on ${opt.serviceName}", color = fg, fontWeight = FontWeight.SemiBold)
-            val sub = if (opt.kind == "buy" || opt.kind == "rent") opt.price?.let(::priceText) else opt.label
+            // None of your apps has it (SpongeBob's newest season, only to buy): the button says so,
+            // in its second line, so the card keeps its height (no jump from its skeleton).
+            val sub = if (opt.kind == "buy" || opt.kind == "rent") listOfNotNull("Not on your apps", opt.price?.let(::priceText)).joinToString(" · ") else opt.label
             if ((!opt.included || opt.viaHulu || opt.channel != null) && sub != null) Text(sub, color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
         }
         Icon(AppIcons.PlayArrow, null, tint = fg)
