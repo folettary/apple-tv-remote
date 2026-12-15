@@ -580,7 +580,7 @@ class Library(context: Context, private val hub: DeviceHub) {
         // Asked twice at once (the show's list and its availability answer): one TVmaze look.
         // As with the episode list: a page you're looking at doesn't wait on a background look.
         val lane = laneOfCaller()
-        val bg = lane[BackgroundWork] != null
+        val bg = lane[BackgroundWork.Key] != null
         val job = synchronized(mazeLoading) {
             mazeLoading[showId]?.takeIf { it.second.isActive && (bg || !it.first) }?.second ?: rebuildScope.async(lane) {
                 mazeSeriesNow(showId, imdbId, title, firstAirDate, bg).also { mazeSeriesCache[showId] = System.currentTimeMillis() to it }
@@ -801,7 +801,7 @@ class Library(context: Context, private val hub: DeviceHub) {
         // A page you're looking at never waits on a background build (My List's re-check, which
         // queues behind every other show): it builds in its own lane. Background asks share either.
         val lane = laneOfCaller()
-        val bg = lane[BackgroundWork] != null
+        val bg = lane[BackgroundWork.Key] != null
         val nowKey = "$showId|$allowPaid|now"
         val key = if (bg) "$showId|$allowPaid|later" else nowKey
         val job = synchronized(inFlight) {

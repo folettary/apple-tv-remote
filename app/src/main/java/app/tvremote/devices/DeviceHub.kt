@@ -2351,7 +2351,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         seriesMem[id]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.let { return it.second }
         // A page you're looking at doesn't wait on a background fetch of the same show: it fetches in its own lane.
         val lane = laneOfCaller()
-        val bg = lane[BackgroundWork] != null
+        val bg = lane[BackgroundWork.Key] != null
         val job = synchronized(seriesLoading) {
             seriesLoading[id]?.takeIf { it.second.isActive && (bg || !it.first) }?.second ?: scope.async(lane) { tmdbCall { t.series(n) } }.also { d ->
                 seriesLoading[id] = bg to d
