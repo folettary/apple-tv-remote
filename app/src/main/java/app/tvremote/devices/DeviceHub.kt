@@ -1127,7 +1127,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * start volume (Settings), or back to the level it had. Only rooms with a Sonos; the HDMI
      * press only with an Apple TV.
      *
-     * Setting the level once wasn't enough (Ryan, Dec 13: it only sometimes held). While the TV
+     * The level is reached with HDMI presses where there's an Apple TV (stepSonosOverHdmi), over
+     * Wi-Fi otherwise. Setting the level once wasn't enough (Ryan, Dec 13: it only sometimes held). While the TV
      * and Sonos finish their HDMI handshake, which can take many seconds after the picture is
      * up, the Sonos can be set to another level or muted over HDMI. So after setting it, the
      * Sonos is watched for [START_GUARD_MS] and the level is put back if it drops below the
@@ -1154,8 +1155,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (target == null) { l.sonos.refresh(); note("Nothing to set"); saveStartLog(l.dp, log); return }
 
         suspend fun apply(why: String) {
+            // Over HDMI first, so the TV's own idea of the volume moves with the Sonos (see stepSonosOverHdmi).
+            if (l.dp.atvCredentials != null) {
+                val got = runCatching { stepSonosOverHdmi(l, target, ::note) }.getOrNull()
+                if (got != null) { note("Stepped to $got over HDMI ($why)"); return }
+            }
             val r = runCatching { l.sonos.setNow(target); if (l.sonos.mutedNow() == true) l.sonos.setMuted(false) }
-            note(if (r.isSuccess) "Set $target ($why)" else "Set $target failed ($why): ${r.exceptionOrNull()?.message}")
+            note(if (r.isSuccess) "Set $target over Wi-Fi ($why)" else "Set $target failed ($why): ${r.exceptionOrNull()?.message}")
         }
         apply("first")
         // Watch for the TV's own volume sync overriding it; stop as soon as you touch the volume.
@@ -1172,6 +1178,37 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     private val START_GUARD_MS = 45_000L
+
+    /**
+     * Moves the Sonos to [target] with volume presses through the Apple TV over HDMI, reading the
+     * Sonos after each press, and returns where it ended up (null if HDMI presses don't move it).
+     *
+     * Why not just set the level over Wi-Fi: the TV keeps its own volume for the soundbar and
+     * after power-on that's silent (0 or muted). A Wi-Fi set changes the number the Sonos reports
+     * but the sound stays off, and the next HDMI volume press puts the Sonos back to the TV's
+     * value (Ryan, Dec 15: app said 27, no sound, first press showed 0). Stepping over HDMI moves
+     * the TV's value and the Sonos together, the same as holding volume up on the Siri remote.
+     */
+    private suspend fun stepSonosOverHdmi(l: RoomLinks, target: Int, note: (String) -> Unit): Int? {
+        var now = l.sonos.levelNow() ?: return null
+        var presses = 0
+        var stuck = 0
+        var lastDir = 0
+        while (presses < 80) {
+            val diff = target - now
+            if (kotlin.math.abs(diff) <= 1) break
+            val dir = if (diff > 0) 1 else -1
+            if (lastDir != 0 && dir != lastDir && kotlin.math.abs(diff) <= 2) break // one step would overshoot
+            val batch = if (kotlin.math.abs(diff) > 8) 3 else 1
+            l.appleTv.withClient { atv -> repeat(batch) { atv.press(if (dir > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) } }
+            presses += batch; lastDir = dir
+            delay(400)
+            val read = l.sonos.levelNow() ?: return null
+            if (read == now) { if (++stuck >= 4) { note("HDMI presses aren't moving the Sonos (at $now)"); return null } } else stuck = 0
+            now = read
+        }
+        return now
+    }
 
     private fun clock() = java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US).format(java.util.Date())
     private fun saveStartLog(dp: DevicePrefs, log: CharSequence) { dp.startVolumeLog = log.toString().trimEnd() }
