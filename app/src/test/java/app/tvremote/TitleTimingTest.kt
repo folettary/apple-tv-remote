@@ -70,6 +70,12 @@ class TitleTimingTest {
                 .map { id -> async(BackgroundWork) { runCatching { hub.library.episodes(id, null, "", allowPaid = false, announce = false) } } }
             kotlinx.coroutines.delay(300)
             coroutineScope {
+                val m = async { time("BUSY tvmaze Breaking Bad (page lane)") { maze.series("tt0903747", "Breaking Bad") } }
+                val sr = async { time("BUSY tmdbSeries Lost") { hub.tmdbSeries("tv/4607") } }
+                val av = async { time("BUSY availability Lost") { hub.availability("tv/4607", null) } }
+                m.await(); sr.await(); av.await()
+            }
+            coroutineScope {
                 val c = async { time("BUSY Yellowstone cast") { hub.cast("tv/73586") } }
                 time("BUSY Yellowstone FULL episodes()") { hub.library.episodes("tv/73586", null, "Yellowstone") }
                 c.await()
