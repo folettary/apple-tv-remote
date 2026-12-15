@@ -27,6 +27,11 @@ class SamsungLink(private val prefs: DevicePrefs, private val scope: CoroutineSc
 
     private val _isOn = MutableStateFlow<Boolean?>(null)
     val isOn: StateFlow<Boolean?> = _isOn
+    private val _answers = MutableStateFlow<Boolean?>(null)
+    /** Whether the TV answered its last check: off but answering is standby (power wakes it at once). */
+    val answers: StateFlow<Boolean?> = _answers
+    /** The app can turn it on from fully off: IP Control, or Wake-on-LAN with its address known. */
+    val canWake: Boolean get() = prefs.tvIpControlToken != null || prefs.tvMac != null
 
     private val mutex = Mutex()
     private var remote: SamsungRemote? = null
@@ -115,10 +120,12 @@ class SamsungLink(private val prefs: DevicePrefs, private val scope: CoroutineSc
 
     suspend fun refreshPower(): Boolean? {
         val info = SamsungTvInfoApi.fetch(ip)
+        val viaIpc = if (info == null) ipControl()?.isPoweredOn() else null
         val on = when {
-            info == null -> ipControl()?.isPoweredOn() ?: false
+            info == null -> viaIpc ?: false
             else -> info.isOn
         }
+        _answers.value = info != null || viaIpc != null
         if (info?.wifiMac != null && prefs.tvMac == null) prefs.tvMac = info.wifiMac
         _isOn.value = on
         return on

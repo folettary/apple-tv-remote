@@ -1169,8 +1169,28 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         noteInput(_activeTvId.value, input)
     }
 
+    private val _poweringOn = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /**
+     * The app just asked the room's devices to turn on: true until the room says it's on (or 20 s),
+     * so status chips say "Waking…" / "Turning on…" instead of a stale "Off".
+     */
+    val poweringOn: kotlinx.coroutines.flow.StateFlow<Boolean> = _poweringOn
+    private var poweringJob: kotlinx.coroutines.Job? = null
+    private fun notePoweringOn() {
+        _poweringOn.value = true
+        poweringJob?.cancel()
+        val room = _activeTvId.value
+        poweringJob = scope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                kotlinx.coroutines.flow.combine(activeOn, appleTv.awake, _activeTvId) { on, atv, r -> on == true && (!hasAppleTv || atv == true) || r != room }.first { it }
+            }
+            _poweringOn.value = false
+        }
+    }
+
     /** Everything on: the Apple TV (if any) and the TV, switched to the Apple TV's input. */
-    fun allOn() = act {
+    fun allOn(): Unit = run { notePoweringOn(); allOnNow() }
+    private fun allOnNow() = act {
         val st = smart
         if (isSmart && st != null) { st.powerOn(); scope.launch { delay(4000); runCatching { st.refreshState() } }; return@act }
         val wasOn = activeOn.value == true
@@ -1214,6 +1234,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun tvInput(input: String) = act { noteInput(_activeTvId.value, input); smart?.goTo(input) ?: tv.setInput(input) }
     fun tvKey(key: String) = act { smart?.tvKey(key) ?: tv.key(key) }
+    /** Types [text] into the search box open on the room's Roku or Fire TV. */
+    fun typeOnTv(text: String) = act { smart?.typeText(text) }
 
     /** Volume from the TV remote page: the Sonos if there is one, otherwise the TV's own volume keys. */
     fun tvVolume(steps: Int) {
@@ -1224,10 +1246,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             else repeat(kotlin.math.abs(steps)) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
         }
     }
-    fun tvPower(on: Boolean) = act {
+    fun tvPower(on: Boolean) = run { if (on) notePoweringOn(); tvPowerNow(on) }
+    private fun tvPowerNow(on: Boolean) = act {
         smart?.let { st -> if (on) st.powerOn() else st.powerOff(); delay(3000); runCatching { st.refreshState() }; return@act }
         if (on) tv.powerOn() else tv.powerOff(); delay(3000); runCatching { tv.refreshPower() } }
-    fun appleTvPower(on: Boolean) = act {
+    fun appleTvPower(on: Boolean) = run { if (on) notePoweringOn(); appleTvPowerNow(on) }
+    private fun appleTvPowerNow(on: Boolean) = act {
         if (!on) atvOffAt = System.currentTimeMillis()
         appleTv.withClient { if (on) it.wake() else it.sleep() }; appleTv.setAwake(on)
     }

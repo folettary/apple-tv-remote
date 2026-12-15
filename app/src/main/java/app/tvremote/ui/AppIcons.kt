@@ -53,6 +53,11 @@ object AppIcons {
     val FastForward: ImageVector by lazy { icon("FastForward", false, "M12 6a2 2 0 0 1 3.414-1.414l6 6a2 2 0 0 1 0 2.828l-6 6A2 2 0 0 1 12 18z", "M2 6a2 2 0 0 1 3.414-1.414l6 6a2 2 0 0 1 0 2.828l-6 6A2 2 0 0 1 2 18z") }
     val FastRewind: ImageVector by lazy { icon("FastRewind", false, "M12 6a2 2 0 0 0-3.414-1.414l-6 6a2 2 0 0 0 0 2.828l6 6A2 2 0 0 0 12 18z", "M22 6a2 2 0 0 0-3.414-1.414l-6 6a2 2 0 0 0 0 2.828l6 6A2 2 0 0 0 22 18z") }
     val Home: ImageVector by lazy { icon("Home", false, "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8", "M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z") }
+    val Moon: ImageVector by lazy { icon("Moon", false, "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z") }
+    val Keyboard: ImageVector by lazy { icon("Keyboard", false, "M10 8h.01", "M12 12h.01", "M14 8h.01", "M16 12h.01", "M18 8h.01", "M6 8h.01", "M7 16h10", "M8 12h.01", "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z") }
+    val Menu: ImageVector by lazy { icon("Menu", false, "M4 12h16", "M4 18h16", "M4 6h16") }
+    val Asterisk: ImageVector by lazy { icon("Asterisk", false, "M12 6v12", "M17.196 9 6.804 15", "m6.804 9 10.392 6") }
+    val Replay: ImageVector by lazy { icon("Replay", false, "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5") }
     val Info: ImageVector by lazy { icon("Info", false, "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z", "M12 16v-4", "M12 8h.01") }
     val Input: ImageVector by lazy { icon("Input", false, "m10 17 5-5-5-5", "M15 12H3", "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4") }
     val KeyboardArrowDown: ImageVector by lazy { icon("KeyboardArrowDown", false, "m6 9 6 6 6-6") }

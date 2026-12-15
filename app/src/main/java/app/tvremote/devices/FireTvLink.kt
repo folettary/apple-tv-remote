@@ -48,6 +48,10 @@ class FireTvLink(
     /** The app in front, by name ("Netflix"). */
     private val _app = MutableStateFlow<String?>(null)
     val app: StateFlow<String?> = _app
+    override val frontApp: StateFlow<String?> get() = _app
+    private val _screensaver = MutableStateFlow(false)
+    override val screensaver: StateFlow<Boolean> = _screensaver
+    override val needsYou: String? get() = if (notAllowed) "Needs approval" else null
     @Volatile private var frontPackage: String? = null
     @Volatile private var frontActivity: String? = null
 
@@ -245,7 +249,7 @@ class FireTvLink(
                 val r = runCatching { shell(cmd) }
                 r.getOrNull()?.let { out ->
                     lastKeysAt = System.currentTimeMillis()
-                    if (wake) sawScreensaver = false
+                    if (wake) { sawScreensaver = false; _screensaver.value = false }
                     if (out.contains(FireTv.WOKE_MARK)) note("screensaver was on: woke the Fire TV, then sent keys $codes")
                 }
                 batch.forEach { p -> r.exceptionOrNull()?.let { p.done.completeExceptionally(it) } ?: p.done.complete(Unit) }
@@ -280,7 +284,7 @@ class FireTvLink(
             return _isOn.value
         }
         st.awake?.let { _isOn.value = it }
-        if (st.awake != null) sawScreensaver = st.dreaming
+        if (st.awake != null) { sawScreensaver = st.dreaming; _screensaver.value = st.awake == true && st.dreaming }
         frontPackage = st.app
         frontActivity = st.activity
         _app.value = st.app?.let { FireTv.appName(it) }

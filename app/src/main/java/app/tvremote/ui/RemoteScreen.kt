@@ -58,7 +58,6 @@ import androidx.compose.ui.unit.sp
 import app.tvremote.TvRemoteApp
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.devices.DeviceHub
-import app.tvremote.devices.LinkStatus
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -84,7 +83,55 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
             if (compact) Modifier.fillMaxWidth().aspectRatio(1.45f)
             else Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp),
         )
+        if (!compact) DeviceKeys(hub)
         Controls(hub, if (compact) 60.dp else 68.dp)
+    }
+}
+
+/**
+ * The keys a device's own remote has that the swipe pad and the buttons below don't cover,
+ * in one small row under the pad: Roku's ✱ options and instant replay, the Fire TV's menu,
+ * rewind and fast forward, and a keyboard for typing into either one's search. Nothing on an
+ * Apple TV or Google TV page, so those remotes stay exactly as they are.
+ */
+@Composable
+private fun DeviceKeys(hub: DeviceHub) {
+    val activeId by hub.activeTvId.collectAsState()
+    val st = remember(activeId) { hub.smart.takeIf { hub.isSmart } } ?: return
+    val keys: List<Triple<androidx.compose.ui.graphics.vector.ImageVector, String, String?>> = when (st) {
+        hub.roku -> listOf(
+            Triple(AppIcons.Asterisk, "Options", "KEY_MENU"),
+            Triple(AppIcons.Replay, "Instant replay", "KEY_REPLAY"),
+            Triple(AppIcons.Keyboard, "Type", null),
+        )
+        hub.fireTv -> listOf(
+            Triple(AppIcons.Menu, "Menu", "KEY_MENU"),
+            Triple(AppIcons.FastRewind, "Rewind", "KEY_REWIND"),
+            Triple(AppIcons.FastForward, "Fast forward", "KEY_FF"),
+            Triple(AppIcons.Keyboard, "Type", null),
+        )
+        else -> return
+    }
+    var typing by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
+        keys.forEach { (icon, label, key) ->
+            RemoteButton(icon, label, size = 46.dp) { if (key != null) hub.tvKey(key) else typing = true }
+        }
+    }
+    if (typing) {
+        var text by remember { mutableStateOf("") }
+        AppDialog(
+            onDismissRequest = { typing = false },
+            title = { Text("Type on the TV") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Open a search box on the TV first. What you type here goes into it.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    AppTextField(text, { text = it }, placeholder = "Search", autoFocus = true, onDone = { if (text.isNotBlank()) { hub.typeOnTv(text); typing = false } })
+                }
+            },
+            confirmButton = { AppButton(style = ButtonStyle.Primary, enabled = text.isNotBlank(), onClick = { hub.typeOnTv(text); typing = false }) { Text("Send") } },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { typing = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -257,55 +304,31 @@ private fun clockText(ms: Long): String {
 @Composable
 private fun Header(hub: DeviceHub, compact: Boolean) {
     val activeId by hub.activeTvId.collectAsState()
-    val atv by hub.appleTv.status.collectAsState()
     val isOn by hub.activeOn.collectAsState()
-    val awake by hub.appleTv.awake.collectAsState()
     val smartTv = hub.smart
-    val rokuStatus by (smartTv?.status ?: hub.roku.status).collectAsState()
     val rokuControl by hub.roku.controlAllowed.collectAsState()
     val roku = activeId.isNotEmpty() && hub.isSmart
     val smartName = smartTv?.kindName ?: "TV"
 
-    // Each device's on/off state, spelled out. Connection problems replace the state so
-    // "off" never hides "can't reach it".
-    val tvChip: Pair<Color, String>? = when {
-        roku -> null
-        !hub.hasTv -> null
-        isOn == true -> Palette.Green to "On"
-        isOn == false -> Palette.TextDim to "Off"
-        hub.tvIsRoku && hub.roku.isPlayer -> Palette.TextDim to "Ready"
-        else -> Palette.Amber to "Checking"
-    }
-    val atvChip: Pair<Color, String>? = if (roku) null else when (atv) {
-        LinkStatus.NOT_SET_UP -> null
-        LinkStatus.CONNECTING -> Palette.Amber to "Connecting"
-        LinkStatus.OFFLINE -> Palette.Red to "Can't reach"
-        LinkStatus.CONNECTED -> when (awake) {
-            true -> Palette.Green to "On"
-            false -> Palette.TextDim to "Asleep"
-            null -> Palette.Green to "Connected"
-        }
-    }
-    val rokuChip: Pair<Color, String>? = if (!roku) null else when {
-        isOn == true -> Palette.Green to "On"
-        isOn == false && rokuStatus == LinkStatus.OFFLINE -> Palette.TextDim to "Off or unreachable"
-        isOn == false -> Palette.TextDim to "Off"
-        // A Roku player can't tell whether the TV is on: it only knows once we turn it on or see playback.
-        hub.tvIsRoku && hub.roku.isPlayer -> Palette.TextDim to "Ready"
-        else -> Palette.Amber to "Checking"
+    // Each device says what it's doing in the same words (see DeviceStatus.kt): "On · Netflix",
+    // "Asleep", "Standby", "Can't reach". Connection problems replace the state, so a quiet
+    // device never just reads "Off" when the app can't reach it.
+    val atvState = if (roku) null else appleTvState(hub)
+    val tvLabel = if (smartTv != null) smartName else "TV"
+    val tvState = if (!hub.hasTv) null else if (smartTv != null) smartState(hub) else samsungState(hub)
+    @Composable fun chips() {
+        if (tvState == null && atvState == null) DeviceChip("Not set up", Palette.TextDim, "")
+        // In an Apple TV room the TV comes first, as before; on its own a smart TV is the only chip.
+        tvState?.let { DeviceStatusChip(hub, tvLabel, it) }
+        atvState?.let { DeviceStatusChip(hub, "Apple TV", it) }
+        if (smartTv != null && hub.isRoku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
     }
 
     // Full screen: one status row (device states, Apps, power). The room and which remote this is
     // live in the big titles above the pages. The compact quick remote keeps its own name row.
     if (!compact) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (tvChip == null && atvChip == null && rokuChip == null) DeviceChip("Not set up", Palette.TextDim, "")
-                tvChip?.let { (c, t) -> DeviceChip("TV", c, t) }
-                atvChip?.let { (c, t) -> DeviceChip("Apple TV", c, t) }
-                rokuChip?.let { (c, t) -> DeviceChip(smartName, c, t) }
-                if (roku && hub.isRoku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
-            }
+            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
             Spacer(Modifier.width(8.dp))
             AppsButton(hub); Spacer(Modifier.width(8.dp))
             PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
@@ -319,13 +342,7 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
             PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
         }
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (tvChip == null && atvChip == null && rokuChip == null) DeviceChip("Not set up", Palette.TextDim, "")
-            tvChip?.let { (c, t) -> DeviceChip("TV", c, t) }
-            atvChip?.let { (c, t) -> DeviceChip("Apple TV", c, t) }
-            rokuChip?.let { (c, t) -> DeviceChip(smartName, c, t) }
-            if (roku && hub.isRoku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
-        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
     }
 }
 
@@ -504,16 +521,17 @@ private fun TvSwitcher(
         // The rooms as an app-style sheet: each room a card with the device it plays on, the
         // current one outlined and checked. Grouped by house when there's more than one.
         if (open) AppSheet(if (playTarget) "Play in" else "Rooms", onDismiss = { open = false }) {
+            val currentState = (if (hub.hasTv) (if (hub.smart != null) smartState(hub) else samsungState(hub)) else null) ?: appleTvState(hub)
             groups.forEach { (house, rooms) ->
                 if (house != null) SheetLabel(house)
                 rooms.forEach { (room, away) ->
                     val (id, label) = room
                     val player = roomPlayerName(hub, id) ?: "Nothing set up"
                     val current = id == activeId
+                    // The room you're in says what its main device is doing, in the remote's own words.
                     val (state, dot) = when {
                         away -> "Not on this Wi-Fi" to Palette.Red
-                        current && on == true -> "On" to Palette.Green
-                        current && on == false -> "Off" to Palette.TextDim
+                        current -> currentState?.let { it.text to it.color } ?: (null to null)
                         else -> null to null
                     }
                     SheetRow(

@@ -43,6 +43,10 @@ class GoogleTvLink(
     /** The app in front, by name when it's one we know ("Netflix"), else its package. */
     private val _app = MutableStateFlow<String?>(null)
     val app: StateFlow<String?> = _app
+    override val frontApp: StateFlow<String?> get() = _app
+    /** The TV no longer knows this phone: it has to be paired again in Settings. */
+    @Volatile private var notPaired = false
+    override val needsYou: String? get() = if (notPaired) "Needs pairing" else null
 
     /** Volume as (level, max, muted), when the TV reports it. */
     private val _volume = MutableStateFlow<Triple<Int, Int, Boolean>?>(null)
@@ -87,6 +91,7 @@ class GoogleTvLink(
         val r = try {
             open(e.ip)
         } catch (nf: GoogleTvNotPairedException) {
+            notPaired = true
             fail(nf.message); throw nf
         } catch (io: IOException) {
             // The router may have given the TV a new address: find it by name and try there.
@@ -102,6 +107,7 @@ class GoogleTvLink(
         remote = r
         backoffMs = 3000L
         lastError = null
+        notPaired = false
         _status.value = LinkStatus.CONNECTED
         publish(r)
         r

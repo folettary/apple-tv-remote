@@ -36,8 +36,16 @@ interface SmartTv {
     /** Re-reads the TV's state (power, reachability). */
     suspend fun refreshState()
 
+    /** The app (or input) in front, by name ("Netflix"), when the device can tell; null on its home screen or when unknown. */
+    val frontApp: StateFlow<String?>
+    /** Awake but idle, with its screensaver on (Fire TV only). */
+    val screensaver: StateFlow<Boolean> get() = NEVER
+    /** What has to be fixed before it works again ("Needs approval", "Needs pairing"), or null. */
+    val needsYou: String? get() = null
+
     companion object {
         /** The inputs every smart TV kind offers, named the same way. */
         val INPUTS = listOf("InputHDMI1", "InputHDMI2", "InputHDMI3", "InputHDMI4")
+        private val NEVER: StateFlow<Boolean> = kotlinx.coroutines.flow.MutableStateFlow(false)
     }
 }
