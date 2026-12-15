@@ -200,6 +200,14 @@ data class SeriesStatus(
     /** e.g. "All 8 episodes Jan 15" or "10 episodes, weekly through Mar 5". */
     val scheduleDetail: String? = null,
 ) {
+    /**
+     * Nothing watched yet: the first episode out you can play (S1 E1 as a rule), where a show you
+     * haven't started begins. Null once you've watched any of it.
+     */
+    val start: EpisodeItem?
+        get() = if (watchedCount > 0) null
+            else episodes.filter { it.season > 0 && it.aired && it.playable }.minByOrNull { it.season * 10_000L + it.number }
+
     val phase: Phase
         get() = when {
             !released -> Phase.NOT_RELEASED

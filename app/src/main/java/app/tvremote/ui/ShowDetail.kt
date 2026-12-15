@@ -145,7 +145,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     var show by remember(ref.id) { mutableStateOf(known?.show) }
     var error by remember(ref.id) { mutableStateOf<String?>(null) }
     var season by remember(ref.id) {
-        mutableIntStateOf(known?.let { d -> hub.library.status(savedTitle, d).let { st -> (st.nextUp ?: st.latest ?: st.upcoming)?.season } ?: d.episodes.lastOrNull()?.season } ?: -1)
+        mutableIntStateOf(known?.let { d -> hub.library.status(savedTitle, d).let { st -> (st.start ?: st.nextUp ?: st.latest ?: st.upcoming)?.season } ?: d.episodes.lastOrNull()?.season } ?: -1)
     }
     var askCaughtUp by remember { mutableStateOf(false) }
     // After ticking an episode with earlier ones unticked: (that episode, the earlier ones) to offer.
@@ -207,7 +207,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             // Stay on the season you're looking at when a fresher list arrives.
             if (season < 0 || d.episodes.none { it.season == season }) {
                 val st = hub.library.status(savedTitle, d)
-                season = (st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
+                season = (st.start ?: st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
             }
             show = d.show
             data = d
@@ -252,8 +252,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val posterCandidate = ref.poster ?: info?.poster ?: loaded?.poster
     val posterUrl = posterLatch.value ?: posterCandidate
     androidx.compose.runtime.SideEffect { if (posterLatch.value == null && posterCandidate != null) posterLatch.value = posterCandidate }
-    // The episode the page opens on (its row starts expanded, with its still).
-    val hero = status?.let { st -> if (savedTitle != null) st.nextUp ?: st.latest else st.latest }
+    // The episode the page opens on (its row starts expanded, with its still). Not started yet
+    // (in My List or not): episode 1, not the newest one.
+    val hero = status?.let { st -> st.start ?: if (savedTitle != null) st.nextUp ?: st.latest else st.latest }
 
     // Loading: one skeleton shaped like the page, held until the episodes (or where to watch),
     // description, cast and their pictures are in, at most about 0.6s; then one reveal, top to
@@ -439,7 +440,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         } else if (eps == null || status == null || !open) {
             // Skeletons shaped like what's coming: the episode card, cast, seasons and rows.
             item(key = "play") {
-                Box(Modifier.testTag("section:play")) { HeroEpisodeSkeleton(withProgress = savedTitle != null) }
+                Box(Modifier.testTag("section:play")) { HeroEpisodeSkeleton(withProgress = savedTitle?.watched?.isNotEmpty() == true) }
             }
             castItem()
             item(key = "seasons") {
@@ -451,21 +452,24 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         } else {
             run {
                 val st = status
-                // Top card: where you stand. Behind: "Continue watching" with the next one for you.
-                // Caught up: one "You're caught up" line. Not in My List: the latest episode.
+                // Top card: where you stand. Nothing watched yet (in My List or not): "Start watching"
+                // with episode 1, and a line naming the newest. Behind: "Continue watching" with the
+                // next one for you. Caught up: one "You're caught up" line.
                 // The card below is always "Coming up". A show not out yet has its premiere card first.
-                val behind = savedTitle != null && st.nextUp != null
-                val caughtUp = savedTitle != null && !behind && st.latest != null
+                val notStarted = st.start != null
+                val behind = savedTitle != null && st.nextUp != null && !notStarted
+                val caughtUp = savedTitle != null && !behind && !notStarted && st.latest != null
                 if (!st.released || caughtUp || hero != null) item(key = "play") {
                     Revealed(reveal, order = 2, modifier = Modifier.testTag("section:play")) {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             if (!st.released) NotOutCard(st, ref.options.firstOrNull { it.included })
                             if (caughtUp) CaughtUpCard(st.latest!!, watched = st.latest.key in savedTitle!!.watched)
                             else if (hero != null) HeroEpisode(
-                                label = if (behind) "CONTINUE WATCHING" else "LATEST EPISODE",
+                                label = if (notStarted) "START WATCHING" else if (behind) "CONTINUE WATCHING" else "LATEST EPISODE",
                                 ep = hero,
                                 left = if (behind) st.unwatched.size else 0,
                                 progress = if (behind) st else null,
+                                note = if (notStarted) startNote(hero, st.latest) else null,
                             ) { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
                         }
                     }
@@ -570,7 +574,7 @@ fun SaveButton(saved: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatus? = null, onPlay: (WatchOption) -> Unit) {
+fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatus? = null, note: String? = null, onPlay: (WatchOption) -> Unit) {
     val best = ep.options.firstOrNull() ?: return
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
@@ -579,7 +583,7 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
     ) {
         LabelAndPill(
             label = { Text(label, style = SectionLabel) },
-            pill = if (left > 0) ({ Badge("$left TO WATCH") }) else if (ep.isNew) ({ Badge("NEW") }) else null,
+            pill = if (left > 0) ({ Badge("$left TO WATCH") }) else if (ep.isNew && note == null) ({ Badge("NEW") }) else null,
             modifier = Modifier.fillMaxWidth(),
         )
         Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium)
@@ -594,6 +598,8 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
                 "${progress.watchedCount.coerceAtMost(progress.airedCount)} of ${progress.airedCount} watched$newest",
                 color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
             )
+        } else if (note != null) {
+            Text(note, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else {
             // Only a recent date says something; "Released Mar 9" on a backlog episode doesn't.
             ep.airDate?.takeIf { !it.isBefore(LocalDate.now().minusDays(7)) }?.let { Text(friendlyDate(it), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
@@ -603,6 +609,16 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
         PlayPill(best) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) }
         if (choosing) PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) }
     }
+}
+
+/**
+ * The line under "Start watching · S1 E1": the newest episode out and its day ("Latest: S2 E8 ·
+ * Dec 10"), so you can see the show is current. Only one episode out: its day, or "Out now".
+ */
+internal fun startNote(start: EpisodeItem, latest: EpisodeItem?): String {
+    val newest = latest?.takeIf { it.key != start.key }
+    val day = (newest ?: start).airDate?.let(::friendlyDate)
+    return if (newest != null) "Latest: ${newest.code}" + (day?.let { " · $it" } ?: "") else day ?: "Out now"
 }
 
 /** [HeroEpisode]'s skeleton: the same card, line for line, so the real one lands in its place. */
@@ -615,10 +631,10 @@ private fun HeroEpisodeSkeleton(withProgress: Boolean) {
     ) {
         SkeletonLines(SectionLabel, Modifier.width(120.dp))
         SkeletonLines(MaterialTheme.typography.titleMedium, width = 0.75f)
-        if (withProgress) {
-            Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).skeleton(RoundedCornerShape(50)))
-            SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.6f)
-        }
+        // Progress bar when you've started it; the line under the title either way
+        // ("3 of 15 watched" or "Latest: S2 E8 · Dec 10").
+        if (withProgress) Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).skeleton(RoundedCornerShape(50)))
+        SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.6f)
         Spacer(Modifier.height(6.dp))
         Box(Modifier.fillMaxWidth().height(52.dp).skeleton(RoundedCornerShape(16.dp)))
     }
