@@ -255,12 +255,19 @@ class Tmdb(
      */
     suspend fun smartSearch(query: String, saved: Set<String> = emptySet()): Pair<List<TmdbItem>, List<Person>> {
         var (titles, people) = searchWithPeople(query)
-        val weak = people.isEmpty() && titles.none { Ranking.match(query, it.name ?: it.title ?: "") >= 50 }
-        val looser = if (weak) Ranking.loosen(query) else null
-        if (looser != null) runCatching { searchWithPeople(looser) }.getOrNull()?.let { (more, _) ->
+        fun merge(more: List<TmdbItem>) {
             titles = titles + more.filter { m -> titles.none { it.id == m.id && it.mediaType == m.mediaType } }
         }
-        return rank(query, titles, saved) to people
+        // A known abbreviation TMDB doesn't find ("got"): also search what it stands for.
+        val alias = Ranking.alias(query)
+        if (alias != null) runCatching { searchWithPeople(alias) }.getOrNull()?.let { merge(it.first) }
+        val weak = alias == null && people.isEmpty() && titles.none { Ranking.match(query, it.name ?: it.title ?: "") >= 50 }
+        val looser = if (weak) Ranking.loosen(query) else null
+        if (looser != null) runCatching { searchWithPeople(looser) }.getOrNull()?.let { (more, morePeople) ->
+            merge(more)
+            people = morePeople.filter { Ranking.match(query, it.name) >= 50 }
+        }
+        return rank(query, titles, saved, alias) to people
     }
 
     /** An actor and their acting roles in shows and movies, newest first. */
@@ -604,11 +611,13 @@ class Tmdb(
          * famous show found by its abbreviation or a typo beats an obscure title that happens to
          * contain the typed letters. Titles on My List ([saved] ids like "tv/2734") get a nudge.
          */
-        fun rank(query: String, items: List<TmdbItem>, saved: Set<String> = emptySet()): List<TmdbItem> {
+        fun rank(query: String, items: List<TmdbItem>, saved: Set<String> = emptySet(), alias: String? = null): List<TmdbItem> {
             val nowYear = java.time.Year.now().value
             return items.withIndex().sortedByDescending { (i, it) ->
                 val title = it.name ?: it.title ?: ""
-                var score = Ranking.match(query, title).toDouble()
+                // A title an abbreviation stands for counts as its abbreviation ("got" for Game of Thrones).
+                val viaAlias = alias?.let { a -> if (Ranking.match(a, title) >= 75) 80 else 0 } ?: 0
+                var score = maxOf(Ranking.match(query, title), viaAlias).toDouble()
                 score += minOf(60.0, kotlin.math.ln(1 + it.popularity) * 12.0)
                 if (it.voteCount >= 20) score += (it.voteAverage - 6.0) * 3.0
                 val year = (it.firstAirDate ?: it.releaseDate)?.take(4)?.toIntOrNull()

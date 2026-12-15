@@ -41,7 +41,9 @@ class RankingTest {
     @Test fun loosenedRetry() {
         assertEquals("law & order", Ranking.loosen("law and order svu"))
         assertEquals("bad", Ranking.loosen("brekaing bad"))
-        assertEquals("sein", Ranking.loosen("seinfled"))
+        assertEquals("seinf", Ranking.loosen("seinfled"))
+        assertEquals("matr", Ranking.loosen("matrx"))
+        assertEquals("pedro", Ranking.loosen("pedro pasal"))
         assertNull(Ranking.loosen("svu"))
     }
 
@@ -53,6 +55,16 @@ class RankingTest {
         )
         assertEquals(2734, Tmdb.rank("SVU", items).first().id)
         assertEquals(2734, Tmdb.rank("law and order svu", items).first().id)
+    }
+
+    @Test fun knownAbbreviations() {
+        assertEquals("game of thrones", Ranking.alias("GOT"))
+        assertNull(Ranking.alias("svu"))
+        val items = listOf(
+            TmdbItem(id = 1, mediaType = "tv", name = "Have I Got News for You", popularity = 111.0, voteCount = 200, voteAverage = 7.0, firstAirDate = "1990-01-01"),
+            TmdbItem(id = 1399, mediaType = "tv", name = "Game of Thrones", popularity = 150.0, voteCount = 20000, voteAverage = 8.4, firstAirDate = "2011-04-17"),
+        )
+        assertEquals(1399, Tmdb.rank("got", items, alias = Ranking.alias("got")).first().id)
     }
 
     @Test fun myListNudge() {

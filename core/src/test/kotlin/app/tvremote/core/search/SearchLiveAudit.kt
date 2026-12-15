@@ -21,6 +21,8 @@ class SearchLiveAudit {
             "law and order svu" to "tv/2734",
             "law & order" to "tv/549",
             "got" to "tv/1399",
+            "tlou" to "tv/100088",
+            "hotd" to "tv/94997",
             "himym" to "tv/1100",
             "twd" to "tv/1402",
             "lotr" to "movie/120",

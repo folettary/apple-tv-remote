@@ -442,6 +442,22 @@ object Ranking {
     }
 
     /**
+     * Abbreviations people type that TMDB doesn't know: what to search for instead (as well).
+     * Ones TMDB finds on its own, or that are a title's initials (SVU, TWD, HIMYM, LOTR), need no entry.
+     */
+    private val aliases = mapOf(
+        "got" to "game of thrones", "hotd" to "house of the dragon", "tlou" to "the last of us",
+        "bcs" to "better call saul", "iasip" to "always sunny in philadelphia", "oitnb" to "orange is the new black",
+        "ahs" to "american horror story", "tbbt" to "the big bang theory", "snl" to "saturday night live",
+        "gbbo" to "great british bake off", "rop" to "the rings of power", "aot" to "attack on titan",
+        "tng" to "star trek the next generation", "ds9" to "star trek deep space nine", "b99" to "brooklyn nine-nine",
+        "hp" to "harry potter", "sw" to "star wars", "mcu" to "marvel",
+    )
+
+    /** What [query] is short for, if it's a known abbreviation ("got" is "game of thrones"). */
+    fun alias(query: String): String? = aliases[norm(query).replace(" ", "")]
+
+    /**
      * A second, looser search to try when the first found nothing that matches well: "&" for
      * "and", without a trailing abbreviation or the word most likely mistyped. Null when there's
      * nothing looser to try.
@@ -450,8 +466,10 @@ object Ranking {
         val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         val out = when {
             words.size >= 3 && words.last().length <= 5 -> words.dropLast(1)
-            words.size >= 2 -> words.minus(words.maxBy { it.length })
-            words.size == 1 && words[0].length >= 6 -> listOf(words[0].take(4))
+            // Two or more words: drop the longest (the later one on a tie), where a typo most likely is.
+            words.size >= 2 -> words.toMutableList().also { it.removeAt(it.indices.last { i -> it[i].length == it.maxOf { w -> w.length } }) }
+            // One word: its start, where typos are rare (TMDB matches the start of a word).
+            words.size == 1 && words[0].length >= 5 -> listOf(words[0].take(maxOf(4, (words[0].length * 3 + 4) / 5)))
             else -> return null
         }.joinToString(" ") { if (it.equals("and", true)) "&" else it }
         return out.takeIf { it.length >= 2 && !it.equals(query.trim(), true) }
