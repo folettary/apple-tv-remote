@@ -1,10 +1,56 @@
 package app.tvremote.core.search
 
+import java.time.LocalDate
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class TmdbTest {
+    @Test
+    fun seriesUsesUpcomingSeasonDatesWhenPremiereEpisodesAreMissingOrUndated() = runBlocking {
+        val today = LocalDate.now()
+        val announced = today.plusMonths(1)
+        val listed = announced.plusDays(1)
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = when (request.url.queryParameter("append_to_response")) {
+                "external_ids" -> """
+                    {"seasons":[
+                        {"season_number":0,"air_date":"$announced"},
+                        {"season_number":1,"air_date":"${today.minusYears(1)}"},
+                        {"season_number":2,"air_date":"$announced"},
+                        {"season_number":3,"air_date":"$announced"},
+                        {"season_number":4,"air_date":"$announced"},
+                        {"season_number":5,"air_date":null}
+                    ]}
+                """
+                "season/1,season/2,season/3,season/4,season/5" -> """
+                    {"season/2":{"episodes":[{"season_number":2,"episode_number":1,"name":"Premiere","air_date":null}]},
+                     "season/3":{"episodes":[]},
+                     "season/4":{"episodes":[{"season_number":4,"episode_number":1,"air_date":"$listed"}]},
+                     "season/5":{"episodes":[]}}
+                """
+                else -> error("Unexpected TMDB request: ${request.url}")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+
+        assertEquals(
+            listOf(
+                TmdbEpisode(season = 2, number = 1, name = "Premiere", airDate = announced.toString()),
+                TmdbEpisode(season = 3, number = 1, airDate = announced.toString()),
+                TmdbEpisode(season = 4, number = 1, airDate = listed.toString()),
+            ),
+            Tmdb("test-token", http = http).series(1).episodes,
+        )
+    }
+
     @Test fun mapsProviderNames() {
         assertEquals("netflix", Tmdb.serviceId("Netflix"))
         assertEquals("netflix", Tmdb.serviceId("Netflix basic with Ads"))
