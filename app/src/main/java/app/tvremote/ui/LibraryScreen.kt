@@ -728,7 +728,7 @@ private fun PosterCard(
     onClick: () -> Unit,
 ) {
     val corners = if (compact) Corners.Small else Corners.Control
-    Column(modifier.clip(corners).clickable(onClick = onClick)) {
+    Column(modifier.clickable(onClick = onClick)) {
         // Badges sit in a solid strip attached under the art, so they never cover the poster's title.
         Column(Modifier.fillMaxWidth().clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
