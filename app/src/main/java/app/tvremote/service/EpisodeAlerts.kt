@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.toBitmap
 import app.tvremote.R
 import app.tvremote.TvRemoteApp
+import app.tvremote.core.search.SeasonAnnouncements
 import app.tvremote.devices.EpisodeItem
 import app.tvremote.devices.SavedTitle
 import app.tvremote.ui.MainActivity
@@ -22,10 +23,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /**
- * Checks My List every few hours and posts a notification when an episode you haven't
- * watched comes out, with a button that plays it on the TV.
+ * Checks My List for new episodes, movies, and upcoming season dates.
  */
 class EpisodeAlerts(private val app: TvRemoteApp) {
     private val prefs get() = app.prefs
@@ -52,9 +54,19 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
         val seen = prefs.alertedEpisodes
         val seeded = prefs.alertsSeeded
         val nowSeen = seen.toMutableSet()
+        val knownSeasonDates = prefs.knownDateSeasons
+        val updatedSeasonDates = knownSeasonDates.toMutableMap()
         val today = LocalDate.now()
         for (t in library.items.value.filter { it.isSeries }) {
             val data = runCatching { library.episodes(t.id, t.imdbId, t.title, refresh = true, allowPaid = false) }.getOrNull() ?: continue
+            val ids = listOf(t.id) + t.aliases
+            val previous = ids.mapNotNull(knownSeasonDates::get).takeIf { it.isNotEmpty() }?.flatten()?.toSet()
+            val seasons = data.episodes.map { SeasonAnnouncements.Episode(it.season, it.number, it.outDay, it.aired) }
+            SeasonAnnouncements.check(seasons, previous, today)?.let { result ->
+                updatedSeasonDates[t.id] = result.knownSeasons
+                t.aliases.forEach { updatedSeasonDates.remove(it) }
+                if (data.tvStatus != "Ended") result.announcement?.let { postSeasonDate(t, it) }
+            }
             data.episodes.mapNotNull { it.outAt }.filter { it.isAfter(now) }.minOrNull()?.let { at ->
                 if (next?.isBefore(at) != true) next = at
             }
@@ -77,20 +89,43 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
             nowSeen += key
             if (seeded) postMovie(t, opt.serviceName)
         }
+        val savedIds = library.items.value.filter { it.isSeries }.flatMap { listOf(it.id) + it.aliases }.toSet()
+        updatedSeasonDates.keys.retainAll(savedIds)
+        if (updatedSeasonDates != knownSeasonDates) prefs.knownDateSeasons = updatedSeasonDates
         prefs.alertedEpisodes = if (nowSeen.size > 600) nowSeen.toList().takeLast(400).toSet() else nowSeen
         prefs.alertsSeeded = true
         return next
     }
 
+    private fun openTitle(t: SavedTitle, requestCode: Int): PendingIntent = PendingIntent.getActivity(
+        app, requestCode,
+        Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MY_SHOWS).putExtra(MainActivity.EXTRA_TITLE, t.id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private suspend fun postSeasonDate(t: SavedTitle, episode: SeasonAnnouncements.Episode) {
+        val date = episode.date?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)) ?: return
+        val manager = app.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(SEASON_DATES_CHANNEL, "Season dates", NotificationManager.IMPORTANCE_DEFAULT))
+        val text = if (episode.number == 1) "Season ${episode.season} premieres $date" else "Season ${episode.season}, episode ${episode.number} airs $date"
+        val n = NotificationCompat.Builder(app, SEASON_DATES_CHANNEL)
+            .setSmallIcon(R.drawable.ic_tv_on)
+            .setContentTitle("${t.title} has a new season date")
+            .setContentText(text)
+            .setLargeIcon(poster(t.poster))
+            .setContentIntent(openTitle(t, t.id.hashCode()))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+            .build()
+        runCatching { manager.notify(t.id, episode.season, n) }
+    }
+
     private suspend fun postMovie(t: SavedTitle, service: String) {
         createChannel(app)
         val id = t.id.hashCode()
-        val open = PendingIntent.getActivity(
-            app, id,
-            Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MY_SHOWS).putExtra(MainActivity.EXTRA_TITLE, t.id)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val open = openTitle(t, id)
         val play = PendingIntent.getBroadcast(
             app, id,
             Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.PLAY_EPISODE)
@@ -122,12 +157,7 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
             if (ep.options.firstOrNull()?.serviceId == "youtubetv" && ep.tvChannel != null) append(" · ${ep.tvChannel} on YouTube TV")
         }
         val id = t.id.hashCode()
-        val open = PendingIntent.getActivity(
-            app, id,
-            Intent(app, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MY_SHOWS).putExtra(MainActivity.EXTRA_TITLE, t.id)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
+        val open = openTitle(t, id)
         val play = PendingIntent.getBroadcast(
             app, id,
             Intent(app, ActionReceiver::class.java).setAction(ActionReceiver.PLAY_EPISODE)
@@ -156,6 +186,7 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
 
     companion object {
         const val CHANNEL_ID = "episodes"
+        private const val SEASON_DATES_CHANNEL = "season_dates"
 
         fun createChannel(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java)

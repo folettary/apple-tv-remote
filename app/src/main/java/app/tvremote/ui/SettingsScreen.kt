@@ -231,7 +231,7 @@ fun SettingsScreen(hub: DeviceHub) {
             Label("NOTIFICATIONS")
             Group {
                 Toggle(
-                    "New episodes and movies", prefs.episodeAlerts, "For everything in My List",
+                    "My List alerts", prefs.episodeAlerts, "New episodes, movies, and season dates",
                 ) { prefs.episodeAlerts = it }
             }
 
