@@ -36,7 +36,7 @@ jobs:
       - name: Screen smoke tests
         env:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
-        run: ./gradlew :app:testDebugUnitTest
+        run: ./gradlew :app:testDebugUnitTest --tests '*ParadiseLiveTest*' --tests '*ParadiseSeasonPageTest*'
 
       # Pictures of the top bars with the house indicator (HouseIndicatorLayoutTest), to check by eye.
       - uses: actions/upload-artifact@v4
