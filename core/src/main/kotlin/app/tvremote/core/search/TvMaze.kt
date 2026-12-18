@@ -145,10 +145,10 @@ class TvMaze(private val http: OkHttpClient = LanHttp.client, private val base: 
     companion object {
         /** A few calls at a time across the whole app, so a long list doesn't trip the rate limit. */
         private val gate = java.util.concurrent.Semaphore(6)
-        /** Background looks: two at a time, and at most 12 calls in any 10 seconds (TVmaze allows
+        /** Background looks: two at a time, and at most 10 calls in any 10 seconds (TVmaze allows
          *  about 20), so a page opened meanwhile has calls left and isn't turned away. */
         private val laterGate = java.util.concurrent.Semaphore(2)
-        private val laterPace = Pace(12, 10_000L)
+        private val laterPace = Pace(10, 10_000L)
     }
 
     /** At most [calls] starts in any [windowMs]; a caller over that waits for the oldest to age out. */
