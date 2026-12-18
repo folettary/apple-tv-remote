@@ -236,6 +236,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val artworkUrl: String? = null,
         /** True when the position can be set directly (drag to seek). */
         val canSeek: Boolean = false,
+        /** A wide, full-size picture (TMDB backdrop or episode still) for the phone's media card. */
+        val wideArtUrl: String? = null,
     ) {
         /**
          * A live channel (YouTube TV): the position it reports is the channel's clock (13:38:55),
@@ -260,7 +262,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         override fun equals(other: Any?) = other is NowPlaying && device == other.device && paused == other.paused &&
             app == other.app && positionMs == other.positionMs && durationMs == other.durationMs &&
             positionAtMs == other.positionAtMs && title == other.title && subtitle == other.subtitle &&
-            (artwork?.size ?: -1) == (other.artwork?.size ?: -1) && artworkUrl == other.artworkUrl && canSeek == other.canSeek
+            (artwork?.size ?: -1) == (other.artwork?.size ?: -1) && artworkUrl == other.artworkUrl && canSeek == other.canSeek &&
+            wideArtUrl == other.wideArtUrl
 
         override fun hashCode() = listOf(device, paused, app, positionMs, title).hashCode()
     }
@@ -292,6 +295,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 title = title ?: p.app,
                 artwork = if (title == null) p.appId?.let { roku.iconNow(it) } else null,
                 artworkUrl = title?.let { sent?.poster ?: posterForPlaying(it) },
+                wideArtUrl = title?.let { wideArtFor(it) },
             )
         }
         if (dp.atvCredentials == null) return null
@@ -361,6 +365,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 artwork = a.artwork,
                 artworkUrl = a.artworkUrl ?: if (a.artwork == null) (match?.first?.poster ?: sent?.poster ?: title?.let { posterForPlaying(it) }) else null,
                 canSeek = a.durationS != null,
+                wideArtUrl = wideArtFor(match?.first?.title ?: title, season, episode),
             )
         }
         // Something's on but AirPlay has no details: make sure its session is up (no-op if it is).
@@ -379,10 +384,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * The Apple TV's answer is already in memory; the Roku is asked every few seconds.
      */
     val nowPlaying: kotlinx.coroutines.flow.StateFlow<NowPlaying?> = kotlinx.coroutines.flow.flow {
+        var named: Pair<String, NowPlaying>? = null
         while (true) {
             val seen = pokes.value
             val room = _activeTvId.value
-            val np = runCatching { playingNow() }.getOrNull()
+            val np = runCatching { playingNow() }.getOrNull()?.let { fresh ->
+                // An app that drops its title mid-show (HBO Max) keeps the name it had.
+                val kept = named?.takeIf { it.first == room }?.second?.let { keepName(fresh, it) } ?: fresh
+                if (kept.hasName) named = room to kept
+                kept
+            }
             // The Apple TV names what's playing: a saved title playing there counts as watched now,
             // even when it was started with the Siri remote. (Other devices don't report titles.)
             if (np != null && np.device == "Apple TV" && !np.paused) np.title?.let { library.touchByTitle(it) }
@@ -393,6 +404,30 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
         }
     }.distinctUntilChanged().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), null)
+
+    /** Says what's playing, not just the app ("HBO Max") or a placeholder. */
+    private val NowPlaying.hasName: Boolean get() = !title.isNullOrBlank() && !title.equals(app, ignoreCase = true)
+
+    /**
+     * [fresh] with [before]'s name, pictures and length when the same app on the same device stops
+     * naming what's playing while the position carries on where it was (within 90 s), or the
+     * device gives no position. Something new (another app, a jump far away) keeps its own answer.
+     */
+    private fun keepName(fresh: NowPlaying, before: NowPlaying): NowPlaying {
+        if (fresh.hasName || !before.hasName) return fresh
+        if (fresh.device != before.device || fresh.app == null || !fresh.app.equals(before.app, ignoreCase = true)) return fresh
+        val now = System.currentTimeMillis()
+        val was = before.positionNow(now)
+        val isAt = fresh.positionNow(now)
+        if (was != null && isAt != null && kotlin.math.abs(isAt - was) > 90_000) return fresh
+        return fresh.copy(
+            title = before.title, subtitle = fresh.subtitle ?: before.subtitle,
+            durationMs = fresh.durationMs ?: before.durationMs,
+            artwork = fresh.artwork ?: before.artwork,
+            artworkUrl = if (fresh.artwork == null) fresh.artworkUrl ?: before.artworkUrl else fresh.artworkUrl,
+            wideArtUrl = fresh.wideArtUrl ?: before.wideArtUrl,
+        )
+    }
 
     private val playingEpisodes = java.util.concurrent.ConcurrentHashMap<String, Pair<SavedTitle, EpisodeItem>?>()
     private val episodeLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -475,6 +510,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 durationMs = runtimeFor(show.id, show.imdbId, ep.season, ep.number)?.let { d -> maxOf(d, p.positionMs ?: 0) },
                 title = show.title, subtitle = "S${ep.season} E${ep.number} · ${ep.title}",
                 artworkUrl = show.poster ?: posterForPlaying(show.title),
+                wideArtUrl = wideArtFor(show.title, ep.season, ep.number),
             )
         }
         // Nothing named (or only the app): what Play last opened in this app here, if recent.
@@ -497,6 +533,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             durationMs = dur?.let { d -> maxOf(d, p.positionMs ?: 0) },
             title = name ?: p.app, subtitle = rawSub,
             artworkUrl = poster,
+            wideArtUrl = name?.let { wideArtFor(it) },
         )
     }
 
@@ -523,6 +560,40 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (min == null) { runtimeLookups.remove(key); return@launch }
             runtimes[key] = min * 60_000L
             if (min > 0) pokes.value++
+        }
+        return null
+    }
+
+    /** Wide pictures from TMDB by "tv/1:season:episode" or "movie/2" ("" while TMDB has none). */
+    private val wideArts = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val wideArtLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * A wide, sharp picture for what's playing: My List's title by that name, else TMDB's match
+     * for the name. Looked up once in the background; Now Playing redraws when it lands.
+     */
+    private fun wideArtFor(title: String?, season: Int? = null, episode: Int? = null): String? {
+        val name = title?.trim()?.ifBlank { null } ?: return null
+        val t = tmdb ?: return null
+        val saved = library.items.value.firstOrNull { it.title.equals(name, ignoreCase = true) }
+        val hit = if (saved == null) { posterForPlaying(name); playingHits[name] } else null
+        val id = saved?.id ?: hit?.id ?: return null
+        val imdb = saved?.imdbId ?: hit?.imdbId
+        val key = if (season != null && episode != null) "$id:$season:$episode" else id
+        wideArts[key]?.let { return it.ifBlank { null } }
+        if (wideArtLookups.add(key)) scope.launch {
+            val tid = when {
+                id.startsWith("tv/") || id.startsWith("movie/") -> id
+                else -> (imdb ?: id.takeIf { it.startsWith("tt") })?.let { k ->
+                    tmdbIdCache[k] ?: tmdbCall { t.findByImdb(k) ?: "" }?.ifBlank { null }?.also { tmdbIdCache[k] = it }
+                }
+            }
+            if (tid == null) { wideArts[key] = ""; return@launch }
+            val url = tmdbCall { t.wideImage(tid, season, episode) ?: "" }
+            // Couldn't reach TMDB: try again on a later look.
+            if (url == null) { wideArtLookups.remove(key); return@launch }
+            wideArts[key] = url
+            if (url.isNotBlank()) pokes.value++
         }
         return null
     }

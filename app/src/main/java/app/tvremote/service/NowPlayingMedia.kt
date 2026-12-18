@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -63,27 +62,24 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
             nm.cancel(NOTIFICATION_ID)
             return
         }
-        // Artwork: from the update itself, or fetched once from its address.
-        val key: Any? = np.artworkUrl ?: np.artwork?.size
+        // The card's picture, made at the card's size in the background (keeps the last one meanwhile).
+        val key: Any = listOf(np.wideArtUrl, np.artworkUrl, np.artwork?.size, np.app)
         if (key != artKey) {
             artKey = key
-            art = np.artwork?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
-            val url = np.artworkUrl
-            if (art == null && url != null) scope.launch {
-                val bmp = withContext(Dispatchers.IO) {
-                    runCatching { java.net.URL(url).openStream().use { BitmapFactory.decodeStream(it) } }.getOrNull()
-                }
-                if (artKey == url && bmp != null) { art = bmp; last?.let { post(it) } }
+            scope.launch {
+                val bmp = withContext(Dispatchers.IO) { runCatching { CardArt.build(service, np) }.getOrNull() }
+                if (artKey == key && bmp != null) { art = bmp; last?.let { post(it) } }
             }
         }
         post(np)
     }
 
     private fun post(np: DeviceHub.NowPlaying) {
-        val title = np.title ?: np.app ?: if (np.paused) "Paused" else "Playing"
+        // Never blank: a blank title makes Android write "TV Remote is running" there.
+        val title = np.title?.ifBlank { null } ?: np.app?.ifBlank { null } ?: if (np.paused) "Paused" else "Playing"
         // Samsung puts both on one line ("Andor • S1 E1 · Kassa"), so keep the second part short:
         // the episode for a show, else the app. The room is on the remote card right below.
-        val sub = np.subtitle ?: np.app?.takeIf { it != title } ?: np.device
+        val sub = np.subtitle?.ifBlank { null } ?: np.app?.takeIf { it.isNotBlank() && it != title } ?: np.device
         session.setMetadata(
             MediaMetadataCompat.Builder()
                 .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)

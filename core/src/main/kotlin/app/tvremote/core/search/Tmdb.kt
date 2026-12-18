@@ -156,6 +156,19 @@ data class TmdbEpisode(
 }
 
 @Serializable
+data class TmdbImage(
+    @SerialName("file_path") val path: String = "",
+    /** null: no language, meaning no title printed on it. */
+    @SerialName("iso_639_1") val lang: String? = null,
+    @SerialName("vote_average") val votes: Double = 0.0,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+@Serializable
+internal data class TmdbImages(val backdrops: List<TmdbImage> = emptyList(), val stills: List<TmdbImage> = emptyList())
+
+@Serializable
 internal data class TmdbRuntime(val runtime: Int? = null)
 
 @Serializable
@@ -471,6 +484,22 @@ class Tmdb(
         json.decodeFromString<TmdbRuntime>(get(path)).runtime?.takeIf { it > 0 }
     }
 
+    /**
+     * A wide, full-size picture for the phone's media card: the episode's own still when
+     * [season] and [episode] are given (and it has one), else the title's backdrop. Pictures
+     * without words on them come first, so nothing clashes with the card's own text.
+     */
+    suspend fun wideImage(showId: String, season: Int? = null, episode: Int? = null): String? = withContext(Dispatchers.IO) {
+        if (showId.startsWith("tv/") && season != null && episode != null) {
+            val stills = runCatching {
+                json.decodeFromString<TmdbImages>(get("$showId/season/$season/episode/$episode/images")).stills
+            }.getOrDefault(emptyList())
+            pickWide(stills)?.let { return@withContext "https://image.tmdb.org/t/p/original${it.path}" }
+        }
+        val backdrops = json.decodeFromString<TmdbImages>(get("$showId/images", mapOf("include_image_language" to "null,en"))).backdrops
+        pickWide(backdrops)?.let { "https://image.tmdb.org/t/p/w1280${it.path}" }
+    }
+
     /** TMDB's id ("tv/1399") for an IMDb id, or null. */
     suspend fun findByImdb(imdbId: String): String? = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbFind>(get("find/$imdbId", mapOf("external_source" to "imdb_id")))
@@ -529,6 +558,15 @@ class Tmdb(
 
     companion object {
         /** [primeChannels] from TMDB's provider list. */
+        /** The best wide picture: no words on it, landscape, big enough, then the best rated. */
+        fun pickWide(images: List<TmdbImage>): TmdbImage? = images
+            .filter { it.path.isNotBlank() && (it.width == 0 || it.width >= it.height) }
+            .sortedWith(
+                compareByDescending<TmdbImage> { it.lang == null }
+                    .thenByDescending { it.width == 0 || it.width >= 1000 }
+                    .thenByDescending { it.votes },
+            ).firstOrNull()
+
         fun primeChannelsOf(all: List<TmdbProvider>): List<PrimeChannel> {
             val own = all.filter { MyApps.primeChannelName(it.name) == null && !it.logoPath.isNullOrBlank() }
                 .groupBy { MyApps.channelKey(it.name) }
