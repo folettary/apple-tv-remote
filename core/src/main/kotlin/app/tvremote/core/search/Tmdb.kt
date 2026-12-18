@@ -10,6 +10,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.time.LocalDate
 
 /** One movie or series from TMDB. */
 @Serializable
@@ -158,7 +159,10 @@ data class TmdbEpisode(
 internal data class TmdbRuntime(val runtime: Int? = null)
 
 @Serializable
-internal data class TmdbSeasonRef(@SerialName("season_number") val number: Int = 0)
+internal data class TmdbSeasonRef(
+    @SerialName("season_number") val number: Int = 0,
+    @SerialName("air_date") val airDate: String? = null,
+)
 
 @Serializable
 internal data class TmdbSeasonDetail(val episodes: List<TmdbEpisode> = emptyList())
@@ -484,19 +488,32 @@ class Tmdb(
      */
     suspend fun series(tvId: Int): TmdbSeries = withContext(Dispatchers.IO) {
         val base = json.decodeFromString<TmdbSeriesBase>(get("tv/$tvId", mapOf("language" to "en-US", "append_to_response" to "external_ids")))
-        val numbers = base.seasons.map { it.number }.filter { it > 0 }.distinct().sorted()
-        val episodes = numbers.chunked(20).flatMap { chunk ->
+        val seasons = base.seasons.filter { it.number > 0 }.distinctBy { it.number }.sortedBy { it.number }
+        val listed = seasons.map { it.number }.chunked(20).flatMap { chunk ->
             val body = json.parseToJsonElement(get("tv/$tvId", mapOf("language" to "en-US", "append_to_response" to chunk.joinToString(",") { "season/$it" })))
                 as? kotlinx.serialization.json.JsonObject ?: throw IOException("TMDB sent an unexpected reply")
             chunk.flatMap { n ->
                 val season = body["season/$n"] ?: return@flatMap emptyList<TmdbEpisode>()
                 json.decodeFromJsonElement(TmdbSeasonDetail.serializer(), season).episodes
             }
-        }.filter { it.season > 0 && it.number > 0 }.distinctBy { it.season to it.number }.sortedWith(compareBy({ it.season }, { it.number }))
+        }.filter { it.season > 0 && it.number > 0 }
+        val episodes = listed.distinctBy { it.season to it.number }.associateByTo(mutableMapOf()) { it.season to it.number }
+        val today = LocalDate.now()
+        for (season in seasons) {
+            val key = season.number to 1
+            val premiere = episodes[key]
+            if (!premiere?.airDate.isNullOrBlank()) continue
+            // TMDB can announce a season before listing its premiere episode.
+            val date = season.airDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: continue
+            if (date.isBefore(today)) continue
+            episodes[key] = premiere?.copy(airDate = date.toString())
+                ?: TmdbEpisode(season = season.number, number = 1, airDate = date.toString())
+        }
         TmdbSeries(
             id = tvId, name = base.name.orEmpty(), status = base.status, firstAirDate = base.firstAirDate?.takeIf { it.isNotBlank() },
             posterPath = base.posterPath, overview = base.overview, networks = base.networks.mapNotNull { it.name },
-            imdbId = base.externalIds?.imdbId?.takeIf { it.startsWith("tt") }, episodes = episodes,
+            imdbId = base.externalIds?.imdbId?.takeIf { it.startsWith("tt") },
+            episodes = episodes.values.sortedWith(compareBy({ it.season }, { it.number })),
         )
     }
 

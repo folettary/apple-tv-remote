@@ -63,7 +63,13 @@ class LoadingJumpTest {
     private fun tops(): Map<String, Float> {
         val dp = compose.density.density
         return compose.onAllNodes(sections, useUnmergedTree = true).fetchSemanticsNodes()
-            .associate { it.config[SemanticsProperties.TestTag].removePrefix("section:") to it.boundsInRoot.top / dp }
+            .mapNotNull { node ->
+                val bounds = node.boundsInRoot
+                // My List keeps adjacent tabs composed. Their clipped headings can share a tag
+                // with a visible heading and would otherwise overwrite its position.
+                if (bounds.width <= 0f || bounds.height <= 0f) null
+                else node.config[SemanticsProperties.TestTag].removePrefix("section:") to bounds.top / dp
+            }.toMap()
     }
 
     private fun isOpen() = compose.onAllNodesWithTag("reveal:open", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()

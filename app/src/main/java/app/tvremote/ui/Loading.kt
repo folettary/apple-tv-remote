@@ -40,8 +40,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /*
@@ -149,7 +151,10 @@ fun rememberReveal(key: Any?, ready: Boolean, instant: Boolean = ready, stage: A
     val now by rememberUpdatedState(ready)
     LaunchedEffect(key) {
         if (state.open) return@LaunchedEffect
-        withTimeoutOrNull(cap) { snapshotFlow { now }.first { it } }
+        // The cap bounds real data loading, independently of how fast UI frames advance.
+        withContext(Dispatchers.Default) {
+            withTimeoutOrNull(cap) { snapshotFlow { now }.first { it } }
+        }
         state.startWave()
         state.open = true
     }
