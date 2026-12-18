@@ -1,5 +1,6 @@
 package app.tvremote.service
 
+import app.tvremote.devices.BackgroundWork
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.MOVIE_KEY
 import android.app.NotificationChannel
@@ -58,7 +59,7 @@ class EpisodeAlerts(private val app: TvRemoteApp) {
         val updatedSeasonDates = knownSeasonDates.toMutableMap()
         val today = LocalDate.now()
         for (t in library.items.value.filter { it.isSeries }) {
-            val data = runCatching { library.episodes(t.id, t.imdbId, t.title, refresh = true, allowPaid = false) }.getOrNull() ?: continue
+            val data = runCatching { kotlinx.coroutines.withContext(BackgroundWork) { library.episodes(t.id, t.imdbId, t.title, refresh = true, allowPaid = false) } }.getOrNull() ?: continue
             val ids = listOf(t.id) + t.aliases
             val previous = ids.mapNotNull(knownSeasonDates::get).takeIf { it.isNotEmpty() }?.flatten()?.toSet()
             val seasons = data.episodes.map { SeasonAnnouncements.Episode(it.season, it.number, it.outDay, it.aired) }
