@@ -1811,7 +1811,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val pkg = fireTv.packageFor(serviceId) ?: throw IOException("$serviceName isn't installed on ${activeName}'s Fire TV")
         // Prime Video takes only its own gti link (an Amazon web link does nothing); other apps take their web links.
         val url = when {
-            option.viaHulu || option.url.isBlank() -> null
+            // Hulu titles live inside Disney+: its own link for the title when the catalog has one,
+            // else the Hulu link offered to Disney+ (which says no at once if it doesn't take it).
+            option.viaHulu -> runCatching { fireDisneyLinkForHulu(option, picked) }.getOrNull()
+            option.url.isBlank() -> null
             // One episode: its own Prime id, so Prime opens that episode, not the show's resume point.
             serviceId == "prime" -> (if (ep != null) runCatching { primeEpisodeLink(option.url, ep) }.getOrNull() else null)
                 ?: PrimeLinks.gti(option.url)?.let(PrimeLinks::appLink) ?: primeAppLink(option.url)
@@ -1836,6 +1839,18 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         fireTv.launchService(serviceId)
         if (title != null) { startRokuSearch(title, serviceName, serviceId); launches.sent(id, Launches.Landing.SEARCH, target) }
         else { _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title."); launches.sent(id, Launches.Landing.APP, target) }
+    }
+
+    /** A Disney+ link for a Hulu title (Fire TV): the title's disneyplus.com link if the catalog lists one, else its Hulu link. */
+    private suspend fun fireDisneyLinkForHulu(option: WatchOption, picked: WatchOption): String? {
+        fun disney(u: String) = runCatching { java.net.URI(u.trim()).host?.lowercase() }.getOrNull()?.endsWith("disneyplus.com") == true
+        if (disney(option.url)) return option.url
+        val showId = option.showId ?: picked.showId
+        if (showId != null) {
+            val details = cachedDetails(showId) ?: runCatching { seriesDetails(showId) }.getOrNull()
+            details?.let { watchOptions(it.streamingOptions) }?.firstOrNull { disney(it.url) }?.let { return it.url }
+        }
+        return option.url.ifBlank { picked.url }.ifBlank { null }
     }
 
     /**
