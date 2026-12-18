@@ -67,6 +67,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -125,11 +127,6 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
         }
         0
     }
-    // With nothing saved from before, show placeholders until every show is in, instead of drawing
-    // a half-sorted page that reshuffles. A slow show doesn't hold it up for more than a few seconds.
-    var gaveUpWaiting by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(8000); gaveUpWaiting = true }
-
     LaunchedEffect(items.map { it.id }, refreshTick) {
         coroutineScope {
             items.filter { !it.isSeries }.map { t ->
@@ -184,13 +181,23 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
     // Movies wait too, so one doesn't land under Movies and then jump into Ready or Coming up.
     val movieIds = items.filter { !it.isSeries }
     val pendingMovies = movieIds.filter { it.id !in movieState && it.id !in moviesTried }
-    val firstLoad = !gaveUpWaiting && (
-        (pending.isNotEmpty() && (!snapshotReady || pending.size > series.size / 4)) ||
-            (pendingMovies.isNotEmpty() && (!snapshotReady || pendingMovies.size > movieIds.size / 4))
-        )
+    // Cold loads can add an entire section above the visible rows when even one title finishes.
+    // Give them one chance to finish together, without replacing an already open list with skeletons.
+    val coldLoad = remember(snapshotReady) { data.isEmpty() && movieState.isEmpty() }
+    val initialCap = maxOf(8_000L, LocalRevealCapMs.current)
+    var gaveUpWaiting by remember { mutableStateOf(false) }
+    var listOpened by remember { mutableStateOf(false) }
+    LaunchedEffect(initialCap) {
+        withContext(Dispatchers.Default) { delay(initialCap) }
+        gaveUpWaiting = true
+    }
+    val waitingOnTitles = if (coldLoad || !snapshotReady) pending.isNotEmpty() || pendingMovies.isNotEmpty()
+        else pending.size > series.size / 4 || pendingMovies.size > movieIds.size / 4
+    val firstLoad = !listOpened && !gaveUpWaiting && waitingOnTitles
     // Came from the skeleton: the page fades and rises in once, instead of swapping in.
     val fromSkeleton = remember { booleanArrayOf(false) }
     if (firstLoad) { fromSkeleton[0] = true; LibrarySkeleton(hub); return }
+    androidx.compose.runtime.SideEffect { listOpened = true }
     val entrance = remember { androidx.compose.animation.core.Animatable(if (fromSkeleton[0]) 0f else 1f) }
     LaunchedEffect(Unit) { entrance.animateTo(1f, androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
     // Worked out again only when a title or its data changes, not on every redraw (pull to refresh,
@@ -725,7 +732,7 @@ private fun PosterCard(
     onClick: () -> Unit,
 ) {
     val corners = if (compact) Corners.Small else Corners.Control
-    Column(modifier.clip(corners).clickable(onClick = onClick)) {
+    Column(modifier.clickable(onClick = onClick)) {
         // Badges sit in a solid strip attached under the art, so they never cover the poster's title.
         Column(Modifier.fillMaxWidth().clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
