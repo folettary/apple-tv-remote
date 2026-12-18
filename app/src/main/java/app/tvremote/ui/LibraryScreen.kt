@@ -765,7 +765,7 @@ private fun PosterCard(
         Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
         // The poster already shows the title; only the small strips repeat it as text.
         if (compact) {
-            Text(title, style = TagText.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp, lineHeight = 24.sp), color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+            Text(title, style = TagText.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp), color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
             return@Column
         }
         if (line1 != null) Row(verticalAlignment = Alignment.CenterVertically) {
