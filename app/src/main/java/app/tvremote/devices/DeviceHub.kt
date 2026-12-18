@@ -1,5 +1,6 @@
 package app.tvremote.devices
 
+import app.tvremote.core.search.Person as CastPerson
 import app.tvremote.core.search.oneEachApp
 import android.content.Context
 import android.net.ConnectivityManager
@@ -406,7 +407,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         fun find(t: SavedTitle) = library.cached(t.id)?.episodes?.firstOrNull { it.title.trim().lowercase() == key }?.let { t to it }
         val shows = library.items.value.filter { it.isSeries }
         shows.firstNotNullOfOrNull { find(it) }?.let { playingEpisodes[key] = it; return it }
-        if (episodeLookups.add(key)) scope.launch {
+        if (episodeLookups.add(key)) scope.launch(BackgroundWork) {
             for (t in shows) {
                 runCatching { library.episodes(t.id, t.imdbId, t.title, allowPaid = false) }
                 find(t)?.let { playingEpisodes[key] = it; pokes.value++; return@launch }
@@ -1810,7 +1811,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val pkg = fireTv.packageFor(serviceId) ?: throw IOException("$serviceName isn't installed on ${activeName}'s Fire TV")
         // Prime Video takes only its own gti link (an Amazon web link does nothing); other apps take their web links.
         val url = when {
-            option.viaHulu || option.url.isBlank() -> null
+            // Hulu titles live inside Disney+: its own link for the title when the catalog has one,
+            // else the Hulu link offered to Disney+ (which says no at once if it doesn't take it).
+            option.viaHulu -> runCatching { fireDisneyLinkForHulu(option, picked) }.getOrNull()
+            option.url.isBlank() -> null
             // One episode: its own Prime id, so Prime opens that episode, not the show's resume point.
             serviceId == "prime" -> (if (ep != null) runCatching { primeEpisodeLink(option.url, ep) }.getOrNull() else null)
                 ?: PrimeLinks.gti(option.url)?.let(PrimeLinks::appLink) ?: primeAppLink(option.url)
@@ -1835,6 +1839,18 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         fireTv.launchService(serviceId)
         if (title != null) { startRokuSearch(title, serviceName, serviceId); launches.sent(id, Launches.Landing.SEARCH, target) }
         else { _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title."); launches.sent(id, Launches.Landing.APP, target) }
+    }
+
+    /** A Disney+ link for a Hulu title (Fire TV): the title's disneyplus.com link if the catalog lists one, else its Hulu link. */
+    private suspend fun fireDisneyLinkForHulu(option: WatchOption, picked: WatchOption): String? {
+        fun disney(u: String) = runCatching { java.net.URI(u.trim()).host?.lowercase() }.getOrNull()?.endsWith("disneyplus.com") == true
+        if (disney(option.url)) return option.url
+        val showId = option.showId ?: picked.showId
+        if (showId != null) {
+            val details = cachedDetails(showId) ?: runCatching { seriesDetails(showId) }.getOrNull()
+            details?.let { watchOptions(it.streamingOptions) }?.firstOrNull { disney(it.url) }?.let { return it.url }
+        }
+        return option.url.ifBlank { picked.url }.ifBlank { null }
     }
 
     /**
@@ -2070,6 +2086,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }?.second
 
     companion object {
+        /** How long a title's cast and description are kept (on the phone too): two weeks. */
+        const val TitleKeepMs = 14L * 24 * 3_600_000L
+
         /**
          * Paying is a way to watch it: out to rent or buy with none of your apps, out to rent or
          * buy while it's on its way to one of yours, or coming only to rent or buy. The $ stamp.
@@ -2201,7 +2220,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
     // TMDB allows about 40 requests a second; 8 at once stays well under that while a page's
     // own requests don't queue long behind My List's background checks.
-    private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(8)
+    // Two lanes: what's on screen (8 at a time) and background work (4 at a time), so a page you
+    // open never queues behind My List re-checking every show ([BackgroundWork]).
+    private val tmdbNow = kotlinx.coroutines.sync.Semaphore(8)
+    private val tmdbLater = kotlinx.coroutines.sync.Semaphore(4)
+    private suspend fun tmdbLane() = if (inBackground()) tmdbLater else tmdbNow
 
     /** Where a TMDB title streams, as options whose link is looked up when played. */
     private suspend fun tmdbOptions(showId: String): List<WatchOption> {
@@ -2211,7 +2234,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // throttled answer as "not streaming anywhere".
         var raw: List<Pair<app.tvremote.core.search.TmdbProvider, String>>? = null
         for (attempt in 0 until 4) {
-            raw = tmdbLimit.withPermit { runCatching { t.providers(showId) }.getOrNull() }
+            raw = tmdbLane().withPermit { runCatching { t.providers(showId) }.getOrNull() }
             if (raw != null) break
             delay(400L * (attempt + 1))
         }
@@ -2282,7 +2305,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 async {
                     var raw: List<Pair<app.tvremote.core.search.TmdbProvider, String>>? = null
                     for (attempt in 0 until 3) {
-                        raw = tmdbLimit.withPermit { runCatching { t.seasonProviders(showId, n) }.getOrNull() }
+                        raw = tmdbLane().withPermit { runCatching { t.seasonProviders(showId, n) }.getOrNull() }
                         if (raw != null) break
                         delay(400L * (attempt + 1))
                     }
@@ -2341,16 +2364,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // availability answer all ask for it within moments of each other: one fetch serves them
         // all (kept a few minutes), and a second ask while it's loading waits for the first.
         seriesMem[id]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.let { return it.second }
+        // A page you're looking at doesn't wait on a background fetch of the same show: it fetches in its own lane.
+        val lane = laneOfCaller()
+        val bg = lane[BackgroundWork.Key] != null
         val job = synchronized(seriesLoading) {
-            seriesLoading[id]?.takeIf { it.isActive } ?: scope.async { tmdbCall { t.series(n) } }.also { d ->
-                seriesLoading[id] = d
-                d.invokeOnCompletion { synchronized(seriesLoading) { if (seriesLoading[id] === d) seriesLoading.remove(id) } }
+            seriesLoading[id]?.takeIf { it.second.isActive && (bg || !it.first) }?.second ?: scope.async(lane) { tmdbCall { t.series(n) } }.also { d ->
+                seriesLoading[id] = bg to d
+                d.invokeOnCompletion { synchronized(seriesLoading) { if (seriesLoading[id]?.second === d) seriesLoading.remove(id) } }
             }
         }
         return job.await()?.also { seriesMem[id] = System.currentTimeMillis() to it }
     }
     private val seriesMem = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, app.tvremote.core.search.TmdbSeries>>()
-    private val seriesLoading = HashMap<String, kotlinx.coroutines.Deferred<app.tvremote.core.search.TmdbSeries?>>()
+    private val seriesLoading = HashMap<String, Pair<Boolean, kotlinx.coroutines.Deferred<app.tvremote.core.search.TmdbSeries?>>>()
 
     /** TMDB's series id for a title (and year), only when exactly one series has that title. */
     suspend fun tmdbSeriesIdByTitle(title: String, year: Int?): String? {
@@ -2387,7 +2413,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     private suspend fun <T> tmdbCall(block: suspend () -> T): T? {
         for (attempt in 0 until 4) {
-            tmdbLimit.withPermit { runCatching { block() }.getOrNull() }?.let { return it }
+            tmdbLane().withPermit { runCatching { block() }.getOrNull() }?.let { return it }
             delay(400L * (attempt + 1))
         }
         return null
@@ -2469,7 +2495,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Loads Discover's and Coming soon's first lists in the background, so they're ready when opened. */
     fun warmBrowse() {
         if (tmdb == null) return
-        scope.launch {
+        scope.launch(BackgroundWork) {
             // After My List's own start, which matters more.
             delay(2500)
             for (mode in listOf("trending", "soon")) {
@@ -2699,14 +2725,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /** A title's main cast seen in the last day, so the row draws at once. */
-    fun knownCast(showId: String) = castCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 24 * 3_600_000L }?.second
+    fun knownCast(showId: String) = castCache[showId]?.takeIf { System.currentTimeMillis() - it.first < TitleKeepMs }?.second
 
     /** A title's main cast from TMDB (kept a day). Empty for titles TMDB doesn't own. */
     suspend fun cast(showId: String): List<app.tvremote.core.search.Person> {
         if (!(showId.startsWith("tv/") || showId.startsWith("movie/"))) return emptyList()
         knownCast(showId)?.let { return it }
         val t = tmdb ?: return emptyList()
-        return tmdbCall { t.cast(showId) }?.also { castCache[showId] = System.currentTimeMillis() to it }.orEmpty()
+        return tmdbCall { t.cast(showId) }?.also { castCache[showId] = System.currentTimeMillis() to it; saveTitlesSoon() }.orEmpty()
     }
 
     /** A recent result for this query, if there is one (kept 30 minutes). */
@@ -2754,7 +2780,87 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         titleCache[showId]?.let { return it }
         val t = tmdb ?: return null
         val item = tmdbCall { t.details(showId) } ?: return null
-        return item.toShow().also { titleCache[showId] = it }
+        return item.toShow().also { titleCache[showId] = it; titleAt[showId] = System.currentTimeMillis(); saveTitlesSoon() }
+    }
+
+    // Cast and title records kept on the phone (two weeks), so a title you've opened before draws
+    // its description and Cast row at once, even right after the app starts. Cache only: the
+    // phone may clear it, and then they're asked for again.
+    @kotlinx.serialization.Serializable
+    private data class CastSnap(val id: Int, val name: String, val photo: String? = null, val character: String = "")
+    @kotlinx.serialization.Serializable
+    private data class TitleSnap(val info: app.tvremote.core.search.Show? = null, val infoAt: Long = 0, val cast: List<CastSnap>? = null, val castAt: Long = 0)
+    private val titleAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val titlesFile by lazy { java.io.File(app.cacheDir, "titles.json") }
+    private val titlesSaving = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun loadTitles() {
+        val f = titlesFile
+        if (!f.exists()) return
+        val now = System.currentTimeMillis()
+        val got = runCatching {
+            browseJson.decodeFromString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), TitleSnap.serializer()), f.readText())
+        }.getOrNull() ?: return
+        for ((id, s) in got) {
+            if (s.info != null && now - s.infoAt < TitleKeepMs) { titleCache.putIfAbsent(id, s.info); titleAt.putIfAbsent(id, s.infoAt) }
+            if (s.cast != null && now - s.castAt < TitleKeepMs) castCache.putIfAbsent(id, s.castAt to s.cast.map { CastPerson(it.id, it.name, it.photo, it.character) })
+        }
+    }
+
+    /** Written a moment after the last new answer, so opening several titles is one write. */
+    private fun saveTitlesSoon() {
+        if (!titlesSaving.compareAndSet(false, true)) return
+        scope.launch {
+            delay(2000)
+            titlesSaving.set(false)
+            runCatching {
+                val now = System.currentTimeMillis()
+                val ids = (titleCache.keys + castCache.keys).toSet()
+                val all = ids.mapNotNull { id ->
+                    val info = titleCache[id]?.takeIf { now - (titleAt[id] ?: now) < TitleKeepMs }
+                    val c = castCache[id]?.takeIf { now - it.first < TitleKeepMs }
+                    if (info == null && c == null) null
+                    else id to TitleSnap(info?.copy(seasons = null, streamingOptions = emptyMap()), titleAt[id] ?: now,
+                        c?.second?.map { CastSnap(it.id, it.name, it.photo, it.character) }, c?.first ?: 0)
+                }.sortedByDescending { maxOf(it.second.infoAt, it.second.castAt) }.take(600).toMap()
+                val tmp = java.io.File(app.cacheDir, "titles.json.tmp")
+                tmp.writeText(browseJson.encodeToString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), TitleSnap.serializer()), all))
+                tmp.renameTo(titlesFile)
+            }
+        }
+    }
+
+    private val warmedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val warmLimit = kotlinx.coroutines.sync.Semaphore(2)
+
+    /**
+     * Fetches what a title's page waits on, ahead of a tap on its poster: description, cast and
+     * the first few headshots, a movie's where to watch, a show's episode list from TMDB (unless
+     * My List already has it). TMDB only (free, never the paid catalog), in the background lane,
+     * two titles at a time, each at most once in ten minutes.
+     */
+    fun warmTitle(id: String, isSeries: Boolean) {
+        if (tmdb == null || !(id.startsWith("tv/") || id.startsWith("movie/"))) return
+        val now = System.currentTimeMillis()
+        val last = warmedAt[id]
+        if (last != null && now - last < 10 * 60_000L) return
+        warmedAt[id] = now
+        if (warmedAt.size > 500) warmedAt.entries.removeIf { now - it.value > 10 * 60_000L }
+        scope.launch(BackgroundWork) {
+            warmLimit.withPermit {
+                kotlinx.coroutines.coroutineScope {
+                    launch { runCatching { titleInfo(id) } }
+                    launch { runCatching { cast(id) }.getOrNull()?.let { c -> Prefetch.images(app, c.take(6).map { it.photo }) } }
+                    if (!isSeries) launch { runCatching { availability(id) } }
+                    else if (library.cached(id) == null) launch { runCatching { tmdbSeries(id) } }
+                }
+            }
+        }
+    }
+
+    init {
+        // Read on a background thread as the app starts, well before a title is tapped.
+        scope.launch { runCatching { loadTitles() } }
     }
 
     suspend fun posterFor(show: app.tvremote.core.search.Show): String? {

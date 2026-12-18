@@ -408,6 +408,7 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
     // Already in My List? A green check at the start of the foot says so without opening it.
     val saved by hub.library.items.collectAsState()
     val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
+    WarmWhenShown(hit.show.id, hit.show.isSeries)
     Column(modifier.clip(Corners.Control).background(Palette.SurfaceHigh).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
@@ -474,6 +475,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
     val ref = show.toRef(hit.options)
     val saved by hub.library.items.collectAsState()
     val savedEntry = remember(saved, show.id) { hub.library.find(show) }
+    WarmWhenShown(show.id, show.isSeries)
     val isSaved = savedEntry != null
     val best = hit.included.firstOrNull()
     val cheapest = hit.other.firstOrNull { it.price != null }

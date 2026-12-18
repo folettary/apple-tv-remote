@@ -1,5 +1,6 @@
 package app.tvremote.ui
 
+import app.tvremote.devices.BackgroundWork
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
@@ -129,7 +130,9 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
     LaunchedEffect(items.map { it.id }, refreshTick) {
         coroutineScope {
             items.filter { !it.isSeries }.map { t ->
-                async { runCatching { hub.library.movieAvailability(t) }.getOrNull()?.let { movieState[t.id] = it }; moviesTried[t.id] = true }
+                // Already on the page (from last time): a background re-check, behind any page you open.
+                val lane = if (t.id in movieState) BackgroundWork else kotlin.coroutines.EmptyCoroutineContext
+                async(lane) { runCatching { hub.library.movieAvailability(t) }.getOrNull()?.let { movieState[t.id] = it }; moviesTried[t.id] = true }
             }.awaitAll()
             // Posters and ids for every saved title, shows and movies alike, from the shared record.
             items.filter { it.poster == null || it.imdbId == null }.map { t -> async { runCatching { hub.library.refreshInfo(t) } } }.awaitAll()
@@ -150,7 +153,8 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
             items.filter { it.isSeries && (refresh || it.id !in data || !hub.library.isFresh(it.id)) }.map { t ->
                 async {
                     suspend fun load() = hub.library.episodes(t.id, t.imdbId, t.title, refresh = refresh, allowPaid = false, announce = false)
-                    runCatching { if (t.id in shown) quiet.withPermit { load() } else load() }
+                    // Already on the page: a background re-check, which never holds up a page you open.
+                    runCatching { if (t.id in shown) kotlinx.coroutines.withContext(BackgroundWork) { quiet.withPermit { load() } } else load() }
                         .onSuccess { if (t.id in shown) updates[t.id] = it else data[t.id] = it; failed.remove(t.id) }
                         // A show still showing last time's answer keeps it; only a show with nothing to show is marked.
                         .onFailure { if (t.id !in data) failed[t.id] = true }
@@ -625,7 +629,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
         // The whole grid is one "row" for tag wording: every count says TO WATCH, or every one LEFT.
         androidx.compose.runtime.CompositionLocalProvider(LocalRowKey provides section, LocalRowWidest provides widest) {
             Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                rows[i].forEach { t -> Box(Modifier.weight(1f)) { card(t, Modifier.fillMaxWidth()) } }
+                rows[i].forEach { t -> Box(Modifier.weight(1f)) { WarmWhenShown(t.id, t.isSeries); card(t, Modifier.fillMaxWidth()) } }
                 repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -658,7 +662,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
             items(titles, key = { it.id }) { t ->
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalSameHeight provides true, LocalRowKey provides section, LocalRowWidest provides widest,
-                ) { card(t, Modifier.width(cardWidth)) }
+                ) { WarmWhenShown(t.id, t.isSeries); card(t, Modifier.width(cardWidth)) }
             }
         }
         }
@@ -765,7 +769,7 @@ private fun PosterCard(
         Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
         // The poster already shows the title; only the small strips repeat it as text.
         if (compact) {
-            Text(title, style = TagText.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp, lineHeight = 24.sp), color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+            Text(title, style = TagText.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp), color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
             return@Column
         }
         if (line1 != null) Row(verticalAlignment = Alignment.CenterVertically) {
