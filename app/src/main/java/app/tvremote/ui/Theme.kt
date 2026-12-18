@@ -137,15 +137,18 @@ val PageTitle: TextStyle
     @Composable get() = MaterialTheme.typography.headlineMedium
 
 /** My List section titles, and the quieter ones at the end of the page. */
-val SectionTitle = TextStyle(fontFamily = Inter, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp)
-val QuietSectionTitle = TextStyle(fontFamily = Inter, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+val SectionTitle = TextStyle(fontFamily = Inter, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp)
+val QuietSectionTitle = TextStyle(fontFamily = Inter, fontSize = 15.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
 
-/** The lines under a poster: the first one bolder, the second plain. */
-val CaptionStrong = TextStyle(fontFamily = Inter, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-val CaptionText = TextStyle(fontFamily = Inter, fontSize = 12.sp)
+/**
+ * The lines under a poster: the first one bolder, the second plain. Their 24sp line (as before
+ * these styles existed) keeps the letters clear of the card's rounded bottom corners.
+ */
+val CaptionStrong = TextStyle(fontFamily = Inter, fontSize = 13.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+val CaptionText = TextStyle(fontFamily = Inter, fontSize = 12.sp, lineHeight = 24.sp)
 
 /** Small capitals over a card's main line ("FIND IN NETFLIX"). */
-val KickerText = TextStyle(fontFamily = Inter, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+val KickerText = TextStyle(fontFamily = Inter, fontSize = 11.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
 
 val SectionLabel: TextStyle
     @Composable get() = MaterialTheme.typography.labelMedium.copy(color = Palette.TextDim, letterSpacing = 0.8.sp)
