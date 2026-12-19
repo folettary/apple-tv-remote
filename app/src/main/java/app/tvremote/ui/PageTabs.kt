@@ -57,7 +57,7 @@ fun PageTabs(labels: List<String>, pager: PagerState, modifier: Modifier = Modif
                 fontSize = ((21f + 7f * on) * k).sp,
                 color = lerp(Palette.TextDim, Palette.Text, on),
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Visible,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                modifier = Modifier.clip(Corners.Small)
                     .clickable { scope.launch { pager.animateScrollToPage(i) } }
                     .padding(vertical = 2.dp),
             )

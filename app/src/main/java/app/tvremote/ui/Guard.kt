@@ -156,7 +156,7 @@ private fun OffSheet(hub: DeviceHub, p: Guard.PendingOff) {
 /** One room to play in: a card with its player, outlined in blue when picked. */
 @Composable
 private fun RoomOption(name: String, player: String?, picked: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = Corners.Card
     Row(
         Modifier.tactile(shape, onClick = onClick).fillMaxWidth().background(if (picked) Palette.Accent.copy(alpha = 0.12f) else Palette.SurfaceHigh)
             .border(1.5.dp, if (picked) Palette.Accent else Palette.Outline, shape).padding(horizontal = 14.dp, vertical = 12.dp),
@@ -202,8 +202,8 @@ fun ActionSheet(
             AnimatedVisibility(shown, enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200))) {
                 Column(
                     Modifier.fillMaxWidth().padding(10.dp).navigationBarsPadding()
-                        .clip(RoundedCornerShape(30.dp)).background(Palette.Surface)
-                        .border(1.dp, Palette.Outline, RoundedCornerShape(30.dp))
+                        .clip(Corners.Large).background(Palette.Surface)
+                        .border(1.dp, Palette.Outline, Corners.Large)
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                         .padding(horizontal = 20.dp, vertical = 22.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),

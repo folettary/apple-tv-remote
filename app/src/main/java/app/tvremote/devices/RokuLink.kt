@@ -140,10 +140,14 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         // A Roku player always says it's on, even with the TV off (it can't see the TV). Its
         // state comes only from what we saw: our own on/off, or something playing.
         if (info.isTv) _isOn.value = info.isOn
+        // A player that says it's asleep (anything but PowerOn, e.g. DisplayOff or Headless when
+        // the TV went off) is off, whatever played a moment ago.
+        else if (info.powerMode != null && !info.isOn) { _isOn.value = false; playingSeenAt = 0L }
         else if (System.currentTimeMillis() - playingSeenAt < PLAYER_ON_MS) _isOn.value = true
         // What's in front, for the status chip ("On · Netflix", "Home screen"). Only while it's on.
         if (!info.isTv || info.isOn) runCatching { client().activeApp() }
-            .onSuccess { a -> _frontApp.value = a?.name?.takeIf { it.isNotBlank() }; frontKnown = true }
+            // The Roku home screen is itself an app ("Roku Dynamic Menu", id 562859): that's "Home screen".
+            .onSuccess { a -> _frontApp.value = a?.takeUnless { isHomeScreen(it) }?.name?.takeIf { it.isNotBlank() }; frontKnown = true }
         else { _frontApp.value = null; frontKnown = false }
         val e = entry
         if (e != null && ((info.mac != null && e.mac != info.mac) || e.isTv != info.isTv)) {
@@ -277,3 +281,7 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         }
     }
 }
+
+/** Roku's own home screen, which active-app reports as an app on newer Roku OS versions. */
+internal fun isHomeScreen(a: app.tvremote.core.roku.RokuApp): Boolean =
+    a.id == "562859" || a.type.equals("home", ignoreCase = true) || a.name.equals("Roku Dynamic Menu", ignoreCase = true) || a.name.equals("Home", ignoreCase = true)

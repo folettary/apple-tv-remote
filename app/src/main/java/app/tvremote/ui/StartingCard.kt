@@ -48,19 +48,19 @@ fun StartingCard(hub: DeviceHub, modifier: Modifier = Modifier) {
         val l = launch
         val a = assist
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface).padding(12.dp),
+            Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val poster = l?.poster
                 if (poster != null) {
-                    PosterArt(poster, l.title, Modifier.size(width = 34.dp, height = 50.dp).clip(RoundedCornerShape(6.dp)).background(Palette.SurfaceHigh))
+                    PosterArt(poster, l.title, Modifier.size(width = 34.dp, height = 50.dp).clip(Corners.Tag).background(Palette.SurfaceHigh))
                     Spacer(Modifier.width(12.dp))
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
                         (l?.service ?: a?.service)?.let { if (a != null) "FIND IN ${it.uppercase()}" else it.uppercase() } ?: "",
-                        color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
+                        color = Palette.TextDim, style = KickerText,
                     )
                     Text(
                         l?.title ?: a?.text ?: "", style = MaterialTheme.typography.titleSmall, color = Palette.Text,

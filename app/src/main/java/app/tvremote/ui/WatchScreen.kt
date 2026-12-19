@@ -1,7 +1,6 @@
 package app.tvremote.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,6 +56,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
@@ -165,14 +167,34 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
         onSoon = { on -> scope.launch { pager.animateScrollToPage(if (on) 1 else 0) } }, onGenre = { genreLabel = it },
         onClear = { genreLabel = null; scope.launch { pager.animateScrollToPage(0) } }, onClose = { showFilters = false },
     )
-    // The search bar and filter row tuck away while you scroll down through posters and come
-    // back as soon as you scroll up, so the posters get the screen.
-    var barShown by remember { mutableStateOf(true) }
+    // The search bar and filter row scroll away with the posters, pixel for pixel under your finger
+    // (fading as they go), and slide back the moment you scroll up. The posters move up by exactly
+    // what the bar gives up, so nothing jumps. A half-hidden bar settles to the nearer side when
+    // you let go. While you're searching it stays put.
+    val pinBar = query.isNotEmpty() || results != null
+    val barHide = remember { mutableFloatStateOf(0f) } // pixels of the bar scrolled away
+    val barFull = remember { mutableFloatStateOf(0f) } // the bar's full height in pixels
+    val pinned = androidx.compose.runtime.rememberUpdatedState(pinBar)
+    LaunchedEffect(pinBar) {
+        if (pinBar && barHide.floatValue > 0f) androidx.compose.animation.core.animate(barHide.floatValue, 0f) { v, _ -> barHide.floatValue = v }
+    }
     val tuck = remember {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (available.y < -6f) barShown = false else if (available.y > 6f) barShown = true
-                return androidx.compose.ui.geometry.Offset.Zero
+                if (pinned.value || available.y == 0f) return androidx.compose.ui.geometry.Offset.Zero
+                val before = barHide.floatValue
+                val after = (before - available.y).coerceIn(0f, barFull.floatValue)
+                barHide.floatValue = after
+                // The part the bar took is used up; the rest scrolls the posters.
+                return androidx.compose.ui.geometry.Offset(0f, before - after)
+            }
+            override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                val h = barHide.floatValue
+                val full = barFull.floatValue
+                if (!pinned.value && h > 0f && h < full) {
+                    androidx.compose.animation.core.animate(h, if (h > full / 2) full else 0f, animationSpec = androidx.compose.animation.core.tween(180)) { v, _ -> barHide.floatValue = v }
+                }
+                return androidx.compose.ui.unit.Velocity.Zero
             }
         }
     }
@@ -185,7 +207,19 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                 // Where Play goes: a round TV button, green dot when that room's TV is on.
                 PlayTargetButton(hub)
             }
-            AnimatedVisibility(barShown || query.isNotEmpty() || results != null) {
+            Column(
+                Modifier
+                    .clipToBounds()
+                    .layout { measurable, constraints ->
+                        // Measured whole, laid out shorter by what's scrolled away, and drawn shifted up.
+                        val p = measurable.measure(constraints)
+                        barFull.floatValue = p.height.toFloat()
+                        val hide = barHide.floatValue.coerceIn(0f, p.height.toFloat()).roundToInt()
+                        layout(p.width, p.height - hide) { p.place(0, -hide) }
+                    }
+                    .graphicsLayer { alpha = if (barFull.floatValue > 0f) (1f - 1.6f * barHide.floatValue / barFull.floatValue).coerceIn(0f, 1f) else 1f }
+                    .testTag("search-bar"),
+            ) {
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SearchField(query, loading, onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null }, onVoice = {
                         try {
@@ -209,7 +243,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                         val wide = with(LocalDensity.current) {
                             fun w(t: String) = measurer.measure(t, chipStyle, softWrap = false, maxLines = 1).size.width.toDp()
                             val chips = types.sumOf { (w(it.second) + 24.dp).value.toDouble() }.dp + 6.dp * types.size
-                            chips + 16.dp + 4.dp + w(sortLabel) + 16.dp + 6.dp + 36.dp <= maxWidth
+                            chips + 12.dp + w(sortLabel) + 16.dp + 8.dp + 6.dp + 32.dp <= maxWidth
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -238,7 +272,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                         itemsIndexed(people, key = { _, it -> "person-${it.id}" }) { i, p -> Revealed(reveal, order = i) { PersonResult(p) { onPerson(p) } } }
                         if (hits.isNotEmpty()) item(key = "titles-label") { Text("SHOWS AND MOVIES", style = SectionLabel, modifier = Modifier.padding(top = 4.dp)) }
                     }
-                    if (hits.isEmpty() && people.isEmpty() && !loading) item { Text("Nothing found.", color = Palette.TextDim) }
+                    if (hits.isEmpty() && people.isEmpty() && !loading) item { EmptyState("Nothing found", "Check the spelling, or search for an actor instead.", icon = AppIcons.Search) }
                     itemsIndexed(hits.distinctBy { it.show.id }, key = { _, it -> it.show.id }) { i, hit -> Revealed(reveal, order = people.size + i) { ResultCard(hub, hit, onOpen) } }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
@@ -248,7 +282,8 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
             androidx.compose.foundation.pager.HorizontalPager(
                 pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it },
             ) { page ->
-                BrowsePage(hub, if (page == 1) "soon" else sort, trendType, genreLabel, onOpen, onScroll = hideKeyboard)
+                // A mostly up/down drag never turns the page (SwipeRows.kt).
+                DirectionLockedPage { BrowsePage(hub, if (page == 1) "soon" else sort, trendType, genreLabel, onOpen, onScroll = hideKeyboard) }
             }
         }
     }
@@ -328,21 +363,18 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
         if (list == null) {
             // First load: tile-shaped skeletons in the same grid (with the date strip on Coming soon), not a spinner.
             items(4, key = { "skeleton-$it" }) { i ->
-                Row(if (i == 0) Modifier.testTag("section:grid") else Modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(if (i == 0) Modifier.testTag("section:grid") else Modifier, horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
                     repeat(3) { PosterTileSkeleton(withStrip = mode == "soon", Modifier.weight(1f)) }
                 }
             }
         } else if (list.isEmpty()) item {
-            Text(
-                if (mode == "soon") "Nothing coming up for this filter yet. Try another genre in Filters, or All."
-                else "Nothing here on your apps right now.",
-                color = Palette.TextDim, modifier = Modifier.padding(vertical = 16.dp),
-            )
+            if (mode == "soon") EmptyState("Nothing coming up here yet", "Try another genre in Filters, or All.", icon = AppIcons.Schedule)
+            else EmptyState("Nothing here on your apps right now", "Try another genre in Filters, or All.", icon = AppIcons.Movie)
         } else {
             val rows = list.chunked(3)
             items(rows.size, key = { "browse-$mode-$trendType-$genreLabel-$it" }) { i ->
                 Revealed(reveal, order = i, modifier = Modifier.animateItem().then(if (i == 0) Modifier.testTag("section:grid") else Modifier)) {
-                Row(Modifier.graphicsLayer { alpha = gridAlpha }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.graphicsLayer { alpha = gridAlpha }, horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
                     rows[i].forEach { hit -> PosterTile(hub, hit, Modifier.weight(1f)) { onOpen(hit.show.toRef(hit.options)) } }
                     repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -350,7 +382,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
             }
             // The next batch on its way: a row of tile skeletons where it will land.
             if (loadingMore) item(key = "more") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
                     repeat(3) { PosterTileSkeleton(withStrip = mode == "soon", Modifier.weight(1f)) }
                 }
             }
@@ -360,36 +392,24 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
     }
 }
 
-/** A full-width switch where exactly one option is on. */
-@Composable
-internal fun Segmented(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface).padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        options.forEach { (k, label) ->
-            val on = selected == k
-            Text(
-                label, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1,
-                color = if (on) Palette.Text else Palette.TextDim, style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                    .background(if (on) Palette.SurfaceHighest else Color.Transparent)
-                    .clickable { Haptics.tick(); onSelect(k) }.padding(vertical = 9.dp),
-            )
-        }
-    }
-}
+/** Space between posters side by side (Discover, actor pages): the same 6dp as My List's swipe rows, so the posters are a little bigger. */
+internal val PosterGap = 6.dp
 
 /**
  * Just the poster, and under it the foot: the app logos (up to three), the $ when renting or
- * buying is a way to watch, and on Coming soon the date. The poster carries the title, and
+ * buying is a way to watch, on Coming soon the date, and a green check when it's already in My
+ * List. The poster carries the title, and
  * nothing covers it.
  */
 @Composable
 private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onClick: () -> Unit) {
     val app = hit.included.firstOrNull()
     val date = hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }
-    Column(modifier.clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh).clickable(onClick = onClick)) {
+    // Already in My List? A green check at the start of the foot says so without opening it.
+    val saved by hub.library.items.collectAsState()
+    val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
+    WarmWhenShown(hit.show.id, hit.show.isSeries)
+    Column(modifier.clip(Corners.Control).background(Palette.SurfaceHigh).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
         }
@@ -401,6 +421,7 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
             tag = date?.let { dateBadge(it) }, tagColor = Palette.Accent,
             options = hit.included,
             paid = { PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) },
+            inList = inList,
         )
     }
 }
@@ -408,7 +429,7 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
 /** [PosterTile]'s skeleton: the poster and its foot. */
 @Composable
 private fun PosterTileSkeleton(withStrip: Boolean, modifier: Modifier) {
-    Column(modifier.clip(RoundedCornerShape(14.dp))) {
+    Column(modifier.clip(Corners.Control)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
         Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
     }
@@ -421,7 +442,7 @@ private fun Chip(label: String, on: Boolean, compact: Boolean = false, onClick: 
 @Composable
 private fun SearchField(value: String, loading: Boolean, onChange: (String) -> Unit, onSearch: () -> Unit, onClear: () -> Unit, onVoice: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.SurfaceHigh).padding(horizontal = 14.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(Corners.Card).background(Palette.SurfaceHigh).padding(horizontal = 14.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(AppIcons.Search, null, tint = Palette.TextDim)
@@ -454,12 +475,13 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
     val ref = show.toRef(hit.options)
     val saved by hub.library.items.collectAsState()
     val savedEntry = remember(saved, show.id) { hub.library.find(show) }
+    WarmWhenShown(show.id, show.isSeries)
     val isSaved = savedEntry != null
     val best = hit.included.firstOrNull()
     val cheapest = hit.other.firstOrNull { it.price != null }
 
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).clickable { onOpen(ref) }.padding(12.dp),
+        Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface).clickable { onOpen(ref) }.padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -469,7 +491,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
             val poster by produceState<String?>(if (tmdbTitle && show.poster != null) show.poster else PosterPending, show.id) {
                 if (value == PosterPending) value = runCatching { hub.posterFor(show) }.getOrNull() ?: show.poster
             }
-            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(Palette.SurfaceHigh)) {
+            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).clip(Corners.Small).background(Palette.SurfaceHigh)) {
                 if (poster == PosterPending) Shimmer(Modifier.fillMaxSize()) else PosterArt(poster, show.title, Modifier.fillMaxSize())
                 PaidStampFor(
                     hub, show.id, show.imdbId, known = if (hit.included.isNotEmpty()) false else if (hit.options.isNotEmpty()) true else null,
@@ -562,22 +584,22 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
 @Composable
 private fun ResultCardSkeleton() {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(12.dp),
+        Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).skeleton(RoundedCornerShape(10.dp)))
+            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).skeleton(Corners.Small))
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 SkeletonLines(MaterialTheme.typography.titleMedium, width = 0.75f)
                 SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.35f)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(2) { Box(Modifier.size(22.dp).skeleton(RoundedCornerShape(6.dp))) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(2) { Box(Modifier.size(22.dp).skeleton(Corners.Tag)) } }
             }
             Spacer(Modifier.width(8.dp))
             Box(Modifier.size(36.dp).skeleton(CircleShape))
         }
-        Box(Modifier.fillMaxWidth().height(44.dp).skeleton(RoundedCornerShape(14.dp)))
+        Box(Modifier.fillMaxWidth().height(44.dp).skeleton(Corners.Card))
     }
 }
 
@@ -587,7 +609,7 @@ private const val PosterPending = "\u0000pending"
 @Composable
 private fun SmallAction(text: String, modifier: Modifier, filled: Boolean = false, onClick: () -> Unit) {
     Box(
-        modifier.tactile(RoundedCornerShape(14.dp), onClick = onClick).height(44.dp).background(if (filled) Palette.Text else Palette.SurfaceHigh),
+        modifier.tactile(Corners.Card, onClick = onClick).height(44.dp).background(if (filled) Palette.Text else Palette.SurfaceHigh),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = if (filled) Palette.Background else Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
@@ -600,16 +622,16 @@ private fun SortMenu(sort: String, soonOnly: Boolean, iconOnly: Boolean = false,
     var open by remember { mutableStateOf(false) }
     val labels = sortLabels
     Box {
+        // A chip like All · Shows · Movies beside it, with a ▾ that says it opens a list.
         Row(
-            Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = !soonOnly) { Haptics.tick(); open = true }.padding(horizontal = 8.dp, vertical = 6.dp),
+            Modifier.tactile(Corners.Pill, enabled = !soonOnly) { Haptics.tick(); open = true }.background(Palette.SurfaceHigh)
+                .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val label = if (soonOnly) "Soonest" else labels.first { it.first == sort }.second
-            Icon(AppIcons.Sort, if (iconOnly) "Sort: $label" else null, tint = if (iconOnly) Palette.Text else Palette.TextDim, modifier = Modifier.size(if (iconOnly) 18.dp else 16.dp))
-            if (!iconOnly) {
-                Spacer(Modifier.width(4.dp))
-                Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1, softWrap = false)
-            }
+            if (iconOnly) Icon(AppIcons.Sort, "Sort: $label", tint = Palette.Text, modifier = Modifier.size(18.dp).padding(end = 2.dp))
+            else Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1, softWrap = false)
+            Icon(AppIcons.ExpandMore, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
         }
         if (open) AppSheet("Sort", onDismiss = { open = false }) {
             labels.forEach { (k, label) ->
@@ -630,9 +652,11 @@ private val sortHints = mapOf(
 
 @Composable
 private fun FilterButton(active: Int, onClick: () -> Unit) {
-    Box(Modifier.size(36.dp).clip(CircleShape).background(if (active > 0) Palette.Text else Palette.Surface).clickable { Haptics.tick(); onClick() }, contentAlignment = Alignment.Center) {
-        Icon(AppIcons.Tune, "Filters", tint = if (active > 0) Palette.Background else Palette.Text, modifier = Modifier.size(18.dp))
-    }
+    // The app's round icon button, as tall as the chips beside it; filled white while a filter is on.
+    AppIconButton(
+        AppIcons.Tune, "Filters", size = 32.dp, iconSize = 17.dp,
+        tint = if (active > 0) Palette.Background else Palette.Text, background = if (active > 0) Palette.Text else Palette.SurfaceHigh,
+    ) { Haptics.tick(); onClick() }
 }
 
 /** Everything beyond type and sort: when (out now or coming soon) and genre. */

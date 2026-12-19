@@ -145,7 +145,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     var show by remember(ref.id) { mutableStateOf(known?.show) }
     var error by remember(ref.id) { mutableStateOf<String?>(null) }
     var season by remember(ref.id) {
-        mutableIntStateOf(known?.let { d -> hub.library.status(savedTitle, d).let { st -> (st.nextUp ?: st.latest ?: st.upcoming)?.season } ?: d.episodes.lastOrNull()?.season } ?: -1)
+        mutableIntStateOf(known?.let { d -> hub.library.status(savedTitle, d).let { st -> (st.start ?: st.nextUp ?: st.latest ?: st.upcoming)?.season } ?: d.episodes.lastOrNull()?.season } ?: -1)
     }
     var askCaughtUp by remember { mutableStateOf(false) }
     // After ticking an episode with earlier ones unticked: (that episode, the earlier ones) to offer.
@@ -207,7 +207,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             // Stay on the season you're looking at when a fresher list arrives.
             if (season < 0 || d.episodes.none { it.season == season }) {
                 val st = hub.library.status(savedTitle, d)
-                season = (st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
+                season = (st.start ?: st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
             }
             show = d.show
             data = d
@@ -252,8 +252,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val posterCandidate = ref.poster ?: info?.poster ?: loaded?.poster
     val posterUrl = posterLatch.value ?: posterCandidate
     androidx.compose.runtime.SideEffect { if (posterLatch.value == null && posterCandidate != null) posterLatch.value = posterCandidate }
-    // The episode the page opens on (its row starts expanded, with its still).
-    val hero = status?.let { st -> if (savedTitle != null) st.nextUp ?: st.latest else st.latest }
+    // The episode the page opens on (its row starts expanded, with its still). Not started yet
+    // (in My List or not): episode 1, not the newest one.
+    val hero = status?.let { st -> st.start ?: if (savedTitle != null) st.nextUp ?: st.latest else st.latest }
 
     // Loading: one skeleton shaped like the page, held until the episodes (or where to watch),
     // description, cast and their pictures are in, at most about 0.6s; then one reveal, top to
@@ -285,7 +286,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         }
         item(key = "header") {
             Row(Modifier.padding(horizontal = 20.dp).testTag("section:header")) {
-                Box(Modifier.width(110.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh)) {
+                Box(Modifier.width(110.dp).aspectRatio(2f / 3f).clip(Corners.Control).background(Palette.SurfaceHigh)) {
                     PosterArt(posterUrl, ref.title, Modifier.fillMaxSize())
                     // Paying is a way to watch it: the same $ as My List, Discover and search.
                     if (open) {
@@ -309,7 +310,6 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     val note = when {
                             status == null -> ""
                             !status.released -> status.nextDate?.let { "Premieres ${friendlyDate(it)}" } ?: "Premiere date TBA"
-                            status.ended -> "Ended"
                             // The next episode's day and time are on its card below, once.
                             else -> ""
                         }
@@ -368,7 +368,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 // Three lines, so Play shows without scrolling; tap for the rest.
                 var all by remember(ref.id) { mutableStateOf(false) }
                 var cut by remember(ref.id) { mutableStateOf(false) }
-                Column(Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = cut || all) { all = !all }) {
+                Column(Modifier.padding(horizontal = 20.dp).clip(Corners.Small).clickable(enabled = cut || all) { all = !all }) {
                     Text(
                         overview, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                         maxLines = if (all) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
@@ -415,10 +415,10 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             item(key = "play") {
                 Revealed(
                     reveal, order = 2, ready = movieDone, modifier = Modifier.testTag("section:play"),
-                    skeleton = { Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(52.dp).skeleton(RoundedCornerShape(16.dp))) },
+                    skeleton = { MovieWatchCardSkeleton() },
                 ) {
                     Box(Modifier.padding(horizontal = 20.dp)) {
-                        if (coming == null) WatchOptions(hub, movieOptions, ref.title)
+                        if (coming == null) MovieWatchCard(hub, movieOptions, ref.title)
                         else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ComingCard(coming)
                             if (movieOptions.isNotEmpty()) {
@@ -439,7 +439,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         } else if (eps == null || status == null || !open) {
             // Skeletons shaped like what's coming: the episode card, cast, seasons and rows.
             item(key = "play") {
-                Box(Modifier.testTag("section:play")) { HeroEpisodeSkeleton(withProgress = savedTitle != null) }
+                Box(Modifier.testTag("section:play")) { HeroEpisodeSkeleton(withProgress = savedTitle?.watched?.isNotEmpty() == true) }
             }
             castItem()
             item(key = "seasons") {
@@ -451,21 +451,24 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         } else {
             run {
                 val st = status
-                // Top card: where you stand. Behind: "Continue watching" with the next one for you.
-                // Caught up: one "You're caught up" line. Not in My List: the latest episode.
+                // Top card: where you stand. Nothing watched yet (in My List or not): "Start watching"
+                // with episode 1, and a line naming the newest. Behind: "Continue watching" with the
+                // next one for you. Caught up: one "You're caught up" line.
                 // The card below is always "Coming up". A show not out yet has its premiere card first.
-                val behind = savedTitle != null && st.nextUp != null
-                val caughtUp = savedTitle != null && !behind && st.latest != null
+                val notStarted = st.start != null
+                val behind = savedTitle != null && st.nextUp != null && !notStarted
+                val caughtUp = savedTitle != null && !behind && !notStarted && st.latest != null
                 if (!st.released || caughtUp || hero != null) item(key = "play") {
                     Revealed(reveal, order = 2, modifier = Modifier.testTag("section:play")) {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             if (!st.released) NotOutCard(st, ref.options.firstOrNull { it.included })
                             if (caughtUp) CaughtUpCard(st.latest!!, watched = st.latest.key in savedTitle!!.watched)
                             else if (hero != null) HeroEpisode(
-                                label = if (behind) "CONTINUE WATCHING" else "LATEST EPISODE",
+                                label = if (notStarted) "START WATCHING" else if (behind) "CONTINUE WATCHING" else "LATEST EPISODE",
                                 ep = hero,
                                 left = if (behind) st.unwatched.size else 0,
                                 progress = if (behind) st else null,
+                                note = if (notStarted) startNote(hero, st.latest) else null,
                             ) { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
                         }
                     }
@@ -490,7 +493,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 val inSeason = eps.filter { it.season == shownSeason && it.aired }.map { it.key }
                 if (savedTitle != null && inSeason.isNotEmpty()) item(key = "mark") {
                     Revealed(reveal, order = 6) {
-                        AppButton("Mark season $shownSeason watched", Modifier.padding(horizontal = 20.dp), style = ButtonStyle.Secondary, small = true, icon = AppIcons.Check) { hub.library.setWatched(ref.id, inSeason, true) }
+                        AppButton("Mark season $shownSeason watched", Modifier.padding(horizontal = 20.dp), style = ButtonStyle.Secondary, small = true, pill = true, icon = AppIcons.Check) { hub.library.setWatched(ref.id, inSeason, true) }
                     }
                 }
                 val rows = eps.filter { it.season == shownSeason }.distinctBy { it.key }
@@ -569,19 +572,56 @@ fun SaveButton(saved: Boolean, onClick: () -> Unit) {
     }
 }
 
+/**
+ * A movie's ways to watch, in the same card as a show's Start watching / Continue watching card:
+ * a small header, then the Play buttons (and rent or buy below them).
+ */
 @Composable
-fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatus? = null, onPlay: (WatchOption) -> Unit) {
+private fun MovieWatchCard(hub: DeviceHub, options: List<WatchOption>, title: String) {
+    hub.prefs.changes.collectAsState().value
+    val shown = shownOptions(options, hub.prefs.hidePaidWhenMine)
+    val label = when {
+        shown.any { it.included } -> "READY TO WATCH"
+        shown.isNotEmpty() -> "RENT OR BUY"
+        else -> "WHERE TO WATCH"
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(label, style = SectionLabel)
+        WatchOptions(hub, options, title, inCard = true)
+    }
+}
+
+/** [MovieWatchCard]'s skeleton: the same card with its header and one Play button. */
+@Composable
+private fun MovieWatchCardSkeleton() {
+    Column(
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SkeletonLines(SectionLabel, Modifier.width(120.dp), lines = 1)
+        Box(Modifier.fillMaxWidth().height(52.dp).skeleton(Corners.Card))
+    }
+}
+
+@Composable
+fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatus? = null, note: String? = null, onPlay: (WatchOption) -> Unit) {
     val best = ep.options.firstOrNull() ?: return
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
-            .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         LabelAndPill(
             label = { Text(label, style = SectionLabel) },
-            pill = if (left > 0) ({ Badge("$left TO WATCH") }) else if (ep.isNew) ({ Badge("NEW") }) else null,
+            pill = if (left > 0) ({ Badge("$left TO WATCH") }) else if (ep.isNew && note == null) ({ Badge("NEW") }) else null,
             modifier = Modifier.fillMaxWidth(),
         )
+        // In full: a long title wraps ("S1 E1 · Chapter One: The Vanishing of Will Byers").
         Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium)
         if (progress != null && progress.airedCount > 0) {
             // How far behind: a bar and "3 of 15 watched · newest out is S2 E5".
@@ -594,6 +634,8 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
                 "${progress.watchedCount.coerceAtMost(progress.airedCount)} of ${progress.airedCount} watched$newest",
                 color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
             )
+        } else if (note != null) {
+            Text(note, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
         } else {
             // Only a recent date says something; "Released Mar 9" on a backlog episode doesn't.
             ep.airDate?.takeIf { !it.isBefore(LocalDate.now().minusDays(7)) }?.let { Text(friendlyDate(it), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
@@ -605,22 +647,34 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
     }
 }
 
+/**
+ * The line under "Start watching · S1 E1": the newest episode out and its day ("Latest: S2 E8 ·
+ * Dec 10"), so you can see the show is current. Only one episode out: its day, or "Out now".
+ */
+internal fun startNote(start: EpisodeItem, latest: EpisodeItem?): String {
+    val newest = latest?.takeIf { it.key != start.key }
+    val day = (newest ?: start).airDate?.let(::friendlyDate)
+    return if (newest != null) "Latest: ${newest.code}" + (day?.let { " · $it" } ?: "") else day ?: "Out now"
+}
+
 /** [HeroEpisode]'s skeleton: the same card, line for line, so the real one lands in its place. */
 @Composable
 private fun HeroEpisodeSkeleton(withProgress: Boolean) {
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
-            .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         SkeletonLines(SectionLabel, Modifier.width(120.dp))
-        SkeletonLines(MaterialTheme.typography.titleMedium, width = 0.75f)
-        if (withProgress) {
-            Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).skeleton(RoundedCornerShape(50)))
-            SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.6f)
-        }
+        // Not started: room for episode 1's title on two lines, as first episodes' often take
+        // ("S1 E1 · Chapter One: The Vanishing of Will Byers"); a one-line title lands a line higher.
+        SkeletonLines(MaterialTheme.typography.titleMedium, lines = if (withProgress) 1 else 2, width = 0.75f, lastWidth = 0.4f)
+        // Progress bar when you've started it; the line under the title either way
+        // ("3 of 15 watched" or "Latest: S2 E8 · Dec 10").
+        if (withProgress) Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).skeleton(RoundedCornerShape(50)))
+        SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.6f)
         Spacer(Modifier.height(6.dp))
-        Box(Modifier.fillMaxWidth().height(52.dp).skeleton(RoundedCornerShape(16.dp)))
+        Box(Modifier.fillMaxWidth().height(52.dp).skeleton(Corners.Card))
     }
 }
 
@@ -628,7 +682,7 @@ private fun HeroEpisodeSkeleton(withProgress: Boolean) {
 @Composable
 private fun EpisodeRowSkeleton(modifier: Modifier = Modifier) {
     Row(
-        modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(12.dp),
+        modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(width = 38.dp, height = 44.dp), contentAlignment = Alignment.CenterStart) {
@@ -647,8 +701,8 @@ private fun EpisodeRowSkeleton(modifier: Modifier = Modifier) {
 @Composable
 private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean) {
     Row(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
-            .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(34.dp).clip(CircleShape).background(Palette.Green.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
@@ -711,8 +765,8 @@ internal fun PlayChoiceDialog(ep: EpisodeItem, onDismiss: () -> Unit, onPick: (W
 @Composable
 private fun NotOutCard(st: SeriesStatus, app: WatchOption?) {
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface)
-            .border(1.dp, Palette.Outline, RoundedCornerShape(22.dp)).padding(16.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Large).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("NEW SHOW", style = SectionLabel)
@@ -741,7 +795,7 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
     val p = rememberPress()
     Row(
         // At least 52dp, taller when large text wraps "Play on Paramount+" to a second line.
-        Modifier.playDim().press(p).fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.playDim().press(p).fillMaxWidth().heightIn(min = 52.dp).clip(Corners.Card)
             .background(if (opt.included) Palette.Text else Palette.SurfaceHighest)
             .pressClick(p, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -750,8 +804,13 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
         Spacer(Modifier.width(10.dp))
         val fg = if (opt.included) Palette.Background else Palette.Text
         Column(Modifier.weight(1f)) {
-            Text("Play on ${opt.serviceName}", color = fg, fontWeight = FontWeight.SemiBold)
-            if (!opt.included || opt.viaHulu || opt.channel != null) Text(opt.label, color = fg.copy(alpha = 0.65f), fontSize = 12.sp)
+            // Paying says so on the button: "Buy on Prime Video" with its price, never "Play on".
+            val verb = when (opt.kind) { "buy" -> "Buy"; "rent" -> "Rent"; else -> "Play" }
+            Text("$verb on ${opt.serviceName}", color = fg, fontWeight = FontWeight.SemiBold)
+            // None of your apps has it (SpongeBob's newest season, only to buy): the button says so,
+            // in its second line, kept tight (14sp) so the pill stays 52dp like a one-line one.
+            val sub = if (opt.kind == "buy" || opt.kind == "rent") listOfNotNull("Not on your apps", opt.price?.let(::priceText)).joinToString(" · ") else opt.label
+            if ((!opt.included || opt.viaHulu || opt.channel != null) && sub != null) Text(sub, color = fg.copy(alpha = 0.65f), fontSize = 12.sp, lineHeight = 14.sp)
         }
         Icon(AppIcons.PlayArrow, null, tint = fg)
     }
@@ -765,12 +824,29 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
 fun shownOptions(options: List<WatchOption>, hidePaid: Boolean): List<WatchOption> =
     if (hidePaid && options.any { it.included }) options.filter { it.included } else options
 
+/** Why only paid ways show: "Not on any of your apps right now. Only to buy." (rent, buy, or other apps). */
+fun notOnYourAppsNote(options: List<WatchOption>): String {
+    val kinds = options.filterNot { it.included }.map { it.kind }.toSet()
+    val how = when {
+        kinds.isNotEmpty() && kinds.all { it == "buy" } -> "Only to buy."
+        kinds.isNotEmpty() && kinds.all { it == "rent" || it == "buy" } -> "Only to rent or buy."
+        else -> "Only as an add-on or on apps you don't have."
+    }
+    return "Not on any of your apps right now. $how"
+}
+
+/** A price as people read it: "2.99 USD" becomes "$2.99"; anything else stays as it is. */
+fun priceText(price: String): String =
+    Regex("""^\s*([0-9]+(?:[.,][0-9]{1,2})?)\s*USD\s*$""", RegexOption.IGNORE_CASE).find(price)?.let { "$" + it.groupValues[1] } ?: price
+
 /** Included options as play buttons; paid options in a tidy price list. */
 @Composable
 fun WatchOptions(
     hub: DeviceHub, options: List<WatchOption>, title: String, onPlayed: (WatchOption) -> Unit = {},
     /** Plays a pick instead of opening it directly (an episode: its own link, marked watched). */
     onPick: ((WatchOption) -> Unit)? = null,
+    /** Inside a card: the rent/buy list is one step lighter so it doesn't vanish into the card. */
+    inCard: Boolean = false,
 ) {
     hub.prefs.changes.collectAsState().value
     // TMDB's where-to-watch has no prices: look them up once the paid list is showing.
@@ -785,9 +861,11 @@ fun WatchOptions(
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (options.isEmpty()) Text("Not available to stream right now", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
+        // Only paid ways: say none of your apps has it, so a price list doesn't read as the norm.
+        else if (included.isEmpty() && paid.isNotEmpty()) Text(notOnYourAppsNote(paid), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
         included.forEach { opt -> PlayPill(opt) { pick(opt) } }
         if (paid.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface)) {
+            Column(Modifier.fillMaxWidth().clip(Corners.Card).background(if (inCard) Palette.SurfaceHigh else Palette.Surface)) {
                 paid.forEachIndexed { i, opt ->
                     Row(
                         Modifier.fillMaxWidth().playDim().clickable { pick(opt) }.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -808,7 +886,7 @@ fun WatchOptions(
                         )
                         Spacer(Modifier.width(10.dp))
                         // The price comes a moment later: it fades in over the dash.
-                        androidx.compose.animation.Crossfade(opt.price ?: "—", Modifier.widthIn(min = 64.dp), androidx.compose.animation.core.tween(220), label = "price") { price ->
+                        androidx.compose.animation.Crossfade(opt.price?.let(::priceText) ?: "—", Modifier.widthIn(min = 64.dp), androidx.compose.animation.core.tween(220), label = "price") { price ->
                             Text(price, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         }
                     }
@@ -852,13 +930,13 @@ private fun EpisodeRow(
     // Prime Video, showed nothing there in build 297).
     val listable = ep.aired && shownOptions(ep.options, hub.prefs.hidePaidWhenMine).isNotEmpty()
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(12.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (watched != null) {
                 // A 44 dp-tall target that runs from the circle to the title, so it's easy to hit.
                 Box(
-                    Modifier.size(width = 38.dp, height = 44.dp).clip(RoundedCornerShape(12.dp)).clickable { Haptics.tick(); onToggleWatched(!watched) },
+                    Modifier.size(width = 38.dp, height = 44.dp).clip(Corners.Control).clickable { Haptics.tick(); onToggleWatched(!watched) },
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Icon(
@@ -870,7 +948,7 @@ private fun EpisodeRow(
                 }
             }
             val canExpand = ep.summary != null || still != null || listable
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = canExpand) { expanded = !expanded }) {
+            Column(Modifier.weight(1f).clip(Corners.Small).clickable(enabled = canExpand) { expanded = !expanded }) {
                 // Long titles wrap onto more lines instead of ending in "…"; the number and badge stay on the first line.
                 Row(verticalAlignment = Alignment.Top) {
                     Text("E${ep.number}", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 2.dp))
@@ -887,13 +965,8 @@ private fun EpisodeRow(
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                 )
             }
-            if (canExpand) {
-                AppIconButton(
-                    if (expanded) AppIcons.ExpandLess else AppIcons.ExpandMore, if (expanded) "Less" else "More",
-                    size = 32.dp, iconSize = 18.dp, tint = Palette.TextDim,
-                ) { expanded = !expanded }
-                Spacer(Modifier.width(8.dp))
-            }
+            // No separate arrow: tapping the title opens and closes the row, so the title gets the room.
+            if (canExpand) Spacer(Modifier.width(10.dp))
             if (best != null) {
                 val p = rememberPress()
                 Box(
@@ -921,7 +994,7 @@ private fun EpisodeRow(
 private fun EpisodeStill(url: String, title: String) {
     var failed by remember(url) { mutableStateOf(false) }
     if (failed) return
-    FadeImage(url, title, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(Palette.SurfaceHigh)) {
+    FadeImage(url, title, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(Corners.Control).background(Palette.SurfaceHigh)) {
         androidx.compose.runtime.SideEffect { failed = true }
     }
 }
@@ -930,7 +1003,7 @@ private fun EpisodeStill(url: String, title: String) {
 @Composable
 fun ComingCard(up: DeviceHub.Availability.Coming) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         up.option?.let { ServiceBadge(it, 30); Spacer(Modifier.width(12.dp)) }
@@ -981,7 +1054,7 @@ private fun NextEpisodeCard(
     val streams = next?.streamDate != null && streamApp != null
     val onTv = channel != null
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         // The earliest way to watch it sets the countdown.
         val soonest = when {
@@ -1011,13 +1084,13 @@ private fun NextEpisodeCard(
             if (!first) Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Outline))
             first = false
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                    .then(if (onClick != null) Modifier.tactile(RoundedCornerShape(12.dp), onClick = onClick) else Modifier)
+                Modifier.fillMaxWidth().clip(Corners.Control)
+                    .then(if (onClick != null) Modifier.tactile(Corners.Control, onClick = onClick) else Modifier)
                     .padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (service != null) AppIconImage(service, RoundedCornerShape(8.dp), Modifier.size(32.dp), fallbackText = 9.sp)
-                else Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
+                if (service != null) AppIconImage(service, Corners.Small, Modifier.size(32.dp), fallbackText = 9.sp)
+                else Box(Modifier.size(32.dp).clip(Corners.Small).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
                     Icon(AppIcons.Tv, null, tint = Palette.TextDim, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(12.dp))
@@ -1035,10 +1108,8 @@ private fun NextEpisodeCard(
                 dayAndTime(next.streamDate!!, next.streamAt),
                 onClick = if (saved != null && st != null && next.streamAt != null) ({ picking = true }) else null,
             ) {
-                if (saved != null && next.streamAt != null) {
-                    Icon(AppIcons.Schedule, "Change when it streams", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
-                    Icon(AppIcons.ChevronRight, null, tint = Palette.TextDim, modifier = Modifier.size(20.dp))
-                }
+                // Same kind of button as Record on the YouTube TV row below.
+                if (saved != null && next.streamAt != null) AppButton("Times", small = true, style = ButtonStyle.Secondary, icon = AppIcons.Schedule) { picking = true }
             }
         }
         if (onTv) {
@@ -1155,9 +1226,9 @@ private fun StreamTimeDialog(hub: DeviceHub, saved: SavedTitle, st: SeriesStatus
                             color = if (chosen) Palette.Background else Palette.Text,
                             fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                            modifier = Modifier.clip(Corners.Control)
                                 .background(if (chosen) Palette.Text else Palette.SurfaceHighest)
-                                .tactile(RoundedCornerShape(12.dp)) { pick = m }
+                                .tactile(Corners.Control) { pick = m }
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                         )
                     }
@@ -1179,7 +1250,7 @@ private fun MarkEarlierBar(earlier: List<EpisodeItem>, onDismiss: () -> Unit, on
         else -> "Mark the ${earlier.size} earlier episodes watched too?"
     }
     Row(
-        Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).fillMaxWidth().clip(Corners.Card)
             .background(Palette.Accent.copy(alpha = 0.16f)).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

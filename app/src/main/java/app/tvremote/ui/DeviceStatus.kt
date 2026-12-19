@@ -131,6 +131,8 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
     // A Roku player can't see the TV: it's on whenever it answers; what's in front says the rest.
     if (rokuPlayer) return when {
         status == LinkStatus.OFFLINE -> cantReach("Roku")
+        // Asleep (turned off from the app or its own remote): the TV went off with it.
+        isOn == false -> DeviceState(Tone.ASLEEP, "Asleep")
         front != null -> DeviceState(Tone.ON, "On", detail = front)
         hub.roku.frontKnown -> DeviceState(Tone.IDLE, "Home screen")
         else -> DeviceState(Tone.IDLE, "Ready")

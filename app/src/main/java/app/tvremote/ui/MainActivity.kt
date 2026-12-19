@@ -48,6 +48,8 @@ class MainActivity : ComponentActivity() {
         const val TAB_REMOTE = 0
         /** A saved title's id: open its page (from a new-episode notification). */
         const val EXTRA_TITLE = "title"
+        /** From the notification's Move: open the room sheet to move what's playing. */
+        const val EXTRA_MOVE = "move"
     }
 
     /** A title page asked for by a notification, opened once the screen is up. */
@@ -60,6 +62,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         intent.getIntExtra(EXTRA_TAB, -1).takeIf { it >= 0 }?.let { pendingTab.intValue = it }
         intent.getStringExtra(EXTRA_TITLE)?.let { pendingTitle.value = it }
+        if (intent.getBooleanExtra(EXTRA_MOVE, false)) MoveSheet.request.value = true
     }
 
     private val hub get() = (application as TvRemoteApp).hub
@@ -75,6 +78,7 @@ class MainActivity : ComponentActivity() {
         requestPermissions()
         intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { pendingTab.intValue = it }
         intent?.getStringExtra(EXTRA_TITLE)?.let { pendingTitle.value = it }
+        if (intent?.getBooleanExtra(EXTRA_MOVE, false) == true) MoveSheet.request.value = true
         if (prefs.setupDone && !prefs.batteryAsked) { prefs.batteryAsked = true; askToRunInBackground(this) }
         app.tvremote.service.HomeNetwork.check(this)
 
@@ -167,7 +171,7 @@ class MainActivity : ComponentActivity() {
                                 when (t) {
                                     0 -> RemotePager(hub)
                                     1 -> WatchScreen(hub, onPerson = { pages = listOf(Page.Actor(it)) }) { openTitle(it) }
-                                    4 -> LibraryScreen(hub) { openTitle(it) }
+                                    4 -> LibraryScreen(hub, onDiscover = { tab = 1 }) { openTitle(it) }
                                     else -> SettingsScreen(hub)
                                 }
                             }

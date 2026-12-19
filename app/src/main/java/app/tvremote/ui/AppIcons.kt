@@ -86,6 +86,8 @@ object AppIcons {
     val Stick: ImageVector by lazy { icon("Stick", false, "M9.5 2.5h5a1 1 0 0 1 1 1v13a4 4 0 0 1-4 4h-.0a3.5 3.5 0 0 1-3-3.5V3.5a1 1 0 0 1 1-1Z", "M12 6.5h.01") }
     val SettingsRemote: ImageVector by lazy { icon("SettingsRemote", false, "M10 2.5h4a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3h-4a3 3 0 0 1-3-3v-13a3 3 0 0 1 3-3Z", "M9.8 8.5a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0Z", "M10.5 14.5h3", "M10.5 17.5h3") }
     val VideoLibrary: ImageVector by lazy { icon("VideoLibrary", false, "M6 3h12", "M4 6.5h16", "M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z", "M10.5 13.2v4.6l3.8-2.3Z") }
+    /** Two arrows, one each way: move what's playing to another room. */
+    val Move: ImageVector by lazy { icon("Move", false, "m16 3 4 4-4 4", "M20 7H4", "m8 21-4-4 4-4", "M4 17h16") }
     val Replay10: ImageVector by lazy { icon("Replay10", false, "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M8.8 10.2l1.4-.9v6", "M12.6 12.3a1.6 2.9 0 1 0 3.2 0a1.6 2.9 0 1 0-3.2 0Z") }
     val Forward10: ImageVector by lazy { icon("Forward10", false, "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8", "M21 3v5h-5", "M8.2 10.2l1.4-.9v6", "M12 12.3a1.6 2.9 0 1 0 3.2 0a1.6 2.9 0 1 0-3.2 0Z") }
 }

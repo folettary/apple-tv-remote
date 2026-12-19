@@ -1,5 +1,6 @@
 package app.tvremote.core.atv
 
+import app.tvremote.core.image.ImageSize
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -168,6 +169,12 @@ internal val EPISODE_LINE = Regex("""^\s*S(\d+)\s*[:,]?\s*E(\d+)\s*[:\-–·]?\s
 /** The player id an app uses when it names none (pyatv: MediaRemote-DefaultPlayer). */
 internal const val DEFAULT_PLAYER = "MediaRemote-DefaultPlayer"
 
+/** Artwork size we ask apps for: wide and full-size for the phone's media card. */
+internal const val ART_W = 1280
+internal const val ART_H = 720
+/** Narrower than this and the media card has to stretch it. */
+internal const val SHARP_W = 640
+
 /** Names for apps that don't send their own display name. */
 internal val APP_NAMES = mapOf(
     "com.disney.disneyplus" to "Disney+",
@@ -193,7 +200,9 @@ class AirPlayMrp(
     private var events: HapSocket? = null
     private var data: HapSocket? = null
     private val controlLock = Mutex()
-    private val jobs = ArrayList<Job>()
+    // Touched from the reader thread and from callers on other threads: thread-safe collections,
+    // so reading what's playing while an update arrives can't throw ConcurrentModificationException.
+    private val jobs = java.util.concurrent.CopyOnWriteArrayList<Job>()
     private var cseq = 0
     private val sessionId = Random.nextLong(0, 1L shl 32)
     private val dacpId = "%X".format(Random.nextLong() and Long.MAX_VALUE)
@@ -573,7 +582,7 @@ class AirPlayMrp(
         var receivedAt = System.currentTimeMillis()
     }
 
-    private val players = HashMap<String, Player>()
+    private val players = java.util.concurrent.ConcurrentHashMap<String, Player>()
 
     /** What the Apple TV last sent about the current item, for the details view in Settings. */
     @Volatile private var detail: String = "No now-playing info yet"
@@ -584,8 +593,8 @@ class AirPlayMrp(
         "${if (connectionStates.isEmpty()) "" else " connState=${connectionStates.takeLast(4)}"}\n$detail"
     private var activeBundle: String? = null
     /** The player each app says is current (SET_NOW_PLAYING_PLAYER), by bundle. */
-    private val activePlayer = HashMap<String, String>()
-    private val appNames = HashMap<String, String>()
+    private val activePlayer = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val appNames = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private fun player(path: PbMessage?): Player {
         val client = path?.msg(2)
@@ -603,9 +612,9 @@ class AirPlayMrp(
         if (id != null && p.itemId != null && id != p.itemId) { p.meta.clear(); p.artwork = null; p.legacy = null }
         if (id != null) p.itemId = id
         val oldRate = p.meta[39]
-        item.msg(2)?.fields?.forEach { (k, v) -> v.lastOrNull()?.let { p.meta[k] = it } }
+        item.msg(2)?.fields?.forEach { (k, v) -> v.lastOrNull()?.let { if (!blankOver(p.meta[k], it)) p.meta[k] = it } }
         if (p.meta[39] != oldRate) p.stateAt = System.currentTimeMillis()
-        item.bytes(3)?.takeIf { it.isNotEmpty() }?.let { p.artwork = it }
+        item.bytes(3)?.takeIf { it.isNotEmpty() }?.let { p.artwork = biggerArt(p.artwork, it) }
         p.receivedAt = System.currentTimeMillis()
     }
 
@@ -624,9 +633,9 @@ class AirPlayMrp(
                 val item = s.msg(3)?.msgs(2)?.firstOrNull()
                 if (s.has(10)) {
                     // Answer to our queue request: fresh for the same item, but never wipes art we have.
-                    item?.bytes(3)?.takeIf { it.isNotEmpty() }?.let { p.artwork = it }
+                    item?.bytes(3)?.takeIf { it.isNotEmpty() }?.let { p.artwork = biggerArt(p.artwork, it) }
                     val same = item?.str(1) == null || p.itemId == null || item.str(1) == p.itemId
-                    item?.msg(2)?.fields?.forEach { (k, v) -> if (same || !p.meta.containsKey(k)) v.lastOrNull()?.let { p.meta[k] = it } }
+                    item?.msg(2)?.fields?.forEach { (k, v) -> if (same || !p.meta.containsKey(k)) v.lastOrNull()?.let { if (!blankOver(p.meta[k], it)) p.meta[k] = it } }
                     if (same && item != null) p.receivedAt = System.currentTimeMillis()
                 } else item?.let { mergeItem(p, it) }
                 s.msg(1)?.let { p.legacy = it; p.receivedAt = System.currentTimeMillis() }
@@ -655,7 +664,22 @@ class AirPlayMrp(
     }
 
     /** Whether this player has a title for its current item. */
-    private fun Player.titled() = meta[1] is ByteArray || legacy?.str(9) != null
+    private fun Player.titled() = (meta[1] as? ByteArray)?.let { String(it).isNotBlank() } == true || legacy?.str(9)?.isNotBlank() == true
+
+    /**
+     * A blank text field (HBO Max sends an empty title mid-movie) never replaces one that says
+     * something: that's how the card lost the movie's name and showed "TV Remote is running".
+     */
+    private fun blankOver(old: Any?, new: Any): Boolean =
+        new is ByteArray && old is ByteArray && String(old).isNotBlank() && String(new).isBlank()
+
+    /** Keeps the larger picture: a later update's thumbnail never replaces the full-size art we asked for. */
+    private fun biggerArt(old: ByteArray?, new: ByteArray): ByteArray {
+        if (old == null) return new
+        val o = ImageSize.of(old)?.first ?: 0
+        val n = ImageSize.of(new)?.first ?: 0
+        return if (n >= o) new else old
+    }
 
     /**
      * The player to show: in the current app, its current player if that one knows the title,
@@ -690,19 +714,19 @@ class AirPlayMrp(
     private fun publish() {
         val p = pick()
         if (p == null) { _nowPlaying.value = null; return }
-        fun str(f: Int) = (p.meta[f] as? ByteArray)?.let { String(it) }
+        fun str(f: Int) = (p.meta[f] as? ByteArray)?.let { String(it).trim().ifBlank { null } }
         fun dbl(f: Int) = (p.meta[f] as? Long)?.let { java.lang.Double.longBitsToDouble(it) }
         fun int(f: Int) = (p.meta[f] as? Long)?.toInt()
         fun flt(f: Int) = (p.meta[f] as? Int)?.let { java.lang.Float.intBitsToFloat(it).toDouble() }
         val legacy = p.legacy
-        val title = str(1) ?: legacy?.str(9)
+        val title = str(1) ?: legacy?.str(9)?.trim()?.ifBlank { null }
         val rateRaw = flt(39) ?: legacy?.float(5)?.toDouble()
         // Playing needs the state AND a moving rate: some apps keep state=playing and only drop the rate.
         val playing = (p.state == 1 && (rateRaw == null || rateRaw > 0)) || (p.state == null && (rateRaw ?: 0.0) > 0)
         if (title == null && p.state != 1 && p.state != 2) { _nowPlaying.value = null; return }
         val stamp = dbl(74) ?: legacy?.double(8)
         val elapsedAt = stamp?.let { ((it + 978307200.0) * 1000).toLong() } ?: p.receivedAt
-        val artUrl = str(70)?.replace("{w}", "600")?.replace("{h}", "600")?.replace("{f}", "jpg")?.replace("{c}", "bb")
+        val artUrl = str(70)?.replace("{w}", "$ART_W")?.replace("{h}", "$ART_H")?.replace("{f}", "jpg")?.replace("{c}", "bb")
         detail = buildString {
             append("app=${p.app} bundle=${p.bundle} state=${p.state} item=${p.itemId}\n")
             append("active=$activeBundle/${activeBundle?.let { activePlayer[it] }} players=${players.values.joinToString { "${it.key}:${it.state}${if (it.titled()) ":titled" else ""}" }}\n")
@@ -741,12 +765,14 @@ class AirPlayMrp(
         val id = p.itemId
         if (title == null && id != null && p.metaAskedFor != id) {
             p.metaAskedFor = id
-            runCatching { send(message(32, 37, PbWriter().int(1, 0).int(2, 1).bool(3, true).double(4, -1.0).double(5, 400.0).bool(13, true))) }
+            runCatching { send(message(32, 37, PbWriter().int(1, 0).int(2, 1).bool(3, true).double(4, ART_W.toDouble()).double(5, -1.0).bool(13, true))) }
         }
-        // Ask once per item for the artwork when it isn't in the update.
-        if (p.artwork == null && artUrl == null && id != null && p.artworkAskedFor != id) {
+        // Ask once per item for full-size artwork when the update has none, or only a thumbnail
+        // (the phone's media card is about 840 px wide, so anything much smaller looks blurry).
+        val small = p.artwork?.let { (ImageSize.of(it)?.first ?: 0) < SHARP_W } ?: true
+        if (small && artUrl == null && id != null && p.artworkAskedFor != id) {
             p.artworkAskedFor = id
-            runCatching { send(message(32, 37, PbWriter().int(1, 0).int(2, 1).double(4, -1.0).double(5, 400.0).bool(13, true))) }
+            runCatching { send(message(32, 37, PbWriter().int(1, 0).int(2, 1).double(4, ART_W.toDouble()).double(5, -1.0).bool(13, true))) }
         }
     }
 

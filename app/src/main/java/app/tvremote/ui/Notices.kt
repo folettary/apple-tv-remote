@@ -91,7 +91,7 @@ fun NoticeHost(hub: DeviceHub, modifier: Modifier = Modifier) {
         exit = fadeOut() + slideOutVertically { -it / 2 },
     ) {
         val shown = n ?: last ?: return@AnimatedVisibility
-        val shape = RoundedCornerShape(22.dp)
+        val shape = Corners.Large
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 520.dp)
                 .clip(shape).background(Palette.SurfaceHighest).border(1.dp, Palette.Outline, shape)
@@ -117,7 +117,7 @@ fun NoticeHost(hub: DeviceHub, modifier: Modifier = Modifier) {
                 Spacer(Modifier.width(6.dp))
                 Text(
                     label, color = Palette.Accent, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.clip(RoundedCornerShape(14.dp))
+                    modifier = Modifier.clip(Corners.Card)
                         .clickable { Haptics.click(); current = null; action() }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )

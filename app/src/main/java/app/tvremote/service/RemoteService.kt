@@ -195,6 +195,8 @@ class RemoteService : Service() {
             .setContentIntent(fullRemoteIntent(this))
             // A plain, labeled button under the remote: the obvious way into the full app.
             .addAction(R.drawable.ic_open, "Open full remote", fullRemoteIntent(this))
+            // While something plays and there's another room here: move it there (opens the room sheet).
+            .apply { if (np != null && hub.moves.targets().isNotEmpty()) addAction(R.drawable.ic_move, "Move", moveIntent(this@RemoteService)) }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -283,6 +285,16 @@ class RemoteService : Service() {
             context, 1,
             Intent(context, app.tvremote.ui.MainActivity::class.java)
                 .putExtra(app.tvremote.ui.MainActivity.EXTRA_TAB, app.tvremote.ui.MainActivity.TAB_REMOTE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        /** The Remote tab with the room sheet open, to move what's playing to another room. */
+        fun moveIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+            context, 2,
+            Intent(context, app.tvremote.ui.MainActivity::class.java)
+                .putExtra(app.tvremote.ui.MainActivity.EXTRA_TAB, app.tvremote.ui.MainActivity.TAB_REMOTE)
+                .putExtra(app.tvremote.ui.MainActivity.EXTRA_MOVE, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

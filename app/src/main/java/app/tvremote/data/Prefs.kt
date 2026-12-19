@@ -194,7 +194,7 @@ class Prefs(context: Context) {
     var batteryAsked: Boolean
         get() = sp.getBoolean("battery_asked", false)
         set(v) = edit { putBoolean("battery_asked", v) }
-    /** Notify when a show in My Shows gets a new episode. */
+    /** Notify about new episodes, movies, and season dates in My List. */
     var episodeAlerts: Boolean
         get() = sp.getBoolean("episode_alerts", true)
         set(v) = edit { putBoolean("episode_alerts", v) }
@@ -205,10 +205,20 @@ class Prefs(context: Context) {
     var alertsSeeded: Boolean
         get() = sp.getBoolean("alerts_seeded", false)
         set(v) = edit { putBoolean("alerts_seeded", v) }
+    /** Seasons that already had dates or had started, by saved show id. Missing shows need a baseline. */
+    var knownDateSeasons: Map<String, Set<Int>>
+        get() = str("known_date_seasons")
+            ?.let { runCatching { Json.decodeFromString<Map<String, Set<Int>>>(it) }.getOrNull() }
+            .orEmpty()
+        set(v) = sp.edit().putString("known_date_seasons", Json.encodeToString(v)).apply()
     var haptics: Boolean
         get() = sp.getBoolean("haptics", true)
         set(v) = edit { putBoolean("haptics", v) }
     /** After Play, switch to the Remote tab, where the Starting card follows the launch. */
+    /** Moving what's playing to another room turns the old room off (the switch in the room sheet). */
+    var moveTurnOff: Boolean
+        get() = sp.getBoolean("move_turn_off", true)
+        set(v) = edit { putBoolean("move_turn_off", v) }
     var remoteAfterPlay: Boolean
         get() = sp.getBoolean("remote_after_play", true)
         set(v) = edit { putBoolean("remote_after_play", v) }

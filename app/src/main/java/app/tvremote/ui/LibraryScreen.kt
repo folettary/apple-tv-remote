@@ -1,5 +1,6 @@
 package app.tvremote.ui
 
+import app.tvremote.devices.BackgroundWork
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
@@ -66,6 +67,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -75,7 +78,7 @@ import java.time.temporal.ChronoUnit
  * then shows that aren't out yet, then everything you're caught up on, then movies.
  */
 @Composable
-fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
+fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (TitleRef) -> Unit) {
     val items by hub.library.items.collectAsState()
     // Watched marks moved to TMDB's episode numbers: say what changed, once.
     val numberingReport by hub.library.numberingReport.collectAsState()
@@ -124,15 +127,12 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         }
         0
     }
-    // With nothing saved from before, show placeholders until every show is in, instead of drawing
-    // a half-sorted page that reshuffles. A slow show doesn't hold it up for more than a few seconds.
-    var gaveUpWaiting by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(8000); gaveUpWaiting = true }
-
     LaunchedEffect(items.map { it.id }, refreshTick) {
         coroutineScope {
             items.filter { !it.isSeries }.map { t ->
-                async { runCatching { hub.library.movieAvailability(t) }.getOrNull()?.let { movieState[t.id] = it }; moviesTried[t.id] = true }
+                // Already on the page (from last time): a background re-check, behind any page you open.
+                val lane = if (t.id in movieState) BackgroundWork else kotlin.coroutines.EmptyCoroutineContext
+                async(lane) { runCatching { hub.library.movieAvailability(t) }.getOrNull()?.let { movieState[t.id] = it }; moviesTried[t.id] = true }
             }.awaitAll()
             // Posters and ids for every saved title, shows and movies alike, from the shared record.
             items.filter { it.poster == null || it.imdbId == null }.map { t -> async { runCatching { hub.library.refreshInfo(t) } } }.awaitAll()
@@ -153,7 +153,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             items.filter { it.isSeries && (refresh || it.id !in data || !hub.library.isFresh(it.id)) }.map { t ->
                 async {
                     suspend fun load() = hub.library.episodes(t.id, t.imdbId, t.title, refresh = refresh, allowPaid = false, announce = false)
-                    runCatching { if (t.id in shown) quiet.withPermit { load() } else load() }
+                    // Already on the page: a background re-check, which never holds up a page you open.
+                    runCatching { if (t.id in shown) kotlinx.coroutines.withContext(BackgroundWork) { quiet.withPermit { load() } } else load() }
                         .onSuccess { if (t.id in shown) updates[t.id] = it else data[t.id] = it; failed.remove(t.id) }
                         // A show still showing last time's answer keeps it; only a show with nothing to show is marked.
                         .onFailure { if (t.id !in data) failed[t.id] = true }
@@ -180,13 +181,23 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
     // Movies wait too, so one doesn't land under Movies and then jump into Ready or Coming up.
     val movieIds = items.filter { !it.isSeries }
     val pendingMovies = movieIds.filter { it.id !in movieState && it.id !in moviesTried }
-    val firstLoad = !gaveUpWaiting && (
-        (pending.isNotEmpty() && (!snapshotReady || pending.size > series.size / 4)) ||
-            (pendingMovies.isNotEmpty() && (!snapshotReady || pendingMovies.size > movieIds.size / 4))
-        )
+    // Cold loads can add an entire section above the visible rows when even one title finishes.
+    // Give them one chance to finish together, without replacing an already open list with skeletons.
+    val coldLoad = remember(snapshotReady) { data.isEmpty() && movieState.isEmpty() }
+    val initialCap = maxOf(8_000L, LocalRevealCapMs.current)
+    var gaveUpWaiting by remember { mutableStateOf(false) }
+    var listOpened by remember { mutableStateOf(false) }
+    LaunchedEffect(initialCap) {
+        withContext(Dispatchers.Default) { delay(initialCap) }
+        gaveUpWaiting = true
+    }
+    val waitingOnTitles = if (coldLoad || !snapshotReady) pending.isNotEmpty() || pendingMovies.isNotEmpty()
+        else pending.size > series.size / 4 || pendingMovies.size > movieIds.size / 4
+    val firstLoad = !listOpened && !gaveUpWaiting && waitingOnTitles
     // Came from the skeleton: the page fades and rises in once, instead of swapping in.
     val fromSkeleton = remember { booleanArrayOf(false) }
     if (firstLoad) { fromSkeleton[0] = true; LibrarySkeleton(hub); return }
+    androidx.compose.runtime.SideEffect { listOpened = true }
     val entrance = remember { androidx.compose.animation.core.Animatable(if (fromSkeleton[0]) 0f else 1f) }
     LaunchedEffect(Unit) { entrance.animateTo(1f, androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
     // Worked out again only when a title or its data changes, not on every redraw (pull to refresh,
@@ -203,10 +214,10 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         st(t)?.nextUp?.options?.none { it.included } != false
     val showsOff = series.filter { st(it)?.phase == Phase.READY && showNotOnApps(it) }.sortedBy { it.title.lowercase() }
     // Newest out first: the latest episode that has come out (Start watching, and the fallback below).
-    fun newestOut(t: SavedTitle): LocalDate {
-        val today = LocalDate.now()
-        return st(t)?.episodes?.mapNotNull { it.airDate }?.filter { !it.isAfter(today) }?.maxOrNull() ?: LocalDate.MIN
-    }
+    // Counted by when it's really out (a Tuesday-listed episode out 9 PM Monday is out Monday), never
+    // by its listed day, which can still be tomorrow for an episode you can watch now.
+    fun newestOut(t: SavedTitle): LocalDate = ArrivalOrder.newestOutDay(st(t)?.episodes.orEmpty())
+    fun newestOutAt(t: SavedTitle): java.time.Instant? = ArrivalOrder.newestOutAt(st(t)?.episodes.orEmpty())
     val ready = series.filter { st(it)?.phase == Phase.READY && it !in showsOff }
         .sortedByDescending { newestOut(it) }
     // Grouped by what you can do, never by how a season is released (that's a line on the card):
@@ -242,7 +253,16 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
         else movieState[t.id]?.let(DeviceHub::isPaid) == true
     fun playable(t: SavedTitle) = (movieState[t.id] as? DeviceHub.Availability.Streaming)?.options?.firstOrNull { it.included }
     fun watchedMovie(t: SavedTitle) = MOVIE_KEY in t.watched
-    val moviesReady = allMovies.filter { playable(it) != null && !watchedMovie(it) && it !in moviesComing }.sortedByDescending { it.addedAt }
+    // When a title just arrived (moved over from This week or Coming up), for putting it first: a show
+    // when its newest episode came out, a movie when it showed up on your apps. Null once you've
+    // watched it since, or after a week.
+    fun arrivedAt(t: SavedTitle): java.time.Instant? =
+        if (t.isSeries) ArrivalOrder.arrivedAt(newestOutAt(t), t.lastWatchedAt)
+        else ArrivalOrder.arrivedAt(t.readyAt?.let(java.time.Instant::ofEpochMilli), t.lastWatchedAt)
+    val moviesReady = ArrivalOrder.arrivalsFirst(
+        allMovies.filter { playable(it) != null && !watchedMovie(it) && it !in moviesComing }, ::arrivedAt,
+        compareByDescending { it.addedAt },
+    )
     val moviesWatched = allMovies.filter { watchedMovie(it) && it !in moviesComing }.sortedBy { it.title.lowercase() }
     val movies = allMovies.filter { it !in moviesComing && it !in moviesReady && it !in moviesWatched }.sortedBy { it.title.lowercase() }
     // All, Shows and Movies are pages you swipe between, under the same big titles as Discover.
@@ -259,6 +279,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             Modifier.fillMaxSize().testTag("reveal:open").graphicsLayer { alpha = entrance.value; translationY = (1f - entrance.value) * 8.dp.toPx() },
             beyondViewportPageCount = 2, key = { it },
         ) { page ->
+            // Swipe rows keep their own swipes, and a mostly up/down drag never turns the page (SwipeRows.kt).
+            DirectionLockedPage {
             val filter = filters[page]
             val showShows = filter != "movie"
             val showMovies = filter != "tv"
@@ -266,25 +288,20 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             fun started(t: SavedTitle) = t.watched.any { it != MOVIE_KEY }
             // Continue watching, in three groups:
             //  1. Just arrived: a new episode came out in the last 7 days and you haven't watched
-            //     since (what just moved over from This week), newest first. It stays up front
-            //     until you play or mark something in it, or the week is over.
+            //     since (what just moved over from This week), the one that came out last first.
+            //     It stays up front until you play or mark something in it, or the week is over.
             //  2. What you watched most recently (Play here, a watched mark, or the Apple TV playing it).
             //  3. The rest, newest out first.
-            val today = LocalDate.now()
-            fun justArrived(t: SavedTitle): Boolean {
-                val out = newestOut(t)
-                if (out == LocalDate.MIN || ChronoUnit.DAYS.between(out, today) > 6) return false
-                val outAt = out.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-                return (t.lastWatchedAt ?: Long.MIN_VALUE) < outAt
-            }
-            val readyNow = if (showShows) ready.filter { started(it) }
-                .sortedWith(
-                    compareBy<SavedTitle> { if (justArrived(it)) 0 else if (it.lastWatchedAt != null) 1 else 2 }
-                        .thenByDescending { if (justArrived(it)) 0L else it.lastWatchedAt ?: 0L }
-                        .thenByDescending { newestOut(it) },
-                )
+            val readyNow = if (showShows) ArrivalOrder.arrivalsFirst(
+                ready.filter { started(it) }, ::arrivedAt,
+                compareBy<SavedTitle> { if (it.lastWatchedAt != null) 0 else 1 }
+                    .thenByDescending { it.lastWatchedAt ?: 0L }
+                    .thenByDescending { newestOut(it) },
+            )
                 else emptyList()
-            val startNow = (if (showShows) ready.filterNot { started(it) } else emptyList()) + (if (showMovies) moviesReady else emptyList())
+            // Start watching: shows, then movies, as before; but a premiere or movie that just arrived goes first.
+            val startNow = ((if (showShows) ready.filterNot { started(it) } else emptyList()) + (if (showMovies) moviesReady else emptyList()))
+                .let { l -> val at = l.withIndex().associate { it.value.id to it.index }; ArrivalOrder.arrivalsFirst(l, ::arrivedAt, compareBy { at[it.id] ?: 0 }) }
             // Everything with a date that you have nothing waiting on, shows and movies alike. Within a week
             // it's "This week" (soonest first); later dates wait in Coming up and slide over as they near.
             fun dateOf(t: SavedTitle) = if (t.isSeries) st(t)?.nextDate else coming(t)?.date
@@ -296,6 +313,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
             val doneAll = (if (showShows) caughtUp else emptyList()) + (if (showMovies) moviesWatched else emptyList())
 
             PullRefresh(refreshing, { refresh() }, Modifier.fillMaxSize()) {
+            // One wording per poster row (see RowTags): kept per page.
+            val rowTags = remember(filter) { RowTags() }
+            androidx.compose.runtime.CompositionLocalProvider(LocalRowTags provides rowTags) {
             // Side margins as content padding (not a clip), so swipe rows can run to the screen's edges.
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (items.isNotEmpty() && ((filter == "tv" && series.isEmpty()) || (filter == "movie" && allMovies.isEmpty()))) item {
@@ -305,16 +325,12 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                     )
                 }
                 if (items.isEmpty()) item {
-                    Column(
-                        Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("Nothing saved yet", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Search in Discover and tap + on a show or movie. New episodes and air dates will show up here.",
-                            color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                    EmptyState(
+                        "Nothing saved yet",
+                        "Tap + on any show or movie in Discover. New episodes and air dates will show up here.",
+                        Modifier.padding(top = 40.dp), icon = AppIcons.VideoLibrary,
+                        action = if (onDiscover != null) "Open Discover" else null, onAction = onDiscover,
+                    )
                 }
 
                 // Every section is a row of posters, like the Apple TV app: what it is at a glance,
@@ -322,7 +338,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 // Ready to watch: shows with a batch waiting and movies on your apps, side by side.
                 if (readyNow.isNotEmpty()) {
                     item { Header(if (filter == "movie") "READY TO WATCH" else "CONTINUE WATCHING") }
-                    posterStrip("readyNow", readyNow) { t, m ->
+                    val readyMost = readyNow.filter { it.isSeries }.maxOfOrNull { st(it)?.unwatched?.size ?: 0 }
+                    posterStrip("readyNow", readyNow, widest = readyMost?.let { "$it TO WATCH" }) { t, m ->
                         if (!t.isSeries) {
                             val opt = playable(t) ?: return@posterStrip
                             // Same shape as a show's card: the app in the strip, one caption line.
@@ -413,8 +430,9 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                             onClick = { onOpen(t.toRef()) },
                         )
                     }
-                    if (filter == "movie") posterRows("startNow", startNow, startCard)
-                    else posterStrip("startNow", startNow, startCard)
+                    val startMost = startNow.filter { it.isSeries }.maxOfOrNull { st(it)?.unwatched?.size ?: 0 }?.let { "$it TO WATCH" }
+                    if (filter == "movie") posterRows("startNow", startNow, startMost, startCard)
+                    else posterStrip("startNow", startNow, startMost, startCard)
                 }
                 // Coming up: show premieres and movies on their way, in one swipeable row by date.
                 // Nothing here can be played yet, so it doesn't get a grid that pushes the page down.
@@ -487,6 +505,8 @@ fun LibraryScreen(hub: DeviceHub, onOpen: (TitleRef) -> Unit) {
                 item { Spacer(Modifier.height(24.dp)) }
             }
             }
+            }
+            }
         }
     }
 }
@@ -535,11 +555,11 @@ private fun Header(text: String, quiet: Boolean = false) {
     // Quiet ones (the end of the page: watched, not on your apps) are smaller and dim.
     val title = text.lowercase().replaceFirstChar { it.uppercase() }
     Row(Modifier.testTag("section:$text").padding(top = if (quiet) 14.dp else 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 4.dp, height = if (quiet) 14.dp else 20.dp).clip(RoundedCornerShape(2.dp))
+        Box(Modifier.size(width = 4.dp, height = if (quiet) 14.dp else 20.dp).clip(Corners.Pill)
             .background(if (quiet) Palette.SurfaceHighest else Palette.Accent))
         Spacer(Modifier.width(10.dp))
-        if (quiet) Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim)
-        else Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.Text, letterSpacing = (-0.2).sp)
+        if (quiet) Text(title, style = QuietSectionTitle, color = Palette.TextDim)
+        else Text(title, style = SectionTitle, color = Palette.Text)
     }
 }
 
@@ -561,7 +581,7 @@ fun ReleaseTag(release: Release?) {
     ) {
         Box(Modifier.size(6.dp).clip(RoundedCornerShape(50)).background(color))
         Spacer(Modifier.width(5.dp))
-        Text(release.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+        Text(release.label, style = TagText, color = color, maxLines = 1)
     }
 }
 
@@ -571,7 +591,7 @@ fun ScheduleTag(schedule: Schedule?) {
     schedule ?: return
     val color = if (schedule == Schedule.TBA) Palette.TextDim else Palette.Text
     Text(
-        schedule.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1, softWrap = false,
+        schedule.label, style = TagText, color = color, maxLines = 1, softWrap = false,
         modifier = Modifier.border(1.dp, Palette.Outline, RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp),
     )
 }
@@ -602,13 +622,16 @@ internal fun dateBadge(d: LocalDate): String {
  * is its own list item, so only the rows on screen are drawn (a long My List stays quick).
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
-    section: String, titles: List<SavedTitle>, card: @Composable (SavedTitle, Modifier) -> Unit,
+    section: String, titles: List<SavedTitle>, widest: String? = null, card: @Composable (SavedTitle, Modifier) -> Unit,
 ) {
     val rows = titles.chunked(3)
     items(rows.size, key = { "$section-${rows[it].first().id}" }) { i ->
-        Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            rows[i].forEach { t -> Box(Modifier.weight(1f)) { card(t, Modifier.fillMaxWidth()) } }
-            repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+        // The whole grid is one "row" for tag wording: every count says TO WATCH, or every one LEFT.
+        androidx.compose.runtime.CompositionLocalProvider(LocalRowKey provides section, LocalRowWidest provides widest) {
+            Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows[i].forEach { t -> Box(Modifier.weight(1f)) { WarmWhenShown(t.id, t.isSeries); card(t, Modifier.fillMaxWidth()) } }
+                repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
 }
@@ -618,30 +641,45 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
  * sideways, so a long list never pushes the rest of the page down.
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
-    section: String, titles: List<SavedTitle>, card: @Composable (SavedTitle, Modifier) -> Unit,
+    section: String, titles: List<SavedTitle>, widest: String? = null, card: @Composable (SavedTitle, Modifier) -> Unit,
 ) {
     item(key = "$section-strip") {
-        // As big as a grid poster at most (This week's, three across), but small enough that a
-        // third of a fourth poster shows at the screen's edge, so the row clearly swipes.
+        // Three posters and a quarter of a fourth fit before the screen's edge, so the row
+        // clearly swipes (see [stripCardWidth]).
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val gridCard = (maxWidth - 20.dp) / 3
-        val cardWidth = minOf(gridCard, (maxWidth + 20.dp - 30.dp) / 3.35f)
+        val cardWidth = stripCardWidth(maxWidth)
+        val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
         LazyRow(
             // Runs past the page's side margins to the screen's edges; the first poster still
-            // lines up with the page.
-            Modifier.requiredWidth(maxWidth + 40.dp),
+            // lines up with the page. Keeps its swipes, even at its ends (never turns the page).
+            Modifier.requiredWidth(maxWidth + 40.dp).keepsSideSwipes(rowState).testTag("strip:$section"),
+            state = rowState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(StripGap), verticalAlignment = Alignment.Top,
         ) {
             // Every card in a row takes the same height (strip and one caption line, kept even when
             // empty), so the row never changes height as cards swipe out of view.
             items(titles, key = { it.id }) { t ->
-                androidx.compose.runtime.CompositionLocalProvider(LocalSameHeight provides true) { card(t, Modifier.width(cardWidth)) }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalSameHeight provides true, LocalRowKey provides section, LocalRowWidest provides widest,
+                ) { WarmWhenShown(t.id, t.isSeries); card(t, Modifier.width(cardWidth)) }
             }
         }
         }
     }
 }
+
+/** Space between posters in a swipe row: tighter than the grid's 10dp, so the posters can be bigger. */
+private val StripGap = 6.dp
+
+/**
+ * A swipe-row poster's width on a page [pageWidth] wide (inside the 20dp side margins). The row runs
+ * to the screen's right edge, so from the first poster to that edge there's pageWidth + 20dp: room for
+ * three posters, three gaps and a quarter of a fourth poster, which shows the row swipes.
+ * About 115dp on a 411dp-wide phone (was 108dp) and still a little under a 3-across grid poster.
+ */
+private fun stripCardWidth(pageWidth: androidx.compose.ui.unit.Dp) =
+    minOf((pageWidth - 20.dp) / 3, (pageWidth + 20.dp - StripGap * 3) / 3.25f)
 
 /** Inside a swipe row: cards keep room for everything they could show (see [posterStrip]). */
 private val LocalSameHeight = androidx.compose.runtime.staticCompositionLocalOf { false }
@@ -654,7 +692,8 @@ private fun SmallPosterStrip(
     retry: (SavedTitle) -> Boolean = { false },
     onOpen: (SavedTitle) -> Unit,
 ) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LazyRow(Modifier.keepsSideSwipes(rowState), state = rowState, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(titles, key = { it.id }) { t ->
             PosterCard(t.poster, t.title, compact = true, dim = true, paid = paid(t), retry = retry(t), modifier = Modifier.width(76.dp)) { onOpen(t) }
         }
@@ -692,8 +731,8 @@ private fun PosterCard(
     modifier: Modifier = Modifier.width(124.dp),
     onClick: () -> Unit,
 ) {
-    val corners = RoundedCornerShape(if (compact) 10.dp else 14.dp)
-    Column(modifier.clip(corners).clickable(onClick = onClick)) {
+    val corners = if (compact) Corners.Small else Corners.Control
+    Column(modifier.clickable(onClick = onClick)) {
         // Badges sit in a solid strip attached under the art, so they never cover the poster's title.
         Column(Modifier.fillMaxWidth().clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
@@ -730,21 +769,21 @@ private fun PosterCard(
         Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
         // The poster already shows the title; only the small strips repeat it as text.
         if (compact) {
-            Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+            Text(title, style = TagText.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp), color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
             return@Column
         }
         if (line1 != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(line1, color = line1Color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).mayShorten())
+            Text(line1, color = line1Color, style = CaptionStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).mayShorten())
             if (dot) {
                 Spacer(Modifier.width(6.dp))
                 Box(Modifier.size(6.dp).clip(CircleShape).background(Palette.Red))
             }
         }
-        if (line2 != null) Text(line2, color = line2Color, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+        if (line2 != null) Text(line2, color = line2Color, style = CaptionText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
         if (LocalSameHeight.current) {
             // Cards in a row are all poster + strip + one line (extras go on the poster as a flag).
             // Should one lack its line or strip, the room is still kept, at the bottom.
-            if (line1 == null) Text(" ", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (line1 == null) Text(" ", style = CaptionStrong, maxLines = 1)
             if (compact && badge == null) PosterStrip(" ", Color.Transparent, compact)
         }
     }
@@ -804,19 +843,18 @@ private fun LibrarySkeleton(hub: DeviceHub) {
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
             // Card sizes as in [posterStrip] and the grid.
             val w = maxWidth
-            val gridCard = (w - 20.dp) / 3
-            val stripCard = minOf(gridCard, (w + 20.dp - 30.dp) / 3.35f)
+            val stripCard = stripCardWidth(w)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 HeaderSkeleton(130.dp)
-                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
                 HeaderSkeleton(90.dp)
-                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
                 HeaderSkeleton(120.dp)
-                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
             }
@@ -828,9 +866,9 @@ private fun LibrarySkeleton(hub: DeviceHub) {
 @Composable
 private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
     Row(Modifier.padding(top = 18.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 4.dp, height = 20.dp).skeleton(RoundedCornerShape(2.dp)))
+        Box(Modifier.size(width = 4.dp, height = 20.dp).skeleton(Corners.Pill))
         Spacer(Modifier.width(10.dp))
-        SkeletonLines(androidx.compose.ui.text.TextStyle(fontSize = 20.sp), Modifier.width(width))
+        SkeletonLines(SectionTitle, Modifier.width(width))
     }
 }
 
@@ -838,12 +876,12 @@ private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
 @Composable
 private fun CardSkeleton(modifier: Modifier) {
     Column(modifier) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
+        Column(Modifier.fillMaxWidth().clip(Corners.Control)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
             Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
         }
         Spacer(Modifier.height(6.dp))
-        SkeletonLines(androidx.compose.ui.text.TextStyle(fontSize = 13.sp), width = 0.6f)
+        SkeletonLines(CaptionStrong, width = 0.6f)
     }
 }
 

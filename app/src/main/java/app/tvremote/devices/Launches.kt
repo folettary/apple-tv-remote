@@ -98,6 +98,11 @@ class Launches(private val hub: DeviceHub) {
         val title: String, val service: String, val room: String, val at: Long, val poster: String?,
         /** The app's id on the device it went to (Roku channel id), once the link is sent. */
         val appId: String? = null,
+        /** Exactly what Play sent (the app and its link), so a move to another room can send it again. */
+        val option: app.tvremote.core.search.WatchOption? = null,
+        /** The episode's season and number, when Play sent one episode of a show. */
+        val ep: Pair<Int, Int>? = null,
+        val series: Boolean? = null,
     )
 
     @Volatile var recent: Recent? = null
@@ -116,6 +121,12 @@ class Launches(private val hub: DeviceHub) {
         recent = Recent(title, service, hub.activeTvId.value, System.currentTimeMillis(), poster)
         _started.tryEmit(Unit)
         return id
+    }
+
+    /** What [begin]'s launch is sending, for [Recent]: noted by [DeviceHub.watch]. */
+    fun noteSent(id: Long, option: app.tvremote.core.search.WatchOption, series: Boolean?, ep: Pair<Int, Int>?) {
+        if (id != current) return
+        recent = recent?.copy(option = option, series = series, ep = ep)
     }
 
     /** A step before the app opens ("Turning on the TV…"). False when no launch is showing. */

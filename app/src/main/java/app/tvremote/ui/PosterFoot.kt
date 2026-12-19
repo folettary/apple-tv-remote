@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -32,7 +33,9 @@ val PosterFootHeightCompact = 20.dp
  * The band attached under a poster, on Discover and My List alike: a soft blur of the poster's
  * own bottom edge (mirrored, so it reads as the art running on), with a text tag on the left
  * ([tag], on solid color so it's always easy to read) and the app logos on the right, with the
- * $ for rent or buy ([paid]) just before them. Nothing ever covers the art.
+ * $ for rent or buy ([paid]) just before them. Outside My List, a title you've already added
+ * gets a green check at the very start ([inList]), the same check as the actor page. Nothing ever
+ * covers the art.
  */
 @Composable
 fun PosterFoot(
@@ -43,6 +46,7 @@ fun PosterFoot(
     tagColor: Color = Palette.Accent,
     options: List<WatchOption> = emptyList(),
     paid: (@Composable () -> Unit)? = null,
+    inList: Boolean = false,
 ) {
     val blurs = android.os.Build.VERSION.SDK_INT >= 31
     Box(
@@ -64,19 +68,23 @@ fun PosterFoot(
             val density = androidx.compose.ui.platform.LocalDensity.current
             val logo = (if (compact) 14 else 16).dp
             val most = if (compact) 1 else 3
-            val shown = if (tag.isNullOrBlank()) most else with(density) {
+            val check = if (inList) logo + 4.dp else 0.dp
+            val shown = if (tag.isNullOrBlank() && !inList) most else with(density) {
                 val base = if (compact) 9.5f else 10.5f
                 val small = (base * 0.85f / density.fontScale.coerceAtLeast(1f)).sp
-                val words = shorterTag(tag) ?: tag
-                val tagW = measurer.measure(words, TagText.copy(fontSize = small), softWrap = false, maxLines = 1).size.width.toDp() +
-                    (if (compact) 8.dp else 12.dp) + 2.dp
-                val room = maxWidth - pad * 2 - tagW - (if (paid != null) logo + 3.dp else 0.dp)
+                val tagW = if (tag.isNullOrBlank()) 0.dp else {
+                    val words = shorterTag(tag) ?: tag
+                    measurer.measure(words, TagText.copy(fontSize = small), softWrap = false, maxLines = 1).size.width.toDp() +
+                        (if (compact) 8.dp else 12.dp) + 2.dp
+                }
+                val room = maxWidth - pad * 2 - check - tagW - (if (paid != null) logo + 3.dp else 0.dp)
                 (room / (logo + 3.dp)).toInt().coerceIn(0, most)
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (inList) { InListCheck(logo); Spacer(Modifier.width(4.dp)) }
                 // The tag takes what the logos leave; a long one shortens ("FRI · 4 DAYS" to "FRI").
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (tag != null && tag.isNotBlank()) FootTag(tag, tagColor, compact = compact)
@@ -91,14 +99,35 @@ fun PosterFoot(
     }
 }
 
+/**
+ * "Already in My List": a green dot with a black check, sized like the foot's app logos. Its size
+ * is in dp, like the logos, so large text never pushes it out of the foot.
+ */
+@Composable
+fun InListCheck(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape).background(Palette.Green),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(AppIcons.Check, "In My List", tint = Color.Black, modifier = Modifier.size(size * 0.7f))
+    }
+}
+
 /** The words in a foot, on a small solid tag: blue for arriving soon, dark for everything else. */
 @Composable
 fun FootTag(text: String, color: Color, modifier: Modifier = Modifier, compact: Boolean = false) {
     Box(
-        modifier.clip(RoundedCornerShape(6.dp)).background(if (color == Palette.Accent) color else FootTagDark)
+        modifier.clip(Corners.Tag).background(if (color == Palette.Accent) color else FootTagDark)
             .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 2.dp),
     ) {
-        FitText(text, style = TagText, fontSize = if (compact) 9.5.sp else 10.5.sp, color = Color.White, shorter = shorterTag(text))
+        val tags = LocalRowTags.current
+        val row = LocalRowKey.current
+        val widest = LocalRowWidest.current?.takeIf { w -> shorterTag(w) != null && w.substringAfter(' ') == text.substringAfter(' ') }
+        FitText(
+            text, style = TagText, fontSize = if (compact) 9.5.sp else 10.5.sp, color = Color.White, shorter = shorterTag(text),
+            forceShort = tags != null && row != null && tags.short[row] == true, alsoFit = widest,
+            onShort = if (tags != null && row != null) ({ tags.short[row] = true }) else null,
+        )
     }
 }
 

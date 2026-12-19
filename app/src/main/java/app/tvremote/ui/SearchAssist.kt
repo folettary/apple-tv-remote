@@ -47,14 +47,14 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
     AnimatedVisibility(a != null, modifier, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
         val s = a ?: return@AnimatedVisibility
         Column(
-            Modifier.padding(12.dp).fillMaxWidth().shadow(24.dp, RoundedCornerShape(26.dp))
-                .clip(RoundedCornerShape(26.dp)).background(Palette.SurfaceHigh).padding(18.dp),
+            Modifier.padding(12.dp).fillMaxWidth().shadow(24.dp, Corners.Large)
+                .clip(Corners.Large).background(Palette.SurfaceHigh).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("FIND IN ${s.service.uppercase()}", color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                    Text(s.text, color = Palette.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("FIND IN ${s.service.uppercase()}", color = Palette.TextDim, style = KickerText)
+                    Text(s.text, color = Palette.Text, style = SectionTitle)
                 }
                 AppIconButton(AppIcons.Close, "Close", size = 36.dp, iconSize = 18.dp, tint = Palette.TextDim) { hub.assistDismiss() }
             }

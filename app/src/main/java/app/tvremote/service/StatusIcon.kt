@@ -41,7 +41,7 @@ object StatusIcon {
         return if (clash && name.length > 1) "$one${name[1].lowercaseChar()}" else one.toString()
     }
 
-    private val cache = HashMap<Pair<State, String>, IconCompat>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<Pair<State, String>, IconCompat>()
 
     fun icon(context: Context, state: State, badge: String?): IconCompat {
         if (badge == null || !state.tv) return IconCompat.createWithResource(context, state.res)

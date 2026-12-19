@@ -46,3 +46,16 @@ object Prefetch {
         return failed
     }
 }
+
+/**
+ * A poster that stays on screen a moment: its title page's cast, description and where to watch
+ * are fetched ahead of a tap (TMDB only, never the paid catalog). A fling past it fetches nothing.
+ */
+@androidx.compose.runtime.Composable
+fun WarmWhenShown(id: String, isSeries: Boolean) {
+    val remoteApp = androidx.compose.ui.platform.LocalContext.current.applicationContext as? app.tvremote.TvRemoteApp ?: return
+    androidx.compose.runtime.LaunchedEffect(id) {
+        kotlinx.coroutines.delay(700)
+        remoteApp.hub.warmTitle(id, isSeries)
+    }
+}

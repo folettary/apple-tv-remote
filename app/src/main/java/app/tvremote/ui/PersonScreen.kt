@@ -73,7 +73,7 @@ fun Headshot(person: Person, size: Dp) {
 @Composable
 fun PersonResult(person: Person, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().tactile(RoundedCornerShape(22.dp)) { onClick() }.background(Palette.Surface).padding(12.dp),
+        Modifier.fillMaxWidth().tactile(Corners.Large) { onClick() }.background(Palette.Surface).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Headshot(person, 56.dp)
@@ -94,7 +94,7 @@ fun PersonResult(person: Person, onClick: () -> Unit) {
 @Composable
 fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(vertical = 14.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(vertical = 14.dp),
     ) {
         Text("CAST", style = SectionLabel, modifier = Modifier.padding(horizontal = 16.dp))
         Spacer(Modifier.height(10.dp))
@@ -104,7 +104,7 @@ fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
             val wide = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
             cast.forEach { p ->
                 Column(
-                    Modifier.width(82.dp * wide).tactile(RoundedCornerShape(10.dp)) { onPerson(p) }.padding(6.dp),
+                    Modifier.width(82.dp * wide).tactile(Corners.Small) { onPerson(p) }.padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Headshot(p, 64.dp)
@@ -123,7 +123,7 @@ fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
 @Composable
 fun CastRowSkeleton() {
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Palette.Surface).padding(vertical = 14.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(vertical = 14.dp),
     ) {
         SkeletonLines(SectionLabel, Modifier.padding(horizontal = 16.dp).width(44.dp))
         Spacer(Modifier.height(10.dp))
@@ -193,8 +193,9 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
             }
         }
         item {
-            Box(Modifier.padding(horizontal = 20.dp)) {
-                Segmented(listOf("all" to "All", "movie" to "Movies", "tv" to "Shows"), kind) { kind = it }
+            // The same chips, in the same order, as Discover's All · Shows · Movies.
+            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) -> AppChip(label, kind == k) { kind = k } }
             }
         }
         when {
@@ -204,21 +205,22 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
                 }
             }
             f == null || !reveal.open -> items(3, key = { "skeleton-$it" }) { i ->
-                Row(Modifier.padding(horizontal = 20.dp).then(if (i == 0) Modifier.testTag("section:credits") else Modifier), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.padding(horizontal = 20.dp).then(if (i == 0) Modifier.testTag("section:credits") else Modifier), horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
                     repeat(3) { CreditTileSkeleton(Modifier.weight(1f)) }
                 }
             }
             credits.isEmpty() -> item {
-                Text(
-                    if (kind == "tv") "No shows listed." else if (kind == "movie") "No movies listed." else "Nothing listed yet.",
-                    color = Palette.TextDim, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                EmptyState(
+                    if (kind == "tv") "No shows listed" else if (kind == "movie") "No movies listed" else "Nothing listed yet",
+                    modifier = Modifier.padding(horizontal = 20.dp), icon = AppIcons.Movie,
                 )
             }
             else -> {
                 val rows = credits.chunked(3)
                 items(rows.size, key = { "credits-$kind-$it" }) { i ->
                   Revealed(reveal, order = 2 + i, modifier = if (i == 0) Modifier.testTag("section:credits") else Modifier) {
-                    Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Same gap between posters as Discover.
+                    Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
                         rows[i].forEach { c ->
                             val show = remember(c) { c.item.toShow() }
                             val inList = remember(saved, show.id) { hub.library.find(show) != null }
@@ -240,17 +242,26 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
 
 @Composable
 private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app.tvremote.core.search.Show, runYears: String?, inList: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    WarmWhenShown(show.id, show.isSeries)
     // Only the poster's corners are rounded: a rounded clip on the whole tile cut off the first
     // letter of the caption's last line.
     Column(modifier.tactile(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp), onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Palette.SurfaceHigh)) {
-            PosterArt(show.poster, show.title, Modifier.fillMaxSize())
-            if (inList) Box(
-                Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp).clip(CircleShape).background(Palette.Green),
-                contentAlignment = Alignment.Center,
-            ) { Icon(AppIcons.Check, "In My List", tint = Color.Black, modifier = Modifier.size(15.dp)) }
-            // Same $ as everywhere else; beside the My List check when both show.
-            PaidStampFor(hub, show.id, show.imdbId, compact = false, modifier = Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = if (inList) 32.dp else 6.dp))
+        // The same poster as Discover: nothing on the art, and a blurred foot under it with the
+        // In My List check, the $ for rent or buy, and the logos of your apps that have it.
+        val avail by androidx.compose.runtime.produceState(hub.knownAvailability(show.id), show.id) {
+            if (value == null) value = runCatching { hub.availability(show.id, show.imdbId) }.getOrNull()
+        }
+        val apps = when (val a = avail) {
+            is app.tvremote.devices.DeviceHub.Availability.Streaming -> a.options.filter { it.included }
+            is app.tvremote.devices.DeviceHub.Availability.Coming -> listOfNotNull(a.option)
+            else -> emptyList()
+        }
+        Column(Modifier.fillMaxWidth().clip(Corners.Control).background(Palette.SurfaceHigh)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) { PosterArt(show.poster, show.title, Modifier.fillMaxSize()) }
+            PosterFoot(
+                show.poster, options = apps, inList = inList,
+                paid = { PaidStampFor(hub, show.id, show.imdbId, known = avail?.let(app.tvremote.devices.DeviceHub::isPaid) ?: false, inFoot = true) },
+            )
         }
         Spacer(Modifier.height(5.dp))
         // Title, part and year each wrap in full; the row's tiles stay top-aligned.
@@ -270,7 +281,10 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
 @Composable
 private fun CreditTileSkeleton(modifier: Modifier) {
     Column(modifier) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(RoundedCornerShape(14.dp)))
+        Column(Modifier.fillMaxWidth().clip(Corners.Control)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
+            Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
+        }
         Spacer(Modifier.height(5.dp))
         SkeletonLines(MaterialTheme.typography.labelMedium, width = 0.9f)
         SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.65f)

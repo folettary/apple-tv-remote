@@ -1,5 +1,7 @@
 package app.tvremote.devices
 
+import app.tvremote.core.search.Person as CastPerson
+import app.tvremote.core.search.oneEachApp
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -234,6 +236,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val artworkUrl: String? = null,
         /** True when the position can be set directly (drag to seek). */
         val canSeek: Boolean = false,
+        /** A wide, full-size picture (TMDB backdrop or episode still) for the phone's media card. */
+        val wideArtUrl: String? = null,
     ) {
         /**
          * A live channel (YouTube TV): the position it reports is the channel's clock (13:38:55),
@@ -258,7 +262,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         override fun equals(other: Any?) = other is NowPlaying && device == other.device && paused == other.paused &&
             app == other.app && positionMs == other.positionMs && durationMs == other.durationMs &&
             positionAtMs == other.positionAtMs && title == other.title && subtitle == other.subtitle &&
-            (artwork?.size ?: -1) == (other.artwork?.size ?: -1) && artworkUrl == other.artworkUrl && canSeek == other.canSeek
+            (artwork?.size ?: -1) == (other.artwork?.size ?: -1) && artworkUrl == other.artworkUrl && canSeek == other.canSeek &&
+            wideArtUrl == other.wideArtUrl
 
         override fun hashCode() = listOf(device, paused, app, positionMs, title).hashCode()
     }
@@ -290,6 +295,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 title = title ?: p.app,
                 artwork = if (title == null) p.appId?.let { roku.iconNow(it) } else null,
                 artworkUrl = title?.let { sent?.poster ?: posterForPlaying(it) },
+                wideArtUrl = title?.let { wideArtFor(it) },
             )
         }
         if (dp.atvCredentials == null) return null
@@ -359,6 +365,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 artwork = a.artwork,
                 artworkUrl = a.artworkUrl ?: if (a.artwork == null) (match?.first?.poster ?: sent?.poster ?: title?.let { posterForPlaying(it) }) else null,
                 canSeek = a.durationS != null,
+                wideArtUrl = wideArtFor(match?.first?.title ?: title, season, episode),
             )
         }
         // Something's on but AirPlay has no details: make sure its session is up (no-op if it is).
@@ -377,10 +384,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * The Apple TV's answer is already in memory; the Roku is asked every few seconds.
      */
     val nowPlaying: kotlinx.coroutines.flow.StateFlow<NowPlaying?> = kotlinx.coroutines.flow.flow {
+        var named: Pair<String, NowPlaying>? = null
         while (true) {
             val seen = pokes.value
             val room = _activeTvId.value
-            val np = runCatching { playingNow() }.getOrNull()
+            val np = runCatching { playingNow() }.getOrNull()?.let { fresh ->
+                // An app that drops its title mid-show (HBO Max) keeps the name it had.
+                val kept = named?.takeIf { it.first == room }?.second?.let { keepName(fresh, it) } ?: fresh
+                if (kept.hasName) named = room to kept
+                kept
+            }
             // The Apple TV names what's playing: a saved title playing there counts as watched now,
             // even when it was started with the Siri remote. (Other devices don't report titles.)
             if (np != null && np.device == "Apple TV" && !np.paused) np.title?.let { library.touchByTitle(it) }
@@ -391,6 +404,30 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
         }
     }.distinctUntilChanged().stateIn(scope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), null)
+
+    /** Says what's playing, not just the app ("HBO Max") or a placeholder. */
+    private val NowPlaying.hasName: Boolean get() = !title.isNullOrBlank() && !title.equals(app, ignoreCase = true)
+
+    /**
+     * [fresh] with [before]'s name, pictures and length when the same app on the same device stops
+     * naming what's playing while the position carries on where it was (within 90 s), or the
+     * device gives no position. Something new (another app, a jump far away) keeps its own answer.
+     */
+    private fun keepName(fresh: NowPlaying, before: NowPlaying): NowPlaying {
+        if (fresh.hasName || !before.hasName) return fresh
+        if (fresh.device != before.device || fresh.app == null || !fresh.app.equals(before.app, ignoreCase = true)) return fresh
+        val now = System.currentTimeMillis()
+        val was = before.positionNow(now)
+        val isAt = fresh.positionNow(now)
+        if (was != null && isAt != null && kotlin.math.abs(isAt - was) > 90_000) return fresh
+        return fresh.copy(
+            title = before.title, subtitle = fresh.subtitle ?: before.subtitle,
+            durationMs = fresh.durationMs ?: before.durationMs,
+            artwork = fresh.artwork ?: before.artwork,
+            artworkUrl = if (fresh.artwork == null) fresh.artworkUrl ?: before.artworkUrl else fresh.artworkUrl,
+            wideArtUrl = fresh.wideArtUrl ?: before.wideArtUrl,
+        )
+    }
 
     private val playingEpisodes = java.util.concurrent.ConcurrentHashMap<String, Pair<SavedTitle, EpisodeItem>?>()
     private val episodeLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -405,7 +442,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         fun find(t: SavedTitle) = library.cached(t.id)?.episodes?.firstOrNull { it.title.trim().lowercase() == key }?.let { t to it }
         val shows = library.items.value.filter { it.isSeries }
         shows.firstNotNullOfOrNull { find(it) }?.let { playingEpisodes[key] = it; return it }
-        if (episodeLookups.add(key)) scope.launch {
+        if (episodeLookups.add(key)) scope.launch(BackgroundWork) {
             for (t in shows) {
                 runCatching { library.episodes(t.id, t.imdbId, t.title, allowPaid = false) }
                 find(t)?.let { playingEpisodes[key] = it; pokes.value++; return@launch }
@@ -473,6 +510,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 durationMs = runtimeFor(show.id, show.imdbId, ep.season, ep.number)?.let { d -> maxOf(d, p.positionMs ?: 0) },
                 title = show.title, subtitle = "S${ep.season} E${ep.number} · ${ep.title}",
                 artworkUrl = show.poster ?: posterForPlaying(show.title),
+                wideArtUrl = wideArtFor(show.title, ep.season, ep.number),
             )
         }
         // Nothing named (or only the app): what Play last opened in this app here, if recent.
@@ -495,6 +533,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             durationMs = dur?.let { d -> maxOf(d, p.positionMs ?: 0) },
             title = name ?: p.app, subtitle = rawSub,
             artworkUrl = poster,
+            wideArtUrl = name?.let { wideArtFor(it) },
         )
     }
 
@@ -521,6 +560,40 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (min == null) { runtimeLookups.remove(key); return@launch }
             runtimes[key] = min * 60_000L
             if (min > 0) pokes.value++
+        }
+        return null
+    }
+
+    /** Wide pictures from TMDB by "tv/1:season:episode" or "movie/2" ("" while TMDB has none). */
+    private val wideArts = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val wideArtLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * A wide, sharp picture for what's playing: My List's title by that name, else TMDB's match
+     * for the name. Looked up once in the background; Now Playing redraws when it lands.
+     */
+    private fun wideArtFor(title: String?, season: Int? = null, episode: Int? = null): String? {
+        val name = title?.trim()?.ifBlank { null } ?: return null
+        val t = tmdb ?: return null
+        val saved = library.items.value.firstOrNull { it.title.equals(name, ignoreCase = true) }
+        val hit = if (saved == null) { posterForPlaying(name); playingHits[name] } else null
+        val id = saved?.id ?: hit?.id ?: return null
+        val imdb = saved?.imdbId ?: hit?.imdbId
+        val key = if (season != null && episode != null) "$id:$season:$episode" else id
+        wideArts[key]?.let { return it.ifBlank { null } }
+        if (wideArtLookups.add(key)) scope.launch {
+            val tid = when {
+                id.startsWith("tv/") || id.startsWith("movie/") -> id
+                else -> (imdb ?: id.takeIf { it.startsWith("tt") })?.let { k ->
+                    tmdbIdCache[k] ?: tmdbCall { t.findByImdb(k) ?: "" }?.ifBlank { null }?.also { tmdbIdCache[k] = it }
+                }
+            }
+            if (tid == null) { wideArts[key] = ""; return@launch }
+            val url = tmdbCall { t.wideImage(tid, season, episode) ?: "" }
+            // Couldn't reach TMDB: try again on a later look.
+            if (url == null) { wideArtLookups.remove(key); return@launch }
+            wideArts[key] = url
+            if (url.isNotBlank()) pokes.value++
         }
         return null
     }
@@ -967,12 +1040,50 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     // -------------------------------------------------------------- remote
 
+    /**
+     * True when the remote page's device is off or asleep, so a button must not wake it: only the
+     * power button and Play on a title turn things on (Ryan, Dec 15). Any Roku, Apple TV or Fire TV
+     * button wakes the device (and the TV over HDMI-CEC), so the press is held back with a note.
+     * Checks again first, so a stale "off" never swallows a press on a device that's on.
+     */
+    private suspend fun remoteAsleep(): Boolean {
+        val st = smart
+        if (isSmart && st != null) {
+            if (st.isOn.value != false) return false
+            // A Roku player only knows it's off because we turned it off; asking it again can't tell.
+            if (!(st === roku && roku.isPlayer)) runCatching { st.refreshPower() }
+            if (st.isOn.value != false) return false
+            say("${activeName} is off. Press the power button to turn it on.")
+            return true
+        }
+        if (!hasAppleTv) return false
+        if (appleTv.awake.value != false) return false
+        runCatching { appleTv.refreshAwake() }
+        if (appleTv.awake.value != false) return false
+        say("The Apple TV is asleep. Press the power button to turn it on.")
+        return true
+    }
+
+    /** The same for the TV remote page (the room's TV: Samsung, or a smart TV beside an Apple TV). */
+    private suspend fun tvAsleep(): Boolean {
+        val st = smart
+        val on = if (st != null) st.isOn.value else if (dp.tvIp != null) tv.isOn.value else null
+        if (on != false) return false
+        val again = runCatching { if (st != null && !(st === roku && roku.isPlayer)) st.refreshPower() else if (st == null) tv.refreshPower() else on }.getOrNull()
+        if (again != false) return false
+        say("The TV is off. Press the power button to turn it on.")
+        return true
+    }
+
     fun press(button: AtvButton, fromLaunch: Boolean = false) {
         if (!fromLaunch) launches.onPress(button)
         if (button == AtvButton.HOME && !isSmart) appleTv.noteLeft(null)
-        act { val st = smart; if (isSmart && st != null) st.press(button) else appleTv.withClient { it.press(button) } }
+        act {
+            if (!fromLaunch && remoteAsleep()) return@act
+            val st = smart; if (isSmart && st != null) st.press(button) else appleTv.withClient { it.press(button) }
+        }
     }
-    fun longPress(button: AtvButton) = act { val st = smart; if (isSmart && st != null) st.longPress(button) else appleTv.withClient { it.longPress(button) } }
+    fun longPress(button: AtvButton) = act { if (remoteAsleep()) return@act; val st = smart; if (isSmart && st != null) st.longPress(button) else appleTv.withClient { it.longPress(button) } }
     /** Jumps to [ms] in what's playing (Apple TV, through AirPlay). */
     fun seekTo(ms: Long) { pending = Pending(paused = null, positionMs = ms); act { airplay.seek(ms / 1000.0) } }
 
@@ -999,8 +1110,21 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun playPause() {
         launches.onPress(AtvButton.PLAY_PAUSE)
         nowPlaying.value?.let { pending = Pending(paused = !it.paused, positionMs = it.positionNow()) }
-        act { val st = smart; if (isSmart && st != null) st.playPause() else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
+        act { if (remoteAsleep()) return@act; val st = smart; if (isSmart && st != null) st.playPause() else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
     }
+
+    /** Pauses what's playing in the active room (play/pause, only when it's playing). */
+    internal suspend fun pauseNow() {
+        val np = nowPlaying.value ?: playingNow()
+        if (np == null || np.paused) return
+        pending = Pending(paused = true, positionMs = np.positionNow())
+        val st = smart
+        if (isSmart && st != null) st.playPause() else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) }
+        pokes.value++
+    }
+
+    /** Moving what's playing to another room (see [RoomMove]). */
+    val moves = RoomMove(this)
 
     fun skip(seconds: Int) {
         val np = nowPlaying.value
@@ -1013,12 +1137,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             return
         }
         act {
+            if (remoteAsleep()) return@act
             val st = smart
             if (isSmart && st != null) { st.skip(seconds > 0); return@act }
             appleTv.withClient { if (seconds > 0) it.media(AtvMediaCommand.NEXT) else it.media(AtvMediaCommand.PREVIOUS) }
         }
     }
     fun swipe(dx: Int, dy: Int) = act {
+        if (remoteAsleep()) return@act
         val st = smart
         if (isSmart && st != null) {
             st.press(if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) (if (dx > 0) AtvButton.RIGHT else AtvButton.LEFT) else (if (dy > 0) AtvButton.DOWN else AtvButton.UP))
@@ -1087,7 +1213,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * start volume (Settings), or back to the level it had. Only rooms with a Sonos; the HDMI
      * press only with an Apple TV.
      *
-     * Setting the level once wasn't enough (Ryan, Dec 13: it only sometimes held). While the TV
+     * The level is reached with HDMI presses where there's an Apple TV (stepSonosOverHdmi), over
+     * Wi-Fi otherwise. Setting the level once wasn't enough (Ryan, Dec 13: it only sometimes held). While the TV
      * and Sonos finish their HDMI handshake, which can take many seconds after the picture is
      * up, the Sonos can be set to another level or muted over HDMI. So after setting it, the
      * Sonos is watched for [START_GUARD_MS] and the level is put back if it drops below the
@@ -1114,8 +1241,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (target == null) { l.sonos.refresh(); note("Nothing to set"); saveStartLog(l.dp, log); return }
 
         suspend fun apply(why: String) {
+            // Over HDMI first, so the TV's own idea of the volume moves with the Sonos (see stepSonosOverHdmi).
+            if (l.dp.atvCredentials != null) {
+                val got = runCatching { stepSonosOverHdmi(l, target, ::note) }.getOrNull()
+                if (got != null) { note("Stepped to $got over HDMI ($why)"); return }
+            }
             val r = runCatching { l.sonos.setNow(target); if (l.sonos.mutedNow() == true) l.sonos.setMuted(false) }
-            note(if (r.isSuccess) "Set $target ($why)" else "Set $target failed ($why): ${r.exceptionOrNull()?.message}")
+            note(if (r.isSuccess) "Set $target over Wi-Fi ($why)" else "Set $target failed ($why): ${r.exceptionOrNull()?.message}")
         }
         apply("first")
         // Watch for the TV's own volume sync overriding it; stop as soon as you touch the volume.
@@ -1132,6 +1264,37 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     private val START_GUARD_MS = 45_000L
+
+    /**
+     * Moves the Sonos to [target] with volume presses through the Apple TV over HDMI, reading the
+     * Sonos after each press, and returns where it ended up (null if HDMI presses don't move it).
+     *
+     * Why not just set the level over Wi-Fi: the TV keeps its own volume for the soundbar and
+     * after power-on that's silent (0 or muted). A Wi-Fi set changes the number the Sonos reports
+     * but the sound stays off, and the next HDMI volume press puts the Sonos back to the TV's
+     * value (Ryan, Dec 15: app said 27, no sound, first press showed 0). Stepping over HDMI moves
+     * the TV's value and the Sonos together, the same as holding volume up on the Siri remote.
+     */
+    private suspend fun stepSonosOverHdmi(l: RoomLinks, target: Int, note: (String) -> Unit): Int? {
+        var now = l.sonos.levelNow() ?: return null
+        var presses = 0
+        var stuck = 0
+        var lastDir = 0
+        while (presses < 80) {
+            val diff = target - now
+            if (kotlin.math.abs(diff) <= 1) break
+            val dir = if (diff > 0) 1 else -1
+            if (lastDir != 0 && dir != lastDir && kotlin.math.abs(diff) <= 2) break // one step would overshoot
+            val batch = if (kotlin.math.abs(diff) > 8) 3 else 1
+            l.appleTv.withClient { atv -> repeat(batch) { atv.press(if (dir > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) } }
+            presses += batch; lastDir = dir
+            delay(400)
+            val read = l.sonos.levelNow() ?: return null
+            if (read == now) { if (++stuck >= 4) { note("HDMI presses aren't moving the Sonos (at $now)"); return null } } else stuck = 0
+            now = read
+        }
+        return now
+    }
 
     private fun clock() = java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US).format(java.util.Date())
     private fun saveStartLog(dp: DevicePrefs, log: CharSequence) { dp.startVolumeLog = log.toString().trimEnd() }
@@ -1207,9 +1370,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
-    fun allOff() = act {
+    fun allOff() = act { allOffNow() }
+
+    /** [allOff], waited for (a move to another room turns the old room off before going on). */
+    internal suspend fun allOffNow() {
         val st = smart
-        if (isSmart && st != null) { st.powerOff(); tvStaysOnNote(); scope.launch { delay(3000); runCatching { st.refreshState() } }; return@act }
+        if (isSmart && st != null) { st.powerOff(); tvStaysOnNote(); scope.launch { delay(3000); runCatching { st.refreshState() } }; return }
         atvOffAt = System.currentTimeMillis()
         val atv = runCatching { appleTv.withClient { it.sleep() } }
         if (atv.isSuccess) appleTv.setAwake(false)
@@ -1233,9 +1399,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     fun tvInput(input: String) = act { noteInput(_activeTvId.value, input); smart?.goTo(input) ?: tv.setInput(input) }
-    fun tvKey(key: String) = act { smart?.tvKey(key) ?: tv.key(key) }
+    fun tvKey(key: String) = act {
+        // Power and volume never wake a sleeping device by themselves; every other key would.
+        if (key != "KEY_POWER" && key != "KEY_VOLUP" && key != "KEY_VOLDOWN" && key != "KEY_MUTE" &&
+            (if (isSmart) remoteAsleep() else tvAsleep())) return@act
+        smart?.tvKey(key) ?: tv.key(key)
+    }
     /** Types [text] into the search box open on the room's Roku or Fire TV. */
-    fun typeOnTv(text: String) = act { smart?.typeText(text) }
+    fun typeOnTv(text: String) = act { if (remoteAsleep()) return@act; smart?.typeText(text) }
 
     /** Volume from the TV remote page: the Sonos if there is one, otherwise the TV's own volume keys. */
     fun tvVolume(steps: Int) {
@@ -1327,6 +1498,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // A saved show or movie you just played moves to the front of Continue watching.
         title?.let { library.touchByTitle(it) }
         val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
+        launches.noteSent(id, picked, series, ep)
         act {
             runCatching {
                 when {
@@ -1517,7 +1689,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /**
      * Opens the top search result's page with remote presses (Apple TV, Netflix). The Apple TV
      * can't show us the screen, so each step is checked the one way it can be: the keyboard loses
-     * focus when Down reaches the results. If it doesn't, nothing is selected and you pick the
+     * focus when Down reaches the results. Then Select on the result Down landed on. If it doesn't, nothing is selected and you pick the
      * result yourself. Nothing plays here: the page's Play is yours to press.
      */
     private fun openTopResult(text: String) {
@@ -1539,8 +1711,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
             if (!still()) return@launch
             if (!out) { setStage(SearchAssist.Stage.TYPED); return@launch }
-            // Onto the first poster in the row (Netflix's 2025 layout has no side menu to open here).
-            runCatching { repeat(3) { key(AtvButton.LEFT, 250) } }
+            // Down lands on the top result. No Left presses: Netflix's search page has a category
+            // list (Holidays, Comedies…) to the left of the results, and Left moves into it (Ryan, Dec 15).
             if (!still()) return@launch
             runCatching { key(AtvButton.SELECT, 0) }.onFailure { setStage(SearchAssist.Stage.TYPED); return@launch }
             setStage(SearchAssist.Stage.RESULT)
@@ -1731,7 +1903,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val pkg = fireTv.packageFor(serviceId) ?: throw IOException("$serviceName isn't installed on ${activeName}'s Fire TV")
         // Prime Video takes only its own gti link (an Amazon web link does nothing); other apps take their web links.
         val url = when {
-            option.viaHulu || option.url.isBlank() -> null
+            // Hulu titles live inside Disney+: its own link for the title when the catalog has one,
+            // else the Hulu link offered to Disney+ (which says no at once if it doesn't take it).
+            option.viaHulu -> runCatching { fireDisneyLinkForHulu(option, picked) }.getOrNull()
+            option.url.isBlank() -> null
             // One episode: its own Prime id, so Prime opens that episode, not the show's resume point.
             serviceId == "prime" -> (if (ep != null) runCatching { primeEpisodeLink(option.url, ep) }.getOrNull() else null)
                 ?: PrimeLinks.gti(option.url)?.let(PrimeLinks::appLink) ?: primeAppLink(option.url)
@@ -1756,6 +1931,18 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         fireTv.launchService(serviceId)
         if (title != null) { startRokuSearch(title, serviceName, serviceId); launches.sent(id, Launches.Landing.SEARCH, target) }
         else { _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title."); launches.sent(id, Launches.Landing.APP, target) }
+    }
+
+    /** A Disney+ link for a Hulu title (Fire TV): the title's disneyplus.com link if the catalog lists one, else its Hulu link. */
+    private suspend fun fireDisneyLinkForHulu(option: WatchOption, picked: WatchOption): String? {
+        fun disney(u: String) = runCatching { java.net.URI(u.trim()).host?.lowercase() }.getOrNull()?.endsWith("disneyplus.com") == true
+        if (disney(option.url)) return option.url
+        val showId = option.showId ?: picked.showId
+        if (showId != null) {
+            val details = cachedDetails(showId) ?: runCatching { seriesDetails(showId) }.getOrNull()
+            details?.let { watchOptions(it.streamingOptions) }?.firstOrNull { disney(it.url) }?.let { return it.url }
+        }
+        return option.url.ifBlank { picked.url }.ifBlank { null }
     }
 
     /**
@@ -1991,6 +2178,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }?.second
 
     companion object {
+        /** How long a title's cast and description are kept (on the phone too): two weeks. */
+        const val TitleKeepMs = 14L * 24 * 3_600_000L
+
         /**
          * Paying is a way to watch it: out to rent or buy with none of your apps, out to rent or
          * buy while it's on its way to one of yours, or coming only to rent or buy. The $ stamp.
@@ -2122,7 +2312,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
     // TMDB allows about 40 requests a second; 8 at once stays well under that while a page's
     // own requests don't queue long behind My List's background checks.
-    private val tmdbLimit = kotlinx.coroutines.sync.Semaphore(8)
+    // Two lanes: what's on screen (8 at a time) and background work (4 at a time), so a page you
+    // open never queues behind My List re-checking every show ([BackgroundWork]).
+    private val tmdbNow = kotlinx.coroutines.sync.Semaphore(8)
+    private val tmdbLater = kotlinx.coroutines.sync.Semaphore(4)
+    private suspend fun tmdbLane() = if (inBackground()) tmdbLater else tmdbNow
 
     /** Where a TMDB title streams, as options whose link is looked up when played. */
     private suspend fun tmdbOptions(showId: String): List<WatchOption> {
@@ -2132,7 +2326,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // throttled answer as "not streaming anywhere".
         var raw: List<Pair<app.tvremote.core.search.TmdbProvider, String>>? = null
         for (attempt in 0 until 4) {
-            raw = tmdbLimit.withPermit { runCatching { t.providers(showId) }.getOrNull() }
+            raw = tmdbLane().withPermit { runCatching { t.providers(showId) }.getOrNull() }
             if (raw != null) break
             delay(400L * (attempt + 1))
         }
@@ -2172,6 +2366,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             // The plain app before a channel inside it, then one of each.
             .sortedBy { if (it.channel != null) 1 else 0 }
             .distinctBy { it.serviceId to it.kind }
+            // Prime Video and "Prime Video with Ads" are one app of yours: one Play.
+            .let(::oneEachApp)
             .sortedWith(
                 compareBy<WatchOption> { if (it.included) 0 else 1 }
                     // Your apps in your order; Hulu-in-Disney+ only after a title's own app.
@@ -2186,7 +2382,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /**
      * Which of your apps has each season of a series, from TMDB's where-to-watch by season (free):
      * a show can stream on an app for only some seasons (From's first three on Netflix, its newest
-     * only on MGM+). A season TMDB couldn't answer for is left out (not "on none of your apps").
+     * only on MGM+). Every way TMDB lists for the season, yours (included) and paid (rent, buy, apps
+     * you lack), so a season listed only to buy reads as "not on your apps" (SpongeBob's newest).
+     * A season TMDB couldn't answer for is left out; one it lists nothing for maps to an empty list
+     * (unknown, not "on none of your apps").
      */
     suspend fun seasonApps(showId: String, seasons: Collection<Int>): Map<Int, List<WatchOption>> {
         val t = tmdb ?: return emptyMap()
@@ -2198,11 +2397,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 async {
                     var raw: List<Pair<app.tvremote.core.search.TmdbProvider, String>>? = null
                     for (attempt in 0 until 3) {
-                        raw = tmdbLimit.withPermit { runCatching { t.seasonProviders(showId, n) }.getOrNull() }
+                        raw = tmdbLane().withPermit { runCatching { t.seasonProviders(showId, n) }.getOrNull() }
                         if (raw != null) break
                         delay(400L * (attempt + 1))
                     }
-                    raw?.let { n to providerOptions(it, showId).filter { o -> o.included } }
+                    raw?.let { n to providerOptions(it, showId) }
                 }
             }.awaitAll().filterNotNull().toMap()
         }
@@ -2257,16 +2456,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // availability answer all ask for it within moments of each other: one fetch serves them
         // all (kept a few minutes), and a second ask while it's loading waits for the first.
         seriesMem[id]?.takeIf { System.currentTimeMillis() - it.first < 10 * 60_000L }?.let { return it.second }
+        // A page you're looking at doesn't wait on a background fetch of the same show: it fetches in its own lane.
+        val lane = laneOfCaller()
+        val bg = lane[BackgroundWork.Key] != null
         val job = synchronized(seriesLoading) {
-            seriesLoading[id]?.takeIf { it.isActive } ?: scope.async { tmdbCall { t.series(n) } }.also { d ->
-                seriesLoading[id] = d
-                d.invokeOnCompletion { synchronized(seriesLoading) { if (seriesLoading[id] === d) seriesLoading.remove(id) } }
+            seriesLoading[id]?.takeIf { it.second.isActive && (bg || !it.first) }?.second ?: scope.async(lane) { tmdbCall { t.series(n) } }.also { d ->
+                seriesLoading[id] = bg to d
+                d.invokeOnCompletion { synchronized(seriesLoading) { if (seriesLoading[id]?.second === d) seriesLoading.remove(id) } }
             }
         }
         return job.await()?.also { seriesMem[id] = System.currentTimeMillis() to it }
     }
     private val seriesMem = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, app.tvremote.core.search.TmdbSeries>>()
-    private val seriesLoading = HashMap<String, kotlinx.coroutines.Deferred<app.tvremote.core.search.TmdbSeries?>>()
+    private val seriesLoading = HashMap<String, Pair<Boolean, kotlinx.coroutines.Deferred<app.tvremote.core.search.TmdbSeries?>>>()
 
     /** TMDB's series id for a title (and year), only when exactly one series has that title. */
     suspend fun tmdbSeriesIdByTitle(title: String, year: Int?): String? {
@@ -2303,7 +2505,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     private suspend fun <T> tmdbCall(block: suspend () -> T): T? {
         for (attempt in 0 until 4) {
-            tmdbLimit.withPermit { runCatching { block() }.getOrNull() }?.let { return it }
+            tmdbLane().withPermit { runCatching { block() }.getOrNull() }?.let { return it }
             delay(400L * (attempt + 1))
         }
         return null
@@ -2385,7 +2587,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Loads Discover's and Coming soon's first lists in the background, so they're ready when opened. */
     fun warmBrowse() {
         if (tmdb == null) return
-        scope.launch {
+        scope.launch(BackgroundWork) {
             // After My List's own start, which matters more.
             delay(2500)
             for (mode in listOf("trending", "soon")) {
@@ -2615,14 +2817,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /** A title's main cast seen in the last day, so the row draws at once. */
-    fun knownCast(showId: String) = castCache[showId]?.takeIf { System.currentTimeMillis() - it.first < 24 * 3_600_000L }?.second
+    fun knownCast(showId: String) = castCache[showId]?.takeIf { System.currentTimeMillis() - it.first < TitleKeepMs }?.second
 
     /** A title's main cast from TMDB (kept a day). Empty for titles TMDB doesn't own. */
     suspend fun cast(showId: String): List<app.tvremote.core.search.Person> {
         if (!(showId.startsWith("tv/") || showId.startsWith("movie/"))) return emptyList()
         knownCast(showId)?.let { return it }
         val t = tmdb ?: return emptyList()
-        return tmdbCall { t.cast(showId) }?.also { castCache[showId] = System.currentTimeMillis() to it }.orEmpty()
+        return tmdbCall { t.cast(showId) }?.also { castCache[showId] = System.currentTimeMillis() to it; saveTitlesSoon() }.orEmpty()
     }
 
     /** A recent result for this query, if there is one (kept 30 minutes). */
@@ -2642,9 +2844,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 runCatching {
                     if (t != null) {
                         // The same search call lists matching actors too (shown above the titles).
-                        val (titles, people) = t.searchWithPeople(query)
+                        val saved = library.items.value.map { it.id }.toSet()
+                        val (titles, people) = t.smartSearch(query, saved)
                         synchronized(searchCache) { if (peopleCache.size > 60) peopleCache.clear(); peopleCache[query.lowercase()] = people }
-                        Tmdb.rank(query, titles).take(12)
+                        titles.take(12)
                             .map { item -> async { item.toShow().let { s -> SearchHit(s, tmdbOptions(s.id)) } } }.awaitAll()
                     } else searchClient().searchTitle(query, myApps)
                 }
@@ -2669,7 +2872,87 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         titleCache[showId]?.let { return it }
         val t = tmdb ?: return null
         val item = tmdbCall { t.details(showId) } ?: return null
-        return item.toShow().also { titleCache[showId] = it }
+        return item.toShow().also { titleCache[showId] = it; titleAt[showId] = System.currentTimeMillis(); saveTitlesSoon() }
+    }
+
+    // Cast and title records kept on the phone (two weeks), so a title you've opened before draws
+    // its description and Cast row at once, even right after the app starts. Cache only: the
+    // phone may clear it, and then they're asked for again.
+    @kotlinx.serialization.Serializable
+    private data class CastSnap(val id: Int, val name: String, val photo: String? = null, val character: String = "")
+    @kotlinx.serialization.Serializable
+    private data class TitleSnap(val info: app.tvremote.core.search.Show? = null, val infoAt: Long = 0, val cast: List<CastSnap>? = null, val castAt: Long = 0)
+    private val titleAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val titlesFile by lazy { java.io.File(app.cacheDir, "titles.json") }
+    private val titlesSaving = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun loadTitles() {
+        val f = titlesFile
+        if (!f.exists()) return
+        val now = System.currentTimeMillis()
+        val got = runCatching {
+            browseJson.decodeFromString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), TitleSnap.serializer()), f.readText())
+        }.getOrNull() ?: return
+        for ((id, s) in got) {
+            if (s.info != null && now - s.infoAt < TitleKeepMs) { titleCache.putIfAbsent(id, s.info); titleAt.putIfAbsent(id, s.infoAt) }
+            if (s.cast != null && now - s.castAt < TitleKeepMs) castCache.putIfAbsent(id, s.castAt to s.cast.map { CastPerson(it.id, it.name, it.photo, it.character) })
+        }
+    }
+
+    /** Written a moment after the last new answer, so opening several titles is one write. */
+    private fun saveTitlesSoon() {
+        if (!titlesSaving.compareAndSet(false, true)) return
+        scope.launch {
+            delay(2000)
+            titlesSaving.set(false)
+            runCatching {
+                val now = System.currentTimeMillis()
+                val ids = (titleCache.keys + castCache.keys).toSet()
+                val all = ids.mapNotNull { id ->
+                    val info = titleCache[id]?.takeIf { now - (titleAt[id] ?: now) < TitleKeepMs }
+                    val c = castCache[id]?.takeIf { now - it.first < TitleKeepMs }
+                    if (info == null && c == null) null
+                    else id to TitleSnap(info?.copy(seasons = null, streamingOptions = emptyMap()), titleAt[id] ?: now,
+                        c?.second?.map { CastSnap(it.id, it.name, it.photo, it.character) }, c?.first ?: 0)
+                }.sortedByDescending { maxOf(it.second.infoAt, it.second.castAt) }.take(600).toMap()
+                val tmp = java.io.File(app.cacheDir, "titles.json.tmp")
+                tmp.writeText(browseJson.encodeToString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), TitleSnap.serializer()), all))
+                tmp.renameTo(titlesFile)
+            }
+        }
+    }
+
+    private val warmedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val warmLimit = kotlinx.coroutines.sync.Semaphore(2)
+
+    /**
+     * Fetches what a title's page waits on, ahead of a tap on its poster: description, cast and
+     * the first few headshots, a movie's where to watch, a show's episode list from TMDB (unless
+     * My List already has it). TMDB only (free, never the paid catalog), in the background lane,
+     * two titles at a time, each at most once in ten minutes.
+     */
+    fun warmTitle(id: String, isSeries: Boolean) {
+        if (tmdb == null || !(id.startsWith("tv/") || id.startsWith("movie/"))) return
+        val now = System.currentTimeMillis()
+        val last = warmedAt[id]
+        if (last != null && now - last < 10 * 60_000L) return
+        warmedAt[id] = now
+        if (warmedAt.size > 500) warmedAt.entries.removeIf { now - it.value > 10 * 60_000L }
+        scope.launch(BackgroundWork) {
+            warmLimit.withPermit {
+                kotlinx.coroutines.coroutineScope {
+                    launch { runCatching { titleInfo(id) } }
+                    launch { runCatching { cast(id) }.getOrNull()?.let { c -> Prefetch.images(app, c.take(6).map { it.photo }) } }
+                    if (!isSeries) launch { runCatching { availability(id) } }
+                    else if (library.cached(id) == null) launch { runCatching { tmdbSeries(id) } }
+                }
+            }
+        }
+    }
+
+    init {
+        // Read on a background thread as the app starts, well before a title is tapped.
+        scope.launch { runCatching { loadTitles() } }
     }
 
     suspend fun posterFor(show: app.tvremote.core.search.Show): String? {

@@ -40,8 +40,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /*
@@ -73,7 +75,7 @@ private fun sweepPhase(): State<Float> = produceState(0f) {
  * Fills a spot with the loading shimmer. The sweep is laid across the whole screen, not each
  * piece, so a page of skeletons reads as one surface with one light passing over it.
  */
-fun Modifier.skeleton(shape: Shape = RoundedCornerShape(8.dp)): Modifier = composed {
+fun Modifier.skeleton(shape: Shape = Corners.Small): Modifier = composed {
     val phase = sweepPhase()
     val w = LocalConfiguration.current.screenWidthDp * LocalDensity.current.density
     val origin = remember { mutableStateOf(Offset.Zero) }
@@ -149,7 +151,10 @@ fun rememberReveal(key: Any?, ready: Boolean, instant: Boolean = ready, stage: A
     val now by rememberUpdatedState(ready)
     LaunchedEffect(key) {
         if (state.open) return@LaunchedEffect
-        withTimeoutOrNull(cap) { snapshotFlow { now }.first { it } }
+        // The cap bounds real data loading, independently of how fast UI frames advance.
+        withContext(Dispatchers.Default) {
+            withTimeoutOrNull(cap) { snapshotFlow { now }.first { it } }
+        }
         state.startWave()
         state.open = true
     }

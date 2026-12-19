@@ -10,6 +10,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.time.LocalDate
 
 /** One movie or series from TMDB. */
 @Serializable
@@ -155,10 +156,26 @@ data class TmdbEpisode(
 }
 
 @Serializable
+data class TmdbImage(
+    @SerialName("file_path") val path: String = "",
+    /** null: no language, meaning no title printed on it. */
+    @SerialName("iso_639_1") val lang: String? = null,
+    @SerialName("vote_average") val votes: Double = 0.0,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+@Serializable
+internal data class TmdbImages(val backdrops: List<TmdbImage> = emptyList(), val stills: List<TmdbImage> = emptyList())
+
+@Serializable
 internal data class TmdbRuntime(val runtime: Int? = null)
 
 @Serializable
-internal data class TmdbSeasonRef(@SerialName("season_number") val number: Int = 0)
+internal data class TmdbSeasonRef(
+    @SerialName("season_number") val number: Int = 0,
+    @SerialName("air_date") val airDate: String? = null,
+)
 
 @Serializable
 internal data class TmdbSeasonDetail(val episodes: List<TmdbEpisode> = emptyList())
@@ -245,7 +262,29 @@ class Tmdb(
     suspend fun searchWithPeople(query: String): Pair<List<TmdbItem>, List<Person>> = withContext(Dispatchers.IO) {
         val body = get("search/multi", mapOf("query" to query, "include_adult" to "false", "language" to "en-US", "page" to "1"))
         val titles = json.decodeFromString<TmdbPage>(body).results.filter { it.mediaType == "tv" || it.mediaType == "movie" }
-        titles to People.actors(json.decodeFromString<TmdbPeoplePage>(body).results)
+        titles to People.actors(json.decodeFromString<TmdbPeoplePage>(body).results, query = query)
+    }
+
+    /**
+     * Discover's search: titles ranked best first (see [rank]; [saved] ids get a nudge) and matching
+     * actors. When nothing matches well (a typo, "and" for "&", a trailing abbreviation) it makes one
+     * looser search and merges it in, still ranked against what was typed. Only free TMDB calls.
+     */
+    suspend fun smartSearch(query: String, saved: Set<String> = emptySet()): Pair<List<TmdbItem>, List<Person>> {
+        var (titles, people) = searchWithPeople(query)
+        fun merge(more: List<TmdbItem>) {
+            titles = titles + more.filter { m -> titles.none { it.id == m.id && it.mediaType == m.mediaType } }
+        }
+        // A known abbreviation TMDB doesn't find ("got"): also search what it stands for.
+        val alias = Ranking.alias(query)
+        if (alias != null) runCatching { searchWithPeople(alias) }.getOrNull()?.let { merge(it.first) }
+        val weak = alias == null && people.isEmpty() && titles.none { Ranking.match(query, it.name ?: it.title ?: "") >= 50 }
+        val looser = if (weak) Ranking.loosen(query) else null
+        if (looser != null) runCatching { searchWithPeople(looser) }.getOrNull()?.let { (more, morePeople) ->
+            merge(more)
+            people = morePeople.filter { Ranking.match(query, it.name) >= 50 }
+        }
+        return rank(query, titles, saved, alias) to people
     }
 
     /** An actor and their acting roles in shows and movies, newest first. */
@@ -445,6 +484,22 @@ class Tmdb(
         json.decodeFromString<TmdbRuntime>(get(path)).runtime?.takeIf { it > 0 }
     }
 
+    /**
+     * A wide, full-size picture for the phone's media card: the episode's own still when
+     * [season] and [episode] are given (and it has one), else the title's backdrop. Pictures
+     * without words on them come first, so nothing clashes with the card's own text.
+     */
+    suspend fun wideImage(showId: String, season: Int? = null, episode: Int? = null): String? = withContext(Dispatchers.IO) {
+        if (showId.startsWith("tv/") && season != null && episode != null) {
+            val stills = runCatching {
+                json.decodeFromString<TmdbImages>(get("$showId/season/$season/episode/$episode/images")).stills
+            }.getOrDefault(emptyList())
+            pickWide(stills)?.let { return@withContext "https://image.tmdb.org/t/p/original${it.path}" }
+        }
+        val backdrops = json.decodeFromString<TmdbImages>(get("$showId/images", mapOf("include_image_language" to "null,en"))).backdrops
+        pickWide(backdrops)?.let { "https://image.tmdb.org/t/p/w1280${it.path}" }
+    }
+
     /** TMDB's id ("tv/1399") for an IMDb id, or null. */
     suspend fun findByImdb(imdbId: String): String? = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbFind>(get("find/$imdbId", mapOf("external_source" to "imdb_id")))
@@ -462,19 +517,32 @@ class Tmdb(
      */
     suspend fun series(tvId: Int): TmdbSeries = withContext(Dispatchers.IO) {
         val base = json.decodeFromString<TmdbSeriesBase>(get("tv/$tvId", mapOf("language" to "en-US", "append_to_response" to "external_ids")))
-        val numbers = base.seasons.map { it.number }.filter { it > 0 }.distinct().sorted()
-        val episodes = numbers.chunked(20).flatMap { chunk ->
+        val seasons = base.seasons.filter { it.number > 0 }.distinctBy { it.number }.sortedBy { it.number }
+        val listed = seasons.map { it.number }.chunked(20).flatMap { chunk ->
             val body = json.parseToJsonElement(get("tv/$tvId", mapOf("language" to "en-US", "append_to_response" to chunk.joinToString(",") { "season/$it" })))
                 as? kotlinx.serialization.json.JsonObject ?: throw IOException("TMDB sent an unexpected reply")
             chunk.flatMap { n ->
                 val season = body["season/$n"] ?: return@flatMap emptyList<TmdbEpisode>()
                 json.decodeFromJsonElement(TmdbSeasonDetail.serializer(), season).episodes
             }
-        }.filter { it.season > 0 && it.number > 0 }.distinctBy { it.season to it.number }.sortedWith(compareBy({ it.season }, { it.number }))
+        }.filter { it.season > 0 && it.number > 0 }
+        val episodes = listed.distinctBy { it.season to it.number }.associateByTo(mutableMapOf()) { it.season to it.number }
+        val today = LocalDate.now()
+        for (season in seasons) {
+            val key = season.number to 1
+            val premiere = episodes[key]
+            if (!premiere?.airDate.isNullOrBlank()) continue
+            // TMDB can announce a season before listing its premiere episode.
+            val date = season.airDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: continue
+            if (date.isBefore(today)) continue
+            episodes[key] = premiere?.copy(airDate = date.toString())
+                ?: TmdbEpisode(season = season.number, number = 1, airDate = date.toString())
+        }
         TmdbSeries(
             id = tvId, name = base.name.orEmpty(), status = base.status, firstAirDate = base.firstAirDate?.takeIf { it.isNotBlank() },
             posterPath = base.posterPath, overview = base.overview, networks = base.networks.mapNotNull { it.name },
-            imdbId = base.externalIds?.imdbId?.takeIf { it.startsWith("tt") }, episodes = episodes,
+            imdbId = base.externalIds?.imdbId?.takeIf { it.startsWith("tt") },
+            episodes = episodes.values.sortedWith(compareBy({ it.season }, { it.number })),
         )
     }
 
@@ -490,6 +558,15 @@ class Tmdb(
 
     companion object {
         /** [primeChannels] from TMDB's provider list. */
+        /** The best wide picture: no words on it, landscape, big enough, then the best rated. */
+        fun pickWide(images: List<TmdbImage>): TmdbImage? = images
+            .filter { it.path.isNotBlank() && (it.width == 0 || it.width >= it.height) }
+            .sortedWith(
+                compareByDescending<TmdbImage> { it.lang == null }
+                    .thenByDescending { it.width == 0 || it.width >= 1000 }
+                    .thenByDescending { it.votes },
+            ).firstOrNull()
+
         fun primeChannelsOf(all: List<TmdbProvider>): List<PrimeChannel> {
             val own = all.filter { MyApps.primeChannelName(it.name) == null && !it.logoPath.isNullOrBlank() }
                 .groupBy { MyApps.channelKey(it.name) }
@@ -585,23 +662,29 @@ class Tmdb(
         }
 
         /**
-         * Ranks title-search results: how well the title matches what was typed, how popular it is
-         * right now, its rating and how recent it is.
+         * Best first. How well the title matches counts most, but popularity counts enough that a
+         * famous show found by its abbreviation or a typo beats an obscure title that happens to
+         * contain the typed letters. Titles on My List ([saved] ids like "tv/2734") get a nudge.
          */
-        fun rank(query: String, items: List<TmdbItem>): List<TmdbItem> {
+        fun rank(query: String, items: List<TmdbItem>, saved: Set<String> = emptySet(), alias: String? = null): List<TmdbItem> {
             val nowYear = java.time.Year.now().value
             return items.withIndex().sortedByDescending { (i, it) ->
                 val title = it.name ?: it.title ?: ""
-                var score = Ranking.match(query, title).toDouble()
-                score += minOf(40.0, kotlin.math.ln(1 + it.popularity) * 7.0)
+                // A title an abbreviation stands for counts as its abbreviation ("got" for Game of Thrones).
+                val viaAlias = alias?.let { a -> if (Ranking.match(a, title) >= 75) 80 else 0 } ?: 0
+                var score = maxOf(Ranking.match(query, title), viaAlias).toDouble()
+                score += minOf(60.0, kotlin.math.ln(1 + it.popularity) * 12.0)
                 if (it.voteCount >= 20) score += (it.voteAverage - 6.0) * 3.0
                 val year = (it.firstAirDate ?: it.releaseDate)?.take(4)?.toIntOrNull()
+                // Out for a while and hardly anyone rated it: a home video, a short or a stub entry.
+                if (it.voteCount < 5 && (year == null || year < nowYear)) score -= 10.0
                 if (year != null) score += when {
                     year > nowYear -> 4.0
                     year >= nowYear - 2 -> 8.0
                     year >= nowYear - 10 -> 3.0
                     else -> 0.0
                 }
+                if ("${if (it.isSeries()) "tv" else "movie"}/${it.id}" in saved) score += 15.0
                 score - i * 0.5
             }.map { it.value }
         }
