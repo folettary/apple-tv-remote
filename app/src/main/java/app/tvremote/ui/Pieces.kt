@@ -196,6 +196,8 @@ fun SheetRow(
     leading: (@Composable () -> Unit)? = null,
     subtitleDot: Color? = null,
     dim: Boolean = false,
+    /** Something small at the row's right, before the check (the room sheet's Move here). */
+    trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val shape = Corners.Card
@@ -223,6 +225,7 @@ fun SheetRow(
                 Text(subtitle, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
             }
         }
+        if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
         if (selected) Icon(AppIcons.Check, "Selected", tint = Palette.Accent, modifier = Modifier.size(20.dp))
     }
 }

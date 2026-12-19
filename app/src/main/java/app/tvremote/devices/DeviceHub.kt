@@ -1113,6 +1113,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         act { if (remoteAsleep()) return@act; val st = smart; if (isSmart && st != null) st.playPause() else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
     }
 
+    /** Pauses what's playing in the active room (play/pause, only when it's playing). */
+    internal suspend fun pauseNow() {
+        val np = nowPlaying.value ?: playingNow()
+        if (np == null || np.paused) return
+        pending = Pending(paused = true, positionMs = np.positionNow())
+        val st = smart
+        if (isSmart && st != null) st.playPause() else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) }
+        pokes.value++
+    }
+
+    /** Moving what's playing to another room (see [RoomMove]). */
+    val moves = RoomMove(this)
+
     fun skip(seconds: Int) {
         val np = nowPlaying.value
         val pos = np?.positionNow()
@@ -1357,9 +1370,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
-    fun allOff() = act {
+    fun allOff() = act { allOffNow() }
+
+    /** [allOff], waited for (a move to another room turns the old room off before going on). */
+    internal suspend fun allOffNow() {
         val st = smart
-        if (isSmart && st != null) { st.powerOff(); scope.launch { delay(3000); runCatching { st.refreshState() } }; return@act }
+        if (isSmart && st != null) { st.powerOff(); scope.launch { delay(3000); runCatching { st.refreshState() } }; return }
         atvOffAt = System.currentTimeMillis()
         val atv = runCatching { appleTv.withClient { it.sleep() } }
         if (atv.isSuccess) appleTv.setAwake(false)
@@ -1478,6 +1494,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // A saved show or movie you just played moves to the front of Continue watching.
         title?.let { library.touchByTitle(it) }
         val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
+        launches.noteSent(id, picked, series, ep)
         act {
             runCatching {
                 when {

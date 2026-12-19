@@ -215,6 +215,10 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("haptics", true)
         set(v) = edit { putBoolean("haptics", v) }
     /** After Play, switch to the Remote tab, where the Starting card follows the launch. */
+    /** Moving what's playing to another room turns the old room off (the switch in the room sheet). */
+    var moveTurnOff: Boolean
+        get() = sp.getBoolean("move_turn_off", true)
+        set(v) = edit { putBoolean("move_turn_off", v) }
     var remoteAfterPlay: Boolean
         get() = sp.getBoolean("remote_after_play", true)
         set(v) = edit { putBoolean("remote_after_play", v) }

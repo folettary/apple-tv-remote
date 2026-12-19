@@ -522,6 +522,23 @@ private fun TvSwitcher(
         }
         // The rooms as an app-style sheet: each room a card with the device it plays on, the
         // current one outlined and checked. Grouped by house when there's more than one.
+        // While something plays here: Move here on the other rooms of this house (and the switch
+        // for whether this room turns off). From the notification's Move, the sheet opens by itself.
+        val moveAsked by MoveSheet.request
+        if (iconOnly && !playTarget) LaunchedEffect(moveAsked) { if (moveAsked) { open = true; MoveSheet.request.value = false } }
+        val now by hub.nowPlaying.collectAsState()
+        val moving by hub.moves.busy.collectAsState()
+        val moveTo = remember(changes, activeId, here, now != null) { if (now != null) hub.moves.targets().map { it.first }.toSet() else emptySet() }
+        var asking by remember { mutableStateOf<app.tvremote.devices.RoomMove.Plan?>(null) }
+        val scope = rememberCoroutineScope()
+        fun move(to: String) {
+            open = false
+            scope.launch {
+                val plan = runCatching { hub.moves.plan(to) }.getOrNull() ?: return@launch
+                if (plan.guessed) asking = plan else hub.moves.run(plan)
+            }
+        }
+        asking?.let { plan -> MoveGuessDialog(hub, plan, onDismiss = { asking = null }) }
         if (open) AppSheet(if (playTarget) "Play in" else "Rooms", onDismiss = { open = false }) {
             val currentState = (if (hub.hasTv) (if (hub.smart != null) smartState(hub) else samsungState(hub)) else null) ?: appleTvState(hub)
             groups.forEach { (house, rooms) ->
@@ -536,6 +553,7 @@ private fun TvSwitcher(
                         current -> currentState?.let { it.text to it.color } ?: (null to null)
                         else -> null to null
                     }
+                    val canMove = !current && !away && id in moveTo
                     SheetRow(
                         title = label,
                         subtitle = listOfNotNull(player, state).joinToString(" · "),
@@ -543,8 +561,15 @@ private fun TvSwitcher(
                         selected = current,
                         icon = AppIcons.Tv,
                         dim = away,
+                        trailing = if (canMove) ({
+                            AppButton("Move here", small = true, pill = true, icon = AppIcons.Move, enabled = !moving) { Haptics.click(); move(id) }
+                        }) else null,
                     ) { open = false; if (!current) { Haptics.click(); hub.switchTo(id) } }
                 }
+            }
+            if (moveTo.isNotEmpty()) {
+                var off by remember { mutableStateOf(hub.moves.turnOff) }
+                Toggle("Turn off ${hub.activeName} when moving", off, inset = false) { off = it; hub.moves.turnOff = it }
             }
             Row(
                 Modifier.fillMaxWidth().clip(Corners.Card).clickable { open = false; AddTv.open(hub) }.padding(horizontal = 4.dp, vertical = 10.dp),
@@ -556,6 +581,35 @@ private fun TvSwitcher(
             }
         }
     }
+}
+
+/** Asks the notification's Move to open the room sheet (with Move here) on the Remote tab. */
+object MoveSheet {
+    val request = mutableStateOf(false)
+}
+
+/**
+ * The room's TV doesn't say what's on (a Roku or Google TV started with its own remote), so the
+ * move guessed from My List: the show you watched last on that app, at the episode you're on.
+ * Yes moves it; No opens the same app in the new room to pick it from Continue Watching.
+ */
+@Composable
+private fun MoveGuessDialog(hub: DeviceHub, plan: app.tvremote.devices.RoomMove.Plan, onDismiss: () -> Unit) {
+    val app = plan.serviceName ?: "the app"
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Move ${plan.label ?: "it"}?") },
+        text = {
+            Text(
+                "${hub.roomName(plan.from)} doesn't say what's playing. Your last show on $app is ${plan.label}. " +
+                    "If it's something else, $app opens in ${hub.roomName(plan.to)} so you can pick it from Continue Watching.",
+            )
+        },
+        confirmButton = { AppButton("Yes, move it", onClick = { onDismiss(); hub.moves.run(plan) }) },
+        dismissButton = {
+            AppButton("Something else", onClick = { onDismiss(); hub.moves.run(plan.copy(title = null, ep = null, series = null, option = null, guessed = false)) })
+        },
+    )
 }
 
 /** "● TV  On" with the dot and state in the state's color. */
