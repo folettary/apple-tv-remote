@@ -538,7 +538,7 @@ private fun TvSwitcher(
                 if (plan.guessed) asking = plan else hub.moves.run(plan)
             }
         }
-        asking?.let { plan -> MoveGuessDialog(hub, plan, onDismiss = { asking = null }) }
+        asking?.let { plan -> MoveChoicesDialog(hub, plan, onDismiss = { asking = null }) }
         if (open) AppSheet(if (playTarget) "Play in" else "Rooms", onDismiss = { open = false }) {
             val currentState = (if (hub.hasTv) (if (hub.smart != null) smartState(hub) else samsungState(hub)) else null) ?: appleTvState(hub)
             groups.forEach { (house, rooms) ->
@@ -589,26 +589,33 @@ object MoveSheet {
 }
 
 /**
- * The room's TV doesn't say what's on (a Roku or Google TV started with its own remote), so the
- * move guessed from My List: the show you watched last on that app, at the episode you're on.
- * Yes moves it; No opens the same app in the new room to pick it from Continue Watching.
+ * The room's TV doesn't say what's on (a Roku or Google TV started with its own remote): the
+ * shows and movies you watched last on that app, to pick one. Something else opens the same app
+ * in the new room, to pick it from the app's own Continue Watching.
  */
 @Composable
-private fun MoveGuessDialog(hub: DeviceHub, plan: app.tvremote.devices.RoomMove.Plan, onDismiss: () -> Unit) {
-    val app = plan.serviceName ?: "the app"
+private fun MoveChoicesDialog(hub: DeviceHub, plan: app.tvremote.devices.RoomMove.Plan, onDismiss: () -> Unit) {
+    val service = plan.serviceName ?: "the app"
     AppDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Move ${plan.label ?: "it"}?") },
+        title = { Text("What's playing?") },
         text = {
-            Text(
-                "${hub.roomName(plan.from)} doesn't say what's playing. Your last show on $app is ${plan.label}. " +
-                    "If it's something else, $app opens in ${hub.roomName(plan.to)} so you can pick it from Continue Watching.",
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${hub.roomName(plan.from)} doesn't say. Your latest on $service:")
+                plan.choices.forEach { c ->
+                    SheetRow(
+                        title = c.title, subtitle = c.detail,
+                        leading = {
+                            Box(Modifier.size(width = 34.dp, height = 48.dp).clip(Corners.Small).background(Palette.SurfaceHighest)) {
+                                c.poster?.let { FadeImage(it, null, Modifier.fillMaxSize()) {} }
+                            }
+                        },
+                    ) { onDismiss(); hub.moves.run(plan.with(c)) }
+                }
+            }
         },
-        confirmButton = { AppButton("Yes, move it", onClick = { onDismiss(); hub.moves.run(plan) }) },
-        dismissButton = {
-            AppButton("Something else", onClick = { onDismiss(); hub.moves.run(plan.copy(title = null, ep = null, series = null, option = null, guessed = false)) })
-        },
+        confirmButton = { AppButton("Something else", onClick = { onDismiss(); hub.moves.run(plan.appOnly()) }) },
+        dismissButton = { AppButton("Cancel", onClick = onDismiss) },
     )
 }
 
