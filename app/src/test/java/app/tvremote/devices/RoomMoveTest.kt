@@ -37,8 +37,21 @@ class RoomMoveTest {
         val a = SavedTitle("1", "Andor", isSeries = true, watched = setOf("S1E1"), lastWatchedAt = 100)
         val b = SavedTitle("2", "The Bear", isSeries = true, watched = setOf("S1E1"), lastWatchedAt = 300)
         val never = SavedTitle("3", "Severance", isSeries = true)
+        val movie = SavedTitle("5", "Inside Out 2", lastWatchedAt = 200)
         val seenMovie = SavedTitle("4", "Dune", watched = setOf(MOVIE_KEY), lastWatchedAt = 500)
-        assertEquals(listOf("The Bear", "Andor"), RoomMove.guessOrder(listOf(a, b, never, seenMovie)).map { it.title })
+        val now = 10L * 24 * 3600_000L
+        assertEquals(listOf("The Bear", "Inside Out 2", "Andor"), RoomMove.guessOrder(listOf(a, b, never, seenMovie, movie), now).map { it.title })
+    }
+
+    @Test fun aMovieJustMarkedWatchedStillCounts() {
+        val now = 10L * 24 * 3600_000L
+        val dune = SavedTitle("4", "Dune", watched = setOf(MOVIE_KEY), lastWatchedAt = now - 3600_000L)
+        assertEquals(listOf("Dune"), RoomMove.guessOrder(listOf(dune), now).map { it.title })
+    }
+
+    @Test fun choiceDetail() {
+        assertEquals("S1 E4", RoomMove.Choice("Andor", 1 to 4, true, opt("disney")).detail)
+        assertEquals("Movie", RoomMove.Choice("Inside Out 2", null, false, opt("disney")).detail)
     }
 
     @Test fun guessIsTheNextEpisode() {
