@@ -281,11 +281,11 @@ internal fun BoxScope.TvArrows(lit: String?) {
 
 /**
  * The TV pad's arrows while something fills it (a show, the Starting card, a problem): a small
- * d-pad in the top corner, clear of the words at the bottom. Still only a picture.
+ * d-pad in the top-left corner, clear of the words at the bottom and of Close at the top right. Still only a picture.
  */
 @Composable
 internal fun BoxScope.TvMiniArrows(lit: String?) {
-    Box(Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp).size(MINI_ARROWS)) {
+    Box(Modifier.align(Alignment.TopStart).padding(top = 12.dp, start = 12.dp).size(MINI_ARROWS)) {
         val w = 36.dp
         ArrowWell(AppIcons.KeyboardArrowUp, Modifier.align(Alignment.TopCenter), w, lit == "KEY_UP", dark = true)
         ArrowWell(AppIcons.KeyboardArrowDown, Modifier.align(Alignment.BottomCenter), w, lit == "KEY_DOWN", dark = true)
