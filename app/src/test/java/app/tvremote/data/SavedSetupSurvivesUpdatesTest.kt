@@ -75,6 +75,24 @@ class SavedSetupSurvivesUpdatesTest {
         assertEquals(null, Prefs(ctx).devices("r9").vizioHost)
     }
 
+    @Test fun lgPairingIsKeptPerRoomAndGoesWithTheRoom() {
+        val p = Prefs(ctx)
+        val office = p.devices("r7")
+        office.lgHost = "192.168.1.41"; office.lgKey = "8f1c0a"; office.lgName = "Office TV"; office.lgModel = "OLED55C1PUB"
+        office.lgMacs = listOf("a8:23:fe:01:02:03", "a8:23:fe:04:05:06")
+        val again = Prefs(ctx).devices("r7")
+        assertEquals("192.168.1.41", again.lgHost)
+        assertEquals("8f1c0a", again.lgKey)
+        assertEquals(listOf("a8:23:fe:01:02:03", "a8:23:fe:04:05:06"), again.lgMacs)
+        // Another room, the Living Room and a Vizio in the same room see nothing of it.
+        assertEquals(null, Prefs(ctx).living.lgKey)
+        assertEquals(null, Prefs(ctx).devices("r8").lgKey)
+        assertEquals(null, again.vizioToken)
+        again.clear()
+        assertEquals(null, Prefs(ctx).devices("r7").lgKey)
+        assertEquals(emptyList<String>(), Prefs(ctx).devices("r7").lgMacs)
+    }
+
     @Test fun housesFromBeforeNetworksStillRead() {
         stored("houses", """[{"id":"home","name":"Home"},{"id":"cabin","name":"Cabin"}]""")
         val h = Prefs(ctx).houses

@@ -364,6 +364,30 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
         get() = str("vizio_model")
         set(v) = put("vizio_model", v)
 
+    // ------------------------------------------------------------------ LG
+    /**
+     * An LG webOS TV beside a Roku or Fire TV stick: its IP. Like the Vizio, it takes the room's
+     * power and volume and says whether the TV is on.
+     */
+    var lgHost: String?
+        get() = str("lg_host")
+        set(v) = put("lg_host", v)
+    /** The client key the TV gave when Allow was pressed. Never thrown away except by removing the TV. */
+    var lgKey: String?
+        get() = str("lg_key")
+        set(v) = put("lg_key", v)
+    var lgName: String?
+        get() = str("lg_name")
+        set(v) = put("lg_name", v)
+    /** Its model, to find it again if the router gives it a new address. */
+    var lgModel: String?
+        get() = str("lg_model")
+        set(v) = put("lg_model", v)
+    /** Its wired and Wi-Fi MAC addresses, comma separated, for waking it from off. */
+    var lgMacs: List<String>
+        get() = str("lg_mac")?.split(',')?.filter { it.isNotBlank() }.orEmpty()
+        set(v) = put("lg_mac", v.joinToString(",").ifBlank { null })
+
     // --------------------------------------------------------------- Sonos
     var sonosIp: String?
         get() = str("sonos_ip")
@@ -389,7 +413,8 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
     /** Forgets every device of this room (removing a room). */
     fun clear() {
         listOf("atv_name", "atv_host", "atv_service", "atv_creds", "atv_airplay_creds", "tv_ip", "tv_name", "tv_mac",
-            "tv_ws_token", "tv_ipc_token", "atv_input", "input_method", "sonos_ip", "sonos_name", "apps", "start_vol_log", "vizio_host", "vizio_token", "vizio_name", "vizio_model").forEach { put(it, null) }
+            "tv_ws_token", "tv_ipc_token", "atv_input", "input_method", "sonos_ip", "sonos_name", "apps", "start_vol_log", "vizio_host", "vizio_token", "vizio_name", "vizio_model",
+            "lg_host", "lg_key", "lg_name", "lg_model", "lg_mac").forEach { put(it, null) }
         startVolume = null
     }
 }
