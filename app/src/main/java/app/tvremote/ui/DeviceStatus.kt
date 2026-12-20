@@ -107,7 +107,7 @@ fun samsungStateNow(hub: DeviceHub): DeviceState? {
 fun smartState(hub: DeviceHub): DeviceState? {
     val st = hub.smart ?: return null
     st.isOn.collectAsState().value; st.status.collectAsState().value; st.frontApp.collectAsState().value
-    st.screensaver.collectAsState().value; hub.poweringOn.collectAsState().value
+    st.screensaver.collectAsState().value; hub.poweringOn.collectAsState().value; hub.vizio.isOn.collectAsState().value
     return smartStateNow(hub)
 }
 
@@ -127,6 +127,9 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
         )
     }
     if (hub.poweringOn.value && isOn != true) return DeviceState(Tone.BUSY, if (fire) "Waking…" else "Turning on…")
+    // Beside a Vizio, the TV knows whether it's on and a stick can't: the TV off is the room off,
+    // whatever app the stick last had in front. The chip and the pad both read this.
+    if (hub.vizioTv && hub.vizio.isOn.value == false && status != LinkStatus.OFFLINE && !hub.poweringOn.value) return DeviceState(Tone.ASLEEP, "TV off")
     if (status == LinkStatus.CONNECTING && isOn != true) return DeviceState(Tone.BUSY, "Connecting…")
     // A Roku player can't see the TV: it's on whenever it answers; what's in front says the rest.
     if (rokuPlayer) return when {
