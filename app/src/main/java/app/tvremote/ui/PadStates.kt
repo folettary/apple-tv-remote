@@ -61,13 +61,19 @@ internal sealed interface PadState {
     data class Keyboard(val app: String?) : PadState
     data class Playing(val n: DeviceHub.NowPlaying) : PadState
     data object Empty : PadState
+    /** The device's state isn't in yet (just opened, connecting): the pad waits, blank, then fades the state in. */
+    data object Pending : PadState
 }
 
 /** A small number per kind of state, so the pad crossfades between kinds but not on every update. */
 internal val PadState.slot: Int get() = when (this) {
     is PadState.Start -> 1; is PadState.Problem -> 2; is PadState.Off -> 3
-    is PadState.Keyboard -> 4; is PadState.Playing -> 5; PadState.Empty -> 0
+    is PadState.Keyboard -> 4; is PadState.Playing -> 5; PadState.Empty -> 0; PadState.Pending -> -1
 }
+
+/** How long a problem must last before the pad shows it, and how long the pad waits, blank, for a first answer. */
+private const val PROBLEM_HOLD_MS = 2500L
+private const val FIRST_ANSWER_CAP_MS = 2500L
 
 /** "the Roku", "the Apple TV", "the TV". */
 private fun the(name: String) = "the $name"
@@ -87,7 +93,7 @@ internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
         else -> "TV" to samsungState(hub)
     }
     val blocked = hub.tvIsRoku && !rokuControl && (kind == PadKind.TV || hub.isSmart)
-    return when {
+    val raw = when {
         starting != null -> PadState.Start(starting)
         blocked -> PadState.Problem(
             "Roku", "The Roku is blocking buttons",
@@ -109,7 +115,39 @@ internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
         st?.tone == Tone.BUSY && (st.word == "Waking…" || st.word == "Turning on…") -> PadState.Off(name, st, busy = true)
         kind == PadKind.REMOTE && !hub.isSmart && keyboard -> PadState.Keyboard(now?.app)
         now != null -> PadState.Playing(now)
+        // Still connecting or checking: not known yet, so nothing to show (see below).
+        st?.tone == Tone.BUSY -> PadState.Pending
         else -> PadState.Empty
+    }
+    return settled(hub, kind, raw)
+}
+
+/**
+ * Keeps the pad from flashing states that aren't real. While a device is still connecting, a
+ * passing "Can't reach" (every link starts out unreached until its first answer) would flash
+ * amber and vanish, and the pad would show its empty dots and then pop over to Asleep. So: a
+ * problem shows only once it has lasted [PROBLEM_HOLD_MS] (until then the pad keeps what it
+ * showed, or stays blank at first), and an unknown state keeps the last real one, or a blank pad
+ * for at most [FIRST_ANSWER_CAP_MS] when there's none yet. Then the state fades in, once.
+ */
+@Composable
+private fun settled(hub: DeviceHub, kind: PadKind, raw: PadState): PadState {
+    val room by hub.activeTvId.collectAsState()
+    // The last state worth keeping on screen (Off, Empty, Playing...), per room and remote.
+    val kept = remember(room, kind) { arrayOfNulls<PadState>(1) }
+    var waitedLong by remember(room, kind) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(room, kind) { kotlinx.coroutines.delay(FIRST_ANSWER_CAP_MS); waitedLong = true }
+    // A plain problem (not a Roku setting, which only shows after a refused press) must last.
+    val problem = raw is PadState.Problem && !raw.blocked
+    var problemHeld by remember(room, kind) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(problem, room, kind) {
+        problemHeld = false
+        if (problem) { kotlinx.coroutines.delay(PROBLEM_HOLD_MS); problemHeld = true }
+    }
+    return when {
+        problem && !problemHeld -> kept[0] ?: if (waitedLong) PadState.Empty else PadState.Pending
+        raw is PadState.Pending -> kept[0] ?: if (waitedLong) PadState.Empty else PadState.Pending
+        else -> raw.also { if (it !is PadState.Start) kept[0] = it }
     }
 }
 

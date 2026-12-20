@@ -1021,7 +1021,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         // One state at a time, crossfading between kinds (not on every update of the same kind).
         val latest = remember { mutableMapOf<Int, PadState>() }
         latest[state.slot] = state
-        val covered = state.slot != 0
+        val covered = state.slot > 0
         // On the TV pad the small arrows sit in the top corner while something fills the pad.
         val reserve = if (kind == PadKind.TV) MINI_ARROWS + 12.dp else 0.dp
         androidx.compose.animation.Crossfade(state.slot, Modifier.matchParentSize(), animationSpec = androidx.compose.animation.core.tween(260), label = "padMode") { slot ->
@@ -1036,22 +1036,29 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 }
             }
         }
+        // The hints fade with the states too, so nothing pops: the dots only on an empty pad, the
+        // ring whenever the pad takes taps as OK (not while off or still waiting for the device).
+        val pending = state is PadState.Pending
+        val dotsAlpha by animateFloatAsState(if (state is PadState.Empty) 1f else 0f, androidx.compose.animation.core.tween(260), label = "dots")
+        val ringAlpha by animateFloatAsState(if (pending || state is PadState.Off) 0f else 1f, androidx.compose.animation.core.tween(260), label = "ring")
         if (kind == PadKind.TV) {
-            when {
-                state is PadState.Off -> Unit
-                covered -> TvMiniArrows(lit)
-                else -> { TvArrows(lit); TvOkRing(lit == "KEY_ENTER") }
+            Box(Modifier.matchParentSize().graphicsLayer { alpha = ringAlpha }) {
+                when {
+                    state is PadState.Off || pending -> Unit
+                    covered -> TvMiniArrows(lit)
+                    else -> { TvArrows(lit); TvOkRing(lit == "KEY_ENTER") }
+                }
             }
         } else {
             // Quiet hints only: four edge dots and a center ring, no help text. The whole surface is live.
             // (The art carries the pad while something plays or starts, so the dots step aside.)
             val hint = Color.White.copy(alpha = 0.18f)
-            if (!covered) listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
-                Box(Modifier.align(a).padding(18.dp).size(5.dp).clip(CircleShape).background(hint))
+            if (dotsAlpha > 0f) listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
+                Box(Modifier.align(a).padding(18.dp).size(5.dp).graphicsLayer { alpha = dotsAlpha }.clip(CircleShape).background(hint))
             }
             // Off: the power button in the pad takes the ring's place.
-            if (state !is PadState.Off) Box(
-                Modifier.size(76.dp).clip(CircleShape)
+            if (ringAlpha > 0f) Box(
+                Modifier.size(76.dp).graphicsLayer { alpha = ringAlpha }.clip(CircleShape)
                     .border(1.5.dp, Color.White.copy(alpha = (if (covered) 0.22f else 0.08f) + 0.10f * glow), CircleShape),
             )
         }
