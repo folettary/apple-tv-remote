@@ -102,6 +102,8 @@ class SavedSetupSurvivesUpdatesTest {
     @Test fun myListRoundTripsEveryField() {
         val json = Json { ignoreUnknownKeys = true }
         val t = SavedTitle("tv/1667", "Saturday Night Live", imdbId = "tt0072562", isSeries = true, year = 1975,
+            // A fixed time: addedAt defaults to "now", which isn't written out, so reading it back gives a later now.
+            addedAt = 1_797_788_320_624L,
             watched = setOf("S51E1"), aliases = setOf("old/1"), numbering = 1, parked = mapOf("S1E1" to "Pilot"), recordsOnYttv = true)
         assertEquals(t, json.decodeFromString<List<SavedTitle>>(json.encodeToString(listOf(t))).single())
     }
