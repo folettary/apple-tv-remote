@@ -65,7 +65,7 @@ import java.io.IOException
  */
 /** Services whose Apple TV app ignores links to a specific title. */
 /** How each app gets to a title, from what's been tested on the Apple TV. */
-private enum class Route { DIRECT, APPLE_TV_APP, SEARCH }
+internal enum class Route { DIRECT, APPLE_TV_APP, SEARCH }
 private val ROUTES = mapOf(
     "netflix" to Route.SEARCH,          // ignores title links and isn't in the Apple TV app
     "paramount" to Route.APPLE_TV_APP,  // ignores title links; its Apple TV app page plays the right episode
@@ -75,7 +75,7 @@ private val ROUTES = mapOf(
  * Everything else honors its own links. A Hulu title with only a Hulu link (no Disney+ one)
  * goes through the Apple TV app, which hands it to Disney+.
  */
-private fun routeFor(o: WatchOption) = if (o.viaHulu) Route.APPLE_TV_APP else ROUTES[o.serviceId] ?: Route.DIRECT
+internal fun routeFor(o: WatchOption) = if (o.viaHulu) Route.APPLE_TV_APP else ROUTES[o.serviceId] ?: Route.DIRECT
 
 class DeviceHub(context: Context, val prefs: Prefs) {
     private val app = context.applicationContext
