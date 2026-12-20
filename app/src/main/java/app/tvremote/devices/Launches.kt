@@ -123,6 +123,9 @@ class Launches(private val hub: DeviceHub) {
         return id
     }
 
+    /** Shows [l] as the card as it is (tests: a launch at any stage without a TV). */
+    internal fun showForTest(l: Launch?) { _launch.value = l }
+
     /** What [begin]'s launch is sending, for [Recent]: noted by [DeviceHub.watch]. */
     fun noteSent(id: Long, option: app.tvremote.core.search.WatchOption, series: Boolean?, ep: Pair<Int, Int>?) {
         if (id != current) return
