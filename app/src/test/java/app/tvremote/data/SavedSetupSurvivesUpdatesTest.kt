@@ -60,6 +60,21 @@ class SavedSetupSurvivesUpdatesTest {
         assertEquals(rooms, Prefs(ctx).extraTvs)
     }
 
+    @Test fun vizioPairingIsKeptPerRoomAndGoesWithTheRoom() {
+        val p = Prefs(ctx)
+        val den = p.devices("r9")
+        den.vizioHost = "192.168.1.40:7345"; den.vizioToken = "Zmy0sr8nbk"; den.vizioName = "Den TV"; den.vizioModel = "V505-J09"
+        val again = Prefs(ctx).devices("r9")
+        assertEquals("192.168.1.40:7345", again.vizioHost)
+        assertEquals("Zmy0sr8nbk", again.vizioToken)
+        // Another room, and the Living Room's original keys, see nothing of it.
+        assertEquals(null, Prefs(ctx).living.vizioToken)
+        assertEquals(null, Prefs(ctx).devices("r8").vizioToken)
+        again.clear()
+        assertEquals(null, Prefs(ctx).devices("r9").vizioToken)
+        assertEquals(null, Prefs(ctx).devices("r9").vizioHost)
+    }
+
     @Test fun housesFromBeforeNetworksStillRead() {
         stored("houses", """[{"id":"home","name":"Home"},{"id":"cabin","name":"Cabin"}]""")
         val h = Prefs(ctx).houses
@@ -87,6 +102,8 @@ class SavedSetupSurvivesUpdatesTest {
     @Test fun myListRoundTripsEveryField() {
         val json = Json { ignoreUnknownKeys = true }
         val t = SavedTitle("tv/1667", "Saturday Night Live", imdbId = "tt0072562", isSeries = true, year = 1975,
+            // A fixed time: addedAt defaults to "now", which isn't written out, so reading it back gives a later now.
+            addedAt = 1_797_788_320_624L,
             watched = setOf("S51E1"), aliases = setOf("old/1"), numbering = 1, parked = mapOf("S1E1" to "Pilot"), recordsOnYttv = true)
         assertEquals(t, json.decodeFromString<List<SavedTitle>>(json.encodeToString(listOf(t))).single())
     }

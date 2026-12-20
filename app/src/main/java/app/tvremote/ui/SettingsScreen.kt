@@ -268,7 +268,7 @@ fun SettingsScreen(hub: DeviceHub) {
 // ------------------------------------------------------------------------ rooms
 
 internal fun deviceName(kind: String) = when (kind) {
-    "appletv" -> "Apple TV"; "samsung" -> "Samsung TV"; "roku" -> "Roku TV"; "googletv" -> "Google TV"; "firetv" -> "Fire TV"; "sonos" -> "Sonos"; else -> kind
+    "appletv" -> "Apple TV"; "samsung" -> "Samsung TV"; "roku" -> "Roku TV"; "googletv" -> "Google TV"; "firetv" -> "Fire TV"; "vizio" -> "Vizio TV"; "sonos" -> "Sonos"; else -> kind
 }
 
 /**
@@ -424,6 +424,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         if (rokuTv?.kind == "roku") RokuCard(hub, id, rokuTv, active)
         if (rokuTv?.kind == "googletv") GoogleTvCard(hub, id, rokuTv, active)
         if (entry?.kind == "firetv") FireTvCard(hub, id, entry, active)
+        if ("vizio" in devices) VizioCard(hub, id, active)
         if ("sonos" in devices) SonosCard(hub, id, active)
 
         Group {
@@ -1003,6 +1004,21 @@ private fun FireTvDiagnostics(hub: DeviceHub, active: Boolean) {
 }
 
 // ------------------------------------------------------------------------ Sonos
+
+@Composable
+private fun VizioCard(hub: DeviceHub, roomId: String, active: Boolean) {
+    val d = hub.prefs.devices(roomId)
+    val status by hub.vizio.status.collectAsState()
+    DeviceCard(
+        d.vizioName ?: "Vizio TV", statusWords(status, active), "Vizio TV", AppIcons.Tv,
+        info = "The app turns this TV on and off and changes its volume directly. The Roku or Fire TV stick plugged into it still does everything else. " +
+            "To turn it on from off, the TV needs Quick Start (Settings > System > Power Mode).",
+    ) {
+        if (active && !hub.vizioTv) Note("Add the Roku or Fire TV stick to this room too. Until then the Vizio isn't used.")
+        if (active && status == LinkStatus.OFFLINE) Note("If it doesn't answer while off, turn on Quick Start on the TV: Settings > System > Power Mode.")
+        AppButton("Pair again", style = ButtonStyle.Secondary, small = true) { AddTv.openVizio(hub, roomId) }
+    }
+}
 
 @Composable
 private fun SonosCard(hub: DeviceHub, roomId: String, active: Boolean) {
