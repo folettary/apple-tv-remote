@@ -586,6 +586,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * A wide, sharp picture for what's playing: My List's title by that name, else TMDB's match
      * for the name. Looked up once in the background; Now Playing redraws when it lands.
      */
+    /** A wide still of [title] from TMDB, or null until it's been looked up (asking starts the lookup). */
+    fun wideArt(title: String): String? = wideArtFor(title)
+
     private fun wideArtFor(title: String?, season: Int? = null, episode: Int? = null): String? {
         val name = title?.trim()?.ifBlank { null } ?: return null
         val t = tmdb ?: return null

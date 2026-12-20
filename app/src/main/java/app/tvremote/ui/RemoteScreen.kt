@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -84,8 +85,10 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
         SourceBar(hub)
         Touchpad(
             hub,
-            // Now Playing lives inside the pad on the full remote, so the pad never shrinks for it.
+            // Now Playing and the Starting card live inside the pad on the full remote, so the pad
+            // never shrinks for them.
             if (compact) null else shownNowPlaying(hub),
+            if (compact) null else startingNow(hub),
             if (compact) Modifier.fillMaxWidth().aspectRatio(1.45f)
             else Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp),
         )
@@ -150,8 +153,8 @@ private fun DeviceKeys(hub: DeviceHub) {
 @Composable
 private fun shownNowPlaying(hub: DeviceHub): DeviceHub.NowPlaying? {
     val now by hub.nowPlaying.collectAsState()
-    val launching by hub.launches.launch.collectAsState()
-    return now.takeIf { launching == null }
+    // The Starting card speaks for a launch until the device names what's on.
+    return now.takeIf { startingNow(hub) == null }
 }
 
 /** Where the show is now: keeps moving between updates while it plays, so bars glide and times count. */
@@ -274,11 +277,11 @@ private fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceH
 private fun nowNamed(n: DeviceHub.NowPlaying): Boolean = !n.title.isNullOrBlank() && n.title != n.app
 
 /** The streaming app behind an app or package name, for its color and logo. */
-private fun nowService(appName: String?): app.tvremote.core.search.StreamingService? =
+internal fun nowService(appName: String?): app.tvremote.core.search.StreamingService? =
     app.tvremote.core.search.AppMatch.serviceId(appName)?.let { app.tvremote.core.search.Services.byApiId(it) }
 
 /** The app's color glowing from the upper middle into the pad's dark, or a quiet grey when the app is unknown. */
-private fun Modifier.brandWash(svc: app.tvremote.core.search.StreamingService?): Modifier {
+internal fun Modifier.brandWash(svc: app.tvremote.core.search.StreamingService?): Modifier {
     val c = svc?.let { runCatching { Color(android.graphics.Color.parseColor(it.colorHex)) }.getOrNull() }
         ?.takeIf { it != Color.Black } ?: Palette.SurfaceHighest
     return drawBehind {
@@ -887,7 +890,7 @@ internal fun InputMenuButton(onClick: () -> Unit) {
  * A soft light follows your finger so you can see where you are.
  */
 @Composable
-private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, modifier: Modifier) {
+private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, starting: Starting?, modifier: Modifier) {
     val view = LocalView.current
     val haptics = hub.prefs.haptics
     fun tick() { if (haptics) Haptics.tick() }
@@ -898,6 +901,7 @@ private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, modifier: Modif
 
     Box(
         modifier
+            .testTag("touchpad")
             .clip(shape)
             .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
             .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
@@ -970,16 +974,29 @@ private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, modifier: Modif
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (now != null) PadNowPlaying(now, glow)
+        // After Play, the Starting card; once the show is on, Now Playing in the same place.
+        val mode = when { starting != null -> 1; now != null -> 2; else -> 0 }
+        var lastStarting by remember { mutableStateOf<Starting?>(null) }
+        if (starting != null) lastStarting = starting
+        var lastNow by remember { mutableStateOf<DeviceHub.NowPlaying?>(null) }
+        if (now != null) lastNow = now
+        androidx.compose.animation.Crossfade(mode, Modifier.matchParentSize(), animationSpec = androidx.compose.animation.core.tween(260), label = "padMode") { m ->
+            Box(Modifier.fillMaxSize()) {
+                when (m) {
+                    1 -> (starting ?: lastStarting)?.let { PadStarting(hub, it, glow) }
+                    2 -> (now ?: lastNow)?.let { PadNowPlaying(it, glow) }
+                }
+            }
+        }
         // Quiet hints only: four edge dots and a center ring, no help text. The whole surface is live.
-        // (The art carries the pad while something plays, so the dots step aside.)
+        // (The art carries the pad while something plays or starts, so the dots step aside.)
         val hint = Color.White.copy(alpha = 0.18f)
-        if (now == null) listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
+        if (mode == 0) listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
             Box(Modifier.align(a).padding(18.dp).size(5.dp).clip(CircleShape).background(hint))
         }
         Box(
             Modifier.size(76.dp).clip(CircleShape)
-                .border(1.5.dp, Color.White.copy(alpha = (if (now != null) 0.22f else 0.08f) + 0.10f * glow), CircleShape),
+                .border(1.5.dp, Color.White.copy(alpha = (if (mode != 0) 0.22f else 0.08f) + 0.10f * glow), CircleShape),
         )
     }
 }
