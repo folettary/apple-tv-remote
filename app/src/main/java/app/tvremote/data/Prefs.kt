@@ -277,6 +277,12 @@ data class TvEntry(
     val cecPowerOn: Boolean? = null,
     /** Roku: true for a Roku TV, false for a Roku player plugged into another TV (null: not known yet). */
     val isTv: Boolean? = null,
+    /**
+     * Roku player: whether its power-mode tells when the TV is on (true once it has said PowerOn;
+     * false when it still said otherwise right after the app turned it on, as some do on a Vizio).
+     * Only a true lets an asleep power-mode count as off. Null: not seen yet.
+     */
+    val powerModeWorks: Boolean? = null,
     /** The house this room is in. */
     val house: String = HOME,
 ) {

@@ -48,9 +48,11 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     /** The TV this link drives; set by the hub when the active TV changes. */
     @Volatile override var entry: TvEntry? = null
         set(v) {
-            if (field?.id != v?.id) { _isOn.value = null; _controlAllowed.value = true; apps = emptyMap(); playingSeenAt = 0L; _frontApp.value = null; frontKnown = false }
+            val changed = field?.id != v?.id
+            if (changed) { _isOn.value = null; _controlAllowed.value = true; apps = emptyMap(); playingSeenAt = 0L; _frontApp.value = null; frontKnown = false }
             field = v
-            _status.value = if (v == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
+            // The same TV with a detail saved (new address, MAC, power-mode) keeps its status.
+            if (changed || v == null) _status.value = if (v == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
         }
 
     /**
@@ -140,10 +142,15 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         // A Roku player always says it's on, even with the TV off (it can't see the TV). Its
         // state comes only from what we saw: our own on/off, or something playing.
         if (info.isTv) _isOn.value = info.isOn
-        // A player that says it's asleep (anything but PowerOn, e.g. DisplayOff or Headless when
-        // the TV went off) is off, whatever played a moment ago.
-        else if (info.powerMode != null && !info.isOn) { _isOn.value = false; playingSeenAt = 0L }
-        else if (System.currentTimeMillis() - playingSeenAt < PLAYER_ON_MS) _isOn.value = true
+        else {
+            // Some players never say PowerOn, even with the TV on and the Roku on screen (seen on a
+            // Vizio). Their power-mode means nothing, so it only counts once the player has said PowerOn.
+            if (info.isOn && entry?.powerModeWorks != true) notePowerMode(true)
+            // A player that says it's asleep (anything but PowerOn, e.g. DisplayOff or Headless when
+            // the TV went off) is off, whatever played a moment ago.
+            if (entry?.powerModeWorks == true && info.powerMode != null && !info.isOn) { _isOn.value = false; playingSeenAt = 0L }
+            else if (System.currentTimeMillis() - playingSeenAt < PLAYER_ON_MS) _isOn.value = true
+        }
         // What's in front, for the status chip ("On · Netflix", "Home screen"). Only while it's on.
         if (!info.isTv || info.isOn) runCatching { client().activeApp() }
             // The Roku home screen is itself an app ("Roku Dynamic Menu", id 562859): that's "Home screen".
@@ -155,6 +162,14 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
             entry = e.copy(mac = info.mac ?: e.mac, isTv = info.isTv)
         }
         return info
+    }
+
+    /** Saves whether this player's power-mode can be trusted (see [TvEntry.powerModeWorks]). */
+    private fun notePowerMode(works: Boolean) {
+        val e = entry ?: return
+        if (e.powerModeWorks == works) return
+        prefs.updateTv(e.id) { it.copy(powerModeWorks = works) }
+        entry = e.copy(powerModeWorks = works)
     }
 
     override suspend fun refreshPower(): Boolean? = refresh()?.isOn ?: _isOn.value
@@ -170,6 +185,13 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
             // 1-Touch Play then turns the TV on and switches it to the Roku over HDMI-CEC.
             call { it.key("Home") }
             _isOn.value = true
+            // Once it has had time to wake, a player that still doesn't say PowerOn never will:
+            // stop reading its power-mode, or it would count as off and hold back every button.
+            scope.launch {
+                delay(8_000)
+                val mode = runCatching { client().deviceInfo() }.getOrNull() ?: return@launch
+                if (!mode.isTv && !mode.isOn && _isOn.value != false) { notePowerMode(false); _isOn.value = true }
+            }
             return
         }
         val sent = runCatching { client().key("PowerOn") }
