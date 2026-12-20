@@ -1773,7 +1773,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Turns the room's smart TV on if it's off and waits for it, so an app opens on a lit screen. */
     private suspend fun ensureSmartOn() {
         val st = smart ?: return
-        if (st.refreshPower() == true) return
+        // A Roku player says PowerOn even in standby, so one the app turned off (or saw asleep)
+        // is woken first. Launching straight onto it left Netflix on its loading spinner (Dec 20).
+        val rokuPlayerOff = st === roku && roku.isPlayer && roku.isOn.value == false
+        if (st.refreshPower() == true && !(rokuPlayerOff && roku.isOn.value == false)) return
         say("Turning on ${activeName}…", progress = true)
         st.powerOn()
         if (!st.waitUntilOn(25_000)) throw IOException(
@@ -1782,7 +1785,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             else if (st === fireTv) "The Fire TV in ${activeName} didn't wake up. Check that it's plugged in and on Wi-Fi."
             else "${activeName} didn't turn on. Check that network standby is on in the TV's power settings.",
         )
-        delay(1500) // the home screen takes a moment before it opens apps
+        // The home screen takes a moment before it opens apps; a Roku player waking its TV over
+        // HDMI-CEC takes longer, and an app opened before then can hang on its loading screen.
+        delay(if (st === roku && roku.isPlayer) 4000 else 1500)
     }
 
     /**
