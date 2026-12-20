@@ -70,19 +70,37 @@ class SoonLiveAudit {
         java.io.File(System.getProperty("user.dir"), "build/soon-audit-seasons.txt").apply { parentFile.mkdirs() }.writeText(out.toString())
     }
 
+    /**
+     * Netflix movies that were announced as coming. Before release, Soon must know the date and the
+     * app. Once one is out (Ray Gunn came out Dec 18, 2026) it must not be "coming" any more, and
+     * the app must find it on Netflix: in TMDB's where-to-watch, or as just released on Netflix
+     * while where-to-watch catches up.
+     */
     @Test
     fun upcomingMoviesKnowTheirDateAndApp() = runBlocking {
         val token = System.getenv("TMDB_TOKEN")?.takeIf { it.isNotBlank() } ?: return@runBlocking
         val t = Tmdb(token)
         val out = StringBuilder()
+        val problems = mutableListOf<String>()
         for (q in listOf("Ray Gunn", "The Further Mis-Adventures of Cliff Booth")) {
             val item = t.search(q).firstOrNull { it.mediaType == "movie" }
-            if (item == null) { out.appendLine("UPCOMING $q: not found"); continue }
+            if (item == null) { out.appendLine("UPCOMING $q: not found"); problems += "$q: not found"; continue }
             val up = t.upcoming(item)
-            out.appendLine("UPCOMING $q -> movie/${item.id} date=${up?.date} note=${up?.note} app=${up?.note?.let { Tmdb.serviceId(it) }}")
-            assertTrue(up != null && Tmdb.serviceId(up.note ?: "") == "netflix", "$q should be coming to Netflix")
+            val line = if (up != null) {
+                val app = up.note?.let { Tmdb.serviceId(it) }
+                if (app != "netflix") problems += "$q should be coming to Netflix (date=${up.date} note=${up.note})"
+                "UPCOMING $q -> movie/${item.id} date=${up.date} note=${up.note} app=$app"
+            } else {
+                val onApps = t.providers("movie/${item.id}").mapNotNull { Tmdb.serviceId(it.first.name) }.distinct()
+                val just = runCatching { t.justReleased(item.id) }.getOrNull()
+                val justApp = just?.note?.let { Tmdb.serviceId(it) }
+                if ("netflix" !in onApps && justApp != "netflix") problems += "$q is no longer coming but isn't on Netflix (apps=$onApps justReleased=${just?.date}/${just?.note})"
+                "OUT      $q -> movie/${item.id} apps=$onApps justReleased=${just?.date} note=${just?.note}"
+            }
+            out.appendLine(line)
         }
         println(out)
         java.io.File(System.getProperty("user.dir"), "build/soon-audit-upcoming.txt").apply { parentFile.mkdirs() }.writeText(out.toString())
+        assertTrue(problems.isEmpty(), problems.joinToString("\n"))
     }
 }
