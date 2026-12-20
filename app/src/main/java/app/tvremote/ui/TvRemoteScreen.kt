@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -77,8 +78,7 @@ fun RemotePager(hub: DeviceHub) {
                 EmptyRoom(hub)
                 return@Column
             }
-            // After Play, what's happening on the TV shows inside the touchpad (RemoteScreen), or
-            // as a slim bar over the Samsung d-pad (TvRemoteScreen), so no remote shrinks for it.
+            // After Play, what's happening on the TV shows inside each remote's pad, so no remote shrinks for it.
             HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 1) { page ->
                 // A mostly up/down drag never slides to the other remote (see SwipeRows.kt).
                 DirectionLockedPage { if (pages[page] == "tv") TvRemoteScreen(hub) else RemoteScreen(hub) }
@@ -99,17 +99,19 @@ private fun EmptyRoom(hub: DeviceHub) {
     }
 }
 
-/** A full Samsung remote: power, inputs, d-pad, back/home/settings, volume, channels and playback. */
+/**
+ * The room's TV remote (Samsung, or the TV beside an Apple TV): the same layout as every other
+ * remote. Status row, inputs, then the same pad (working as a big d-pad here: each side is that
+ * arrow and the middle is OK), a small key row, and the same controls with a CH rocker beside VOL.
+ */
 @Composable
 fun TvRemoteScreen(hub: DeviceHub) {
     val isOn by hub.activeOn.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     Column(
         Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // After Play: what's happening on the TV (this remote has a d-pad, not a touchpad to hold it).
-        StartingBar(hub)
         // Status row: this TV's state and its own power (the TV only), sliding in with the page.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f)) {
@@ -129,37 +131,36 @@ fun TvRemoteScreen(hub: DeviceHub) {
             remember(changes) { hub.roomInputs() },
         ) { if (!hub.tvIsRoku) InputMenuButton { hub.tvKey("KEY_SOURCE") } }
 
-        // D-pad, sized to the space that's left.
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            val side = minOf(maxWidth, maxHeight, 300.dp)
-            DPad(side) { hub.tvKey(it) }
+        // The pad, as on every remote; here its sides are the arrow keys and the middle is OK.
+        Touchpad(hub, PadKind.TV, Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp))
+
+        // The TV's own extra keys, where the Roku keeps ✱ and replay.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
+            RemoteButton(AppIcons.Settings, "Settings", size = 46.dp) { hub.tvKey("KEY_MENU") }
+            RemoteButton(AppIcons.FastRewind, "Rewind", size = 46.dp) { hub.tvKey("KEY_REWIND") }
+            RemoteButton(AppIcons.FastForward, "Fast forward", size = 46.dp) { hub.tvKey("KEY_FF") }
         }
 
-        // Back / Home / Settings
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            RemoteButton(AppIcons.ArrowBackIos, "Back", size = 60.dp, onLongClick = { hub.tvKey("KEY_EXIT") }) { hub.tvKey("KEY_RETURN") }
-            RemoteButton(AppIcons.Home, "Home", size = 60.dp) { hub.tvKey("KEY_HOME") }
-            RemoteButton(AppIcons.Settings, "Settings", size = 60.dp) { hub.tvKey("KEY_MENU") }
-        }
-
-        // Volume rocker, mute + playback, channel rocker.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            Rocker("VOL", { hub.tvVolume(+1) }, { hub.tvVolume(-1) })
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                RemoteButton(AppIcons.VolumeOff, "Mute", size = 52.dp) { hub.toggleMute() }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RemoteButton(AppIcons.FastRewind, "Rewind", size = 44.dp) { hub.tvKey("KEY_REWIND") }
-                    RemoteButtonContent("Play/Pause", 44.dp, onClick = { hub.tvKey("KEY_PLAY") }, onLongClick = { hub.tvKey("KEY_PAUSE") }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(AppIcons.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(16.dp))
-                            Icon(AppIcons.Pause, null, tint = Palette.Text, modifier = Modifier.size(14.dp))
-                        }
+        // The same controls as the other remotes: Back / Play-Pause, Home / Mute, VOL, and CH.
+        val size = 64.dp
+        val gap = 14.dp
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                RemoteButton(AppIcons.ArrowBackIos, "Back", size = size, onLongClick = { hub.tvKey("KEY_EXIT") }) { hub.tvKey("KEY_RETURN") }
+                RemoteButtonContent("Play/Pause", size, onClick = { hub.tvKey("KEY_PLAY") }, onLongClick = { hub.tvKey("KEY_PAUSE") }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(AppIcons.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(22.dp))
+                        Icon(AppIcons.Pause, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
                     }
-                    RemoteButton(AppIcons.FastForward, "Fast forward", size = 44.dp) { hub.tvKey("KEY_FF") }
                 }
             }
+            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+                RemoteButton(AppIcons.Home, "Home", size = size) { hub.tvKey("KEY_HOME") }
+                RemoteButton(AppIcons.VolumeOff, "Mute", size = size) { hub.toggleMute() }
+            }
+            Rocker("VOL", { hub.tvVolume(+1) }, { hub.tvVolume(-1) }, width = size, height = size * 2 + gap)
             // A Fire TV has no channels (the keys do nothing there), so no channel rocker.
-            if (!hub.tvIsFire) Rocker("CH", { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") })
+            if (!hub.tvIsFire) Rocker("CH", { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") }, width = size, height = size * 2 + gap)
         }
     }
 }
@@ -175,24 +176,5 @@ private fun Rocker(label: String, up: () -> Unit, down: () -> Unit, width: Dp = 
         RepeatButton(AppIcons.Add, "$label up", Modifier.fillMaxWidth().weight(1f), up)
         Text(label, color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         RepeatButton(AppIcons.Remove, "$label down", Modifier.fillMaxWidth().weight(1f), down)
-    }
-}
-
-/** A round d-pad: four arrow zones on a ring with OK in the middle. Arrows repeat while held. */
-@Composable
-private fun DPad(side: Dp, key: (String) -> Unit) {
-    val arrow = side * 0.30f
-    Box(
-        Modifier.size(side).clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), CircleShape),
-    ) {
-        RepeatButton(AppIcons.KeyboardArrowUp, "Up", Modifier.align(Alignment.TopCenter).size(arrow).clip(CircleShape)) { key("KEY_UP") }
-        RepeatButton(AppIcons.KeyboardArrowDown, "Down", Modifier.align(Alignment.BottomCenter).size(arrow).clip(CircleShape)) { key("KEY_DOWN") }
-        RepeatButton(AppIcons.KeyboardArrowLeft, "Left", Modifier.align(Alignment.CenterStart).size(arrow).clip(CircleShape)) { key("KEY_LEFT") }
-        RepeatButton(AppIcons.KeyboardArrowRight, "Right", Modifier.align(Alignment.CenterEnd).size(arrow).clip(CircleShape)) { key("KEY_RIGHT") }
-        RemoteButtonContent("OK", side * 0.36f, Modifier.align(Alignment.Center), background = Palette.SurfaceHighest, onClick = { key("KEY_ENTER") }) {
-            Text("OK", color = Palette.Text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-        }
     }
 }

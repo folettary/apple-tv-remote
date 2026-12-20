@@ -55,6 +55,10 @@ class AppleTvLink(
     /** The live connection's media flags (see [AppleTvClient.mediaFlags]); null when unknown. */
     private val _mediaFlags = MutableStateFlow<Long?>(null)
     val mediaFlags: StateFlow<Long?> = _mediaFlags
+
+    /** A search box's keyboard is up on the Apple TV right now (see [AppleTvClient.keyboardOpen]). */
+    private val _keyboardOpen = MutableStateFlow(false)
+    val keyboardOpen: StateFlow<Boolean> = _keyboardOpen
     private var flagsWatcher: Job? = null
 
     /**
@@ -179,12 +183,16 @@ class AppleTvLink(
 
     private fun watch(c: AppleTvClient) {
         flagsWatcher?.cancel()
-        flagsWatcher = scope.launch { c.mediaFlags.collect { _mediaFlags.value = it } }
+        flagsWatcher = scope.launch {
+            launch { c.keyboardOpen.collect { _keyboardOpen.value = it } }
+            c.mediaFlags.collect { _mediaFlags.value = it }
+        }
         watcher?.cancel()
         watcher = scope.launch {
             c.closed.await()
             if (client === c) {
                 _mediaFlags.value = null
+                _keyboardOpen.value = false
                 client = null
                 droppedAt = System.currentTimeMillis()
                 // Not "Can't reach" yet when we reconnect right away: that decides (see connectLocked).

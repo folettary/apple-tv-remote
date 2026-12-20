@@ -83,14 +83,13 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
     ) {
         Header(hub, compact)
         SourceBar(hub)
+        // Now Playing, the Starting card and the device's state live inside the pad, so the pad
+        // never shrinks for them (the quick remote's smaller pad too).
         Touchpad(
-            hub,
-            // Now Playing and the Starting card live inside the pad on the full remote, so the pad
-            // never shrinks for them.
-            if (compact) null else shownNowPlaying(hub),
-            if (compact) null else startingNow(hub),
+            hub, PadKind.REMOTE,
             if (compact) Modifier.fillMaxWidth().aspectRatio(1.45f)
             else Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp),
+            compact = compact,
         )
         if (!compact) DeviceKeys(hub)
         Controls(hub, if (compact) 60.dp else 68.dp)
@@ -127,21 +126,7 @@ private fun DeviceKeys(hub: DeviceHub) {
             RemoteButton(icon, label, size = 46.dp) { if (key != null) hub.tvKey(key) else typing = true }
         }
     }
-    if (typing) {
-        var text by remember { mutableStateOf("") }
-        AppDialog(
-            onDismissRequest = { typing = false },
-            title = { Text("Type on the TV") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Open a search box on the TV first. What you type here goes into it.", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-                    AppTextField(text, { text = it }, placeholder = "Search", autoFocus = true, onDone = { if (text.isNotBlank()) { hub.typeOnTv(text); typing = false } })
-                }
-            },
-            confirmButton = { AppButton(style = ButtonStyle.Primary, enabled = text.isNotBlank(), onClick = { hub.typeOnTv(text); typing = false }) { Text("Send") } },
-            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { typing = false }) { Text("Cancel") } },
-        )
-    }
+    if (typing) TypeDialog("Type on the TV", "Open a search box on the TV first. What you type here goes into it.", onSend = { hub.typeOnTv(it) }) { typing = false }
 }
 
 // ------------------------------------------------------------------------ now playing
@@ -151,7 +136,7 @@ private fun DeviceKeys(hub: DeviceHub) {
  * The same live answer the notification shows.
  */
 @Composable
-private fun shownNowPlaying(hub: DeviceHub): DeviceHub.NowPlaying? {
+internal fun shownNowPlaying(hub: DeviceHub): DeviceHub.NowPlaying? {
     val now by hub.nowPlaying.collectAsState()
     // The Starting card speaks for a launch until the device names what's on.
     return now.takeIf { startingNow(hub) == null }
@@ -191,7 +176,7 @@ private fun NowArt(art: Any?, modifier: Modifier, alpha: Float = 1f) {
  * TV. While a finger is down ([touch] 0..1) the art dims so the light under it shows.
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying, touch: Float) {
+internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying, touch: Float, reserveTop: androidx.compose.ui.unit.Dp = 0.dp) {
     val pos = livePosition(n)
     val named = nowNamed(n)
     val svc = remember(n.app) { nowService(n.app) }
@@ -227,7 +212,7 @@ private fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceH
         )
     }
     Column(
-        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 20.dp)
+        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 20.dp, top = reserveTop + 8.dp)
             .graphicsLayer { alpha = 1f - 0.55f * touch },
     ) {
         if (n.paused && named) {
@@ -885,19 +870,60 @@ internal fun InputMenuButton(onClick: () -> Unit) {
 // ---------------------------------------------------------------------------- touchpad
 
 /**
- * Siri-remote-style touch surface. Swipe to move (keeps moving while you keep dragging),
- * tap the middle to select, tap near an edge to click that way, long-press to hold select.
- * A soft light follows your finger so you can see where you are.
+ * The pad every remote shares. On the Apple TV, Roku, Fire TV and Google TV remotes
+ * ([PadKind.REMOTE]) it's a Siri-remote-style touch surface: swipe to move (keeps moving while you
+ * keep dragging), tap the middle to select, tap near an edge to click that way, long-press to
+ * hold select, with a soft light under your finger. On the TV remote ([PadKind.TV]) it's the same
+ * pad working as a big d-pad: each side of the pad is that arrow (held, it repeats), the middle is
+ * OK, a swipe counts as presses, and the side you press lights up.
+ *
+ * Whatever is going on shows inside it (see [padState]), so the pad never shrinks: the Starting
+ * card after Play, a problem to fix, the device being off (then a tap anywhere turns it on), a
+ * search box on the Apple TV, or what's playing. [compact] is the quick remote's smaller pad.
  */
 @Composable
-private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, starting: Starting?, modifier: Modifier) {
-    val view = LocalView.current
+internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact: Boolean = false) {
     val haptics = hub.prefs.haptics
     fun tick() { if (haptics) Haptics.tick() }
     var touch by remember { mutableStateOf<Offset?>(null) }
     val glow by animateFloatAsState(if (touch != null) 1f else 0f, label = "glow")
     var lastTouch by remember { mutableStateOf(Offset.Zero) }
+    // The TV pad: the side (key) under the finger, lit while it's down.
+    var lit by remember { mutableStateOf<String?>(null) }
+    val litAlpha by animateFloatAsState(if (lit != null && lit != "KEY_ENTER") 1f else 0f, label = "lit")
+    var litShown by remember { mutableStateOf<String?>(null) }
+    if (lit != null) litShown = lit
     val shape = RoundedCornerShape(36.dp)
+    val scope = rememberCoroutineScope()
+
+    val state = padState(hub, kind)
+    val current by androidx.compose.runtime.rememberUpdatedState(state)
+    fun off() = current is PadState.Off
+    fun powerOn() {
+        Haptics.click()
+        if (kind == PadKind.TV) hub.tvPower(true) else hub.allOn()
+    }
+    fun arrow(key: String) {
+        if (kind == PadKind.TV) hub.tvKey(key) else hub.press(
+            when (key) { "KEY_UP" -> AtvButton.UP; "KEY_DOWN" -> AtvButton.DOWN; "KEY_LEFT" -> AtvButton.LEFT; "KEY_RIGHT" -> AtvButton.RIGHT; else -> AtvButton.SELECT },
+        )
+    }
+    /** Which key a spot on the pad is: OK in the middle, else the side it's on. */
+    fun keyAt(p: Offset, w: Float, h: Float): String {
+        val dx = p.x - w / 2f
+        val dy = p.y - h / 2f
+        val inner = minOf(w, h) * (if (kind == PadKind.TV) 0.22f else 0.30f)
+        if (hypot(dx, dy) < inner) return "KEY_ENTER"
+        val angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
+        return when {
+            angle in -45.0..45.0 -> "KEY_RIGHT"
+            angle > 45 && angle < 135 -> "KEY_DOWN"
+            angle < -45 && angle > -135 -> "KEY_UP"
+            else -> "KEY_LEFT"
+        }
+    }
+    // A held side repeats on the TV pad; its release mustn't add one more press.
+    var heldRepeat by remember { mutableStateOf(false) }
 
     Box(
         modifier
@@ -906,9 +932,23 @@ private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, starting: Start
             .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
             .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
             .drawWithContent {
-                // Over the content, so the light shows on the art too.
                 drawContent()
-                if (glow > 0f) {
+                // Over the content, so the light shows on the art too. The TV pad lights the side
+                // being pressed; the swipe pad follows the finger.
+                if (kind == PadKind.TV && litAlpha > 0f) {
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    val (a, b, glowAt) = when (litShown) {
+                        "KEY_UP" -> Triple(Offset(0f, 0f), Offset(size.width, 0f), Offset(size.width / 2f, 0f))
+                        "KEY_DOWN" -> Triple(Offset(0f, size.height), Offset(size.width, size.height), Offset(size.width / 2f, size.height))
+                        "KEY_LEFT" -> Triple(Offset(0f, 0f), Offset(0f, size.height), Offset(0f, size.height / 2f))
+                        else -> Triple(Offset(size.width, 0f), Offset(size.width, size.height), Offset(size.width, size.height / 2f))
+                    }
+                    val wedge = androidx.compose.ui.graphics.Path().apply { moveTo(c.x, c.y); lineTo(a.x, a.y); lineTo(b.x, b.y); close() }
+                    drawPath(
+                        wedge,
+                        Brush.radialGradient(listOf(Color.White.copy(alpha = 0.16f * litAlpha), Color.Transparent), center = glowAt, radius = maxOf(size.width, size.height) * 0.6f),
+                    )
+                } else if (kind == PadKind.REMOTE && glow > 0f) {
                     drawCircle(
                         Brush.radialGradient(
                             listOf(Color.White.copy(alpha = 0.10f * glow), Color.Transparent),
@@ -928,7 +968,7 @@ private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, starting: Start
                     }
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(kind) {
                 val step = 44.dp.toPx()
                 var accX = 0f
                 var accY = 0f
@@ -936,68 +976,85 @@ private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, starting: Start
                     onDragStart = { accX = 0f; accY = 0f },
                     onDrag = { change, amount ->
                         change.consume()
+                        // Off: swipes do nothing, so nothing wakes it by accident.
+                        if (off()) return@detectDragGestures
                         accX += amount.x
                         accY += amount.y
                         if (abs(accX) > step && abs(accX) > abs(accY)) {
-                            hub.press(if (accX > 0) AtvButton.RIGHT else AtvButton.LEFT); tick()
+                            arrow(if (accX > 0) "KEY_RIGHT" else "KEY_LEFT"); tick()
                             accX = 0f; accY = 0f
                         } else if (abs(accY) > step) {
-                            hub.press(if (accY > 0) AtvButton.DOWN else AtvButton.UP); tick()
+                            arrow(if (accY > 0) "KEY_DOWN" else "KEY_UP"); tick()
                             accX = 0f; accY = 0f
                         }
                     },
                 )
             }
-            .pointerInput(Unit) {
+            .pointerInput(kind) {
                 detectTapGestures(
-                    onTap = { p ->
-                        Haptics.click()
-                        val dx = p.x - size.width / 2f
-                        val dy = p.y - size.height / 2f
-                        val inner = minOf(size.width, size.height) * 0.30f
-                        if (hypot(dx, dy) < inner) {
-                            hub.press(AtvButton.SELECT)
-                        } else {
-                            val angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
-                            hub.press(
-                                when {
-                                    angle in -45.0..45.0 -> AtvButton.RIGHT
-                                    angle > 45 && angle < 135 -> AtvButton.DOWN
-                                    angle < -45 && angle > -135 -> AtvButton.UP
-                                    else -> AtvButton.LEFT
-                                },
-                            )
+                    onPress = { p ->
+                        heldRepeat = false
+                        if (kind != PadKind.TV || off()) return@detectTapGestures
+                        val key = keyAt(p, size.width.toFloat(), size.height.toFloat())
+                        lit = key
+                        val repeater = if (key == "KEY_ENTER") null else scope.launch {
+                            delay(420)
+                            while (true) { heldRepeat = true; hub.tvKey(key); tick(); delay(130) }
                         }
+                        tryAwaitRelease()
+                        repeater?.cancel()
+                        lit = null
                     },
-                    onLongPress = { Haptics.heavy(); hub.longPress(AtvButton.SELECT) },
+                    onTap = { p ->
+                        if (off()) { powerOn(); return@detectTapGestures }
+                        if (heldRepeat) return@detectTapGestures
+                        Haptics.click()
+                        arrow(keyAt(p, size.width.toFloat(), size.height.toFloat()))
+                    },
+                    onLongPress = if (kind == PadKind.REMOTE) ({ _: Offset ->
+                        if (!off()) { Haptics.heavy(); hub.longPress(AtvButton.SELECT) }
+                    }) else null,
                 )
             },
         contentAlignment = Alignment.Center,
     ) {
-        // After Play, the Starting card; once the show is on, Now Playing in the same place.
-        val mode = when { starting != null -> 1; now != null -> 2; else -> 0 }
-        var lastStarting by remember { mutableStateOf<Starting?>(null) }
-        if (starting != null) lastStarting = starting
-        var lastNow by remember { mutableStateOf<DeviceHub.NowPlaying?>(null) }
-        if (now != null) lastNow = now
-        androidx.compose.animation.Crossfade(mode, Modifier.matchParentSize(), animationSpec = androidx.compose.animation.core.tween(260), label = "padMode") { m ->
+        // One state at a time, crossfading between kinds (not on every update of the same kind).
+        val latest = remember { mutableMapOf<Int, PadState>() }
+        latest[state.slot] = state
+        val covered = state.slot != 0
+        // On the TV pad the small arrows sit in the top corner while something fills the pad.
+        val reserve = if (kind == PadKind.TV) MINI_ARROWS + 12.dp else 0.dp
+        androidx.compose.animation.Crossfade(state.slot, Modifier.matchParentSize(), animationSpec = androidx.compose.animation.core.tween(260), label = "padMode") { slot ->
             Box(Modifier.fillMaxSize()) {
-                when (m) {
-                    1 -> (starting ?: lastStarting)?.let { PadStarting(hub, it, glow) }
-                    2 -> (now ?: lastNow)?.let { PadNowPlaying(it, glow) }
+                when (val m = latest[slot]) {
+                    is PadState.Start -> PadStarting(hub, m.s, glow, compact = compact, reserveTop = reserve)
+                    is PadState.Problem -> PadProblem(hub, m, glow, compact, reserve)
+                    is PadState.Off -> PadOff(hub, m, glow, compact)
+                    is PadState.Keyboard -> PadKeyboard(hub, m, glow, compact)
+                    is PadState.Playing -> PadNowPlaying(m.n, glow, reserveTop = reserve)
+                    else -> Unit
                 }
             }
         }
-        // Quiet hints only: four edge dots and a center ring, no help text. The whole surface is live.
-        // (The art carries the pad while something plays or starts, so the dots step aside.)
-        val hint = Color.White.copy(alpha = 0.18f)
-        if (mode == 0) listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
-            Box(Modifier.align(a).padding(18.dp).size(5.dp).clip(CircleShape).background(hint))
+        if (kind == PadKind.TV) {
+            when {
+                state is PadState.Off -> Unit
+                covered -> TvMiniArrows(lit)
+                else -> { TvArrows(lit); TvOkRing(lit == "KEY_ENTER") }
+            }
+        } else {
+            // Quiet hints only: four edge dots and a center ring, no help text. The whole surface is live.
+            // (The art carries the pad while something plays or starts, so the dots step aside.)
+            val hint = Color.White.copy(alpha = 0.18f)
+            if (!covered) listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
+                Box(Modifier.align(a).padding(18.dp).size(5.dp).clip(CircleShape).background(hint))
+            }
+            // Off: the power button in the pad takes the ring's place.
+            if (state !is PadState.Off) Box(
+                Modifier.size(76.dp).clip(CircleShape)
+                    .border(1.5.dp, Color.White.copy(alpha = (if (covered) 0.22f else 0.08f) + 0.10f * glow), CircleShape),
+            )
         }
-        Box(
-            Modifier.size(76.dp).clip(CircleShape)
-                .border(1.5.dp, Color.White.copy(alpha = (if (mode != 0) 0.22f else 0.08f) + 0.10f * glow), CircleShape),
-        )
     }
 }
 
