@@ -28,13 +28,14 @@ class RokuDeepLinksTest {
             val app = RokuLinks.channelIds.getValue(svc)
             assertEquals(Triple(app, showId, "series"), link(svc, show, series = true), "$svc show")
             assertEquals(Triple(app, movieId, "movie"), link(svc, movie, series = false), "$svc movie")
-            assertEquals("episode", link(svc, show, series = true, episode = true).third, "$svc episode")
+            // Netflix plays an episode id only as "movie" (Dec 20: "episode" spun forever).
+            assertEquals(if (svc == "netflix") "movie" else "episode", link(svc, show, series = true, episode = true).third, "$svc episode")
         }
     }
 
     @Test fun netflixWatchLinks() {
         // A /watch/ link plays: an episode for a show, the film for a movie.
-        assertEquals("episode", link("netflix", "https://www.netflix.com/watch/80117542", series = true).third)
+        assertEquals("movie", link("netflix", "https://www.netflix.com/watch/80117542", series = true).third)
         assertEquals("movie", link("netflix", "https://www.netflix.com/watch/80117542", series = false).third)
         assertEquals("movie", link("netflix", "https://www.netflix.com/watch/80117542", series = null).third)
     }

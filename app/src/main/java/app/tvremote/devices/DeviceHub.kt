@@ -1078,8 +1078,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
         if (isSmart && st != null) {
             if (st.isOn.value != false) return false
-            // A Roku player only knows it's off because we turned it off; asking it again can't tell.
-            if (!(st === roku && roku.isPlayer)) runCatching { st.refreshPower() }
+            // Asking again also catches a Roku player that was woken since (it says PowerOn after asleep).
+            runCatching { st.refreshPower() }
             if (st.isOn.value != false) return false
             say("${activeName} is off. Press the power button to turn it on.")
             return true
@@ -1833,7 +1833,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val st = smart ?: return
         // Beside a stick, the Vizio comes on first (the stick then switches it over HDMI-CEC).
         if (vizioTv && vizio.refreshPower() != true) runCatching { vizio.powerOn() }
-        if (st.refreshPower() == true) return
+        // A Roku player says PowerOn even in standby, so one the app turned off (or saw asleep)
+        // is woken first. Launching straight onto it left Netflix on its loading spinner (Dec 20).
+        val rokuPlayerOff = st === roku && roku.isPlayer && roku.isOn.value == false
+        if (st.refreshPower() == true && !(rokuPlayerOff && roku.isOn.value == false)) return
         say("Turning on ${activeName}…", progress = true)
         st.powerOn()
         if (!st.waitUntilOn(25_000)) throw IOException(
@@ -1842,7 +1845,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             else if (st === fireTv) "The Fire TV in ${activeName} didn't wake up. Check that it's plugged in and on Wi-Fi."
             else "${activeName} didn't turn on. Check that network standby is on in the TV's power settings.",
         )
-        delay(1500) // the home screen takes a moment before it opens apps
+        // The home screen takes a moment before it opens apps; a Roku player waking its TV over
+        // HDMI-CEC takes longer, and an app opened before then can hang on its loading screen.
+        delay(if (st === roku && roku.isPlayer) 4000 else 1500)
     }
 
     /**
