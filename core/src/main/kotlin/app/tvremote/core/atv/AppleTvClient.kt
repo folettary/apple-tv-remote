@@ -54,8 +54,19 @@ class AppleTvClient(
      * the Apple TV has said. Collected from the start so the first report isn't missed.
      */
     val mediaFlags = kotlinx.coroutines.flow.MutableStateFlow<Long?>(null)
+    /**
+     * True while a text field (a search box's keyboard) has focus on the Apple TV, from its
+     * "_tiStarted" / "_tiStopped" events. False until it says otherwise.
+     */
+    val keyboardOpen = kotlinx.coroutines.flow.MutableStateFlow(false)
     private val flagsJob = scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-        conn.events.collect { e -> if (e.name == "_iMC") (e.content["_mcF"] as? Number)?.let { mediaFlags.value = it.toLong() } }
+        conn.events.collect { e ->
+            when (e.name) {
+                "_iMC" -> (e.content["_mcF"] as? Number)?.let { mediaFlags.value = it.toLong() }
+                "_tiStarted" -> keyboardOpen.value = true
+                "_tiStopped" -> keyboardOpen.value = false
+            }
+        }
     }
     val isOpen: Boolean get() = conn.isOpen
     val closed get() = conn.closed
@@ -164,6 +175,7 @@ class AppleTvClient(
         runCatching { conn.request("TVRCSessionStart", mapOf("ProtocolVersionKey" to "1.2")) }
         conn.event("_interest", mapOf("_regEvents" to listOf("SystemStatus", "TVSystemStatus")))
         runCatching { conn.event("_interest", mapOf("_regEvents" to listOf("_iMC"))) }
+        runCatching { conn.event("_interest", mapOf("_regEvents" to listOf("_tiStarted", "_tiStopped"))) }
     }
 
     private suspend fun verify(creds: HapCredentials) {
@@ -225,7 +237,7 @@ class AppleTvClient(
     }
 
     fun close() {
-        runCatching { conn.event("_interest", mapOf("_deregEvents" to listOf("SystemStatus", "TVSystemStatus", "_iMC"))) }
+        runCatching { conn.event("_interest", mapOf("_deregEvents" to listOf("SystemStatus", "TVSystemStatus", "_iMC", "_tiStarted", "_tiStopped"))) }
         flagsJob.cancel()
         conn.close()
     }

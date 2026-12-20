@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.devices.Launches
 import app.tvremote.ui.RemoteScreen
-import app.tvremote.ui.StartingBar
+import app.tvremote.ui.TvRemoteScreen
 import app.tvremote.ui.TvRemoteTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -39,14 +39,21 @@ class StartingPadTest {
     private fun padHeight(): Float =
         compose.onNodeWithTag("touchpad", useUnmergedTree = true).fetchSemanticsNode().size.height / compose.density.density
 
+    private val tvPage = androidx.compose.runtime.mutableStateOf(false)
+
+    /** The TV remote (Samsung page) has the same pad now: the card goes inside it there too. */
+    @Test fun tvRemoteHasTheSamePad() {
+        tvPage.value = true
+        startingCardStaysInsideThePad()
+    }
+
     @Test fun startingCardStaysInsideThePad() {
         val hub = app.hub
         compose.setContent {
             TvRemoteTheme {
                 Column {
-                    StartingBar(hub)
                     // The Remote tab's page area on a 411 x 891 dp phone, under the titles, above the tabs.
-                    Box(Modifier.fillMaxWidth().height(647.dp)) { RemoteScreen(hub) }
+                    Box(Modifier.fillMaxWidth().height(647.dp)) { if (tvPage.value) TvRemoteScreen(hub) else RemoteScreen(hub) }
                 }
             }
         }
@@ -65,14 +72,14 @@ class StartingPadTest {
         compose.mainClock.advanceTimeBy(2000)
         compose.waitForIdle()
         val during = padHeight()
-        shot("starting-pad")
+        shot(if (tvPage.value) "starting-pad-tv" else "starting-pad")
         println("PAD before=${before}dp during=${during}dp")
         val texts = listOf("Emily in Paris", "Press Play", "Open again")
         texts.forEach { t ->
             assertTrue("'$t' should show", compose.onAllNodesWithText(t, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         }
         assertTrue("Touchpad shrank from ${before}dp to ${during}dp while the Starting card showed", during >= before - 1f)
-        assertTrue("Touchpad only ${during}dp", during >= 300f)
+        assertTrue("Touchpad only ${during}dp", during >= (if (tvPage.value) 220f else 300f))
         compose.runOnUiThread { hub.launches.showForTest(null) }
         compose.mainClock.advanceTimeBy(1000)
         compose.waitForIdle()

@@ -1465,6 +1465,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         smart?.tvKey(key) ?: tv.key(key)
     }
     /** Types [text] into the search box open on the room's Roku or Fire TV. */
+    /** Types [text] into the search box that's open on the Apple TV, replacing what's there. */
+    fun typeOnAppleTv(text: String) = act { appleTv.withClient { it.typeText(text) } }
+
     fun typeOnTv(text: String) = act { if (remoteAsleep()) return@act; smart?.typeText(text) }
 
     /** Volume from the TV remote page: the Sonos if there is one, otherwise the TV's own volume keys. */

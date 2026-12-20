@@ -1,10 +1,5 @@
 package app.tvremote.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,7 +70,7 @@ internal fun startingNow(hub: DeviceHub): Starting? {
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun androidx.compose.foundation.layout.BoxScope.PadStarting(hub: DeviceHub, s: Starting, touch: Float) {
+internal fun androidx.compose.foundation.layout.BoxScope.PadStarting(hub: DeviceHub, s: Starting, touch: Float, compact: Boolean = false, reserveTop: androidx.compose.ui.unit.Dp = 0.dp) {
     val l = s.launch
     val a = s.assist
     val service = l?.service ?: a?.service
@@ -118,72 +113,27 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadStarting(hub: Device
         tint = Palette.Text.copy(alpha = 0.8f), background = Color.Black.copy(alpha = 0.45f),
     ) { hub.launches.dismiss(); hub.assistDismiss() }
     Column(
-        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
+        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = if (compact) 14.dp else 18.dp, top = reserveTop + 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(Modifier.graphicsLayer { alpha = 1f - 0.55f * touch }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.weight(1f, fill = false).graphicsLayer { alpha = 1f - 0.55f * touch }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StageIcon(l?.stage, a?.stage, small = true)
                 Text(kicker(l, a), color = Palette.Text.copy(alpha = 0.8f), style = KickerText, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
-                title.orEmpty(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Palette.Text,
+                title.orEmpty(), style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Palette.Text,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
             )
             val text = statusText(l, a, onPad = true)
             if (text.isNotBlank()) Text(
-                text, color = Palette.Text.copy(alpha = 0.82f), fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.mayShorten(),
+                text, color = Palette.Text.copy(alpha = 0.82f), fontSize = 14.sp, maxLines = if (compact) 1 else 3, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).mayShorten(),
             )
         }
         FlowRow(
             Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) { Actions(hub, l, a, onPad = true) }
-    }
-}
-
-/**
- * The Starting card on the Samsung TV remote, which has a d-pad instead of a touchpad: one slim
- * row (poster, title, what's happening, Close) with its buttons under it only when there are any.
- */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-fun StartingBar(hub: DeviceHub, modifier: Modifier = Modifier) {
-    val s = startingNow(hub)
-    AnimatedVisibility(s != null, modifier, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-        // Keeps the last card while it animates away.
-        var last by remember { mutableStateOf<Starting?>(null) }
-        if (s != null) last = s
-        val shown = s ?: last ?: return@AnimatedVisibility
-        val l = shown.launch
-        val a = shown.assist
-        Column(
-            Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val poster = l?.poster
-                if (poster != null) {
-                    PosterArt(poster, l.title, Modifier.size(width = 30.dp, height = 44.dp).clip(Corners.Tag).background(Palette.SurfaceHigh))
-                    Spacer(Modifier.width(10.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        l?.title ?: a?.text ?: "", style = MaterialTheme.typography.titleSmall, color = Palette.Text,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
-                    )
-                    val text = statusText(l, a, onPad = false)
-                    Text(text, color = Palette.TextDim, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
-                }
-                StageIcon(l?.stage, a?.stage)
-                AppIconButton(AppIcons.Close, "Close", size = 34.dp, iconSize = 18.dp, tint = Palette.TextDim) { hub.launches.dismiss(); hub.assistDismiss() }
-            }
-            if (hasActions(l, a)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Actions(hub, l, a, onPad = false)
-                }
-            }
-        }
+        ) { Actions(hub, l, a, onPad = true, mainOnly = compact) }
     }
 }
 
@@ -197,21 +147,15 @@ private fun statusText(l: app.tvremote.devices.Launches.Launch?, a: SearchAssist
     else -> l?.status.orEmpty()
 }
 
-private fun hasActions(l: app.tvremote.devices.Launches.Launch?, a: SearchAssist?): Boolean = when {
-    a != null -> a.stage != SearchAssist.Stage.OPENING && a.stage != SearchAssist.Stage.PRESSED &&
-        (a.stage == SearchAssist.Stage.RESULT || a.stage == SearchAssist.Stage.WRONG || a.stage == SearchAssist.Stage.TYPED || a.typeOnTap || a.canNavigate)
-    l == null || l.stage == Stage.PLAYING -> false
-    l.stage == Stage.AUTO_PLAY || l.stage == Stage.TITLE_PAGE -> true
-    else -> l.stage == Stage.NOT_OPENED && l.canOpenAgain
-}
-
 /** The one main button that fits, then any smaller ones (Open again, Search). */
 @Composable
-private fun Actions(hub: DeviceHub, l: app.tvremote.devices.Launches.Launch?, a: SearchAssist?, onPad: Boolean) {
+private fun Actions(hub: DeviceHub, l: app.tvremote.devices.Launches.Launch?, a: SearchAssist?, onPad: Boolean, mainOnly: Boolean = false) {
     @Composable fun main(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
-        AppButton(label, style = ButtonStyle.Primary, small = !onPad, pill = true, enabled = enabled, icon = icon, onClick = onClick)
-    @Composable fun second(label: String, icon: ImageVector? = null, onClick: () -> Unit) =
-        AppButton(label, style = ButtonStyle.Secondary, small = !onPad, pill = true, icon = icon, onClick = onClick)
+        AppButton(label, style = ButtonStyle.Primary, small = !onPad || mainOnly, pill = true, enabled = enabled, icon = icon, onClick = onClick)
+    // The quick remote keeps only the main button; Open again and Search stay on the full remote.
+    @Composable fun second(label: String, icon: ImageVector? = null, onClick: () -> Unit) {
+        if (!mainOnly) AppButton(label, style = ButtonStyle.Secondary, small = !onPad, pill = true, icon = icon, onClick = onClick)
+    }
     when {
         a != null -> when {
             a.stage == SearchAssist.Stage.RESULT -> {
@@ -225,7 +169,8 @@ private fun Actions(hub: DeviceHub, l: app.tvremote.devices.Launches.Launch?, a:
             a.canNavigate -> main("Search for me", AppIcons.Search, enabled = a.stage != SearchAssist.Stage.NAVIGATING) { hub.assistGoToSearch() }
         }
         l == null || l.stage == Stage.PLAYING -> Unit
-        l.stage == Stage.AUTO_PLAY -> second("Don't press Play", AppIcons.Close) { hub.launches.cancelAuto() }
+        // Always shown, the quick remote too: it's the only way to stop the countdown.
+        l.stage == Stage.AUTO_PLAY -> AppButton("Don't press Play", style = ButtonStyle.Secondary, small = !onPad || mainOnly, pill = true, icon = AppIcons.Close) { hub.launches.cancelAuto() }
         l.stage == Stage.TITLE_PAGE -> {
             main("Press Play", AppIcons.PlayArrow) { Haptics.click(); hub.launches.pressPlay() }
             if (l.canOpenAgain) second("Open again") { hub.launches.openAgain() }
