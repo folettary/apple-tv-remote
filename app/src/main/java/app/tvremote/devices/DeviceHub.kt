@@ -1,5 +1,6 @@
 package app.tvremote.devices
 
+import app.tvremote.core.lg.LgClient
 import app.tvremote.core.search.Person as CastPerson
 import app.tvremote.core.search.oneEachApp
 import android.content.Context
@@ -818,7 +819,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             d.atvHost?.let { h -> h to d.atvPort.takeIf { it > 0 } },
             d.sonosIp?.let { it to 1400 },
             d.vizioHost?.let { h -> h.substringBefore(':') to h.substringAfter(':', "7345").toIntOrNull() },
-            d.lgHost?.let { it to app.tvremote.core.lg.LgClient.WSS_PORT },
+            d.lgHost?.let { it to LgClient.WSS_PORT },
         ).mapNotNull { (h, p) -> p?.let { h to it } }
     }
 
