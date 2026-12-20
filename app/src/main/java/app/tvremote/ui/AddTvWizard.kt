@@ -56,6 +56,8 @@ data class AddRequest(
     val roku: String? = null,
     /** A new room: the house it goes in (null: the house you're at). */
     val house: String? = null,
+    /** Straight to Vizio pairing for a room (pairing again from Settings). */
+    val vizio: Boolean = false,
 )
 
 /** Opens "Add a room" / "Add a device" over the app, from anywhere (including the floating quick remote). */
@@ -83,6 +85,12 @@ object AddTv {
         request.value = AddRequest(roomId, fireTv = part)
     }
 
+    /** Straight to Vizio pairing for a room (Pair again in Settings). */
+    fun openVizio(hub: DeviceHub, roomId: String) {
+        open(hub, roomId)
+        request.value = AddRequest(roomId, vizio = true)
+    }
+
     /** Straight to Roku setup for a room: [part] is "setup" or "tests" (see [AddRequest.roku]). */
     fun openRoku(hub: DeviceHub, roomId: String, part: String = "setup") {
         open(hub, roomId)
@@ -92,7 +100,7 @@ object AddTv {
     fun close() { request.value = null }
 }
 
-private enum class AddDeviceStep { NAME_ROOM, KIND, APPLE_TV, TV, TV_EXTRAS, INPUT, SONOS, ROKU, GOOGLE_TV, FIRE_TV, DONE }
+private enum class AddDeviceStep { NAME_ROOM, KIND, APPLE_TV, TV, TV_EXTRAS, INPUT, SONOS, ROKU, GOOGLE_TV, FIRE_TV, VIZIO, DONE }
 
 /**
  * Adding to a room: name a new room, pick a kind of device, then the same guided steps as the
@@ -108,6 +116,7 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
                 req.googleTv -> AddDeviceStep.GOOGLE_TV
                 req.fireTv != null -> AddDeviceStep.FIRE_TV
                 req.roku != null -> AddDeviceStep.ROKU
+                req.vizio -> AddDeviceStep.VIZIO
                 else -> AddDeviceStep.KIND
             },
         )
@@ -194,6 +203,10 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
                             "Fire TV Stick",
                             if (smartHere != null) "Replaces this room's ${deviceName(smartHere)}" else "Fire TV Stick, Fire TV Cube and Fire TV. Works with any TV, old ones too",
                         ) { step = AddDeviceStep.FIRE_TV }
+                        Choice(
+                            "Vizio TV",
+                            if ("vizio" in have) "Pairs this room's Vizio again" else "Turns a Vizio on and off and sets its volume, for a Roku or Fire TV stick plugged into it",
+                        ) { step = AddDeviceStep.VIZIO }
                         Choice("Sonos", "Exact volume for this room") { step = AddDeviceStep.SONOS }
                     }
                     AddDeviceStep.APPLE_TV -> AppleTvStep(hub) { added = "Apple TV"; step = AddDeviceStep.INPUT }
@@ -201,6 +214,11 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
                     AddDeviceStep.TV_EXTRAS -> TvExtrasStep(hub) { step = AddDeviceStep.INPUT }
                     AddDeviceStep.INPUT -> InputStep(hub) { step = AddDeviceStep.DONE }
                     AddDeviceStep.SONOS -> SonosStep(hub) { added = "Sonos"; step = AddDeviceStep.DONE }
+                    AddDeviceStep.VIZIO -> VizioStep(hub) { ok ->
+                        if (req.vizio) onFinished()
+                        else if (ok) { added = "Vizio TV"; step = AddDeviceStep.DONE }
+                        else step = AddDeviceStep.KIND
+                    }
                     AddDeviceStep.ROKU, AddDeviceStep.GOOGLE_TV, AddDeviceStep.FIRE_TV -> Unit
                     AddDeviceStep.DONE -> {
                         Spacer(Modifier.height(24.dp))

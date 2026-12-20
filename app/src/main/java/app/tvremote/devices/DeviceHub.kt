@@ -111,6 +111,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** The active room's Fire TV, if it has one (one connection that follows the room). */
     val fireTv = FireTvLink(prefs, discovery, scope) { keepAlive || inForeground }
 
+    /** The active room's Vizio TV beside a stick, if it has one: power and volume (see [vizioTv]). */
+    val vizio = VizioLink({ dp }, discovery) { prefs.identity.deviceId }
+
     /** One room's Apple TV, Samsung TV and Sonos connections, from that room's settings. */
     inner class RoomLinks(val id: String) {
         val dp: DevicePrefs = prefs.devices(id)
@@ -169,6 +172,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val isFireTv: Boolean get() = tvIsFire && !hasAppleTv
     /** The smart TV is the room's player: remote keys, apps and Play go to it. */
     val isSmart: Boolean get() = tvIsSmart && !hasAppleTv
+    /** The active room has a Vizio TV paired. */
+    val hasVizio: Boolean get() = dp.vizioToken != null
+    /**
+     * The room's Vizio takes power and volume: its player is a stick (a Roku player or a Fire TV),
+     * which could only pass those on over HDMI-CEC. The stick still gets everything else. A Roku
+     * TV or Google TV is its own TV, so a Vizio there changes nothing.
+     */
+    val vizioTv: Boolean get() = hasVizio && isSmart && (smart === fireTv || (smart === roku && roku.isPlayer))
     val activeName: String get() = roomName(_activeTvId.value)
 
     fun roomName(id: String): String =
@@ -210,6 +221,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     l.dp.tvIp != null -> samsung
                     else -> atv // no TV of ours: the Apple TV stands in (it turns the TV on over HDMI)
                 }
+            }.let { base ->
+                // Beside a stick, the Vizio itself says whether the TV is on.
+                kotlinx.coroutines.flow.combine(base, vizio.isOn) { b, v -> if (vizioTv) v ?: b else b }
             }
         }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
 
@@ -790,6 +804,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             d.tvIp?.let { it to 8001 },
             d.atvHost?.let { h -> h to d.atvPort.takeIf { it > 0 } },
             d.sonosIp?.let { it to 1400 },
+            d.vizioHost?.let { h -> h.substringBefore(':') to h.substringAfter(':', "7345").toIntOrNull() },
         ).mapNotNull { (h, p) -> p?.let { h to it } }
     }
 
@@ -822,6 +837,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             now.appleTv.keepAlive = keepAlive; now.appleTv.inForeground = inForeground
             _activeLinks.value = now
         }
+        if (id != _activeTvId.value) vizio.reset()
         _activeTvId.value = id
     }
 
@@ -878,6 +894,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             "appletv" -> { d.atvCredentials = null; d.airplayCredentials = null; d.atvHost = null; d.atvName = null; d.atvServiceName = null; d.cachedApps = emptyMap() }
             "samsung" -> { d.tvIp = null; d.tvName = null; d.tvMac = null; d.tvWsToken = null; d.tvIpControlToken = null; d.inputMethod = null }
             "sonos" -> { d.sonosIp = null; d.sonosName = null }
+            "vizio" -> { d.vizioHost = null; d.vizioToken = null; d.vizioName = null; d.vizioModel = null; vizio.reset() }
             "roku", "googletv", "firetv" -> prefs.updateTv(roomId) { it.copy(kind = "room", ip = "", serial = null, mac = null, model = null, cecVolume = null, cecPowerOff = null, offKey = null, cecPowerOn = null, isTv = null) }
         }
         links(roomId).let { l -> l.appleTv.reset(); l.tv.reset(); l.sonos.reset(); l.airplay.stop() }
@@ -894,6 +911,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             "roku".takeIf { e?.kind == "roku" },
             "googletv".takeIf { e?.kind == "googletv" },
             "firetv".takeIf { e?.kind == "firetv" },
+            "vizio".takeIf { d.vizioToken != null },
             "sonos".takeIf { d.sonosIp != null },
         )
     }
@@ -925,6 +943,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Re-reads whether the active TV is on. */
     suspend fun refreshActivePower(): Boolean? = when {
+        vizioTv -> { runCatching { smart?.refreshPower() }; vizio.refreshPower() }
         tvIsSmart -> smart?.refreshPower()
         dp.tvIp != null -> tv.refreshPower()
         else -> { appleTv.refreshAwake(); appleTv.awake.value }
@@ -992,6 +1011,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Re-reads whether the TV is on and the Apple TV is awake. */
     fun refreshPowerStates() {
         smart?.let { st -> scope.launch { runCatching { st.refreshState() } } }
+        if (vizioTv) scope.launch { vizio.refreshPower() }
         if (isSmart) return
         if (dp.tvIp != null) scope.launch {
             // While it's on, ask the TV which input it's really on, so the remotes match the room.
@@ -1048,6 +1068,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     private suspend fun remoteAsleep(): Boolean {
         val st = smart
+        if (vizioTv) {
+            // The Vizio knows whether the TV is on, which a stick can't tell.
+            if (vizio.isOn.value != false) return false
+            vizio.refreshPower()
+            if (vizio.isOn.value != false) return false
+            say("${activeName} is off. Press the power button to turn it on.")
+            return true
+        }
         if (isSmart && st != null) {
             if (st.isOn.value != false) return false
             // Asking again also catches a Roku player that was woken since (it says PowerOn after asleep).
@@ -1175,6 +1203,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
         val n = kotlin.math.abs(steps)
         when {
+            vizioTv -> repeat(n) { vizio.volumeStep(steps > 0) }
             isSmart -> repeat(n) { smart?.volumeStep(steps > 0) }
             // A Roku with an Apple TV in the room: the Roku changes the TV's volume directly,
             // unless its volume test said it can't (then the Apple TV tries over HDMI).
@@ -1302,6 +1331,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun toggleMute() = act {
         when {
             dp.sonosIp != null -> sonos.toggleMute()
+            vizioTv -> vizio.mute()
             tvIsSmart -> smart?.mute()
             dp.tvIp != null -> tv.key("KEY_MUTE")
             else -> throw IOException("Mute needs a Sonos or a TV set up in this room.")
@@ -1355,6 +1385,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun allOn(): Unit = run { notePoweringOn(); allOnNow() }
     private fun allOnNow() = act {
         val st = smart
+        if (vizioTv && st != null) { vizioAndStickOn(st); return@act }
         if (isSmart && st != null) { st.powerOn(); scope.launch { delay(4000); runCatching { st.refreshState() } }; return@act }
         val wasOn = activeOn.value == true
         // TV first, then the Apple TV (see wakeAppleTvAfterTv for why the order matters).
@@ -1372,9 +1403,29 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun allOff() = act { allOffNow() }
 
+    /**
+     * A Vizio beside a stick: the Vizio on over the network, then the stick woken, which also
+     * switches the TV to it over HDMI-CEC. The stick is woken even if the Vizio didn't answer
+     * (CEC may still turn the TV on); the Vizio's error is shown after.
+     */
+    private suspend fun vizioAndStickOn(st: SmartTv) {
+        val tvOn = runCatching { vizio.powerOn() }
+        st.powerOn()
+        scope.launch { delay(4000); runCatching { st.refreshState() }; vizio.refreshPower() }
+        tvOn.getOrThrow()
+    }
+
+    /** The stick to sleep (it may not, which is fine), then the Vizio off over the network. */
+    private suspend fun vizioAndStickOff(st: SmartTv) {
+        runCatching { st.powerOff() }
+        vizio.powerOff()
+        scope.launch { delay(3000); runCatching { st.refreshState() }; vizio.refreshPower() }
+    }
+
     /** [allOff], waited for (a move to another room turns the old room off before going on). */
     internal suspend fun allOffNow() {
         val st = smart
+        if (vizioTv && st != null) { vizioAndStickOff(st); return }
         if (isSmart && st != null) { st.powerOff(); scope.launch { delay(3000); runCatching { st.refreshState() } }; return }
         atvOffAt = System.currentTimeMillis()
         val atv = runCatching { appleTv.withClient { it.sleep() } }
@@ -1403,6 +1454,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // Power and volume never wake a sleeping device by themselves; every other key would.
         if (key != "KEY_POWER" && key != "KEY_VOLUP" && key != "KEY_VOLDOWN" && key != "KEY_MUTE" &&
             (if (isSmart) remoteAsleep() else tvAsleep())) return@act
+        if (vizioTv) when (key) {
+            "KEY_POWER" -> { smart?.let { vizioAndStickOff(it) }; return@act }
+            "KEY_VOLUP", "KEY_VOLDOWN" -> { vizio.volumeStep(key == "KEY_VOLUP"); return@act }
+            "KEY_MUTE" -> { vizio.mute(); return@act }
+        }
         smart?.tvKey(key) ?: tv.key(key)
     }
     /** Types [text] into the search box open on the room's Roku or Fire TV. */
@@ -1413,12 +1469,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         volumePulse.value = System.currentTimeMillis() to steps
         act {
             if (dp.sonosIp != null) sonos.change(steps)
+            else if (vizioTv) repeat(kotlin.math.abs(steps)) { vizio.volumeStep(steps > 0) }
             else if (tvIsSmart) repeat(kotlin.math.abs(steps)) { smart?.volumeStep(steps > 0) }
             else repeat(kotlin.math.abs(steps)) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
         }
     }
     fun tvPower(on: Boolean) = run { if (on) notePoweringOn(); tvPowerNow(on) }
     private fun tvPowerNow(on: Boolean) = act {
+        smart?.takeIf { vizioTv }?.let { st -> if (on) vizioAndStickOn(st) else vizioAndStickOff(st); return@act }
         smart?.let { st -> if (on) st.powerOn() else st.powerOff(); delay(3000); runCatching { st.refreshState() }; return@act }
         if (on) tv.powerOn() else tv.powerOff(); delay(3000); runCatching { tv.refreshPower() } }
     fun appleTvPower(on: Boolean) = run { if (on) notePoweringOn(); appleTvPowerNow(on) }
@@ -1773,6 +1831,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Turns the room's smart TV on if it's off and waits for it, so an app opens on a lit screen. */
     private suspend fun ensureSmartOn() {
         val st = smart ?: return
+        // Beside a stick, the Vizio comes on first (the stick then switches it over HDMI-CEC).
+        if (vizioTv && vizio.refreshPower() != true) runCatching { vizio.powerOn() }
         // A Roku player says PowerOn even in standby, so one the app turned off (or saw asleep)
         // is woken first. Launching straight onto it left Netflix on its loading spinner (Dec 20).
         val rokuPlayerOff = st === roku && roku.isPlayer && roku.isOn.value == false
