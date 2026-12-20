@@ -73,6 +73,7 @@ internal fun startingNow(hub: DeviceHub): Starting? {
  * buttons take touches: the rest of the pad still swipes and clicks, so a profile or a search
  * result is picked right on it. While a finger is down ([touch] 0..1) the art steps back.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun androidx.compose.foundation.layout.BoxScope.PadStarting(hub: DeviceHub, s: Starting, touch: Float) {
     val l = s.launch
@@ -145,6 +146,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadStarting(hub: Device
  * The Starting card on the Samsung TV remote, which has a d-pad instead of a touchpad: one slim
  * row (poster, title, what's happening, Close) with its buttons under it only when there are any.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun StartingBar(hub: DeviceHub, modifier: Modifier = Modifier) {
     val s = startingNow(hub)
