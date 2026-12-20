@@ -45,6 +45,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.semantics.contentDescription
@@ -178,77 +180,128 @@ private fun NowArt(art: Any?, modifier: Modifier, alpha: Float = 1f) {
     }
 }
 
-/** "S2 E7 · Chikhai Bardo · Apple TV+" or "Paused · Netflix": everything under the title on one line. */
-private fun nowDetails(n: DeviceHub.NowPlaying): String? = listOfNotNull(
-    if (n.title != null && n.paused) "Paused" else null,
-    n.subtitle,
-    n.app?.takeIf { it != n.title },
-).joinToString(" · ").ifBlank { null }
-
-/** "19:42 · -32:10", "12:30 in" (no length known), or null. The header already names the device. */
-private fun nowTimes(n: DeviceHub.NowPlaying, pos: Long?): String? {
-    val dur = n.durationMs
-    return when {
-        n.live || pos == null -> null
-        dur != null && dur > 0 -> "${clockText(pos)} · -${clockText((dur - pos).coerceAtLeast(0))}"
-        n.device != "Apple TV" -> "${clockText(pos)} in"
-        else -> null
-    }
-}
-
 /**
- * Now Playing inside the touchpad, so the pad keeps its full size: a dim wash of the artwork, the
- * title with the times at the top, and progress as a thin line along the bottom edge. It is only
- * a picture (nothing here takes touches), so every swipe and tap still goes to the TV.
+ * Now Playing inside the touchpad, so the pad keeps its full size: the art fills the pad, with
+ * the title, details and progress at the bottom over a dark fade, like a phone's lock screen
+ * player. With no title (a Roku names only the app), the pad takes the app's color and logo.
+ * It is only a picture (nothing here takes touches), so every swipe and tap still goes to the
+ * TV. While a finger is down ([touch] 0..1) the art dims so the light under it shows.
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying) {
+private fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying, touch: Float) {
     val pos = livePosition(n)
-    val padBottom = Color(0xFF151518)
-    // The wash: the art, faint, fading into the pad so the hints and the light stay easy to see.
+    val named = nowNamed(n)
+    val svc = remember(n.app) { nowService(n.app) }
+    val art: Any? = if (named) n.wideArtUrl ?: n.artwork ?: n.artworkUrl else null
+    // Paused: the art steps back a little. A finger on the pad: it steps back further.
+    val dim by animateFloatAsState(if (n.paused) 0.55f else 1f, label = "padDim")
+    val artAlpha = dim * (1f - 0.65f * touch)
     Box(Modifier.matchParentSize()) {
-        NowArt(n.wideArtUrl ?: n.artwork ?: n.artworkUrl, Modifier.fillMaxSize(), alpha = 0.30f)
+        if (art != null) {
+            // Under the art until it loads: the app's color, so the pad never flashes empty.
+            Box(Modifier.fillMaxSize().brandWash(svc))
+            NowArt(art, Modifier.fillMaxSize(), alpha = artAlpha)
+        } else {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.5f * touch }.brandWash(svc))
+            // The app's logo (a Roku channel's own icon when it sent one), above the middle.
+            val logoMod = Modifier.align(Alignment.Center).offset(y = (-80).dp).size(68.dp)
+                .graphicsLayer { alpha = 1f - 0.6f * touch }
+            if (n.artwork != null || svc != null) Box(logoMod.clip(Corners.Large)) {
+                if (n.artwork != null) NowArt(n.artwork, Modifier.fillMaxSize())
+                else if (svc != null) AppIconImage(svc, Corners.Large, Modifier.fillMaxSize())
+            }
+        }
+        // The fade the words sit on.
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to Color(0xFF0E0E10).copy(alpha = 0.35f),
-                    0.55f to padBottom.copy(alpha = 0.92f),
-                    1f to padBottom,
+                    0f to Color.Black.copy(alpha = 0.15f),
+                    0.45f to Color.Black.copy(alpha = 0.25f),
+                    0.78f to Palette.Background.copy(alpha = 0.88f),
+                    1f to Palette.Background.copy(alpha = 0.95f),
                 ),
             ),
         )
     }
-    Column(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.animation.Crossfade(n.title ?: if (n.paused) "Paused" else "Playing", Modifier.weight(1f), animationSpec = androidx.compose.animation.core.tween(220), label = "padTitle") { t ->
+    Column(
+        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 20.dp)
+            .graphicsLayer { alpha = 1f - 0.55f * touch },
+    ) {
+        if (n.paused && named) {
+            PausedTag()
+            Spacer(Modifier.height(8.dp))
+        }
+        val title = if (named) n.title.orEmpty() else if (n.paused) "Paused" else "Playing"
+        androidx.compose.animation.Crossfade(title, animationSpec = androidx.compose.animation.core.tween(220), label = "padTitle") { t ->
+            Text(
+                t, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Palette.Text,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
+            )
+        }
+        // "S2 E7 · Chikhai Bardo · Apple TV+", or just the app.
+        listOfNotNull(n.subtitle?.takeIf { named }, n.app?.takeIf { it != n.title || !named })
+            .joinToString(" · ").ifBlank { null }?.let {
                 Text(
-                    t, style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
+                    it, style = MaterialTheme.typography.bodyMedium, color = Palette.Text.copy(alpha = 0.85f), maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten().padding(top = 2.dp),
                 )
             }
-            // A live channel reports its clock, not a place in a show: "LIVE TV" instead of times.
-            if (n.live) { Spacer(Modifier.width(8.dp)); LiveTag() }
-            else nowTimes(n, pos)?.let {
-                Spacer(Modifier.width(8.dp))
-                Text(it, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1)
+        val dur = n.durationMs
+        when {
+            // A live channel reports its clock, not a place in a show.
+            n.live -> { Spacer(Modifier.height(12.dp)); LiveTag() }
+            pos != null && dur != null && dur > 0 -> {
+                Spacer(Modifier.height(12.dp))
+                val frac = (pos.toFloat() / dur).coerceIn(0f, 1f)
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(Corners.Pill).background(Color.White.copy(alpha = 0.18f))) {
+                    Box(Modifier.fillMaxWidth(frac).height(4.dp).clip(Corners.Pill).background(Color.White))
+                }
+                Row(Modifier.padding(top = 6.dp)) {
+                    Text(clockText(pos), style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.8f), modifier = Modifier.weight(1f))
+                    Text("-" + clockText((dur - pos).coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.8f))
+                }
             }
-        }
-        nowDetails(n)?.let {
-            Text(
-                it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
+            // No length to draw a bar against (Netflix on a Roku sends only the position).
+            pos != null && n.device != "Apple TV" -> Text(
+                "${clockText(pos)} in", style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.8f),
+                modifier = Modifier.padding(top = 10.dp),
             )
         }
     }
-    val dur = n.durationMs
-    if (!n.live && pos != null && dur != null && dur > 0) {
-        val frac = (pos.toFloat() / dur).coerceIn(0f, 1f)
-        Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 36.dp, end = 36.dp, bottom = 12.dp)
-                .height(3.dp).clip(Corners.Pill).background(Color.White.copy(alpha = 0.10f)),
-        ) {
-            Box(Modifier.fillMaxWidth(frac).height(3.dp).clip(Corners.Pill).background(Color.White.copy(alpha = 0.75f)))
-        }
+}
+
+/** Whether the device named what's on (a Roku or an app that names nothing gives only the app). */
+private fun nowNamed(n: DeviceHub.NowPlaying): Boolean = !n.title.isNullOrBlank() && n.title != n.app
+
+/** The streaming app behind an app or package name, for its color and logo. */
+private fun nowService(appName: String?): app.tvremote.core.search.StreamingService? =
+    app.tvremote.core.search.AppMatch.serviceId(appName)?.let { app.tvremote.core.search.Services.byApiId(it) }
+
+/** The app's color glowing from the upper middle into the pad's dark, or a quiet grey when the app is unknown. */
+private fun Modifier.brandWash(svc: app.tvremote.core.search.StreamingService?): Modifier {
+    val c = svc?.let { runCatching { Color(android.graphics.Color.parseColor(it.colorHex)) }.getOrNull() }
+        ?.takeIf { it != Color.Black } ?: Palette.SurfaceHighest
+    return drawBehind {
+        drawRect(Color(0xFF151518))
+        drawRect(
+            Brush.radialGradient(
+                0f to c.copy(alpha = 0.75f), 0.5f to c.copy(alpha = 0.30f), 1f to Color.Transparent,
+                center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.28f), radius = size.maxDimension,
+            ),
+        )
+    }
+}
+
+/** "❚❚ PAUSED" over the title while paused. */
+@Composable
+private fun PausedTag() {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(Palette.Amber.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(AppIcons.Pause, null, tint = Palette.Amber, modifier = Modifier.size(10.dp))
+        Spacer(Modifier.width(5.dp))
+        Text("PAUSED", style = TagText, color = Palette.Amber)
     }
 }
 
@@ -276,7 +329,11 @@ private fun NowPlayingButton(hub: DeviceHub) {
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(if (shown.paused) Palette.Amber else Palette.Green))
-                NowArt(shown.artwork ?: shown.artworkUrl, Modifier.fillMaxSize())
+                val thumb = shown.artwork ?: shown.artworkUrl
+                val svc = remember(shown.app) { nowService(shown.app) }
+                // No picture: the app's logo, so the button never sits empty.
+                if (thumb != null) NowArt(thumb, Modifier.fillMaxSize())
+                else if (svc != null) AppIconImage(svc, shape, Modifier.fillMaxSize())
             }
             Spacer(Modifier.width(8.dp))
         }
@@ -841,7 +898,9 @@ private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, modifier: Modif
             .clip(shape)
             .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
             .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
-            .drawBehind {
+            .drawWithContent {
+                // Over the content, so the light shows on the art too.
+                drawContent()
                 if (glow > 0f) {
                     drawCircle(
                         Brush.radialGradient(
@@ -908,16 +967,16 @@ private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, modifier: Modif
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (now != null) PadNowPlaying(now)
+        if (now != null) PadNowPlaying(now, glow)
         // Quiet hints only: four edge dots and a center ring, no help text. The whole surface is live.
-        // (The top dot steps aside for the title while something plays.)
+        // (The art carries the pad while something plays, so the dots step aside.)
         val hint = Color.White.copy(alpha = 0.18f)
-        listOfNotNull(Alignment.TopCenter.takeIf { now == null }, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
+        if (now == null) listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
             Box(Modifier.align(a).padding(18.dp).size(5.dp).clip(CircleShape).background(hint))
         }
         Box(
             Modifier.size(76.dp).clip(CircleShape)
-                .border(1.5.dp, Color.White.copy(alpha = 0.08f + 0.10f * glow), CircleShape),
+                .border(1.5.dp, Color.White.copy(alpha = (if (now != null) 0.22f else 0.08f) + 0.10f * glow), CircleShape),
         )
     }
 }
