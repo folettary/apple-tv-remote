@@ -200,6 +200,10 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     override suspend fun powerOff() {
         call { it.key("PowerOff") }
         _isOn.value = false
+        // Turned off on purpose: what played before mustn't count as "on" at the next check (a
+        // player still says PowerOn, and "played in the last 30 minutes" would turn it back on,
+        // leaving the status on "On · YouTube" while the pad and the TV are off).
+        playingSeenAt = 0L
         offFront = if (frontKnown) _frontApp.value else UNSET
     }
 
