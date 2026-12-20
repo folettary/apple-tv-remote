@@ -48,7 +48,7 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     /** The TV this link drives; set by the hub when the active TV changes. */
     @Volatile override var entry: TvEntry? = null
         set(v) {
-            if (field?.id != v?.id) { _isOn.value = null; _controlAllowed.value = true; apps = emptyMap(); playingSeenAt = 0L; _frontApp.value = null; frontKnown = false }
+            if (field?.id != v?.id) { saidAsleep = false; offFront = UNSET; _isOn.value = null; _controlAllowed.value = true; apps = emptyMap(); playingSeenAt = 0L; _frontApp.value = null; frontKnown = false }
             field = v
             _status.value = if (v == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
         }
@@ -142,12 +142,19 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         if (info.isTv) _isOn.value = info.isOn
         // A player that says it's asleep (anything but PowerOn, e.g. DisplayOff or Headless when
         // the TV went off) is off, whatever played a moment ago.
-        else if (info.powerMode != null && !info.isOn) { _isOn.value = false; playingSeenAt = 0L }
+        else if (info.powerMode != null && !info.isOn) { _isOn.value = false; playingSeenAt = 0L; saidAsleep = true }
+        // Asleep before and PowerOn now: it was woken (its own remote, the TV's, or a launch).
+        else if (info.isOn && saidAsleep) { _isOn.value = true; saidAsleep = false }
         else if (System.currentTimeMillis() - playingSeenAt < PLAYER_ON_MS) _isOn.value = true
         // What's in front, for the status chip ("On · Netflix", "Home screen"). Only while it's on.
         if (!info.isTv || info.isOn) runCatching { client().activeApp() }
             // The Roku home screen is itself an app ("Roku Dynamic Menu", id 562859): that's "Home screen".
-            .onSuccess { a -> _frontApp.value = a?.takeUnless { isHomeScreen(it) }?.name?.takeIf { it.isNotBlank() }; frontKnown = true }
+            .onSuccess { a ->
+                val now = a?.takeUnless { isHomeScreen(it) }?.name?.takeIf { it.isNotBlank() }
+                // Something else in front since the app turned the player off: someone woke it.
+                if (!info.isTv && _isOn.value == false && offFront != UNSET && now != offFront) _isOn.value = true
+                _frontApp.value = now; frontKnown = true
+            }
         else { _frontApp.value = null; frontKnown = false }
         val e = entry
         if (e != null && ((info.mac != null && e.mac != info.mac) || e.isTv != info.isTv)) {
@@ -156,6 +163,9 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         }
         return info
     }
+
+    /** This player last said it was asleep, so a PowerOn after that means it woke up. */
+    @Volatile private var saidAsleep = false
 
     override suspend fun refreshPower(): Boolean? = refresh()?.isOn ?: _isOn.value
 
@@ -190,7 +200,11 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     override suspend fun powerOff() {
         call { it.key("PowerOff") }
         _isOn.value = false
+        offFront = if (frontKnown) _frontApp.value else UNSET
     }
+
+    /** What was in front when the app turned this player off ([UNSET]: not known). */
+    @Volatile private var offFront: String? = UNSET
 
     override suspend fun waitUntilOn(timeoutMs: Long): Boolean {
         val end = System.currentTimeMillis() + timeoutMs
@@ -211,8 +225,11 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         return call { c -> c.apps() }.filter { it.type == "appl" }.associate { it.id to it.name }.also { apps = it }
     }
 
-    suspend fun launch(appId: String, contentId: String? = null, mediaType: String? = null) =
+    suspend fun launch(appId: String, contentId: String? = null, mediaType: String? = null) {
         call { it.launch(appId, contentId, mediaType) }
+        // Opening an app wakes a player (and the TV with it over HDMI-CEC): it's on now.
+        if (isPlayer) _isOn.value = true
+    }
 
     suspend fun player(): app.tvremote.core.roku.RokuPlayer? = runCatching { client().mediaPlayer() }.getOrNull()
         ?.also { if (it.playing) { playingSeenAt = System.currentTimeMillis(); if (isPlayer) _isOn.value = true } }
@@ -245,6 +262,9 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
 
         /** How long after playback a Roku player still counts as on, and its pause as real. */
         const val PLAYER_ON_MS = 30 * 60_000L
+
+        /** [offFront] when nothing was known. */
+        private const val UNSET = "\u0000unset"
 
         /** The Roku key that does what [button] does on the Siri remote. */
         fun keyFor(button: AtvButton): String = when (button) {

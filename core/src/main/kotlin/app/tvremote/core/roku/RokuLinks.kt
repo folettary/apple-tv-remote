@@ -65,9 +65,12 @@ object RokuLinks {
         if (id.isNullOrBlank()) return null
         val isWatch = serviceId == "netflix" && segs.firstOrNull() == "watch"
         val mediaType = when {
-            episode || (isWatch && series == true) -> "episode"
-            series == false -> "movie"
+            // Netflix on Roku plays a /watch/ id (movie or episode) only as "movie"; "episode" left it
+            // on a loading spinner on Ryan's Rokus (Dec 20). Its /title/ ids open as "series" or "movie".
             isWatch -> "movie"
+            serviceId == "netflix" && episode -> "movie"
+            episode -> "episode"
+            series == false -> "movie"
             series == true -> "series"
             else -> "series"
         }

@@ -1050,8 +1050,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val st = smart
         if (isSmart && st != null) {
             if (st.isOn.value != false) return false
-            // A Roku player only knows it's off because we turned it off; asking it again can't tell.
-            if (!(st === roku && roku.isPlayer)) runCatching { st.refreshPower() }
+            // Asking again also catches a Roku player that was woken since (it says PowerOn after asleep).
+            runCatching { st.refreshPower() }
             if (st.isOn.value != false) return false
             say("${activeName} is off. Press the power button to turn it on.")
             return true
