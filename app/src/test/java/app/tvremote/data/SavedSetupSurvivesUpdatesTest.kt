@@ -60,6 +60,21 @@ class SavedSetupSurvivesUpdatesTest {
         assertEquals(rooms, Prefs(ctx).extraTvs)
     }
 
+    @Test fun vizioPairingIsKeptPerRoomAndGoesWithTheRoom() {
+        val p = Prefs(ctx)
+        val den = p.devices("r9")
+        den.vizioHost = "192.168.1.40:7345"; den.vizioToken = "Zmy0sr8nbk"; den.vizioName = "Den TV"; den.vizioModel = "V505-J09"
+        val again = Prefs(ctx).devices("r9")
+        assertEquals("192.168.1.40:7345", again.vizioHost)
+        assertEquals("Zmy0sr8nbk", again.vizioToken)
+        // Another room, and the Living Room's original keys, see nothing of it.
+        assertEquals(null, Prefs(ctx).living.vizioToken)
+        assertEquals(null, Prefs(ctx).devices("r8").vizioToken)
+        again.clear()
+        assertEquals(null, Prefs(ctx).devices("r9").vizioToken)
+        assertEquals(null, Prefs(ctx).devices("r9").vizioHost)
+    }
+
     @Test fun housesFromBeforeNetworksStillRead() {
         stored("houses", """[{"id":"home","name":"Home"},{"id":"cabin","name":"Cabin"}]""")
         val h = Prefs(ctx).houses

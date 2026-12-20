@@ -155,9 +155,32 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
     }
 }
 
+/** The Vizio beside a stick: whether the TV itself is on (null when the room has none in use). */
+@Composable
+fun vizioState(hub: DeviceHub): DeviceState? {
+    hub.vizio.isOn.collectAsState().value; hub.vizio.status.collectAsState().value
+    hub.poweringOn.collectAsState().value; hub.activeTvId.collectAsState().value
+    return vizioStateNow(hub)
+}
+
+fun vizioStateNow(hub: DeviceHub): DeviceState? {
+    if (!hub.vizioTv) return null
+    val isOn = hub.vizio.isOn.value
+    return when {
+        isOn == true -> DeviceState(Tone.ON, "On")
+        hub.poweringOn.value -> DeviceState(Tone.BUSY, "Turning on…")
+        isOn == false && hub.vizio.status.value == LinkStatus.CONNECTED -> DeviceState(Tone.ASLEEP, "Standby")
+        isOn == false -> DeviceState(
+            Tone.OFF, "Off",
+            why = "The Vizio isn't answering, so it's fully off. To let the app turn it on, set the TV to Quick Start: Settings > System > Power Mode.",
+        )
+        else -> DeviceState(Tone.BUSY, "Checking…")
+    }
+}
+
 /** The room's main device for one-line summaries (notification, tile, room list): its TV, else its Apple TV. */
 fun roomStateNow(hub: DeviceHub): DeviceState? =
-    (if (hub.hasTv) (if (hub.smart != null) smartStateNow(hub) else samsungStateNow(hub)) else null) ?: appleTvStateNow(hub)
+    vizioStateNow(hub) ?: (if (hub.hasTv) (if (hub.smart != null) smartStateNow(hub) else samsungStateNow(hub)) else null) ?: appleTvStateNow(hub)
 
 private fun cantReach(what: String) = DeviceState(
     Tone.PROBLEM, "Can't reach",

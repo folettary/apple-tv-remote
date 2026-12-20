@@ -344,6 +344,26 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
         get() = str("input_method")
         set(v) = put("input_method", v)
 
+    // --------------------------------------------------------------- Vizio
+    /**
+     * A Vizio TV beside a Roku or Fire TV stick: "ip:port" of its SmartCast API. It takes the
+     * room's power and volume, which a stick can only pass on over HDMI-CEC (or not at all).
+     */
+    var vizioHost: String?
+        get() = str("vizio_host")
+        set(v) = put("vizio_host", v)
+    /** The pairing token from the PIN on the TV. Never thrown away except by removing the TV. */
+    var vizioToken: String?
+        get() = str("vizio_token")
+        set(v) = put("vizio_token", v)
+    var vizioName: String?
+        get() = str("vizio_name")
+        set(v) = put("vizio_name", v)
+    /** Its model, to find it again if the router gives it a new address. */
+    var vizioModel: String?
+        get() = str("vizio_model")
+        set(v) = put("vizio_model", v)
+
     // --------------------------------------------------------------- Sonos
     var sonosIp: String?
         get() = str("sonos_ip")
@@ -369,7 +389,7 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
     /** Forgets every device of this room (removing a room). */
     fun clear() {
         listOf("atv_name", "atv_host", "atv_service", "atv_creds", "atv_airplay_creds", "tv_ip", "tv_name", "tv_mac",
-            "tv_ws_token", "tv_ipc_token", "atv_input", "input_method", "sonos_ip", "sonos_name", "apps", "start_vol_log").forEach { put(it, null) }
+            "tv_ws_token", "tv_ipc_token", "atv_input", "input_method", "sonos_ip", "sonos_name", "apps", "start_vol_log", "vizio_host", "vizio_token", "vizio_name", "vizio_model").forEach { put(it, null) }
         startVolume = null
     }
 }
