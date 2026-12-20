@@ -622,7 +622,8 @@ class AirPlayMrp(
     /** When the Apple TV last sent anything on this session. */
     @Volatile var lastMessageAt = 0L; private set
 
-    private fun handle(m: PbMessage) {
+    /** One Media Remote message from the Apple TV. Internal so tests can feed it what the Apple TV sends. */
+    internal fun handle(m: PbMessage) {
         synchronized(seen) { seen.merge(m.int(1)?.toInt() ?: -1, 1, Int::plus) }
         lastMessageAt = System.currentTimeMillis()
         when (m.int(1)) {

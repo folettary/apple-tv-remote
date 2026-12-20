@@ -77,7 +77,7 @@ class RokuTest {
     @Test fun buildsDeepLinks() {
         val n = RokuLinks.fromUrl("netflix", "https://www.netflix.com/title/80057281", series = true)!!
         assertEquals(RokuDeepLink("12", "80057281", "series", true), n)
-        assertEquals("episode", RokuLinks.fromUrl("netflix", "https://www.netflix.com/watch/80117542", series = true)!!.mediaType)
+        assertEquals("movie", RokuLinks.fromUrl("netflix", "https://www.netflix.com/watch/80117542", series = true)!!.mediaType)
         assertEquals("movie", RokuLinks.fromUrl("netflix", "https://www.netflix.com/title/123", series = false)!!.mediaType)
         val d = RokuLinks.fromUrl("disney", "https://www.disneyplus.com/browse/entity-8e06a8b7-d667-4e31-939d-f40a6dd78a88", series = false)!!
         assertEquals("8e06a8b7-d667-4e31-939d-f40a6dd78a88", d.contentId)

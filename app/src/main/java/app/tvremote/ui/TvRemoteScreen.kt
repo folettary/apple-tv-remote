@@ -77,8 +77,8 @@ fun RemotePager(hub: DeviceHub) {
                 EmptyRoom(hub)
                 return@Column
             }
-            // After Play: what's happening on the TV, above whichever remote is showing.
-            StartingCard(hub, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp))
+            // After Play, what's happening on the TV shows inside the touchpad (RemoteScreen), or
+            // as a slim bar over the Samsung d-pad (TvRemoteScreen), so no remote shrinks for it.
             HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 1) { page ->
                 // A mostly up/down drag never slides to the other remote (see SwipeRows.kt).
                 DirectionLockedPage { if (pages[page] == "tv") TvRemoteScreen(hub) else RemoteScreen(hub) }
@@ -108,6 +108,8 @@ fun TvRemoteScreen(hub: DeviceHub) {
         Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        // After Play: what's happening on the TV (this remote has a d-pad, not a touchpad to hold it).
+        StartingBar(hub)
         // Status row: this TV's state and its own power (the TV only), sliding in with the page.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f)) {

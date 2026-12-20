@@ -31,4 +31,33 @@ class SonosClientTest {
         assertTrue(server.takeRequest().body.readUtf8().contains("<DesiredVolume>100</DesiredVolume>"))
         server.shutdown()
     }
+    @Test
+    fun muteAndRoomName() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setBody(soap("<u:GetMuteResponse><CurrentMute>1</CurrentMute></u:GetMuteResponse>")))
+        server.enqueue(MockResponse().setBody(soap("<u:SetMuteResponse/>")))
+        server.enqueue(MockResponse().setBody("<root><device><roomName>Living Room</roomName></device></root>"))
+        server.start()
+        val sonos = SonosClient(server.hostName, server.port)
+
+        assertTrue(sonos.isMuted())
+        sonos.setMuted(false)
+        assertEquals("Living Room", sonos.roomName())
+
+        server.takeRequest()
+        assertTrue(server.takeRequest().body.readUtf8().contains("<DesiredMute>0</DesiredMute>"))
+        assertEquals("/xml/device_description.xml", server.takeRequest().path)
+        server.shutdown()
+    }
+
+    @Test
+    fun aRefusedCallSaysSo() = runBlocking {
+        // A speaker that answers with an error must not read as volume 0 or "not muted".
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.start()
+        val e = runCatching { SonosClient(server.hostName, server.port).volume() }.exceptionOrNull()
+        assertTrue(e is SonosException, "got $e")
+        server.shutdown()
+    }
 }

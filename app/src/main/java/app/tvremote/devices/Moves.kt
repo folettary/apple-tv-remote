@@ -18,8 +18,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Play path. A new room with an Apple TV then also jumps to the exact second.
  *
  * What's on comes from Now Playing, and from what Play last sent in that room ([Launches.Recent]),
- * which is all a Roku or Google TV can tell. When neither names it, the move guesses from My List
- * (the show you watched last on that app) and asks first; with no guess, it opens the same app
+ * which is all a Roku or Google TV can tell. When neither names it, the move offers the few shows
+ * and movies you watched last on that app (from My List) to pick from; with none, it opens the same app
  * so you can pick it from the app's own Continue Watching.
  */
 class RoomMove(private val hub: DeviceHub) {
@@ -37,15 +37,29 @@ class RoomMove(private val hub: DeviceHub) {
         val serviceId: String? = null,
         val positionMs: Long? = null,
         val playing: Boolean = false,
-        /** A best guess from My List: ask before moving. */
-        val guessed: Boolean = false,
+        /** Nothing names what's on: the likely ones from My List, newest first, to pick from before moving. */
+        val choices: List<Choice> = emptyList(),
         val live: Boolean = false,
     ) {
+        val guessed: Boolean get() = choices.isNotEmpty()
+
+        /** This plan with [c] as what's on. */
+        fun with(c: Choice) = copy(title = c.title, ep = c.ep, series = c.ep != null || c.series, option = c.option, choices = emptyList())
+
+        /** Nothing picked: open the app (to pick it from its Continue Watching). */
+        fun appOnly() = copy(title = null, ep = null, series = null, option = null, choices = emptyList())
+
         val serviceName: String? get() = option?.let { if (it.viaHulu) "Disney+" else it.serviceName }
             ?: serviceId?.let { Services.byApiId(it)?.displayName }
 
         /** "Andor · S1 E3", "Inside Out 2". */
         val label: String? get() = title?.let { t -> ep?.let { "$t · S${it.first} E${it.second}" } ?: t }
+    }
+
+    /** One likely title for a move whose TV doesn't say what's on. */
+    data class Choice(val title: String, val ep: Pair<Int, Int>?, val series: Boolean, val option: WatchOption, val poster: String? = null) {
+        /** "S1 E4" or "Movie". */
+        val detail: String get() = ep?.let { "S${it.first} E${it.second}" } ?: if (series) "Show" else "Movie"
     }
 
     private val _busy = MutableStateFlow(false)
@@ -93,8 +107,7 @@ class RoomMove(private val hub: DeviceHub) {
         }
         // Nothing names it (a Roku or Google TV started with its own remote): guess from My List.
         val appId = sid ?: return base
-        val guess = guess(appId) ?: return base
-        return base.copy(title = guess.first, ep = guess.second, series = guess.second != null, option = guess.third, guessed = true)
+        return base.copy(choices = choices(appId))
     }
 
     /** Runs [plan]: pause, turn off the old room, then play in the new one. */
@@ -180,23 +193,24 @@ class RoomMove(private val hub: DeviceHub) {
         pick(a.options, serviceId)
     }.getOrNull()
 
-    /** The show or movie you watched last that's on [serviceId], with the episode you're on. */
-    private suspend fun guess(serviceId: String): Triple<String, Pair<Int, Int>?, WatchOption>? {
+    /** Up to [max] shows and movies you watched last that are on [serviceId], each at the episode you're on. */
+    private suspend fun choices(serviceId: String, max: Int = 3): List<Choice> {
         val lib = hub.library
-        for (t in guessOrder(lib.items.value).take(6)) {
+        val out = mutableListOf<Choice>()
+        for (t in guessOrder(lib.items.value).take(10)) {
+            if (out.size >= max) break
             if (t.isSeries) {
                 val data = runCatching { lib.episodes(t.id, t.imdbId, t.title, allowPaid = false) }.getOrNull() ?: continue
-                val st = lib.status(t, data)
-                val e = guessEpisode(st) ?: continue
+                val e = guessEpisode(lib.status(t, data)) ?: continue
                 val opt = e.options.firstOrNull { sameService(it, serviceId) } ?: continue
-                return Triple(t.title, e.season to e.number, opt)
+                out += Choice(t.title, e.season to e.number, true, opt, t.poster)
             } else {
                 val a = runCatching { hub.availability(t.id, t.imdbId) }.getOrNull() as? DeviceHub.Availability.Streaming ?: continue
                 val opt = a.options.firstOrNull { sameService(it, serviceId) } ?: continue
-                return Triple(t.title, null, opt)
+                out += Choice(t.title, null, false, opt, t.poster)
             }
         }
-        return null
+        return out
     }
 
     companion object {
@@ -215,10 +229,13 @@ class RoomMove(private val hub: DeviceHub) {
             serviceId?.let { s -> options.firstOrNull { sameService(it, s) && (it.included || it.recording) } }
                 ?: options.firstOrNull { it.included && !it.recording }
 
-        /** Watched most recently first; ones never watched here last, newest saved first. Watched-through titles are left out. */
-        fun guessOrder(items: List<SavedTitle>): List<SavedTitle> =
+        /**
+         * Shows and movies alike, watched most recently first (then newest saved). A movie marked
+         * watched only counts if you watched it in the last 2 days (you may be finishing it).
+         */
+        fun guessOrder(items: List<SavedTitle>, now: Long = System.currentTimeMillis()): List<SavedTitle> =
             items.filter { it.lastWatchedAt != null || it.watched.isNotEmpty() }
-                .filter { it.isSeries || MOVIE_KEY !in it.watched }
+                .filter { it.isSeries || MOVIE_KEY !in it.watched || now - (it.lastWatchedAt ?: 0L) < 2 * 24 * 3600_000L }
                 .sortedWith(compareByDescending<SavedTitle> { it.lastWatchedAt ?: 0L }.thenByDescending { it.addedAt })
 
         /**

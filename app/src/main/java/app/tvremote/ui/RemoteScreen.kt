@@ -45,12 +45,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -77,9 +83,12 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
     ) {
         Header(hub, compact)
         SourceBar(hub)
-        if (!compact) NowPlayingStrip(hub)
         Touchpad(
             hub,
+            // Now Playing and the Starting card live inside the pad on the full remote, so the pad
+            // never shrinks for them.
+            if (compact) null else shownNowPlaying(hub),
+            if (compact) null else startingNow(hub),
             if (compact) Modifier.fillMaxWidth().aspectRatio(1.45f)
             else Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp),
         )
@@ -138,98 +147,253 @@ private fun DeviceKeys(hub: DeviceHub) {
 // ------------------------------------------------------------------------ now playing
 
 /**
- * What's on right now, between the inputs and the touchpad; gone when nothing is playing.
- * Roku: the app, play or pause, a progress bar and skip buttons. Apple TV: playing or paused
- * (title, artwork and a seek bar come with the AirPlay connection). Shared with the notification.
+ * What's on right now, or null while nothing is (or while the Starting card speaks for a launch).
+ * The same live answer the notification shows.
  */
 @Composable
-private fun NowPlayingStrip(hub: DeviceHub) {
-    // The same live answer the notification shows.
+private fun shownNowPlaying(hub: DeviceHub): DeviceHub.NowPlaying? {
     val now by hub.nowPlaying.collectAsState()
-    // While the Starting card follows a launch, it speaks for what's on.
-    val launching by hub.launches.launch.collectAsState()
-    // While playing, the position keeps moving between updates so the bar glides.
+    // The Starting card speaks for a launch until the device names what's on.
+    return now.takeIf { startingNow(hub) == null }
+}
+
+/** Where the show is now: keeps moving between updates while it plays, so bars glide and times count. */
+@Composable
+private fun livePosition(n: DeviceHub.NowPlaying): Long? {
     var tick by remember { mutableStateOf(0L) }
-    LaunchedEffect(now) { while (now?.paused == false && now?.positionMs != null) { kotlinx.coroutines.delay(500); tick = System.currentTimeMillis() } }
-    androidx.compose.animation.AnimatedVisibility(
-        visible = now != null && launching == null,
-        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(),
-        exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(),
-    ) {
-        val n = now ?: return@AnimatedVisibility
-        val pos = n.positionNow(maxOf(tick, System.currentTimeMillis()))
-        Column(
-            Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+    LaunchedEffect(n) { while (!n.paused && n.positionMs != null) { delay(500); tick = System.currentTimeMillis() } }
+    return n.positionNow(maxOf(tick, System.currentTimeMillis()))
+}
+
+/** The show's picture: a TV-sent image or an address (shimmer-free fade either way). */
+@Composable
+private fun NowArt(art: Any?, modifier: Modifier, alpha: Float = 1f) {
+    when (art) {
+        null -> Unit
+        is String -> FadeImage(art, null, modifier, alpha = alpha) {}
+        else -> androidx.compose.animation.AnimatedVisibility(
+            remember { androidx.compose.animation.core.MutableTransitionState(false) }.apply { targetState = true },
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // One 44dp spot, art or not: the status dot sits in it until artwork arrives, then the
-                // art fades in over it, so the text beside it never shifts.
-                val art: Any? = n.artwork ?: n.artworkUrl
-                Box(Modifier.size(44.dp).clip(Corners.Small).background(Palette.SurfaceHigh), contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(if (n.paused) Palette.Amber else Palette.Green))
-                    when (art) {
-                        null -> Unit
-                        // Artwork by address: shimmer, then a fade (as posters do).
-                        is String -> FadeImage(art, null, Modifier.fillMaxSize()) {}
-                        // A picture the TV sent: fades in the first time it shows.
-                        else -> androidx.compose.animation.AnimatedVisibility(
-                            remember { androidx.compose.animation.core.MutableTransitionState(false) }.apply { targetState = true },
-                            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)),
-                        ) {
-                            coil.compose.AsyncImage(
-                                model = art, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    // "Playing" gives way to the title in a soft cross-fade when the name comes in.
-                    androidx.compose.animation.Crossfade(n.title ?: if (n.paused) "Paused" else "Playing", animationSpec = androidx.compose.animation.core.tween(220), label = "nowTitle") { t ->
-                        Text(
-                            t,
-                            style = MaterialTheme.typography.titleSmall, color = Palette.Text, maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
-                        )
-                    }
-                    n.subtitle?.let {
-                        Text(
-                            it, style = MaterialTheme.typography.bodySmall, color = Palette.Text, maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
-                        )
-                    }
-                    // The header already names the device: just the app, and Paused when it is.
-                    listOfNotNull(
-                        if (n.title != null && n.paused) "Paused" else null,
-                        n.app?.takeIf { it != n.title },
-                    ).joinToString(" · ").ifBlank { null }?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-                    }
-                }
-                val skips = pos != null && n.canSkip
-                if (skips) RepeatButton(AppIcons.Replay10, "Back", Modifier.size(40.dp)) { hub.skip(-10) }
-                AppIconButton(
-                    if (n.paused) AppIcons.PlayArrow else AppIcons.Pause, if (n.paused) "Play" else "Pause",
-                    size = 44.dp, iconSize = 18.dp, tint = Palette.Background, background = Palette.Text,
-                ) { hub.playPause() }
-                if (skips) RepeatButton(AppIcons.Forward10, "Forward", Modifier.size(40.dp)) { hub.skip(10) }
-            }
-            val dur = n.durationMs
-            // A live channel reports its clock, not a place in a show: say "Live TV" instead of a bar.
-            if (n.live) LiveTag()
-            else if (pos != null && dur != null && dur > 0) SeekBar(pos, dur, n.canSeek) { hub.seekTo(it) }
-            // No length to draw a bar against (Netflix on a Roku sends only the position): say how far in.
-            else if (pos != null && n.device != "Apple TV") Text(
-                "${clockText(pos)} in", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
-            )
-            val ap by hub.airplay.status.collectAsState()
-            if (n.device == "Apple TV" && n.title == null && ap == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING) Text(
-                "For the title and drag-to-seek, pair Now Playing once in Settings > Rooms > ${hub.activeName}.",
-                style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+            coil.compose.AsyncImage(
+                model = art, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = modifier, alpha = alpha,
             )
         }
+    }
+}
+
+/**
+ * Now Playing inside the touchpad, so the pad keeps its full size: the art fills the pad, with
+ * the title, details and progress at the bottom over a dark fade, like a phone's lock screen
+ * player. With no title (a Roku names only the app), the pad takes the app's color and logo.
+ * It is only a picture (nothing here takes touches), so every swipe and tap still goes to the
+ * TV. While a finger is down ([touch] 0..1) the art dims so the light under it shows.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying, touch: Float) {
+    val pos = livePosition(n)
+    val named = nowNamed(n)
+    val svc = remember(n.app) { nowService(n.app) }
+    val art: Any? = if (named) n.wideArtUrl ?: n.artwork ?: n.artworkUrl else null
+    // Paused: the art steps back a little. A finger on the pad: it steps back further.
+    val dim by animateFloatAsState(if (n.paused) 0.55f else 1f, label = "padDim")
+    val artAlpha = dim * (1f - 0.65f * touch)
+    Box(Modifier.matchParentSize()) {
+        if (art != null) {
+            // Under the art until it loads: the app's color, so the pad never flashes empty.
+            Box(Modifier.fillMaxSize().brandWash(svc))
+            NowArt(art, Modifier.fillMaxSize(), alpha = artAlpha)
+        } else {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.5f * touch }.brandWash(svc))
+            // The app's logo (a Roku channel's own icon when it sent one), above the middle.
+            val logoMod = Modifier.align(Alignment.Center).offset(y = (-80).dp).size(68.dp)
+                .graphicsLayer { alpha = 1f - 0.6f * touch }
+            if (n.artwork != null || svc != null) Box(logoMod.clip(Corners.Large)) {
+                if (n.artwork != null) NowArt(n.artwork, Modifier.fillMaxSize())
+                else if (svc != null) AppIconImage(svc, Corners.Large, Modifier.fillMaxSize())
+            }
+        }
+        // The fade the words sit on.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.15f),
+                    0.45f to Color.Black.copy(alpha = 0.25f),
+                    0.78f to Palette.Background.copy(alpha = 0.88f),
+                    1f to Palette.Background.copy(alpha = 0.95f),
+                ),
+            ),
+        )
+    }
+    Column(
+        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 20.dp)
+            .graphicsLayer { alpha = 1f - 0.55f * touch },
+    ) {
+        if (n.paused && named) {
+            PausedTag()
+            Spacer(Modifier.height(8.dp))
+        }
+        val title = if (named) n.title.orEmpty() else if (n.paused) "Paused" else "Playing"
+        androidx.compose.animation.Crossfade(title, animationSpec = androidx.compose.animation.core.tween(220), label = "padTitle") { t ->
+            Text(
+                t, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Palette.Text,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
+            )
+        }
+        // "S2 E7 · Chikhai Bardo · Apple TV+", or just the app.
+        listOfNotNull(n.subtitle?.takeIf { named }, n.app?.takeIf { it != n.title || !named })
+            .joinToString(" · ").ifBlank { null }?.let {
+                Text(
+                    it, style = MaterialTheme.typography.bodyMedium, color = Palette.Text.copy(alpha = 0.85f), maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten().padding(top = 2.dp),
+                )
+            }
+        val dur = n.durationMs
+        when {
+            // A live channel reports its clock, not a place in a show.
+            n.live -> { Spacer(Modifier.height(12.dp)); LiveTag() }
+            pos != null && dur != null && dur > 0 -> {
+                Spacer(Modifier.height(12.dp))
+                val frac = (pos.toFloat() / dur).coerceIn(0f, 1f)
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(Corners.Pill).background(Color.White.copy(alpha = 0.18f))) {
+                    Box(Modifier.fillMaxWidth(frac).height(4.dp).clip(Corners.Pill).background(Color.White))
+                }
+                Row(Modifier.padding(top = 6.dp)) {
+                    Text(clockText(pos), style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.8f), modifier = Modifier.weight(1f))
+                    Text("-" + clockText((dur - pos).coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.8f))
+                }
+            }
+            // No length to draw a bar against (Netflix on a Roku sends only the position).
+            pos != null && n.device != "Apple TV" -> Text(
+                "${clockText(pos)} in", style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.8f),
+                modifier = Modifier.padding(top = 10.dp),
+            )
+        }
+    }
+}
+
+/** Whether the device named what's on (a Roku or an app that names nothing gives only the app). */
+private fun nowNamed(n: DeviceHub.NowPlaying): Boolean = !n.title.isNullOrBlank() && n.title != n.app
+
+/** The streaming app behind an app or package name, for its color and logo. */
+internal fun nowService(appName: String?): app.tvremote.core.search.StreamingService? =
+    app.tvremote.core.search.AppMatch.serviceId(appName)?.let { app.tvremote.core.search.Services.byApiId(it) }
+
+/** The app's color glowing from the upper middle into the pad's dark, or a quiet grey when the app is unknown. */
+internal fun Modifier.brandWash(svc: app.tvremote.core.search.StreamingService?): Modifier {
+    val c = svc?.let { runCatching { Color(android.graphics.Color.parseColor(it.colorHex)) }.getOrNull() }
+        ?.takeIf { it != Color.Black } ?: Palette.SurfaceHighest
+    return drawBehind {
+        drawRect(Color(0xFF151518))
+        drawRect(
+            Brush.radialGradient(
+                0f to c.copy(alpha = 0.75f), 0.5f to c.copy(alpha = 0.30f), 1f to Color.Transparent,
+                center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.28f), radius = size.maxDimension,
+            ),
+        )
+    }
+}
+
+/** "❚❚ PAUSED" over the title while paused. */
+@Composable
+private fun PausedTag() {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(Palette.Amber.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(AppIcons.Pause, null, tint = Palette.Amber, modifier = Modifier.size(10.dp))
+        Spacer(Modifier.width(5.dp))
+        Text("PAUSED", style = TagText, color = Palette.Amber)
+    }
+}
+
+/**
+ * The show's picture in the top row while something plays (a status dot until the art comes in).
+ * Tap it for the full player: big art, drag-to-seek, the 10 second skips and Play/Pause.
+ */
+@Composable
+private fun NowPlayingButton(hub: DeviceHub) {
+    val n = shownNowPlaying(hub)
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = n != null,
+        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandHorizontally(),
+        exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkHorizontally(),
+    ) {
+        val shown = n ?: return@AnimatedVisibility
+        val shape = RoundedCornerShape(12.dp)
+        Row {
+            Box(
+                Modifier.size(40.dp).clip(shape).background(Palette.SurfaceHigh)
+                    .border(1.5.dp, (if (shown.paused) Palette.Amber else Palette.Green).copy(alpha = 0.8f), shape)
+                    .clickable { Haptics.click(); open = true }
+                    .semantics { contentDescription = "Now playing"; role = androidx.compose.ui.semantics.Role.Button },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(if (shown.paused) Palette.Amber else Palette.Green))
+                val thumb = shown.artwork ?: shown.artworkUrl
+                val svc = remember(shown.app) { nowService(shown.app) }
+                // No picture: the app's logo, so the button never sits empty.
+                if (thumb != null) NowArt(thumb, Modifier.fillMaxSize())
+                else if (svc != null) AppIconImage(svc, shape, Modifier.fillMaxSize())
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+    }
+    // When the show ends, the player closes with it.
+    LaunchedEffect(n == null) { if (n == null) open = false }
+    if (open && n != null) NowPlayingSheet(hub, n) { open = false }
+}
+
+/** The full player, from the picture in the top row. */
+@Composable
+private fun NowPlayingSheet(hub: DeviceHub, n: DeviceHub.NowPlaying, onClose: () -> Unit) {
+    val pos = livePosition(n)
+    AppSheet(null, onDismiss = onClose) {
+        val art: Any? = n.wideArtUrl ?: n.artwork ?: n.artworkUrl
+        if (art != null) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(Corners.Card).background(Palette.SurfaceHigh)) {
+            NowArt(art, Modifier.fillMaxSize())
+        }
+        Spacer(Modifier.height(4.dp))
+        androidx.compose.animation.Crossfade(n.title ?: if (n.paused) "Paused" else "Playing", animationSpec = androidx.compose.animation.core.tween(220), label = "sheetTitle") { t ->
+            Text(
+                t, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
+            )
+        }
+        n.subtitle?.let {
+            Text(
+                it, style = MaterialTheme.typography.bodyMedium, color = Palette.Text, maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
+            )
+        }
+        listOfNotNull(if (n.title != null && n.paused) "Paused" else null, n.app?.takeIf { it != n.title }, hub.activeName)
+            .joinToString(" · ").let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+        val dur = n.durationMs
+        Spacer(Modifier.height(6.dp))
+        if (n.live) LiveTag()
+        else if (pos != null && dur != null && dur > 0) SeekBar(pos, dur, n.canSeek) { hub.seekTo(it) }
+        // No length to draw a bar against (Netflix on a Roku sends only the position): say how far in.
+        else if (pos != null && n.device != "Apple TV") Text("${clockText(pos)} in", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+        val skips = pos != null && n.canSkip
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (skips) RepeatButton(AppIcons.Replay10, "Back", Modifier.size(52.dp)) { hub.skip(-10) }
+            AppIconButton(
+                if (n.paused) AppIcons.PlayArrow else AppIcons.Pause, if (n.paused) "Play" else "Pause",
+                size = 64.dp, iconSize = 26.dp, tint = Palette.Background, background = Palette.Text,
+            ) { hub.playPause() }
+            if (skips) RepeatButton(AppIcons.Forward10, "Forward", Modifier.size(52.dp)) { hub.skip(10) }
+        }
+        val ap by hub.airplay.status.collectAsState()
+        if (n.device == "Apple TV" && n.title == null && ap == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING) Text(
+            "For the title and drag-to-seek, pair Now Playing once in Settings > Rooms > ${hub.activeName}.",
+            style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
+        )
     }
 }
 
@@ -316,10 +480,13 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
     val atvState = if (roku) null else appleTvState(hub)
     val tvLabel = if (smartTv != null) smartName else "TV"
     val tvState = if (!hub.hasTv) null else if (smartTv != null) smartState(hub) else samsungState(hub)
+    // Beside a stick, the Vizio says whether the TV itself is on.
+    val vizioTvState = vizioState(hub)
     @Composable fun chips() {
         if (tvState == null && atvState == null) DeviceChip("Not set up", Palette.TextDim, "")
         // In an Apple TV room the TV comes first, as before; on its own a smart TV is the only chip.
         tvState?.let { DeviceStatusChip(hub, tvLabel, it) }
+        vizioTvState?.let { DeviceStatusChip(hub, "Vizio", it) }
         atvState?.let { DeviceStatusChip(hub, "Apple TV", it) }
         if (smartTv != null && hub.isRoku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
     }
@@ -331,6 +498,7 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
             val chipScroll = rememberScrollState()
             Row(Modifier.weight(1f).keepsSideSwipes(chipScroll).horizontalScroll(chipScroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
             Spacer(Modifier.width(8.dp))
+            NowPlayingButton(hub)
             AppsButton(hub); Spacer(Modifier.width(8.dp))
             PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
         }
@@ -538,7 +706,7 @@ private fun TvSwitcher(
                 if (plan.guessed) asking = plan else hub.moves.run(plan)
             }
         }
-        asking?.let { plan -> MoveGuessDialog(hub, plan, onDismiss = { asking = null }) }
+        asking?.let { plan -> MoveChoicesDialog(hub, plan, onDismiss = { asking = null }) }
         if (open) AppSheet(if (playTarget) "Play in" else "Rooms", onDismiss = { open = false }) {
             val currentState = (if (hub.hasTv) (if (hub.smart != null) smartState(hub) else samsungState(hub)) else null) ?: appleTvState(hub)
             groups.forEach { (house, rooms) ->
@@ -589,26 +757,33 @@ object MoveSheet {
 }
 
 /**
- * The room's TV doesn't say what's on (a Roku or Google TV started with its own remote), so the
- * move guessed from My List: the show you watched last on that app, at the episode you're on.
- * Yes moves it; No opens the same app in the new room to pick it from Continue Watching.
+ * The room's TV doesn't say what's on (a Roku or Google TV started with its own remote): the
+ * shows and movies you watched last on that app, to pick one. Something else opens the same app
+ * in the new room, to pick it from the app's own Continue Watching.
  */
 @Composable
-private fun MoveGuessDialog(hub: DeviceHub, plan: app.tvremote.devices.RoomMove.Plan, onDismiss: () -> Unit) {
-    val app = plan.serviceName ?: "the app"
+private fun MoveChoicesDialog(hub: DeviceHub, plan: app.tvremote.devices.RoomMove.Plan, onDismiss: () -> Unit) {
+    val service = plan.serviceName ?: "the app"
     AppDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Move ${plan.label ?: "it"}?") },
+        title = { Text("What's playing?") },
         text = {
-            Text(
-                "${hub.roomName(plan.from)} doesn't say what's playing. Your last show on $app is ${plan.label}. " +
-                    "If it's something else, $app opens in ${hub.roomName(plan.to)} so you can pick it from Continue Watching.",
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${hub.roomName(plan.from)} doesn't say. Your latest on $service:")
+                plan.choices.forEach { c ->
+                    SheetRow(
+                        title = c.title, subtitle = c.detail,
+                        leading = {
+                            Box(Modifier.size(width = 34.dp, height = 48.dp).clip(Corners.Small).background(Palette.SurfaceHighest)) {
+                                c.poster?.let { FadeImage(it, null, Modifier.fillMaxSize()) {} }
+                            }
+                        },
+                    ) { onDismiss(); hub.moves.run(plan.with(c)) }
+                }
+            }
         },
-        confirmButton = { AppButton("Yes, move it", onClick = { onDismiss(); hub.moves.run(plan) }) },
-        dismissButton = {
-            AppButton("Something else", onClick = { onDismiss(); hub.moves.run(plan.copy(title = null, ep = null, series = null, option = null, guessed = false)) })
-        },
+        confirmButton = { AppButton("Something else", onClick = { onDismiss(); hub.moves.run(plan.appOnly()) }) },
+        dismissButton = { AppButton("Cancel", onClick = onDismiss) },
     )
 }
 
@@ -715,7 +890,7 @@ internal fun InputMenuButton(onClick: () -> Unit) {
  * A soft light follows your finger so you can see where you are.
  */
 @Composable
-private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
+private fun Touchpad(hub: DeviceHub, now: DeviceHub.NowPlaying?, starting: Starting?, modifier: Modifier) {
     val view = LocalView.current
     val haptics = hub.prefs.haptics
     fun tick() { if (haptics) Haptics.tick() }
@@ -726,10 +901,13 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
 
     Box(
         modifier
+            .testTag("touchpad")
             .clip(shape)
             .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
             .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
-            .drawBehind {
+            .drawWithContent {
+                // Over the content, so the light shows on the art too.
+                drawContent()
                 if (glow > 0f) {
                     drawCircle(
                         Brush.radialGradient(
@@ -796,14 +974,29 @@ private fun Touchpad(hub: DeviceHub, modifier: Modifier) {
             },
         contentAlignment = Alignment.Center,
     ) {
+        // After Play, the Starting card; once the show is on, Now Playing in the same place.
+        val mode = when { starting != null -> 1; now != null -> 2; else -> 0 }
+        var lastStarting by remember { mutableStateOf<Starting?>(null) }
+        if (starting != null) lastStarting = starting
+        var lastNow by remember { mutableStateOf<DeviceHub.NowPlaying?>(null) }
+        if (now != null) lastNow = now
+        androidx.compose.animation.Crossfade(mode, Modifier.matchParentSize(), animationSpec = androidx.compose.animation.core.tween(260), label = "padMode") { m ->
+            Box(Modifier.fillMaxSize()) {
+                when (m) {
+                    1 -> (starting ?: lastStarting)?.let { PadStarting(hub, it, glow) }
+                    2 -> (now ?: lastNow)?.let { PadNowPlaying(it, glow) }
+                }
+            }
+        }
         // Quiet hints only: four edge dots and a center ring, no help text. The whole surface is live.
+        // (The art carries the pad while something plays or starts, so the dots step aside.)
         val hint = Color.White.copy(alpha = 0.18f)
-        listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
+        if (mode == 0) listOf(Alignment.TopCenter, Alignment.BottomCenter, Alignment.CenterStart, Alignment.CenterEnd).forEach { a ->
             Box(Modifier.align(a).padding(18.dp).size(5.dp).clip(CircleShape).background(hint))
         }
         Box(
             Modifier.size(76.dp).clip(CircleShape)
-                .border(1.5.dp, Color.White.copy(alpha = 0.08f + 0.10f * glow), CircleShape),
+                .border(1.5.dp, Color.White.copy(alpha = (if (mode != 0) 0.22f else 0.08f) + 0.10f * glow), CircleShape),
         )
     }
 }
