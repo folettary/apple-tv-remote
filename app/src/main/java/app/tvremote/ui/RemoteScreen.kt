@@ -465,13 +465,13 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
     val atvState = if (roku) null else appleTvState(hub)
     val tvLabel = if (smartTv != null) smartName else "TV"
     val tvState = if (!hub.hasTv) null else if (smartTv != null) smartState(hub) else samsungState(hub)
-    // Beside a stick, the Vizio says whether the TV itself is on.
-    val vizioTvState = vizioState(hub)
+    // Beside a stick, the Vizio or LG says whether the TV itself is on.
+    val panelTvState = panelState(hub)
     @Composable fun chips() {
         if (tvState == null && atvState == null) DeviceChip("Not set up", Palette.TextDim, "")
         // In an Apple TV room the TV comes first, as before; on its own a smart TV is the only chip.
         tvState?.let { DeviceStatusChip(hub, tvLabel, it) }
-        vizioTvState?.let { DeviceStatusChip(hub, "Vizio", it) }
+        panelTvState?.let { DeviceStatusChip(hub, hub.tvPanel?.brand ?: "TV", it) }
         atvState?.let { DeviceStatusChip(hub, "Apple TV", it) }
         if (smartTv != null && hub.isRoku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
     }

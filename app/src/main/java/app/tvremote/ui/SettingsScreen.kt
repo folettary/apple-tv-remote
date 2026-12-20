@@ -268,7 +268,7 @@ fun SettingsScreen(hub: DeviceHub) {
 // ------------------------------------------------------------------------ rooms
 
 internal fun deviceName(kind: String) = when (kind) {
-    "appletv" -> "Apple TV"; "samsung" -> "Samsung TV"; "roku" -> "Roku TV"; "googletv" -> "Google TV"; "firetv" -> "Fire TV"; "vizio" -> "Vizio TV"; "sonos" -> "Sonos"; else -> kind
+    "appletv" -> "Apple TV"; "samsung" -> "Samsung TV"; "roku" -> "Roku TV"; "googletv" -> "Google TV"; "firetv" -> "Fire TV"; "vizio" -> "Vizio TV"; "lg" -> "LG TV"; "sonos" -> "Sonos"; else -> kind
 }
 
 /**
@@ -425,6 +425,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         if (rokuTv?.kind == "googletv") GoogleTvCard(hub, id, rokuTv, active)
         if (entry?.kind == "firetv") FireTvCard(hub, id, entry, active)
         if ("vizio" in devices) VizioCard(hub, id, active)
+        if ("lg" in devices) LgCard(hub, id, active)
         if ("sonos" in devices) SonosCard(hub, id, active)
 
         Group {
@@ -1014,9 +1015,26 @@ private fun VizioCard(hub: DeviceHub, roomId: String, active: Boolean) {
         info = "The app turns this TV on and off and changes its volume directly. The Roku or Fire TV stick plugged into it still does everything else. " +
             "To turn it on from off, the TV needs Quick Start (Settings > System > Power Mode).",
     ) {
-        if (active && !hub.vizioTv) Note("Add the Roku or Fire TV stick to this room too. Until then the Vizio isn't used.")
+        if (active && hub.tvPanel !== hub.vizio) Note("Add the Roku or Fire TV stick to this room too. Until then the Vizio isn't used.")
         if (active && status == LinkStatus.OFFLINE) Note("If it doesn't answer while off, turn on Quick Start on the TV: Settings > System > Power Mode.")
         AppButton("Pair again", style = ButtonStyle.Secondary, small = true) { AddTv.openVizio(hub, roomId) }
+    }
+}
+
+@Composable
+private fun LgCard(hub: DeviceHub, roomId: String, active: Boolean) {
+    val d = hub.prefs.devices(roomId)
+    val status by hub.lg.status.collectAsState()
+    DeviceCard(
+        d.lgName ?: "LG TV", statusWords(status, active), "LG TV", AppIcons.Tv,
+        info = "The app turns this TV on and off and changes its volume directly, and sees when it's turned off with its own remote. " +
+            "The Roku or Fire TV stick plugged into it still does everything else. To turn it on from off, the TV needs Turn on via Wi-Fi and Quick Start+.",
+    ) {
+        if (active && "vizio" in hub.devicesIn(roomId)) Note("This room also has a Vizio TV paired, which takes power and volume instead. Remove one of them.")
+        else if (active && hub.tvPanel !== hub.lg) Note("Add the Roku or Fire TV stick to this room too. Until then the LG isn't used.")
+        if (active && status == LinkStatus.OFFLINE) Note("If it doesn't answer while off, turn on Quick Start+ on the TV: Settings > General > Additional Settings.")
+        if (d.lgMacs.isEmpty()) Note("The app can't wake it from off yet. Turn the TV on once with its remote while the app is open.")
+        AppButton("Pair again", style = ButtonStyle.Secondary, small = true) { AddTv.openLg(hub, roomId) }
     }
 }
 
