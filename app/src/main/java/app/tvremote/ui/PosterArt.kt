@@ -91,7 +91,8 @@ private fun PosterFallback(title: String, modifier: Modifier) {
             textAlign = TextAlign.Center,
             maxLines = if (small) 1 else 4,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.align(Alignment.Center).padding(horizontal = (w / 12f).dp),
+            // Stand-in art for a poster that did not load, so a long title may end in "…" here.
+            modifier = Modifier.align(Alignment.Center).mayShorten().padding(horizontal = (w / 12f).dp),
         )
     }
 }
