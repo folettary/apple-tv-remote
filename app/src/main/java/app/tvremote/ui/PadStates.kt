@@ -190,6 +190,7 @@ internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, comp
         },
         line = when {
             s.busy -> null
+            s.state.note != null -> "${s.state.note} Tap the pad to wake ${the(s.name)}."
             s.state.why != null -> "Tap the pad to try turning it on."
             else -> "Tap the pad to turn it on."
         },

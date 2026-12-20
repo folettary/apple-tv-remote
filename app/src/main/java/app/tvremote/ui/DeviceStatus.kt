@@ -38,7 +38,8 @@ import app.tvremote.devices.LinkStatus
  */
 enum class Tone { ON, IDLE, ASLEEP, OFF, BUSY, PROBLEM }
 
-data class DeviceState(val tone: Tone, val word: String, val detail: String? = null, val why: String? = null) {
+/** [note]: a line the remote's pad shows under this state (not in the chip). */
+data class DeviceState(val tone: Tone, val word: String, val detail: String? = null, val why: String? = null, val note: String? = null) {
     val color: Color get() = when (tone) {
         Tone.ON -> Palette.Green
         Tone.IDLE -> Palette.Green.copy(alpha = 0.6f)
@@ -144,7 +145,11 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
         true -> if (st.screensaver.value) DeviceState(Tone.IDLE, "Screensaver") else DeviceState(Tone.ON, "On", detail = front)
         false -> when {
             // Answering with its screen off: power wakes it at once.
-            status == LinkStatus.CONNECTED -> DeviceState(Tone.ASLEEP, if (fire) "Asleep" else "Standby")
+            status == LinkStatus.CONNECTED -> DeviceState(
+                Tone.ASLEEP, if (fire) "Asleep" else "Standby",
+                // A TV that ignored the Fire TV's "off" in the setup test (it just shows No Signal).
+                note = if (fire && hub.fireTv.entry?.cecPowerOff == false) "This TV stays on when the Fire TV sleeps. Turn it off with its own remote." else null,
+            )
             // A sleeping Fire TV still answers, so silence means a real problem.
             fire -> cantReach("Fire TV")
             google -> DeviceState(
