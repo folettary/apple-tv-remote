@@ -181,6 +181,26 @@ class Discovery(private val context: Context) {
         }
     }
 
+    /**
+     * LG webOS TVs answer SSDP for their second-screen service; their UPnP description gives the
+     * name set on the TV and the model. Only TVs that are on (or in Quick Start+) answer.
+     */
+    suspend fun lgTvs(timeoutMs: Int = 2500): List<FoundLg> = withMulticast {
+        coroutineScope {
+            Ssdp.search(app.tvremote.core.lg.LgClient.SSDP_TARGET, timeoutMs).map { dev ->
+                async {
+                    val xml = dev.location?.let { loc ->
+                        withContext(Dispatchers.IO) {
+                            runCatching { LanHttp.client.newCall(Request.Builder().url(loc).build()).execute().use { it.body?.string() } }.getOrNull()
+                        }
+                    }.orEmpty()
+                    fun tag(t: String) = Regex("<$t>([^<]*)</$t>").find(xml)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+                    FoundLg(dev.ip, tag("friendlyName"), tag("modelName") ?: tag("modelNumber"))
+                }
+            }.awaitAll()
+        }
+    }
+
     /** Roku players and TVs answer SSDP for "roku:ecp". */
     suspend fun rokus(timeoutMs: Int = 2500): List<FoundRoku> = withMulticast {
         coroutineScope {

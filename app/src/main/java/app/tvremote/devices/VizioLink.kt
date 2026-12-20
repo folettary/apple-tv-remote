@@ -26,16 +26,19 @@ data class FoundVizio(val host: String, val info: VizioInfo) {
  * a Roku stick not at all). Plain HTTPS per command, like Roku, so nothing to keep alive. The
  * stick stays the room's player: the remote, apps and Play still go to it.
  */
-class VizioLink(private val dpNow: () -> DevicePrefs, private val discovery: Discovery, private val deviceId: () -> String) {
+class VizioLink(private val dpNow: () -> DevicePrefs, private val discovery: Discovery, private val deviceId: () -> String) : TvPanel {
     private val _isOn = MutableStateFlow<Boolean?>(null)
     /** Whether the Vizio's screen is on; null until it has answered. */
-    val isOn: StateFlow<Boolean?> = _isOn
+    override val isOn: StateFlow<Boolean?> = _isOn
 
     private val _status = MutableStateFlow(LinkStatus.OFFLINE)
-    val status: StateFlow<LinkStatus> = _status
+    override val status: StateFlow<LinkStatus> = _status
+
+    override val brand = "Vizio"
+    override val wakeHelp = "The Vizio isn't answering, so it's fully off. To let the app turn it on, set the TV to Quick Start: Settings > System > Power Mode."
 
     /** The room changed: forget what the last room's TV said. */
-    fun reset() { _isOn.value = null; _status.value = if (dpNow().vizioToken == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE }
+    override fun reset() { _isOn.value = null; _status.value = if (dpNow().vizioToken == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE }
 
     private val name: String get() = dpNow().vizioName ?: "The Vizio TV"
 
@@ -75,21 +78,21 @@ class VizioLink(private val dpNow: () -> DevicePrefs, private val discovery: Dis
         return match.host
     }
 
-    suspend fun powerOn() {
+    override suspend fun powerOn() {
         call { it.powerOn() }
         _isOn.value = true
     }
 
-    suspend fun powerOff() {
+    override suspend fun powerOff() {
         call { it.powerOff() }
         _isOn.value = false
     }
 
-    suspend fun volumeStep(up: Boolean) = call { it.volumeStep(up) }
-    suspend fun mute() = call { it.muteToggle() }
+    override suspend fun volumeStep(up: Boolean) = call { it.volumeStep(up) }
+    override suspend fun mute() = call { it.muteToggle() }
 
     /** Asks the TV whether its screen is on. Null when it can't be reached (a TV without Quick Start drops off the network when off). */
-    suspend fun refreshPower(): Boolean? {
+    override suspend fun refreshPower(): Boolean? {
         if (dpNow().vizioToken == null) return null
         // No search for a new address here: this runs every 15 s, and a TV in Eco mode is simply off.
         val on = runCatching { client().isOn() }.getOrNull()
