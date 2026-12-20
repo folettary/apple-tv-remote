@@ -90,7 +90,7 @@ class SavedSetupSurvivesUpdatesTest {
         assertEquals(null, again.vizioToken)
         again.clear()
         assertEquals(null, Prefs(ctx).devices("r7").lgKey)
-        assertEquals(emptyList(), Prefs(ctx).devices("r7").lgMacs)
+        assertEquals(emptyList<String>(), Prefs(ctx).devices("r7").lgMacs)
     }
 
     @Test fun housesFromBeforeNetworksStillRead() {
