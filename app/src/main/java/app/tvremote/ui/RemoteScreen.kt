@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -192,7 +193,20 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
     val dim by animateFloatAsState(if (n.paused) 0.55f else 1f, label = "padDim")
     val artAlpha = dim * (1f - 0.65f * touch)
     Box(Modifier.matchParentSize()) {
-        if (art != null) {
+        // A small picture with no name to look up a sharp one (HBO Max mid-movie sends a
+        // thumbnail): stretched, it looks blurry. A soft blur of it fills the pad instead, with
+        // the picture crisp at its own size in the middle.
+        val small = !named && art is ByteArray && remember(art) { smallArt(art) }
+        if (art != null && small) {
+            Box(Modifier.fillMaxSize().brandWash(svc))
+            Box(Modifier.fillMaxSize().testTag("pad-art")) {
+                NowArt(art, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.2f; scaleY = 1.2f }.blur(28.dp), alpha = artAlpha * 0.55f)
+            }
+            Box(
+                Modifier.align(Alignment.TopCenter).padding(top = 34.dp).height(200.dp).aspectRatio(artRatio(art))
+                    .clip(Corners.Large).testTag("pad-poster"),
+            ) { NowArt(art, Modifier.fillMaxSize(), alpha = 1f - 0.6f * touch) }
+        } else if (art != null) {
             // Under the art until it loads: the app's color, so the pad never flashes empty.
             Box(Modifier.fillMaxSize().brandWash(svc))
             Box(Modifier.fillMaxSize().testTag("pad-art")) { NowArt(art, Modifier.fillMaxSize(), alpha = artAlpha) }
@@ -264,6 +278,20 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
         }
     }
 }
+
+/** Width and height of a picture the device sent, without decoding it. */
+private fun artSize(bytes: ByteArray): Pair<Int, Int>? {
+    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+    return if (o.outWidth > 0 && o.outHeight > 0) o.outWidth to o.outHeight else null
+}
+
+/** Too small to fill the pad sharply (the pad is about 1080 px wide on a phone). */
+internal fun smallArt(bytes: ByteArray): Boolean = (artSize(bytes)?.first ?: 0) < SMALL_ART_PX
+
+internal const val SMALL_ART_PX = 600
+
+private fun artRatio(bytes: ByteArray): Float = artSize(bytes)?.let { (w, h) -> (w.toFloat() / h).coerceIn(0.5f, 1.8f) } ?: (2f / 3f)
 
 /** Whether the device named what's on (a Roku or an app that names nothing gives only the app). */
 internal fun nowNamed(n: DeviceHub.NowPlaying): Boolean = !n.title.isNullOrBlank() && n.title != n.app

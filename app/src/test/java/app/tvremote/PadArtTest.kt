@@ -38,17 +38,23 @@ import org.robolectric.annotation.GraphicsMode
 class PadArtTest {
     @get:Rule val compose = createComposeRule()
 
-    /** A 300 x 450 picture, as an Apple TV sends it. */
-    private val picture: ByteArray by lazy {
-        val bmp = android.graphics.Bitmap.createBitmap(300, 450, android.graphics.Bitmap.Config.ARGB_8888)
+    private fun png(w: Int, h: Int): ByteArray {
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
         android.graphics.Canvas(bmp).drawColor(android.graphics.Color.rgb(180, 120, 60))
-        java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        return java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
-    private fun appleTv(title: String?) = DeviceHub.NowPlaying(
+    /** A 300 x 450 thumbnail, as HBO Max sends mid-movie. */
+    private val picture: ByteArray by lazy { png(300, 450) }
+    /** A full-size picture. */
+    private val bigPicture: ByteArray by lazy { png(1280, 720) }
+
+    private fun appleTv(title: String?, art: ByteArray = picture) = DeviceHub.NowPlaying(
         device = "Apple TV", paused = false, app = "HBO Max", positionMs = 3_904_000, durationMs = 6_457_000,
-        title = title, artwork = picture, canSeek = true, contentArt = true,
+        title = title, artwork = art, canSeek = true, contentArt = true,
     )
+
+    private fun posters() = compose.onAllNodesWithTag("pad-poster", useUnmergedTree = true).fetchSemanticsNodes().size
 
     private fun show(n: DeviceHub.NowPlaying) {
         compose.mainClock.autoAdvance = false
@@ -77,12 +83,26 @@ class PadArtTest {
         show(appleTv("Meet the Parents"))
         assertArtFillsPad()
         assertTrue("The title shows", hasText("Meet the Parents"))
+        assertEquals("A named title fills the pad (its sharp art is looked up)", 0, posters())
     }
 
-    /** Ryan's screenshot: HBO Max with no name. The Apple TV's picture is still the whole pad. */
-    @Test fun unnamedAppleTvArtStillFillsThePad() {
+    /**
+     * Ryan's screenshots: HBO Max with no name and a thumbnail. The pad is still all picture (a
+     * soft blur of it), with the thumbnail crisp at its own size, never stretched.
+     */
+    @Test fun unnamedSmallArtFillsThePadWithACrispPoster() {
         show(appleTv(null))
         assertArtFillsPad()
+        assertEquals("One crisp poster", 1, posters())
+        val (w, h) = sizeOf("pad-poster")
+        assertTrue("Poster ${w}x${h}dp", h in 190f..210f && w in 120f..145f)
+    }
+
+    /** A full-size picture with no name fills the pad as it is. */
+    @Test fun unnamedBigArtFillsThePad() {
+        show(appleTv(null, bigPicture))
+        assertArtFillsPad()
+        assertEquals("No poster over a full-size picture", 0, posters())
     }
 
     /** A Roku names only the app and sends the channel's icon: that stays a logo, not the pad. */
