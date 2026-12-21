@@ -44,12 +44,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class FtvStep { PREP, FIND, ALLOW, CEC, POWER, VOLUME, DONE }
+private enum class FtvStep { PREP, FIND, ALLOW, REMOTE, CEC, POWER, VOLUME, DONE }
 
 /**
  * Guided Fire TV setup for a room: turn on ADB debugging, find the Fire TV, allow this phone on
  * the TV, set up HDMI-CEC, then test that power and volume reach the TV. Each step checks its own
- * result and has a way out. [startAt] "allow" skips to approving the phone again; "cec" to the tests.
+ * result and has a way out. [startAt] "allow" skips to approving the phone again; "cec" to the tests, "remote" to the PIN for faster buttons.
  */
 @Composable
 fun FireTvWizard(hub: DeviceHub, roomId: String, startAt: String? = null, onFinished: (added: Boolean) -> Unit) {
@@ -58,6 +58,7 @@ fun FireTvWizard(hub: DeviceHub, roomId: String, startAt: String? = null, onFini
         mutableStateOf(
             when {
                 startAt == "cec" && existing != null -> FtvStep.CEC
+                startAt == "remote" && existing != null -> FtvStep.REMOTE
                 startAt == "allow" && existing != null -> FtvStep.ALLOW
                 else -> FtvStep.PREP
             },
@@ -71,7 +72,8 @@ fun FireTvWizard(hub: DeviceHub, roomId: String, startAt: String? = null, onFini
             FtvStep.PREP -> onFinished(saved)
             FtvStep.FIND -> step = FtvStep.PREP
             FtvStep.ALLOW -> if (startAt == "allow") onFinished(saved) else step = FtvStep.FIND
-            FtvStep.CEC -> if (startAt == "cec") onFinished(saved) else step = FtvStep.ALLOW
+            FtvStep.REMOTE -> if (startAt == "remote") onFinished(saved) else step = FtvStep.ALLOW
+            FtvStep.CEC -> if (startAt == "cec") onFinished(saved) else step = FtvStep.REMOTE
             FtvStep.POWER -> step = FtvStep.CEC
             FtvStep.VOLUME -> step = FtvStep.POWER
             FtvStep.DONE -> onFinished(saved)
@@ -96,8 +98,11 @@ fun FireTvWizard(hub: DeviceHub, roomId: String, startAt: String? = null, onFini
                         AllowFireTvStep(addr, hub, onBack = { step = FtvStep.FIND }) { serial, model ->
                             hub.setRoomFireTv(roomId, addr, serial, model)
                             saved = true
-                            step = if (startAt == "allow") FtvStep.DONE else FtvStep.CEC
+                            step = if (startAt == "allow") FtvStep.DONE else FtvStep.REMOTE
                         }
+                    }
+                    FtvStep.REMOTE -> ip?.let { addr ->
+                        FireTvRemoteStep(addr, hub, roomId) { if (startAt == "remote") onFinished(saved) else step = FtvStep.CEC }
                     }
                     FtvStep.CEC -> FireTvCecStep { step = FtvStep.POWER }
                     FtvStep.POWER -> FireTvPowerStep(hub, roomId) { step = FtvStep.VOLUME }
@@ -258,6 +263,56 @@ private fun AllowFireTvStep(ip: String, hub: DeviceHub, onBack: () -> Unit, onAl
             )
             Primary("Try again") { attempt++ }
             Secondary("Pick a different Fire TV", onClick = onBack)
+        }
+    }
+}
+
+/**
+ * The PIN for the Fire TV's own remote service (the one Amazon's phone app uses), which takes
+ * button presses much faster than ADB. Optional: without it every button still works, slower.
+ */
+@Composable
+private fun FireTvRemoteStep(ip: String, hub: DeviceHub, roomId: String, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var attempt by remember { mutableIntStateOf(0) }
+    var stage by remember { mutableStateOf("asking") } // asking, pin, checking, failed, paired
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(attempt) {
+        stage = "asking"; pin = ""
+        runCatching { hub.fireTv.showRemotePin(ip) }
+            .onSuccess { stage = "pin" }
+            .onFailure { error = "The Fire TV didn't show a PIN (${it.message}). Make sure it's awake, then try again."; stage = "failed" }
+    }
+
+    Title("Make the buttons fast", "The Fire TV has a quicker way to take button presses, the one Amazon's phone app uses. It asks for a PIN once.")
+    error?.let { Problem(it) }
+    when (stage) {
+        "asking" -> Working("Asking the Fire TV for a PIN…")
+        "checking" -> Working("Checking the PIN…")
+        "pin" -> {
+            Text("A PIN is on the TV now. Type it here.")
+            TextInput(pin, { v -> pin = v.filter { it.isDigit() }.take(8) }, "PIN", KeyboardType.NumberPassword)
+            Primary("Pair", enabled = pin.length >= 4) {
+                stage = "checking"; error = null
+                scope.launch {
+                    runCatching { hub.fireTv.checkRemotePin(ip, pin) }
+                        .onSuccess { hub.setFireTvRemote(roomId, it); stage = "paired" }
+                        .onFailure { error = it.message ?: "Pairing didn't work."; pin = ""; stage = "pin" }
+                }
+            }
+            Secondary("Show a new PIN") { error = null; attempt++ }
+            Secondary("Skip, keep the slower way", onClick = onDone)
+        }
+        "failed" -> {
+            Primary("Try again") { error = null; attempt++ }
+            Secondary("Skip, keep the slower way", onClick = onDone)
+        }
+        else -> {
+            Success("The buttons are paired")
+            Text("Arrows, OK, Back, Home and Menu now go the fast way. If it's ever unavailable, the app uses the slower way by itself.", color = Palette.TextDim)
+            Primary("Continue", onClick = onDone)
         }
     }
 }

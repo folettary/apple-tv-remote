@@ -957,9 +957,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Makes the Fire TV at [ip] (approved by "Add a device") the smart device of [roomId]. */
     fun setRoomFireTv(roomId: String, ip: String, serial: String?, model: String?) {
-        prefs.updateTv(roomId) { it.copy(kind = "firetv", ip = ip, serial = serial, mac = null, model = model) }
+        prefs.updateTv(roomId) { 
+            // Set up again: the same Fire TV keeps its remote's token, another one needs its own PIN.
+            val token = it.remoteToken?.takeIf { _ -> it.kind == "firetv" && serial != null && it.serial == serial }
+            it.copy(kind = "firetv", ip = ip, serial = serial, mac = null, model = model, remoteToken = token)
+        }
         syncActiveTv()
         fireTv.ensure()
+    }
+
+    /** Saves the token the room's Fire TV gave for its PIN: buttons then go through its own remote service. */
+    fun setFireTvRemote(roomId: String, token: String) {
+        prefs.updateTv(roomId) { it.copy(remoteToken = token) }
+        syncActiveTv()
     }
 
     /** Saves what the setup test found: whether the TV follows the Fire TV's (or Roku's) volume and power. */
@@ -979,7 +989,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             "sonos" -> { d.sonosIp = null; d.sonosName = null }
             "vizio" -> { d.vizioHost = null; d.vizioToken = null; d.vizioName = null; d.vizioModel = null; vizio.reset() }
             "lg" -> { d.lgHost = null; d.lgKey = null; d.lgName = null; d.lgModel = null; d.lgMacs = emptyList(); lg.reset() }
-            "roku", "googletv", "firetv" -> prefs.updateTv(roomId) { it.copy(kind = "room", ip = "", serial = null, mac = null, model = null, cecVolume = null, cecPowerOff = null, offKey = null, cecPowerOn = null, isTv = null) }
+            "roku", "googletv", "firetv" -> prefs.updateTv(roomId) { it.copy(kind = "room", ip = "", serial = null, mac = null, model = null, cecVolume = null, cecPowerOff = null, offKey = null, cecPowerOn = null, isTv = null, remoteToken = null) }
         }
         links(roomId).let { l -> l.appleTv.reset(); l.tv.reset(); l.sonos.reset(); l.airplay.stop() }
         syncActiveTv()

@@ -974,6 +974,8 @@ private fun FireTvCard(hub: DeviceHub, roomId: String, entry: TvEntry, active: B
             Note("The Fire TV no longer allows this phone.", Palette.Amber)
             AppButton("Approve again", small = true) { AddTv.openFireTv(hub, roomId, "allow") }
         } else {
+            if (entry.remoteToken == null) Note("Buttons can react much faster after you type a PIN from the TV once.")
+            AppButton(if (entry.remoteToken == null) "Make buttons faster" else "Pair buttons again", style = if (entry.remoteToken == null) ButtonStyle.Primary else ButtonStyle.Secondary, small = true) { AddTv.openFireTv(hub, roomId, "remote") }
             AppButton("Test power & volume", style = ButtonStyle.Secondary, small = true) { AddTv.openFireTv(hub, roomId, "cec") }
         }
     }

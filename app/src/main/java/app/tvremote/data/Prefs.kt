@@ -287,6 +287,8 @@ data class TvEntry(
     val isTv: Boolean? = null,
     /** The house this room is in. */
     val house: String = HOME,
+    /** Fire TV: the token its own remote service gave for the PIN (null: buttons go over ADB). Never thrown away except with the Fire TV. */
+    val remoteToken: String? = null,
 ) {
     fun inputLabel(input: String): String = inputLabels[input] ?: input.removePrefix("Input").replace("HDMI", "HDMI ")
 }

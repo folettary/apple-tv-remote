@@ -54,7 +54,7 @@ class SavedSetupSurvivesUpdatesTest {
         val rooms = listOf(
             TvEntry("r1", "roku", "Bedroom", "10.0.0.2", serial = "S", inputLabels = mapOf("InputHDMI2" to "Xbox"), cecVolume = true, cecPowerOff = false, cecPowerOn = true, isTv = false, house = "cabin"),
             TvEntry("r2", "googletv", "Office", "10.0.0.3", serial = "svc", mac = "aa:bb"),
-            TvEntry("r3", "firetv", "Basement", "10.0.0.4", serial = "G07", model = "AFTMM", cecVolume = false, offKey = 26),
+            TvEntry("r3", "firetv", "Basement", "10.0.0.4", serial = "G07", model = "AFTMM", cecVolume = false, offKey = 26, remoteToken = "tok"),
         )
         p.extraTvs = rooms
         assertEquals(rooms, Prefs(ctx).extraTvs)
