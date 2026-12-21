@@ -67,6 +67,13 @@ class MyListShotsTest {
             settle(2_500)
             shot("0${i + 2}-all-scroll$i")
         }
+        // See all on Start watching.
+        runCatching { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("See all Start watching"))[0].performClick() }
+        settle(3_000)
+        shot("08-see-all-start")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle(2_000)
+        shot("09-after-back")
         runCatching { compose.onAllNodesWithText("Shows", useUnmergedTree = true)[0].performClick() }
         settle(3_000)
         shot("10-shows-top")
@@ -105,7 +112,7 @@ class MyListShotsApp : TvRemoteApp() {
             125935 to "Abbott Elementary", 1667 to "Saturday Night Live", 2224 to "The Daily Show", 2734 to "Law & Order: Special Victims Unit",
             14658 to "Survivor", 59941 to "The Tonight Show Starring Jimmy Fallon",
             107113 to "Only Murders in the Building", 95396 to "Severance", 136315 to "The Bear", 615 to "Futurama",
-            95480 to "Slow Horses", 157741 to "Landman", 250307 to "The Pitt", 105248 to "Hacks",
+            95480 to "Slow Horses", 157741 to "Landman", 250307 to "The Pitt", 105248 to "Cyberpunk: Edgerunners",
             83867 to "Andor", 106379 to "Fallout", 136311 to "Shrinking", 1399 to "Game of Thrones",
             124364 to "From", 100088 to "The Last of Us", 117488 to "Yellowjackets", 111803 to "The White Lotus", 76479 to "The Boys",
             67070 to "Fleabag", 1396 to "Breaking Bad", 97546 to "Ted Lasso",
