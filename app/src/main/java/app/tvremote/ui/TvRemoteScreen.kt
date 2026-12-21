@@ -112,6 +112,7 @@ fun TvRemoteScreen(hub: DeviceHub) {
     // While the TV is off its inputs and buttons step away and the pad takes their room; they
     // rise back into view as it turns on (the same as every remote).
     val away = controlsAway(hub, pad, PadKind.TV)
+    val animate = powerMotion(hub, PadKind.TV)
     val gap = 18.dp
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
         // Status row: this TV's state and its own power (the TV only), sliding in with the page.
@@ -123,14 +124,14 @@ fun TvRemoteScreen(hub: DeviceHub) {
                 if (state != null) DeviceStatusChip(hub, st?.kindName ?: "TV", state)
                 else DeviceChip("TV", Palette.TextDim, "Not set up")
             }
-            AwayPower(away) {
+            AwayPower(away, animate) {
                 PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn the TV off") { hub.tvPower(false) } else hub.tvPower(true) }
             }
         }
 
         // The same input bar as the Apple TV remote, with the TV's own Input menu pinned at the end.
         // (A Fire TV can't change the TV's input, so it has no bar.)
-        if (!hub.tvIsFire) AwayBar(away) {
+        if (!hub.tvIsFire) AwayBar(away, animate) {
             Column {
                 Spacer(Modifier.height(gap))
                 InputBar(
@@ -144,8 +145,8 @@ fun TvRemoteScreen(hub: DeviceHub) {
         // The pad, as on every remote; here its sides are the arrow keys and the middle is OK.
         Touchpad(hub, PadKind.TV, Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp), state = pad)
 
-        ArriveBlock(away) {
-            val a = List(7) { arrival(it, 7) }
+        ArriveBlock(away, animate) {
+            val a = List(7) { arrival(it, 7, animate) }
             Column(Modifier.padding(top = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
                 // The TV's own extra keys, where the Roku keeps ✱ and replay.
                 Row(a[0].fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
