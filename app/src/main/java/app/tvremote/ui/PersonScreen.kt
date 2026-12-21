@@ -246,8 +246,8 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
     // Only the poster's corners are rounded: a rounded clip on the whole tile cut off the first
     // letter of the caption's last line.
     Column(modifier.tactile(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp), onClick = onClick)) {
-        // The same poster as Discover: nothing on the art, and a blurred foot under it with the
-        // In My List check, the $ for rent or buy, and the logos of your apps that have it.
+        // The same poster as Discover: the In My List check on its corner, and a blurred foot under
+        // it with the $ for rent or buy and the logos of your apps that have it.
         val avail by androidx.compose.runtime.produceState(hub.knownAvailability(show.id), show.id) {
             if (value == null) value = runCatching { hub.availability(show.id, show.imdbId) }.getOrNull()
         }
@@ -257,9 +257,9 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
             else -> emptyList()
         }
         Column(Modifier.fillMaxWidth().clip(Corners.Control).background(Palette.SurfaceHigh)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) { PosterArt(show.poster, show.title, Modifier.fillMaxSize()) }
+            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) { PosterArt(show.poster, show.title, Modifier.fillMaxSize()); if (inList) InListCorner() }
             PosterFoot(
-                show.poster, options = apps, inList = inList,
+                show.poster, options = apps,
                 paid = { PaidStampFor(hub, show.id, show.imdbId, known = avail?.let(app.tvremote.devices.DeviceHub::isPaid) ?: false, inFoot = true) },
             )
         }

@@ -680,7 +680,7 @@ internal val PosterGap = 6.dp
 private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val app = hit.included.firstOrNull()
     val date = hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }
-    // Already in My List? A green check at the start of the foot says so without opening it.
+    // Already in My List? A green check on the poster's corner says so without opening it.
     val saved by hub.library.items.collectAsState()
     val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
     WarmWhenShown(hit.show.id, hit.show.isSeries)
@@ -689,6 +689,7 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLon
         .combinedClickable(onLongClick = onLongClick, onLongClickLabel = "More", onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
+            if (inList) InListCorner()
         }
         // Paying is a way to watch it (or the only way it's coming): the same $ as My List. A
         // Coming soon movie headed to your app but out to rent now gets it beside the app's logo.
@@ -700,7 +701,6 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLon
             badge = if (date == null) null else hit.season?.let { "S$it" } ?: if (hit.show.isSeries) "NEW" else null,
             options = hit.included,
             paid = { PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) },
-            inList = inList,
         )
     }
 }

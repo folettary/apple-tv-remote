@@ -135,6 +135,19 @@ fun InListCheck(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier
     }
 }
 
+/**
+ * "Already in My List" on a poster's top corner (Discover, actor pages): the same green check,
+ * a little larger and ringed in black so it reads on any art. It sits on the art so the foot's
+ * room stays for the date and the app logos.
+ */
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.InListCorner() {
+    Box(
+        Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(2.dp),
+    ) { InListCheck(20.dp) }
+}
+
 /** The words in a foot, on a small solid tag: blue for arriving soon, dark for everything else. */
 @Composable
 fun FootTag(text: String, color: Color, modifier: Modifier = Modifier, compact: Boolean = false) {
