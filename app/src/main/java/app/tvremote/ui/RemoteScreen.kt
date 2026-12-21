@@ -171,7 +171,8 @@ private fun NowArt(art: Any?, modifier: Modifier, alpha: Float = 1f) {
 /**
  * Now Playing inside the touchpad, so the pad keeps its full size: the art fills the pad, with
  * the title, details and progress at the bottom over a dark fade, like a phone's lock screen
- * player. With no title (a Roku names only the app), the pad takes the app's color and logo.
+ * player. With no title and no picture of what's on (a Roku names only the app), the pad takes
+ * the app's color and logo.
  * It is only a picture (nothing here takes touches), so every swipe and tap still goes to the
  * TV. While a finger is down ([touch] 0..1) the art dims so the light under it shows.
  */
@@ -180,7 +181,13 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
     val pos = livePosition(n)
     val named = nowNamed(n)
     val svc = remember(n.app) { nowService(n.app) }
-    val art: Any? = if (named) n.wideArtUrl ?: n.artwork ?: n.artworkUrl else null
+    // The device's own picture of what's on (Apple TV) fills the pad even when the app names
+    // nothing; a Roku's channel icon is only a logo.
+    val art: Any? = when {
+        named -> n.wideArtUrl ?: n.artwork ?: n.artworkUrl
+        n.contentArt -> n.artwork ?: n.artworkUrl
+        else -> null
+    }
     // Paused: the art steps back a little. A finger on the pad: it steps back further.
     val dim by animateFloatAsState(if (n.paused) 0.55f else 1f, label = "padDim")
     val artAlpha = dim * (1f - 0.65f * touch)
@@ -188,13 +195,13 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
         if (art != null) {
             // Under the art until it loads: the app's color, so the pad never flashes empty.
             Box(Modifier.fillMaxSize().brandWash(svc))
-            NowArt(art, Modifier.fillMaxSize(), alpha = artAlpha)
+            Box(Modifier.fillMaxSize().testTag("pad-art")) { NowArt(art, Modifier.fillMaxSize(), alpha = artAlpha) }
         } else {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.5f * touch }.brandWash(svc))
             // The app's logo (a Roku channel's own icon when it sent one), above the middle.
             val logoMod = Modifier.align(Alignment.Center).offset(y = (-80).dp).size(68.dp)
                 .graphicsLayer { alpha = 1f - 0.6f * touch }
-            if (n.artwork != null || svc != null) Box(logoMod.clip(Corners.Large)) {
+            if (n.artwork != null || svc != null) Box(logoMod.clip(Corners.Large).testTag("pad-logo")) {
                 if (n.artwork != null) NowArt(n.artwork, Modifier.fillMaxSize())
                 else if (svc != null) AppIconImage(svc, Corners.Large, Modifier.fillMaxSize())
             }
@@ -259,7 +266,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
 }
 
 /** Whether the device named what's on (a Roku or an app that names nothing gives only the app). */
-private fun nowNamed(n: DeviceHub.NowPlaying): Boolean = !n.title.isNullOrBlank() && n.title != n.app
+internal fun nowNamed(n: DeviceHub.NowPlaying): Boolean = !n.title.isNullOrBlank() && n.title != n.app
 
 /** The streaming app behind an app or package name, for its color and logo. */
 internal fun nowService(appName: String?): app.tvremote.core.search.StreamingService? =

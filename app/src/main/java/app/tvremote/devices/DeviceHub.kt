@@ -263,6 +263,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val canSeek: Boolean = false,
         /** A wide, full-size picture (TMDB backdrop or episode still) for the phone's media card. */
         val wideArtUrl: String? = null,
+        /**
+         * The device's own picture of what's on (Apple TV), not an app icon (a Roku channel's):
+         * it fills the touchpad even when the app names nothing.
+         */
+        val contentArt: Boolean = false,
     ) {
         /**
          * A live channel (YouTube TV): the position it reports is the channel's clock (13:38:55),
@@ -288,7 +293,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             app == other.app && positionMs == other.positionMs && durationMs == other.durationMs &&
             positionAtMs == other.positionAtMs && title == other.title && subtitle == other.subtitle &&
             (artwork?.size ?: -1) == (other.artwork?.size ?: -1) && artworkUrl == other.artworkUrl && canSeek == other.canSeek &&
-            wideArtUrl == other.wideArtUrl
+            wideArtUrl == other.wideArtUrl && contentArt == other.contentArt
 
         override fun hashCode() = listOf(device, paused, app, positionMs, title).hashCode()
     }
@@ -391,6 +396,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 artworkUrl = a.artworkUrl ?: if (a.artwork == null) (match?.first?.poster ?: sent?.poster ?: title?.let { posterForPlaying(it) }) else null,
                 canSeek = a.durationS != null,
                 wideArtUrl = wideArtFor(match?.first?.title ?: title, season, episode),
+                contentArt = a.artwork != null || a.artworkUrl != null,
             )
         }
         // Something's on but AirPlay has no details: make sure its session is up (no-op if it is).
@@ -414,9 +420,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             val seen = pokes.value
             val room = _activeTvId.value
             val np = runCatching { playingNow() }.getOrNull()?.let { fresh ->
-                // An app that drops its title mid-show (HBO Max) keeps the name it had.
-                val kept = named?.takeIf { it.first == room }?.second?.let { keepName(fresh, it) } ?: fresh
-                if (kept.hasName) named = room to kept
+                // An app that drops its title mid-show (HBO Max) keeps the name it had. After the
+                // app restarts (an update mid-movie), the name saved for this room stands in.
+                val before = named?.takeIf { it.first == room }?.second
+                val kept = before?.let { keepName(fresh, it) }
+                    ?: savedName(room)?.let { keepSavedName(fresh, it) } ?: fresh
+                if (kept.hasName) {
+                    if (before == null || !sameItem(before, kept) || System.currentTimeMillis() - nameSavedAt > 30_000) saveName(room, kept)
+                    named = room to kept
+                }
                 kept
             }
             // The Apple TV names what's playing: a saved title playing there counts as watched now,
@@ -453,6 +465,18 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             wideArtUrl = fresh.wideArtUrl ?: before.wideArtUrl,
         )
     }
+
+    private var nameSavedAt = 0L
+
+    private fun sameItem(a: NowPlaying, b: NowPlaying) = a.title == b.title && a.subtitle == b.subtitle && a.app == b.app
+
+    /** Saves [n]'s name for [room], so a restart mid-show (an update) still knows what's on. */
+    private fun saveName(room: String, n: NowPlaying) {
+        nameSavedAt = System.currentTimeMillis()
+        prefs.setLastNamed(room, NowPlayingName.of(n).encode())
+    }
+
+    private fun savedName(room: String): NowPlayingName? = prefs.lastNamed(room)?.let { NowPlayingName.decode(it) }
 
     private val playingEpisodes = java.util.concurrent.ConcurrentHashMap<String, Pair<SavedTitle, EpisodeItem>?>()
     private val episodeLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()

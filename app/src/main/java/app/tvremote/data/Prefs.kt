@@ -232,6 +232,10 @@ class Prefs(context: Context) {
     fun resendNeeded(key: String): Boolean = sp.getBoolean("resend_$key", false)
     fun setResendNeeded(key: String, needed: Boolean) = sp.edit().putBoolean("resend_$key", needed).apply()
     /** A service's app icon URL (TMDB's logo), kept once found. */
+    /** What last played in a room, by name (Now Playing keeps it across a restart). */
+    fun lastNamed(roomId: String): String? = str("nowname_$roomId")
+    fun setLastNamed(roomId: String, v: String) = sp.edit().putString("nowname_$roomId", v).apply()
+
     fun iconUrl(serviceId: String): String? = str("logo_$serviceId")
     fun setIconUrl(serviceId: String, url: String) = sp.edit().putString("logo_$serviceId", url).apply()
 
