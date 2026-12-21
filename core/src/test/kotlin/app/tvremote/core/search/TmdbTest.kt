@@ -100,6 +100,20 @@ class TmdbTest {
     }
 
     @Test
+    fun inTheatersOnlyUntilItsOutDigitally() {
+        val today = java.time.LocalDate.parse("2026-12-21")
+        val opened = listOf(TmdbReleaseDate(1, "2026-12-14T00:00:00.000Z"), TmdbReleaseDate(3, "2026-12-18T00:00:00.000Z"))
+        assertEquals(java.time.LocalDate.parse("2026-12-18"), Tmdb.theatricalSince(opened, today))
+        // Out to rent or buy already: no longer only in theaters.
+        assertNull(Tmdb.theatricalSince(opened + TmdbReleaseDate(4, "2026-12-20T00:00:00.000Z"), today))
+        // A digital date still to come doesn't count yet.
+        assertEquals(java.time.LocalDate.parse("2026-12-18"), Tmdb.theatricalSince(opened + TmdbReleaseDate(4, "2027-02-01T00:00:00.000Z"), today))
+        // Not open yet, or opened long ago.
+        assertNull(Tmdb.theatricalSince(listOf(TmdbReleaseDate(3, "2027-01-09")), today))
+        assertNull(Tmdb.theatricalSince(listOf(TmdbReleaseDate(3, "2025-03-01")), today))
+    }
+
+    @Test
     fun theatricalMovieWithNoAppComesToRentOrBuy() {
         val today = java.time.LocalDate.parse("2026-12-14")
         val digger = listOf(TmdbReleaseDate(3, "2026-10-02T00:00:00.000Z"), TmdbReleaseDate(4, "2026-12-29T00:00:00.000Z"))

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -74,6 +75,12 @@ data class SavedTitle(
      * them, before). Null when it already was when first checked. Puts it first in its row for a week.
      */
     val readyAt: Long? = null,
+    /** A movie's running time in minutes, from TMDB (0: TMDB has none). Null until looked up. */
+    val runtime: Int? = null,
+    /** A movie that's only in theaters: the day it opened there ("2026-12-18"). Null otherwise. */
+    val theatersSince: String? = null,
+    /** When [theatersSince] was last checked (epoch ms); checked at most once a day. */
+    val theatersCheckedAt: Long? = null,
 ) {
     /** Since when you record it; before this field existed, the day YouTube TV support shipped. */
     val recordingSince: LocalDate get() = recordedSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: RECORDING_SHIPPED
@@ -343,7 +350,7 @@ class Library(context: Context, private val hub: DeviceHub) {
         // Seen arriving: it wasn't watchable on your apps last time, and now it is.
         if (before != null && !watchable(before) && watchable(a)) {
             val now = System.currentTimeMillis()
-            save(_items.value.map { if (it.id == t.id) it.copy(readyAt = now) else it })
+            saveWith { l -> l.map { if (it.id == t.id) it.copy(readyAt = now) else it } }
         }
         if (before != a) {
             movieSnaps[t.id] = a
@@ -352,11 +359,41 @@ class Library(context: Context, private val hub: DeviceHub) {
         return a
     }
 
+    /**
+     * A saved movie's running time (looked up once) and, while it's on none of your apps
+     * ([nowhere]), whether it's in theaters (checked at most once a day). Kept with the title, so
+     * My List shows both at once next time.
+     */
+    suspend fun refreshMovieFacts(t: SavedTitle, nowhere: Boolean) {
+        if (t.isSeries) return
+        val runtime = t.runtime ?: hub.movieRuntime(t.id)
+        val now = System.currentTimeMillis()
+        val check = nowhere && (t.theatersCheckedAt == null || now - t.theatersCheckedAt > 24 * 3600_000L)
+        val checked = if (check) hub.inTheatersSince(t.id) else null
+        val since = when {
+            !nowhere -> null
+            checked != null -> checked.firstOrNull()?.toString()
+            else -> t.theatersSince
+        }
+        val checkedAt = if (checked != null) now else t.theatersCheckedAt
+        if (runtime == t.runtime && since == t.theatersSince && checkedAt == t.theatersCheckedAt) return
+        saveWith { l -> l.map { if (it.id == t.id) it.copy(runtime = runtime, theatersSince = since, theatersCheckedAt = checkedAt) else it } }
+    }
+
     private fun load(): List<SavedTitle> =
         runCatching { json.decodeFromString<List<SavedTitle>>(sp.getString("items", "[]")!!) }.getOrDefault(emptyList())
 
     private fun save(list: List<SavedTitle>) {
         _items.value = list
+        sp.edit().putString("items", json.encodeToString(list)).apply()
+    }
+
+    /**
+     * Changes the saved list from whatever it is at that moment (compare-and-set), so a change made
+     * off the main thread never writes back an older list over one you just made (a watched mark).
+     */
+    private fun saveWith(change: (List<SavedTitle>) -> List<SavedTitle>) {
+        val list = _items.updateAndGet(change)
         sp.edit().putString("items", json.encodeToString(list)).apply()
     }
 
@@ -516,14 +553,14 @@ class Library(context: Context, private val hub: DeviceHub) {
     fun setWatched(alias: String, keys: Collection<String>, watched: Boolean) {
         val id = byId(alias)?.id ?: alias
         val now = System.currentTimeMillis()
-        save(
-            _items.value.map {
+        saveWith { l ->
+            l.map {
                 if (it.id != id) it else it.copy(
                     watched = if (watched) it.watched + keys else it.watched - keys.toSet(),
                     lastWatchedAt = if (watched) now else it.lastWatchedAt,
                 )
-            },
-        )
+            }
+        }
     }
 
     /**
