@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.core.animateFloat
@@ -32,8 +34,14 @@ import coil.compose.AsyncImage
  * the title set on it, so a missing poster still reads as that title and never as a hole.
  */
 @Composable
-fun PosterArt(url: String?, title: String, modifier: Modifier = Modifier, alpha: Float = 1f) {
-    FadeImage(url, title, modifier, alpha) { PosterFallback(title, Modifier.fillMaxSize().alpha(alpha)) }
+fun PosterArt(url: String?, title: String, modifier: Modifier = Modifier, alpha: Float = 1f, track: Boolean = true) {
+    // Remembers where it sits, so a title opened from it can grow out of it (TitleFlight).
+    val placed = if (track && url != null) {
+        modifier.then(Modifier.onGloballyPositioned { PosterSpots.put(url, it.boundsInWindow()) })
+    } else {
+        modifier
+    }
+    FadeImage(url, title, placed, alpha) { PosterFallback(title, Modifier.fillMaxSize().alpha(alpha)) }
 }
 
 /**

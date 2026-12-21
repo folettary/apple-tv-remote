@@ -44,6 +44,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.using
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
@@ -286,8 +294,16 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         }
         item(key = "header") {
             Row(Modifier.padding(horizontal = 20.dp).testTag("section:header")) {
-                Box(Modifier.width(110.dp).aspectRatio(2f / 3f).clip(Corners.Control).background(Palette.SurfaceHigh)) {
-                    PosterArt(posterUrl, ref.title, Modifier.fillMaxSize())
+                val posterSpot = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                // Scrolled away or closed: no poster spot for a flight to come from.
+                androidx.compose.runtime.DisposableEffect(Unit) { onDispose { TitleFlight.target.value = null } }
+                FlyToMyListOnSave(savedTitle != null, posterSpot, posterUrl)
+                Box(
+                    Modifier.width(110.dp).aspectRatio(2f / 3f).flightSource(posterSpot)
+                        .onGloballyPositioned { TitleFlight.target.value = it.boundsInWindow() }
+                        .clip(Corners.Control).background(Palette.SurfaceHigh),
+                ) {
+                    PosterArt(posterUrl, ref.title, Modifier.fillMaxSize(), track = false)
                     // Paying is a way to watch it: the same $ as My List, Discover and search.
                     if (open) {
                         val paidHere = if (!ref.isSeries) upcoming?.let(DeviceHub::isPaid) ?: (movieOptions.isNotEmpty() && movieOptions.none { it.included })
@@ -521,6 +537,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             title = ref.title,
                             // A still that failed to load isn't offered (no empty box, no row that shrinks).
                             still = ep.still?.takeIf { it !in badStills },
+                            upNext = behind && ep.key == hero?.key,
                         )
                         val offer = markEarlier
                         if (offer != null && offer.first == ep.key) MarkEarlierBar(offer.second, onDismiss = { markEarlier = null }) {
@@ -566,7 +583,7 @@ fun SaveButton(saved: Boolean, onClick: () -> Unit) {
         Modifier.tactile(RoundedCornerShape(50), onClick = onClick).background(if (saved) Palette.SurfaceHigh else Palette.Text).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (saved) AppIcons.Check else AppIcons.Add, null, tint = if (saved) Palette.Text else Palette.Background, modifier = Modifier.size(18.dp))
+        SaveIcon(saved, tint = if (saved) Palette.Text else Palette.Background, size = 18.dp)
         Spacer(Modifier.width(6.dp))
         Text(if (saved) "In My List" else "My List", color = if (saved) Palette.Text else Palette.Background, style = MaterialTheme.typography.labelLarge)
     }
@@ -618,14 +635,24 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
     ) {
         LabelAndPill(
             label = { Text(label, style = SectionLabel) },
-            pill = if (left > 0) ({ Badge("$left TO WATCH") }) else if (ep.isNew && note == null) ({ Badge("NEW") }) else null,
+            pill = if (left > 0) ({ RollingCount(left) { Badge("$it TO WATCH") } }) else if (ep.isNew && note == null) ({ Badge("NEW") }) else null,
             modifier = Modifier.fillMaxWidth(),
         )
         // In full: a long title wraps ("S1 E1 · Chapter One: The Vanishing of Will Byers").
-        Text("${ep.code} · ${ep.title}", style = MaterialTheme.typography.titleMedium)
+        // Marking it watched brings the next one: its title rises into place.
+        androidx.compose.animation.AnimatedContent(
+            "${ep.code} · ${ep.title}",
+            transitionSpec = {
+                (androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(340, easing = Motion.Glide)) { it / 2 } + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, delayMillis = 60))) togetherWith
+                    (androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(200)) { -it / 3 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))) using androidx.compose.animation.SizeTransform(clip = false)
+            },
+            label = "heroTitle",
+        ) { Text(it, style = MaterialTheme.typography.titleMedium) }
         if (progress != null && progress.airedCount > 0) {
-            // How far behind: a bar and "3 of 15 watched · newest out is S2 E5".
-            val done = (progress.watchedCount.toFloat() / progress.airedCount).coerceIn(0f, 1f)
+            // How far behind: a bar and "3 of 15 watched · newest out is S2 E5". The bar glides when it changes.
+            val done by androidx.compose.animation.core.animateFloatAsState(
+                (progress.watchedCount.toFloat() / progress.airedCount).coerceIn(0f, 1f), androidx.compose.animation.core.tween(700, easing = Motion.Glide), label = "heroDone",
+            )
             Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)).background(Palette.SurfaceHighest)) {
                 Box(Modifier.fillMaxWidth(done).fillMaxHeight().clip(RoundedCornerShape(50)).background(Palette.Accent))
             }
@@ -793,11 +820,32 @@ fun Badge(text: String) {
 @Composable
 fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
     val p = rememberPress()
+    // Pressing Play sends a band of light across the button as it hands off to the TV.
+    val sweep = remember { androidx.compose.animation.core.Animatable(1f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val motionOn = rememberMotionOn()
     Row(
         // At least 52dp, taller when large text wraps "Play on Paramount+" to a second line.
         Modifier.playDim().press(p).fillMaxWidth().heightIn(min = 52.dp).clip(Corners.Card)
             .background(if (opt.included) Palette.Text else Palette.SurfaceHighest)
-            .pressClick(p, onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp),
+            .drawWithContent {
+                drawContent()
+                val v = sweep.value
+                if (v < 1f) {
+                    val band = size.width * 0.45f
+                    val x = -band + (size.width + band * 2f) * v
+                    drawRect(
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            listOf(androidx.compose.ui.graphics.Color.Transparent, Palette.Accent.copy(alpha = 0.35f), androidx.compose.ui.graphics.Color.Transparent),
+                            startX = x - band, endX = x + band,
+                        ),
+                    )
+                }
+            }
+            .pressClick(p) {
+                if (motionOn) scope.launch { sweep.snapTo(0f); sweep.animateTo(1f, androidx.compose.animation.core.tween(520, easing = Motion.Glide)) }
+                onClick()
+            }.padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ServiceBadge(opt, 32)
@@ -920,8 +968,11 @@ private fun EpisodeRow(
     hub: DeviceHub,
     title: String,
     still: String? = ep.still,
+    upNext: Boolean = false,
 ) {
     var expanded by remember(ep.key, startExpanded) { mutableStateOf(startExpanded) }
+    // The next one to watch wears a soft blue outline, which moves on when you mark it watched.
+    val lit by androidx.compose.animation.core.animateFloatAsState(if (upNext) 1f else 0f, androidx.compose.animation.core.tween(420, easing = Motion.Glide), label = "upNext")
     var choosing by remember(ep.key) { mutableStateOf(false) }
     val best = if (ep.aired) ep.options.firstOrNull() else null
     hub.prefs.changes.collectAsState().value
@@ -930,7 +981,9 @@ private fun EpisodeRow(
     // Prime Video, showed nothing there in build 297).
     val listable = ep.aired && shownOptions(ep.options, hub.prefs.hidePaidWhenMine).isNotEmpty()
     Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(12.dp),
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Card).background(Palette.Surface)
+            .background(Palette.Accent.copy(alpha = 0.08f * lit))
+            .border(1.dp, Palette.Accent.copy(alpha = 0.45f * lit), Corners.Card).padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (watched != null) {
@@ -939,12 +992,7 @@ private fun EpisodeRow(
                     Modifier.size(width = 38.dp, height = 44.dp).clip(Corners.Control).clickable { Haptics.tick(); onToggleWatched(!watched) },
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Icon(
-                        if (watched) AppIcons.CheckCircle else AppIcons.RadioButtonUnchecked,
-                        if (watched) "Watched" else "Not watched",
-                        tint = if (watched) Palette.Green else Palette.TextDim,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    WatchedMark(watched)
                 }
             }
             val canExpand = ep.summary != null || still != null || listable
@@ -1261,5 +1309,86 @@ private fun MarkEarlierBar(earlier: List<EpisodeItem>, onDismiss: () -> Unit, on
         ) { Text("Mark") }
         Spacer(Modifier.width(8.dp))
         AppIconButton(AppIcons.Close, "Not now", size = 36.dp, iconSize = 18.dp, tint = Palette.TextDim, onClick = onDismiss)
+    }
+}
+
+/**
+ * The watched circle: ticking it fills green with a little pop and draws the check in; unticking
+ * empties it again. Shown already watched, it starts full (no animation on opening a page).
+ */
+@Composable
+private fun WatchedMark(watched: Boolean) {
+    val fill by androidx.compose.animation.core.animateFloatAsState(if (watched) 1f else 0f, Motion.pop(), label = "markFill")
+    val draw by androidx.compose.animation.core.animateFloatAsState(
+        if (watched) 1f else 0f,
+        androidx.compose.animation.core.tween(if (watched) 260 else 120, delayMillis = if (watched) 90 else 0, easing = Motion.Glide),
+        label = "markCheck",
+    )
+    val label = if (watched) "Watched" else "Not watched"
+    androidx.compose.foundation.Canvas(
+        Modifier.size(22.dp).semantics { contentDescription = label },
+    ) {
+        val r = size.minDimension / 2f
+        val stroke = 1.6.dp.toPx()
+        drawCircle(Palette.TextDim.copy(alpha = (1f - fill).coerceIn(0f, 1f)), radius = r - stroke / 2f, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+        if (fill > 0f) drawCircle(Palette.Green, radius = r * fill.coerceIn(0f, 1.12f))
+        if (draw > 0f) {
+            val check = androidx.compose.ui.graphics.Path().apply {
+                moveTo(size.width * 0.28f, size.height * 0.52f)
+                lineTo(size.width * 0.44f, size.height * 0.67f)
+                lineTo(size.width * 0.73f, size.height * 0.36f)
+            }
+            val measure = androidx.compose.ui.graphics.PathMeasure().apply { setPath(check, false) }
+            val part = androidx.compose.ui.graphics.Path()
+            measure.getSegment(0f, measure.length * draw, part, true)
+            drawPath(
+                part, Palette.Background,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                    2.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * A count that rolls like an odometer when it changes: going down, the new number comes up from
+ * below; going up, from above.
+ */
+@Composable
+internal fun RollingCount(count: Int, content: @Composable (Int) -> Unit) {
+    androidx.compose.animation.AnimatedContent(
+        count,
+        transitionSpec = {
+            val down = targetState < initialState
+            (androidx.compose.animation.slideInVertically(Motion.bouncy()) { h -> if (down) h else -h } +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160))) togetherWith
+                (androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(220, easing = Motion.Glide)) { h -> if (down) -h else h } +
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)))
+        },
+        modifier = Modifier.clip(RoundedCornerShape(50)),
+        label = "rollingCount",
+    ) { content(it) }
+}
+
+/** + turning into a check (it spins in with a pop), and back. */
+@Composable
+internal fun SaveIcon(saved: Boolean, tint: androidx.compose.ui.graphics.Color, size: androidx.compose.ui.unit.Dp) {
+    androidx.compose.animation.AnimatedContent(
+        saved,
+        transitionSpec = {
+            (androidx.compose.animation.scaleIn(Motion.pop(), initialScale = 0.4f) +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(120))) togetherWith
+                (androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(120), targetScale = 0.4f) +
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(100)))
+        },
+        label = "saveIcon",
+    ) { on ->
+        val turn = remember { androidx.compose.animation.core.Animatable(if (on) -90f else 0f) }
+        LaunchedEffect(Unit) { turn.animateTo(0f, Motion.pop()) }
+        Icon(
+            if (on) AppIcons.Check else AppIcons.Add, null, tint = tint,
+            modifier = Modifier.size(size).graphicsLayer { rotationZ = turn.value },
+        )
     }
 }

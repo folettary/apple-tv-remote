@@ -90,7 +90,22 @@ class MainActivity : ComponentActivity() {
                 // Pages open over the tabs (title pages and actor pages), newest last; Back pops one.
                 var pages by remember { mutableStateOf<List<Page>>(emptyList()) }
                 val detail = pages.lastOrNull()
-                fun openTitle(ref: TitleRef) { pages = listOf(Page.Title(ref)) }
+                val rootView = androidx.compose.ui.platform.LocalView.current
+                val motionOn = rememberMotionOn()
+                fun openTitle(ref: TitleRef) {
+                    // The poster that was tapped grows into the page's poster (TitleFlight).
+                    if (motionOn && pages.isEmpty()) TitleFlight.open(ref.poster, androidx.compose.ui.geometry.Size(rootView.width.toFloat(), rootView.height.toFloat()))
+                    pages = listOf(Page.Title(ref))
+                }
+                // Back from a title page to the list: its poster flies home to its slot.
+                // (Not when the page closed because Play went to the Remote tab.)
+                var lastTitle by remember { mutableStateOf<Pair<TitleRef, Int>?>(null) }
+                LaunchedEffect(detail) {
+                    val d = detail
+                    val last = lastTitle
+                    if (d == null && last != null && last.second == tab && motionOn) TitleFlight.close(last.first.poster)
+                    lastTitle = if (d is Page.Title && pages.size == 1) d.ref to tab else if (d == null) null else lastTitle
+                }
                 fun push(page: Page) { pages = pages + page }
                 // Where Play was pressed, so Back on the Remote tab goes back there.
                 var returnTo by remember { mutableStateOf<Pair<Int, List<Page>>?>(null) }
@@ -158,12 +173,17 @@ class MainActivity : ComponentActivity() {
                     ) {
                         // The tab stays underneath a show page, so going back lands exactly where you were
                         // (same search results, same scroll position).
-                        // Tabs cross-fade quickly instead of cutting.
+                        // The new tab slides in a little from the side you're heading to (its place in the
+                        // tab bar), while the old one drifts the other way and fades.
                         androidx.compose.animation.AnimatedContent(
                             tab,
                             transitionSpec = {
-                                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180, delayMillis = 40)) togetherWith
-                                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                                val dir = if (tabOrder(targetState) >= tabOrder(initialState)) 1 else -1
+                                val glide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(320, easing = Motion.Glide)
+                                (androidx.compose.animation.slideInHorizontally(glide) { w -> dir * w / 6 } +
+                                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, delayMillis = 40))) togetherWith
+                                    (androidx.compose.animation.slideOutHorizontally(glide) { w -> -dir * w / 10 } +
+                                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)))
                             },
                             label = "tabs",
                         ) { t ->
@@ -184,7 +204,10 @@ class MainActivity : ComponentActivity() {
                         androidx.compose.animation.AnimatedVisibility(
                             visible = detail != null,
                             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
-                                androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing), initialScale = 0.92f) +
+                                // Grows out of the poster that was tapped.
+                                androidx.compose.animation.scaleIn(
+                                    androidx.compose.animation.core.tween(300, easing = Motion.Glide), initialScale = 0.9f, transformOrigin = TitleFlight.origin,
+                                ) +
                                 androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(260, easing = androidx.compose.animation.core.FastOutSlowInEasing)) { it / 14 },
                             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(170)) +
                                 androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(200), targetScale = 0.94f) +
@@ -227,6 +250,8 @@ class MainActivity : ComponentActivity() {
                         if (tab != 0) SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter))
                     }
                 }
+                // A poster added to My List flies down into its tab, over everything.
+                FlightLayer()
             }
         }
     }
@@ -295,3 +320,10 @@ private fun CrashReportDialog() {
     )
 }
 
+/** A tab's place in the tab bar, left to right (Remote, Discover, My List, Settings). */
+internal fun tabOrder(tab: Int): Int = when (tab) {
+    0 -> 0
+    1 -> 1
+    4 -> 2
+    else -> 3
+}

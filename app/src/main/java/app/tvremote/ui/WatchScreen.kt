@@ -491,7 +491,9 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
             val poster by produceState<String?>(if (tmdbTitle && show.poster != null) show.poster else PosterPending, show.id) {
                 if (value == PosterPending) value = runCatching { hub.posterFor(show) }.getOrNull() ?: show.poster
             }
-            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).clip(Corners.Small).background(Palette.SurfaceHigh)) {
+            val posterSpot = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+            FlyToMyListOnSave(isSaved, posterSpot, poster.takeIf { it != PosterPending })
+            Box(Modifier.width(64.dp).aspectRatio(2f / 3f).flightSource(posterSpot).clip(Corners.Small).background(Palette.SurfaceHigh)) {
                 if (poster == PosterPending) Shimmer(Modifier.fillMaxSize()) else PosterArt(poster, show.title, Modifier.fillMaxSize())
                 PaidStampFor(
                     hub, show.id, show.imdbId, known = if (hit.included.isNotEmpty()) false else if (hit.options.isNotEmpty()) true else null,

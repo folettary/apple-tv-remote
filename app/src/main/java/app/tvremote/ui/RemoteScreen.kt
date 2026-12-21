@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -169,6 +170,13 @@ private fun NowArt(art: Any?, modifier: Modifier, alpha: Float = 1f) {
     }
 }
 
+/** The picture of what's on that fills the pad, or null when only the app is known (logo instead). */
+internal fun padArt(n: DeviceHub.NowPlaying): Any? = when {
+    nowNamed(n) -> n.wideArtUrl ?: n.artwork ?: n.artworkUrl
+    n.contentArt -> n.artwork ?: n.artworkUrl
+    else -> null
+}
+
 /**
  * Now Playing inside the touchpad, so the pad keeps its full size: the art fills the pad, with
  * the title, details and progress at the bottom over a dark fade, like a phone's lock screen
@@ -184,14 +192,13 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
     val svc = remember(n.app) { nowService(n.app) }
     // The device's own picture of what's on (Apple TV) fills the pad even when the app names
     // nothing; a Roku's channel icon is only a logo.
-    val art: Any? = when {
-        named -> n.wideArtUrl ?: n.artwork ?: n.artworkUrl
-        n.contentArt -> n.artwork ?: n.artworkUrl
-        else -> null
-    }
-    // Paused: the art steps back a little. A finger on the pad: it steps back further.
+    val art: Any? = padArt(n)
+    // Paused: the art steps back a little and loses some color. A finger on the pad: it steps back further.
     val dim by animateFloatAsState(if (n.paused) 0.55f else 1f, label = "padDim")
     val artAlpha = dim * (1f - 0.65f * touch)
+    val saturation by animateFloatAsState(if (n.paused) 0.45f else 1f, androidx.compose.animation.core.tween(450), label = "padSat")
+    // While it plays, the picture drifts slowly; pausing freezes it in place.
+    val drift = rememberDrift(running = art != null && !n.paused)
     Box(Modifier.matchParentSize()) {
         // A small picture with no name to look up a sharp one (HBO Max mid-movie sends a
         // thumbnail): stretched, it looks blurry. A soft blur of it fills the pad instead, with
@@ -200,7 +207,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
         if (art != null && small) {
             Box(Modifier.fillMaxSize().brandWash(svc))
             Box(Modifier.fillMaxSize().testTag("pad-art")) {
-                NowArt(art, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.2f; scaleY = 1.2f }.blur(28.dp), alpha = artAlpha * 0.55f)
+                NowArt(art, Modifier.fillMaxSize().livingArt(drift, saturation).graphicsLayer { scaleX = 1.2f; scaleY = 1.2f }.blur(28.dp), alpha = artAlpha * 0.55f)
             }
             Box(
                 Modifier.align(Alignment.TopCenter).padding(top = 34.dp).height(200.dp).aspectRatio(artRatio(art))
@@ -209,7 +216,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
         } else if (art != null) {
             // Under the art until it loads: the app's color, so the pad never flashes empty.
             Box(Modifier.fillMaxSize().brandWash(svc))
-            Box(Modifier.fillMaxSize().testTag("pad-art")) { NowArt(art, Modifier.fillMaxSize(), alpha = artAlpha) }
+            Box(Modifier.fillMaxSize().testTag("pad-art")) { NowArt(art, Modifier.fillMaxSize().livingArt(drift, saturation), alpha = artAlpha) }
         } else {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.5f * touch }.brandWash(svc))
             // The app's logo (a Roku channel's own icon when it sent one), above the middle.
@@ -236,12 +243,31 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
         Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 20.dp, top = reserveTop + 8.dp)
             .graphicsLayer { alpha = 1f - 0.55f * touch },
     ) {
-        if (n.paused && named) {
-            PausedTag()
-            Spacer(Modifier.height(8.dp))
+        // The PAUSED tag pops in with a little spring, and tucks away again on Play.
+        androidx.compose.animation.AnimatedVisibility(
+            visible = n.paused && named,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) +
+                androidx.compose.animation.scaleIn(Motion.pop(), initialScale = 0.7f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)) +
+                androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(200, easing = Motion.Glide), expandFrom = Alignment.Bottom),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
+                androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(200, easing = Motion.Glide), shrinkTowards = Alignment.Bottom),
+        ) {
+            Column {
+                PausedTag()
+                Spacer(Modifier.height(8.dp))
+            }
         }
         val title = if (named) n.title.orEmpty() else if (n.paused) "Paused" else "Playing"
-        androidx.compose.animation.Crossfade(title, animationSpec = androidx.compose.animation.core.tween(220), label = "padTitle") { t ->
+        // A new title rises into place while the old one fades.
+        androidx.compose.animation.AnimatedContent(
+            title,
+            transitionSpec = {
+                (androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(320, easing = Motion.Glide)) { it / 2 } +
+                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, delayMillis = 60))) togetherWith
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
+            },
+            label = "padTitle",
+        ) { t ->
             Text(
                 t, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Palette.Text,
                 maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
@@ -916,6 +942,12 @@ internal fun InputMenuButton(onClick: () -> Unit) {
  * card after Play, a problem to fix, the device being off (then a tap anywhere turns it on), a
  * search box on the Apple TV, or what's playing. [compact] is the quick remote's smaller pad.
  */
+/** How long a finger's trail lingers on the swipe pad. */
+private const val TRAIL_MS = 220L
+
+/** The trail, edge chevron and tap ring: a lighter blue than the accent, so it reads on art too. */
+private val TrailBlue = Color(0xFF5AB0FF)
+
 @Composable
 internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact: Boolean = false) {
     val haptics = hub.prefs.haptics
@@ -930,9 +962,46 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     if (lit != null) litShown = lit
     val shape = RoundedCornerShape(36.dp)
     val scope = rememberCoroutineScope()
+    val motionOn = rememberMotionOn()
+    // The finger's last moments on the swipe pad: a short comet trail that fades out behind it.
+    val trail = remember { androidx.compose.runtime.mutableStateListOf<Pair<Offset, Long>>() }
+    var trailNow by remember { mutableStateOf(0L) }
+    val trailing = trail.isNotEmpty()
+    LaunchedEffect(trailing) {
+        while (trail.isNotEmpty()) {
+            androidx.compose.runtime.withFrameMillis { }
+            val now = android.os.SystemClock.uptimeMillis()
+            trailNow = now
+            trail.removeAll { now - it.second > TRAIL_MS }
+        }
+    }
+    // The edge a swipe heads to lights up with a chevron; a tap sends a soft ring out from the finger.
+    val edge = remember { androidx.compose.animation.core.Animatable(1f) }
+    var edgeKey by remember { mutableStateOf<String?>(null) }
+    val ring = remember { androidx.compose.animation.core.Animatable(1f) }
+    var ringAt by remember { mutableStateOf(Offset.Zero) }
+    fun flashEdge(key: String) {
+        if (!motionOn) return
+        edgeKey = key
+        scope.launch { edge.snapTo(0f); edge.animateTo(1f, androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.LinearEasing)) }
+    }
+    fun sendRing(p: Offset) {
+        if (!motionOn) return
+        ringAt = p
+        scope.launch { ring.snapTo(0f); ring.animateTo(1f, androidx.compose.animation.core.tween(560, easing = Motion.Glide)) }
+    }
 
     val state = padState(hub, kind)
     val current by androidx.compose.runtime.rememberUpdatedState(state)
+    // What's playing glows softly around the pad in the art's own colors (dimmer while paused).
+    val playing = state as? PadState.Playing
+    val glowColors = rememberArtGlow(playing?.n?.let { padArt(it) }.takeIf { motionOn })
+    val glowLevel by animateFloatAsState(
+        when { playing == null || glowColors == null -> 0f; playing.n.paused -> 0.3f; else -> 1f },
+        androidx.compose.animation.core.tween(600), label = "padGlow",
+    )
+    var shownGlow by remember { mutableStateOf<List<Color>?>(null) }
+    if (glowColors != null) shownGlow = glowColors
     fun off() = current is PadState.Off
     fun powerOn() {
         Haptics.click()
@@ -963,6 +1032,14 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     Box(
         modifier
             .testTag("touchpad")
+            .drawBehind {
+                val g = shownGlow ?: return@drawBehind
+                if (glowLevel <= 0f) return@drawBehind
+                val r = size.maxDimension * 0.5f
+                listOf(g[0] to Offset(size.width * 0.18f, size.height * 0.22f), g[1] to Offset(size.width * 0.82f, size.height * 0.78f)).forEach { (c, at) ->
+                    drawCircle(Brush.radialGradient(listOf(c.copy(alpha = 0.30f * glowLevel), Color.Transparent), center = at, radius = r), radius = r, center = at)
+                }
+            }
             .clip(shape)
             .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
             .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
@@ -992,6 +1069,47 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         radius = 150.dp.toPx(), center = lastTouch,
                     )
                 }
+                // The trail: newest dots biggest and brightest.
+                if (trail.isNotEmpty()) {
+                    val now = trailNow
+                    for ((p, t) in trail) {
+                        val fresh = 1f - ((now - t).toFloat() / TRAIL_MS).coerceIn(0f, 1f)
+                        drawCircle(TrailBlue.copy(alpha = 0.30f * fresh), radius = 3.dp.toPx() + 10.dp.toPx() * fresh, center = p)
+                    }
+                }
+                // The swiped-to edge: a blue glow and a chevron that flash and fade.
+                val ev = edge.value
+                val ek = edgeKey
+                if (ek != null && ev < 1f) {
+                    val k = if (ev < 0.22f) ev / 0.22f else (1f - ev) / 0.78f
+                    val (at, turn) = when (ek) {
+                        "KEY_UP" -> Offset(size.width / 2f, 0f) to -90f
+                        "KEY_DOWN" -> Offset(size.width / 2f, size.height) to 90f
+                        "KEY_LEFT" -> Offset(0f, size.height / 2f) to 180f
+                        else -> Offset(size.width, size.height / 2f) to 0f
+                    }
+                    val r = 150.dp.toPx()
+                    drawCircle(Brush.radialGradient(listOf(Palette.Accent.copy(alpha = 0.42f * k), Color.Transparent), center = at, radius = r), radius = r, center = at)
+                    androidx.compose.ui.graphics.drawscope.rotate(turn, pivot = at) {
+                        val cx = at.x - 24.dp.toPx() + 6.dp.toPx() * k
+                        val s = 9.dp.toPx()
+                        val chevron = androidx.compose.ui.graphics.Path().apply { moveTo(cx - s / 2f, at.y - s); lineTo(cx + s / 2f, at.y); lineTo(cx - s / 2f, at.y + s) }
+                        drawPath(
+                            chevron, TrailBlue.copy(alpha = k),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = 2.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                            ),
+                        )
+                    }
+                }
+                // A tap: one ring spreading out from the finger.
+                val rv = ring.value
+                if (rv < 1f) {
+                    drawCircle(
+                        TrailBlue.copy(alpha = 0.75f * (1f - rv)), radius = 18.dp.toPx() + 70.dp.toPx() * rv, center = ringAt,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
+                    )
+                }
             }
             // Watches the finger without consuming anything, just to place the light.
             .pointerInput(Unit) {
@@ -999,7 +1117,13 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     while (true) {
                         val e = awaitPointerEvent(PointerEventPass.Initial)
                         val c = e.changes.firstOrNull() ?: continue
-                        if (c.pressed) { touch = c.position; lastTouch = c.position } else touch = null
+                        if (c.pressed) {
+                            touch = c.position; lastTouch = c.position
+                            if (kind == PadKind.REMOTE && motionOn && !off()) {
+                                trail.add(c.position to android.os.SystemClock.uptimeMillis())
+                                if (trail.size > 28) trail.removeAt(0)
+                            }
+                        } else touch = null
                     }
                 }
             }
@@ -1016,10 +1140,12 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         accX += amount.x
                         accY += amount.y
                         if (abs(accX) > step && abs(accX) > abs(accY)) {
-                            arrow(if (accX > 0) "KEY_RIGHT" else "KEY_LEFT"); tick()
+                            val key = if (accX > 0) "KEY_RIGHT" else "KEY_LEFT"
+                            arrow(key); tick(); flashEdge(key)
                             accX = 0f; accY = 0f
                         } else if (abs(accY) > step) {
-                            arrow(if (accY > 0) "KEY_DOWN" else "KEY_UP"); tick()
+                            val key = if (accY > 0) "KEY_DOWN" else "KEY_UP"
+                            arrow(key); tick(); flashEdge(key)
                             accX = 0f; accY = 0f
                         }
                     },
@@ -1045,6 +1171,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         if (heldRepeat) return@detectTapGestures
                         Haptics.click()
                         arrow(keyAt(p, size.width.toFloat(), size.height.toFloat()))
+                        if (kind == PadKind.REMOTE) sendRing(p)
                     },
                     onLongPress = if (kind == PadKind.REMOTE) ({ _: Offset ->
                         if (!off()) { Haptics.heavy(); hub.longPress(AtvButton.SELECT) }
@@ -1059,7 +1186,25 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         val covered = state.slot > 0
         // On the TV pad the small arrows sit in the top corner while something fills the pad.
         val reserve = if (kind == PadKind.TV) MINI_ARROWS + 12.dp else 0.dp
-        androidx.compose.animation.Crossfade(state.slot, Modifier.matchParentSize(), animationSpec = androidx.compose.animation.core.tween(260), label = "padMode") { slot ->
+        // The Starting card after Play grows up into the pad from its bottom edge; every other
+        // change of kind crossfades.
+        androidx.compose.animation.AnimatedContent(
+            state.slot,
+            Modifier.matchParentSize(),
+            transitionSpec = {
+                if (latest[targetState] is PadState.Start) {
+                    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
+                        androidx.compose.animation.scaleIn(
+                            androidx.compose.animation.core.tween(420, easing = Motion.Glide), initialScale = 0.86f,
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f),
+                        )) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160))
+                } else {
+                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260)) togetherWith
+                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(260))
+                }
+            },
+            label = "padMode",
+        ) { slot ->
             Box(Modifier.fillMaxSize()) {
                 when (val m = latest[slot]) {
                     is PadState.Start -> PadStarting(hub, m.s, glow, compact = compact, reserveTop = reserve)
