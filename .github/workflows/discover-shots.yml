@@ -1,0 +1,30 @@
+name: Discover shots (audit only)
+on:
+  push:
+    branches: [claude/discover-shots-1797840882]
+  workflow_dispatch:
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-android-all-14
+      - name: Live audit
+        env:
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+        run: ./gradlew :core:test --tests '*DiscoverUxLiveAudit*' --rerun-tasks; cat core/build/discover-ux.txt || true
+      - name: Shots
+        env:
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+        run: |
+          ./gradlew :app:testDebugUnitTest --tests '*DiscoverShotsTest*' > out.txt 2>&1 || echo "GRADLE FAILED"
+          grep -E "IMG |SHOT|FAILED|Exception" out.txt || true
+          tail -40 out.txt
