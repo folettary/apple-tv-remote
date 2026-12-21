@@ -25,5 +25,5 @@ jobs:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
         run: |
           ./gradlew :app:testDebugUnitTest  > out.txt 2>&1 && echo "RESULT PASS" || echo "RESULT FAIL"
-          grep -E "PROBE .*(MAIN|QUEUE)" out.txt | cut -c1-1500 | head -80
+          grep -E "PROBE .*(MAIN.*Idl|QUEUE)" out.txt | cut -c1-1800 | sort | uniq -c | sort -rn | head -40
           grep -E "FAILED|AppNotIdle|JUMP from" out.txt | cut -c1-300
