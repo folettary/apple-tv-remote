@@ -72,18 +72,25 @@ fun PosterFoot(
             val logo = (if (compact) 14 else 16).dp
             val most = if (compact) 1 else 3
             val check = if (inList) logo + 4.dp else 0.dp
-            val shown = if (tag.isNullOrBlank() && !inList) most else with(density) {
+            val paidW = if (paid != null) logo + 3.dp else 0.dp
+            // The badge's real width: dp-sized text plus its padding and gap.
+            val badgeW = if (badge.isNullOrBlank()) 0.dp else with(density) {
+                measurer.measure(badge, TagText.copy(fontSize = (if (compact) 9.5.dp else 10.5.dp).toSp()), softWrap = false, maxLines = 1).size.width.toDp() +
+                    (if (compact) 6.dp else 8.dp) + 3.dp + 1.dp
+            }
+            // The date or count at its smallest (short form, smallest size).
+            val tagW = if (tag.isNullOrBlank()) 0.dp else with(density) {
                 val base = if (compact) 9.5f else 10.5f
                 val small = (base * 0.85f / density.fontScale.coerceAtLeast(1f)).sp
-                val tagW = if (tag.isNullOrBlank()) 0.dp else {
-                    val words = shorterTag(tag) ?: tag
-                    measurer.measure(words, TagText.copy(fontSize = small), softWrap = false, maxLines = 1).size.width.toDp() +
-                        (if (compact) 8.dp else 12.dp) + 2.dp
-                } + (if (badge.isNullOrBlank()) 0.dp else
-                    measurer.measure(badge, TagText.copy(fontSize = small), softWrap = false, maxLines = 1).size.width.toDp() + (if (compact) 8.dp else 12.dp) + 5.dp)
-                val room = maxWidth - pad * 2 - check - tagW - (if (paid != null) logo + 3.dp else 0.dp)
-                (room / (logo + 3.dp)).toInt().coerceIn(0, most)
+                val words = shorterTag(tag) ?: tag
+                measurer.measure(words, TagText.copy(fontSize = small), softWrap = false, maxLines = 1).size.width.toDp() +
+                    (if (compact) 8.dp else 12.dp) + 2.dp
             }
+            val free = maxWidth - pad * 2 - check - paidW - tagW
+            // The date matters more: with very large text on a narrow poster, the badge gives way.
+            val showBadge = badgeW > 0.dp && free >= badgeW
+            val shown = if (tag.isNullOrBlank() && !inList && !showBadge) most else
+                ((free - (if (showBadge) badgeW else 0.dp)) / (logo + 3.dp)).toInt().coerceIn(0, most)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -92,7 +99,7 @@ fun PosterFoot(
                 // The tag takes what the logos leave; a long one shortens ("FRI · 4 DAYS" to "FRI").
                 // A season or NEW tag comes first, sized in dp like the logos so large text never
                 // pushes it out; the date takes what's left and shortens to fit.
-                if (!badge.isNullOrBlank()) {
+                if (showBadge && badge != null) {
                     Box(Modifier.clip(Corners.Tag).background(Palette.Text).padding(horizontal = if (compact) 3.dp else 4.dp, vertical = 2.dp)) {
                         Text(
                             badge, style = TagText, fontSize = with(density) { (if (compact) 9.5.dp else 10.5.dp).toSp() },
