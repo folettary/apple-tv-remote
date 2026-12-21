@@ -99,7 +99,7 @@ class FireTvLink(
             if (changed) {
                 conn?.close(); conn = null
                 _isOn.value = null; _app.value = null; frontPackage = null; installed = null
-                notAllowed = false; whyOffline = null; lastError = null
+                notAllowed = false; whyOffline = null; lastError = null; lastSearch = null
             }
             if (v == null) _status.value = LinkStatus.NOT_SET_UP
             else if (changed) _status.value = LinkStatus.OFFLINE
@@ -151,6 +151,7 @@ class FireTvLink(
         backoffMs = 3000L
         lastError = null
         whyOffline = null
+        lastSearch = null
         _status.value = LinkStatus.CONNECTED
         c
     }
@@ -187,6 +188,8 @@ class FireTvLink(
     private suspend fun relocate(): Search {
         val e = entry ?: return Search(null)
         val serial = e.serial ?: return Search(null)
+        // Retries come every few seconds while it's away; looking through the whole Wi-Fi that often is too much.
+        lastSearch?.takeIf { System.currentTimeMillis() - searchedAt < 45_000 }?.let { return it }
         val refusedBy = mutableListOf<String>()
         val hosts = runCatching { discovery.scanPort(5555) }.getOrDefault(emptyList()).filter { it != e.ip }
         for (h in hosts) {
@@ -200,8 +203,12 @@ class FireTvLink(
                 return Search(h)
             }
         }
-        return Search(null, refusedBy)
+        return Search(null, refusedBy).also { lastSearch = it; searchedAt = System.currentTimeMillis() }
     }
+
+    /** The last search that didn't find it, and when (see [relocate]). */
+    @Volatile private var lastSearch: Search? = null
+    @Volatile private var searchedAt = 0L
 
     /** Where the Fire TV was found ([ip]), or else the addresses with ADB on that don't know this phone. */
     private class Search(val ip: String?, val refusedBy: List<String> = emptyList())

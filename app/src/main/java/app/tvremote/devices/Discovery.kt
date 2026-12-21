@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import app.tvremote.core.net.ScanRange
 import app.tvremote.core.net.Ssdp
 import app.tvremote.core.net.LanHttp
 import app.tvremote.core.samsung.SamsungTvInfoApi
@@ -110,31 +111,30 @@ class Discovery(private val context: Context) {
         }.toMap()
     }
 
-    /** Addresses on this Wi-Fi (its /24) with [port] open. Quick: every address at once, short timeouts. */
-    suspend fun scanPort(port: Int, timeoutMs: Int = 600): List<String> = withContext(Dispatchers.IO) {
-        val mine = myIpv4() ?: return@withContext emptyList()
-        val base = mine.substringBeforeLast('.')
-        val gate = kotlinx.coroutines.sync.Semaphore(64)
-        coroutineScope {
-            (1..254).map { "$base.$it" }.filter { it != mine }.map { ip ->
-                async {
-                    gate.acquire()
-                    try {
-                        ip.takeIf { runCatching { java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress(ip, port), timeoutMs) }; true }.getOrDefault(false) }
-                    } finally { gate.release() }
+    /** Addresses on this Wi-Fi with [port] open. Quick: many addresses at once, short timeouts. */
+    suspend fun scanPort(port: Int, timeoutMs: Int = 600): List<String> {
+        val mine = myIpv4() ?: return emptyList()
+        val hosts = ScanRange.hosts(mine.address.hostAddress ?: return emptyList(), mine.prefixLength)
+        // A mesh router's wider network has four times the addresses: more at once keeps it to a few seconds.
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        val io = Dispatchers.IO.limitedParallelism(if (hosts.size > 254) 128 else 64)
+        return coroutineScope {
+            hosts.map { ip ->
+                async(io) {
+                    ip.takeIf { runCatching { java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress(ip, port), timeoutMs) }; true }.getOrDefault(false) }
                 }
             }.awaitAll().filterNotNull()
         }
     }
 
-    /** This phone's IPv4 address on Wi-Fi. */
-    private fun myIpv4(): String? {
+    /** This phone's IPv4 address on Wi-Fi, with its network's size. */
+    private fun myIpv4(): android.net.LinkAddress? {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         val nets = cm.allNetworks.filter { n ->
             cm.getNetworkCapabilities(n)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
         }.ifEmpty { listOfNotNull(cm.activeNetwork) }
         return nets.asSequence().mapNotNull { cm.getLinkProperties(it) }.flatMap { it.linkAddresses.asSequence() }
-            .map { it.address }.filterIsInstance<java.net.Inet4Address>().firstOrNull { !it.isLoopbackAddress }?.hostAddress
+            .firstOrNull { it.address is java.net.Inet4Address && !it.address.isLoopbackAddress }
     }
 
     /** Companion is also advertised by Macs, iPads and HomePods; keep Apple TVs (and unknowns). */
