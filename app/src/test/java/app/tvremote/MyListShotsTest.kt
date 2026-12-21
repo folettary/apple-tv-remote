@@ -62,6 +62,11 @@ class MyListShotsTest {
     @Test @Config(qualifiers = "w411dp-h860dp-xhdpi") fun phone() {
         openMyList()
         shot("01-all-top")
+        runCatching { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("See all Start watching"))[0].performClick() }.onFailure { println("SHOT seeall click failed $it") }
+        settle(3_000)
+        shot("01b-see-all-start")
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        settle(2_000)
         repeat(5) { i ->
             compose.onRoot().performTouchInput { swipeUp(startY = bottom * 0.8f, endY = bottom * 0.25f) }
             settle(2_500)
