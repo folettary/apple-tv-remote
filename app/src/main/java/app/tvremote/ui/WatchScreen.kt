@@ -689,6 +689,10 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLon
         .combinedClickable(onLongClick = onLongClick, onLongClickLabel = "More", onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
+            // Coming soon: a new season of something running ("S2") or a brand-new show ("NEW"),
+            // on the art's corner so the foot keeps its room for the date and the app logos.
+            val badge = if (date == null) null else hit.season?.let { "S$it" } ?: if (hit.show.isSeries) "NEW" else null
+            if (badge != null) PosterCornerTag(badge)
             if (inList) InListCorner()
         }
         // Paying is a way to watch it (or the only way it's coming): the same $ as My List. A
@@ -697,8 +701,6 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLon
         PosterFoot(
             hit.show.poster,
             tag = date?.let { soonTag(it) }, tagColor = Palette.Accent,
-            // Coming soon: a new season of something running ("S2") or a brand-new show ("NEW").
-            badge = if (date == null) null else hit.season?.let { "S$it" } ?: if (hit.show.isSeries) "NEW" else null,
             options = hit.included,
             paid = { PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) },
         )

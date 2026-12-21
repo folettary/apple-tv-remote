@@ -148,6 +148,18 @@ fun androidx.compose.foundation.layout.BoxScope.InListCorner() {
     ) { InListCheck(20.dp) }
 }
 
+/** "S2" or "NEW" on a poster's top-left corner (Coming soon): white tag, sized in dp like the logos. */
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.PosterCornerTag(text: String) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Box(
+        Modifier.align(Alignment.TopStart).padding(7.dp).clip(Corners.Tag).background(Palette.Text)
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+    ) {
+        Text(text, style = TagText, fontSize = with(density) { 11.dp.toSp() }, color = Palette.Background, maxLines = 1, softWrap = false)
+    }
+}
+
 /** The words in a foot, on a small solid tag: blue for arriving soon, dark for everything else. */
 @Composable
 fun FootTag(text: String, color: Color, modifier: Modifier = Modifier, compact: Boolean = false) {
