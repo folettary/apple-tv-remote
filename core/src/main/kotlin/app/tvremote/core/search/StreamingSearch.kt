@@ -294,6 +294,15 @@ class StreamingSearch(
         get(url)
     }
 
+    /** A title with where it streams in every country (one request, no episodes). */
+    suspend fun everywhere(showId: String): Show = withContext(Dispatchers.IO) {
+        val url = "$base/shows/$showId".toHttpUrl().newBuilder()
+            .addQueryParameter("series_granularity", "show")
+            .addQueryParameter("output_language", "en")
+            .build()
+        parseShow(get(url))
+    }
+
     fun parseShow(body: String): Show = json.decodeFromString<Show>(body)
 
     /** Title search only (one request), for when there's no TMDB key. */
