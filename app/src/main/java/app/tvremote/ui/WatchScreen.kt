@@ -122,6 +122,8 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
     var sort by rememberSaveable { mutableStateOf("trending") }
     // Two pages you swipe between: Discover (what's out) and Coming soon.
     val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 2 })
+    // Decides up/down or sideways for every touch, so page swipes land and scrolls stay scrolls (PageSwipes.kt).
+    val swipes = rememberPageSwipes(pager)
     val soonOnly = pager.currentPage == 1
     var showFilters by remember { mutableStateOf(false) }
     var trendType by rememberSaveable { mutableStateOf("all") }
@@ -264,7 +266,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                     "Search", style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, color = Palette.Text, maxLines = 1,
                     modifier = Modifier.weight(1f).padding(top = 8.dp, bottom = 4.dp).testTag("search-title"),
                 )
-                else PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.weight(1f).padding(top = 8.dp, bottom = 4.dp))
+                else PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.weight(1f).pageSwipes(swipes).padding(top = 8.dp, bottom = 4.dp))
                 // Where Play goes: a round TV button, green dot when that room's TV is on.
                 PlayTargetButton(hub)
             }
@@ -415,10 +417,9 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
         } else if (hub.hasFreeSearch) {
             // Swiping literally slides the next page in; each page keeps its own place and posters.
             androidx.compose.foundation.pager.HorizontalPager(
-                pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { it },
+                pager, Modifier.fillMaxSize().pageSwipes(swipes).then(swipes.edge), beyondViewportPageCount = 1, key = { it }, userScrollEnabled = false,
             ) { page ->
-                // A mostly up/down drag never turns the page (SwipeRows.kt).
-                DirectionLockedPage {
+                Box(propagateMinConstraints = true) {
                     val filters = BrowseFilters(
                         type = if (page == 1) (when (soonKind) { "movie" -> "movie"; "new", "seasons" -> "tv"; else -> "all" }) else trendType,
                         genreLabel = genreLabel, apps = apps, hideSaved = hideSaved, includePaid = includePaid, soonKind = if (page == 1) soonKind else "all",
