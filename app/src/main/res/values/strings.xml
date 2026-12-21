@@ -3,4 +3,5 @@
     <string name="app_name">TV Remote</string>
     <string name="tile_label">TV Remote</string>
     <string name="power_tile_label">TV power</string>
+    <string name="widget_up_next_description">Your next episode, with Play to start it on your TV</string>
 </resources>

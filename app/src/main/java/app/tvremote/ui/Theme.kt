@@ -63,7 +63,13 @@ val Inter = FontFamily(
     Font(R.font.inter_extrabold, FontWeight.ExtraBold),
 )
 
-private fun TextStyle.inter() = copy(fontFamily = Inter)
+/**
+ * Inter's tabular digits everywhere: every digit is the same width, so volume, times, counts and
+ * progress never shift the words beside them as they change ("11 TO WATCH" and "18 TO WATCH" line up).
+ */
+internal const val NumberFeatures = "tnum"
+
+private fun TextStyle.inter() = copy(fontFamily = Inter, fontFeatureSettings = NumberFeatures)
 
 private val Type = Typography().run {
     copy(
@@ -71,7 +77,7 @@ private val Type = Typography().run {
         displayMedium = displayMedium.inter(),
         displaySmall = displaySmall.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
         headlineLarge = headlineLarge.inter(),
-        headlineMedium = headlineMedium.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
+        headlineMedium = headlineMedium.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp),
         // Long titles use this smaller size: bold like every other title, never a thinner weight.
         headlineSmall = headlineSmall.inter().copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
         titleLarge = titleLarge.inter().copy(fontWeight = FontWeight.SemiBold),
@@ -130,22 +136,22 @@ object Corners {
  * The one style for small tags and strips: NEW, 3 TO WATCH, dates on posters, LIVE TV. Never
  * smaller than this, so a tag is always readable at a glance.
  */
-val TagText = TextStyle(fontFamily = Inter, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+val TagText = TextStyle(fontFamily = Inter, fontFeatureSettings = NumberFeatures, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
 
 /** Page titles (Settings, a room, My apps): one size everywhere. */
 val PageTitle: TextStyle
     @Composable get() = MaterialTheme.typography.headlineMedium
 
 /** My List section titles, and the quieter ones at the end of the page. */
-val SectionTitle = TextStyle(fontFamily = Inter, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp)
-val QuietSectionTitle = TextStyle(fontFamily = Inter, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+val SectionTitle = TextStyle(fontFamily = Inter, fontFeatureSettings = NumberFeatures, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp)
+val QuietSectionTitle = TextStyle(fontFamily = Inter, fontFeatureSettings = NumberFeatures, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
 
 /** The lines under a poster: the first one bolder, the second plain. */
-val CaptionStrong = TextStyle(fontFamily = Inter, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-val CaptionText = TextStyle(fontFamily = Inter, fontSize = 12.sp)
+val CaptionStrong = TextStyle(fontFamily = Inter, fontFeatureSettings = NumberFeatures, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+val CaptionText = TextStyle(fontFamily = Inter, fontFeatureSettings = NumberFeatures, fontSize = 12.sp)
 
 /** Small capitals over a card's main line ("FIND IN NETFLIX"). */
-val KickerText = TextStyle(fontFamily = Inter, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+val KickerText = TextStyle(fontFamily = Inter, fontFeatureSettings = NumberFeatures, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
 
 val SectionLabel: TextStyle
     @Composable get() = MaterialTheme.typography.labelMedium.copy(color = Palette.TextDim, letterSpacing = 0.8.sp)

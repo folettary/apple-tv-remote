@@ -858,7 +858,7 @@ internal fun DeviceChip(device: String, color: Color, state: String) {
  * button; its spoken label says what it will do ("Turn on" / "Turn off").
  */
 internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
-    AppIconButton(AppIcons.PowerSettingsNew, if (on) "Turn off" else "Turn on", iconSize = 19.dp) { Haptics.heavy(); onClick() }
+    AppIconButton(AppIcons.PowerSettingsNew, if (on) "Turn off" else "Turn on", iconSize = 19.dp) { if (on) Haptics.powerOff() else Haptics.powerOn(); onClick() }
 }
 
 // ------------------------------------------------------------------------------ inputs
@@ -1005,7 +1005,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     if (glowColors != null) shownGlow = glowColors
     fun off() = current is PadState.Off
     fun powerOn() {
-        Haptics.click()
+        Haptics.powerOn()
         if (kind == PadKind.TV) hub.tvPower(true) else hub.allOn()
     }
     fun arrow(key: String) {
@@ -1193,7 +1193,26 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
             state.slot,
             Modifier.matchParentSize(),
             transitionSpec = {
-                if (latest[targetState] is PadState.Start) {
+                val wasOff = latest[initialState] is PadState.Off
+                val goesOff = latest[targetState] is PadState.Off
+                if (wasOff && !goesOff) {
+                    // Turning on: the picture opens out of a line across the middle, like a tube TV warming up.
+                    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(120, delayMillis = 140)) +
+                        androidx.compose.animation.expandVertically(
+                            androidx.compose.animation.core.tween(460, delayMillis = 140, easing = Motion.Glide),
+                            expandFrom = Alignment.CenterVertically,
+                        )) togetherWith androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                } else if (goesOff && !wasOff) {
+                    // Turning off: the picture squeezes to a line, then to a dot, then the power button fades in.
+                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(300, delayMillis = 520)) togetherWith
+                        (androidx.compose.animation.shrinkVertically(
+                            androidx.compose.animation.core.tween(240, easing = androidx.compose.animation.core.FastOutLinearInEasing),
+                            shrinkTowards = Alignment.CenterVertically,
+                        ) + androidx.compose.animation.shrinkHorizontally(
+                            androidx.compose.animation.core.tween(220, delayMillis = 220, easing = androidx.compose.animation.core.FastOutLinearInEasing),
+                            shrinkTowards = Alignment.CenterHorizontally,
+                        ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120, delayMillis = 420)))
+                } else if (latest[targetState] is PadState.Start) {
                     (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
                         androidx.compose.animation.scaleIn(
                             androidx.compose.animation.core.tween(420, easing = Motion.Glide), initialScale = 0.86f,
@@ -1218,6 +1237,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 }
             }
         }
+        TubeLight(state is PadState.Off, motionOn)
         // The hints fade with the states too, so nothing pops: the dots only on an empty pad, the
         // ring whenever the pad takes taps as OK (not while off or still waiting for the device).
         val pending = state is PadState.Pending
@@ -1243,6 +1263,79 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 Modifier.size(76.dp).graphicsLayer { alpha = ringAlpha }.clip(CircleShape)
                     .border(1.5.dp, Color.White.copy(alpha = (if (covered) 0.22f else 0.08f) + 0.10f * glow), CircleShape),
             )
+        }
+    }
+}
+
+/**
+ * The light of an old tube TV over the pad when the TV turns on or off. On: a bright line opens
+ * across the middle, then a soft band of light spreads up and down and fades as the picture
+ * opens. Off: a bright band squeezes to a line, the line to a dot, and the dot fades. Plays only
+ * on a change seen while the pad is on screen (never when the remote first opens), and never with
+ * Remove animations on.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.TubeLight(off: Boolean, motionOn: Boolean) {
+    val t = remember { androidx.compose.animation.core.Animatable(0f) }
+    var turningOn by remember { mutableStateOf(true) }
+    var seen by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(off) {
+        val before = seen
+        seen = off
+        if (before == null || before == off || !motionOn) return@LaunchedEffect
+        turningOn = !off
+        t.snapTo(0f)
+        t.animateTo(1f, androidx.compose.animation.core.tween(if (turningOn) 760 else 640, easing = androidx.compose.animation.core.LinearEasing))
+        t.snapTo(0f)
+    }
+    val p = t.value
+    if (p <= 0f || p >= 1f) return
+    androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+        val w = size.width
+        val h = size.height
+        val cy = h / 2f
+        val line = 2.dp.toPx()
+        val tint = Color(0xFFDDEBFF)
+        fun seg(a: Float, b: Float) = ((p - a) / (b - a)).coerceIn(0f, 1f)
+        fun band(height: Float, alpha: Float) {
+            if (alpha <= 0f || height <= 0f) return
+            val half = height / 2f
+            drawRect(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, tint.copy(alpha = alpha * 0.55f), Color.White.copy(alpha = alpha), tint.copy(alpha = alpha * 0.55f), Color.Transparent),
+                    startY = cy - half, endY = cy + half,
+                ),
+                topLeft = Offset(0f, cy - half), size = androidx.compose.ui.geometry.Size(w, height),
+            )
+        }
+        if (turningOn) {
+            // 0-0.25: the line grows out from the middle. 0.25-0.65: the band opens. Then it fades.
+            val grow = seg(0f, 0.25f)
+            val open = seg(0.22f, 0.65f)
+            val fade = 1f - seg(0.55f, 1f)
+            if (open <= 0f) {
+                val lw = w * grow
+                drawRect(Color.White.copy(alpha = 0.95f), Offset((w - lw) / 2f, cy - line / 2f), androidx.compose.ui.geometry.Size(lw, line))
+                drawRect(tint.copy(alpha = 0.35f), Offset((w - lw) / 2f, cy - line * 3f), androidx.compose.ui.geometry.Size(lw, line * 6f))
+            } else {
+                band(line * 6f + (h * 1.1f) * open, 0.55f * fade)
+                drawRect(Color.White.copy(alpha = 0.9f * fade * (1f - open)), Offset(0f, cy - line / 2f), androidx.compose.ui.geometry.Size(w, line))
+            }
+        } else {
+            // 0-0.4: a bright band squeezes to a line. 0.4-0.7: the line shrinks to a dot. Then the dot fades.
+            val squeeze = seg(0f, 0.4f)
+            val narrow = seg(0.38f, 0.7f)
+            val fade = 1f - seg(0.7f, 1f)
+            if (narrow <= 0f) {
+                band(h * (1f - squeeze) + line * 4f, 0.25f + 0.6f * squeeze)
+            } else {
+                val lw = (w * (1f - narrow)).coerceAtLeast(line * 3f)
+                drawRect(Color.White.copy(alpha = 0.95f * fade), Offset((w - lw) / 2f, cy - line / 2f), androidx.compose.ui.geometry.Size(lw, line))
+                drawCircle(
+                    Brush.radialGradient(listOf(Color.White.copy(alpha = 0.9f * fade), tint.copy(alpha = 0.3f * fade), Color.Transparent), center = Offset(w / 2f, cy), radius = 26.dp.toPx()),
+                    radius = 26.dp.toPx(), center = Offset(w / 2f, cy),
+                )
+            }
         }
     }
 }
@@ -1312,19 +1405,20 @@ private fun VolumeRocker(hub: DeviceHub, width: Dp, height: Dp) {
             .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(50)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        RepeatButton(AppIcons.Add, "Volume up", Modifier.fillMaxWidth().weight(1f)) { hub.volume(+1) }
-        Text(
-            if (hasSonos && volume != null) "$volume" else "VOL",
-            color = Palette.TextDim,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        RepeatButton(AppIcons.Remove, "Volume down", Modifier.fillMaxWidth().weight(1f)) { hub.volume(-1) }
+        // Each step feels like a detent: firmer every 5, a soft wall at 0 and the top (Sonos level known).
+        fun feel(dir: Int) = Haptics.volumeStep(if (hasSonos) hub.sonos.volume.value?.let { (it + dir).coerceIn(0, 100) } else null)
+        RepeatButton(AppIcons.Add, "Volume up", Modifier.fillMaxWidth().weight(1f), feel = { feel(+1) }) { hub.volume(+1) }
+        // The Sonos level rolls to each new number like a dial; no level known: "VOL".
+        val level = volume
+        if (hasSonos && level != null) RollingCount(level) {
+            Text("$it", color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        } else Text("VOL", color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        RepeatButton(AppIcons.Remove, "Volume down", Modifier.fillMaxWidth().weight(1f), feel = { feel(-1) }) { hub.volume(-1) }
     }
 }
 
 @Composable
-internal fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, action: () -> Unit) {
+internal fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, feel: (() -> Unit)? = null, action: () -> Unit) {
     val view = LocalView.current
     val haptics = TvRemoteApp.instance.prefs.haptics
     val scope = rememberCoroutineScope()
@@ -1334,11 +1428,11 @@ internal fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector,
         modifier.background(bg).pointerInput(Unit) {
             detectTapGestures(onPress = {
                 pressed = true
-                if (haptics) Haptics.click()
+                if (haptics) feel?.invoke() ?: Haptics.click()
                 action()
                 val repeater = scope.launch {
                     delay(420)
-                    while (true) { action(); if (haptics) Haptics.tick(); delay(130) }
+                    while (true) { action(); if (haptics) feel?.invoke() ?: Haptics.tick(); delay(130) }
                 }
                 tryAwaitRelease()
                 repeater.cancel()

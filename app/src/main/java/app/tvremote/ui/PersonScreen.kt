@@ -169,7 +169,7 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
         postersDone = true
     }
     val reveal = rememberReveal(person.id, ready = (f != null && postersDone) || error, instant = f != null, stage = f != null)
-    LazyColumn(Modifier.fillMaxSize().background(Palette.Background).testTag(if (reveal.open) "reveal:open" else "reveal:hold"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().background(Palette.Background).testTag(if (reveal.open) "reveal:open" else "reveal:hold"), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalUnderBar.current), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(onClick = onClose)

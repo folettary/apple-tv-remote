@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launch screen icon draws itself in: the screen's outline runs round, the stand follows,
+     and the play mark pops in with a small overshoot. Same art as the app icon's foreground. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:name="screen" android:strokeColor="#FFF2F4F8" android:strokeWidth="3.6" android:strokeLineJoin="round"
+                android:strokeLineCap="round" android:trimPathEnd="1"
+                android:pathData="M37,35h34a7,7 0,0 1,7 7v20a7,7 0,0 1,-7 7h-34a7,7 0,0 1,-7 -7v-20a7,7 0,0 1,7 -7z" />
+            <path android:name="stand" android:strokeColor="#FFF2F4F8" android:strokeWidth="3.6" android:strokeLineCap="round"
+                android:trimPathStart="0" android:trimPathEnd="1"
+                android:pathData="M45,76h18" />
+            <group android:name="play" android:pivotX="55" android:pivotY="52">
+                <path android:pathData="M49,44.5L61.5,52L49,59.5Z" android:strokeLineJoin="round" android:strokeWidth="2.5"
+                    android:fillColor="#FF6AA8FD" android:strokeColor="#FF6AA8FD" />
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="screen">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1"
+                android:valueType="floatType" android:duration="460"
+                android:interpolator="@android:interpolator/fast_out_slow_in" />
+        </aapt:attr>
+    </target>
+    <target android:name="stand">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="trimPathStart" android:valueFrom="0.5" android:valueTo="0"
+                    android:valueType="floatType" android:startOffset="320" android:duration="220"
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
+                <objectAnimator android:propertyName="trimPathEnd" android:valueFrom="0.5" android:valueTo="1"
+                    android:valueType="floatType" android:startOffset="320" android:duration="220"
+                    android:interpolator="@android:interpolator/fast_out_slow_in" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="play">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:propertyName="scaleX" android:valueFrom="0" android:valueTo="1"
+                    android:valueType="floatType" android:startOffset="380" android:duration="340"
+                    android:interpolator="@android:anim/overshoot_interpolator" />
+                <objectAnimator android:propertyName="scaleY" android:valueFrom="0" android:valueTo="1"
+                    android:valueType="floatType" android:startOffset="380" android:duration="340"
+                    android:interpolator="@android:anim/overshoot_interpolator" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

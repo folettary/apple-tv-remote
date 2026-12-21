@@ -48,13 +48,16 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -155,6 +158,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
         mutableIntStateOf(known?.let { d -> hub.library.status(savedTitle, d).let { st -> (st.start ?: st.nextUp ?: st.latest ?: st.upcoming)?.season } ?: d.episodes.lastOrNull()?.season } ?: -1)
     }
     var askCaughtUp by remember { mutableStateOf(false) }
+    val wasBehind = remember(ref.id) { mutableStateOf(false) }
     // After ticking an episode with earlier ones unticked: (that episode, the earlier ones) to offer.
     var markEarlier by remember(ref.id) { mutableStateOf<Pair<String, List<EpisodeItem>>?>(null) }
     LaunchedEffect(markEarlier) { if (markEarlier != null) { kotlinx.coroutines.delay(10_000); markEarlier = null } }
@@ -281,8 +285,16 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
 
     // Pull down, or Try again on an error: check again now.
     fun retry() { if (!refreshing) { refreshing = true; error = null; refreshTick++ } }
-    PullRefresh(refreshing, { retry() }, Modifier.fillMaxSize().background(Palette.Background)) {
-    LazyColumn(Modifier.fillMaxSize().testTag(if (open) "reveal:open" else "reveal:hold"), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    // The page takes its poster's color (glow, progress, counts, the light across Play).
+    val accent by androidx.compose.animation.animateColorAsState(rememberShowAccent(posterUrl), androidx.compose.animation.core.tween(500), label = "showAccent")
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // The top bar that frosts in once the header has scrolled away (see CollapsedTitleBar).
+    val topFrost = rememberFrost()
+    val motionOn = rememberMotionOn()
+    androidx.compose.runtime.CompositionLocalProvider(LocalAccent provides accent) {
+    Box(Modifier.fillMaxSize()) {
+    PullRefresh(refreshing, { retry() }, Modifier.fillMaxSize().frostSource(topFrost).background(Palette.Background)) {
+    LazyColumn(Modifier.fillMaxSize().testTag(if (open) "reveal:open" else "reveal:hold"), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item(key = "top") {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(overArt = true, onClick = onClose)
@@ -292,7 +304,28 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             }
         }
         item(key = "header") {
-            Row(Modifier.padding(horizontal = 20.dp).testTag("section:header")) {
+            Row(
+                Modifier.padding(horizontal = 20.dp).testTag("section:header")
+                    // The poster's color glows softly behind the header.
+                    .drawBehind {
+                        val r = size.width * 0.75f
+                        drawCircle(
+                            androidx.compose.ui.graphics.Brush.radialGradient(
+                                listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.10f), androidx.compose.ui.graphics.Color.Transparent),
+                                center = androidx.compose.ui.geometry.Offset(size.width * 0.2f, size.height * 0.35f), radius = r,
+                            ),
+                            radius = r, center = androidx.compose.ui.geometry.Offset(size.width * 0.2f, size.height * 0.35f),
+                        )
+                    }
+                    // Scrolling: the header drifts up at half speed and fades, as the title moves to the top bar.
+                    .graphicsLayer {
+                        if (motionOn && listState.firstVisibleItemIndex == 1) {
+                            val o = listState.firstVisibleItemScrollOffset.toFloat()
+                            translationY = o * 0.45f
+                            alpha = (1f - o / (size.height.coerceAtLeast(1f) * 0.9f)).coerceIn(0f, 1f)
+                        }
+                    },
+            ) {
                 val posterSpot = remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
                 // Scrolled away or closed: no poster spot for a flight to come from.
                 androidx.compose.runtime.DisposableEffect(Unit) { onDispose { TitleFlight.target.value = null } }
@@ -343,7 +376,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                                 }
                                 Spacer(Modifier.height(4.dp))
                             }
-                            if (note.isNotEmpty()) Text(note, color = Palette.Accent, style = MaterialTheme.typography.bodySmall)
+                            if (note.isNotEmpty()) Text(note, color = LocalAccent.current, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
@@ -390,7 +423,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                         onTextLayout = { if (!all) cut = it.hasVisualOverflow },
                         modifier = Modifier.mayShorten(),
                     )
-                    if (cut || all) Text(if (all) "Less" else "More", color = Palette.Accent, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 2.dp))
+                    if (cut || all) Text(if (all) "Less" else "More", color = LocalAccent.current, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 2.dp))
                 }
             }
         }
@@ -473,11 +506,13 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 val notStarted = st.start != null
                 val behind = savedTitle != null && st.nextUp != null && !notStarted
                 val caughtUp = savedTitle != null && !behind && !notStarted && st.latest != null
+                // Seen behind on this visit: becoming caught up now earns the drawn seal.
+                if (behind) wasBehind.value = true
                 if (!st.released || caughtUp || hero != null) item(key = "play") {
                     Revealed(reveal, order = 2, modifier = Modifier.testTag("section:play")) {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             if (!st.released) NotOutCard(st, ref.options.firstOrNull { it.included })
-                            if (caughtUp) CaughtUpCard(st.latest!!, watched = st.latest.key in savedTitle!!.watched)
+                            if (caughtUp) CaughtUpCard(st.latest!!, watched = st.latest.key in savedTitle!!.watched, celebrate = wasBehind.value)
                             else if (hero != null) HeroEpisode(
                                 label = if (notStarted) "START WATCHING" else if (behind) "CONTINUE WATCHING" else "LATEST EPISODE",
                                 ep = hero,
@@ -548,7 +583,10 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 }
             }
         }
-        item(key = "end") { Spacer(Modifier.height(32.dp)) }
+        item(key = "end") { Spacer(Modifier.height(32.dp + LocalUnderBar.current)) }
+    }
+    }
+    CollapsedTitleBar(ref.title, listState, topFrost, onClose)
     }
     }
 
@@ -653,7 +691,7 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
                 (progress.watchedCount.toFloat() / progress.airedCount).coerceIn(0f, 1f), androidx.compose.animation.core.tween(700, easing = Motion.Glide), label = "heroDone",
             )
             Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)).background(Palette.SurfaceHighest)) {
-                Box(Modifier.fillMaxWidth(done).fillMaxHeight().clip(RoundedCornerShape(50)).background(Palette.Accent))
+                Box(Modifier.fillMaxWidth(done).fillMaxHeight().clip(RoundedCornerShape(50)).background(LocalAccent.current))
             }
             val newest = progress.latest?.takeIf { it.key != ep.key }?.let { " · newest out is ${it.code}" } ?: " · this is the newest"
             Text(
@@ -725,15 +763,13 @@ private fun EpisodeRowSkeleton(modifier: Modifier = Modifier) {
 
 /** Saved and nothing left to watch: one line saying so, with the newest episode and its day. */
 @Composable
-private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean) {
+private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean, celebrate: Boolean = false) {
     Row(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
             .border(1.dp, Palette.Outline, Corners.Large).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(34.dp).clip(CircleShape).background(Palette.Green.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-            Icon(AppIcons.Check, null, tint = Palette.Green, modifier = Modifier.size(20.dp))
-        }
+        CaughtUpSeal(celebrate)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("You're caught up", style = MaterialTheme.typography.titleMedium)
@@ -744,6 +780,22 @@ private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean) {
             )
         }
     }
+}
+
+/**
+ * "Tonight 9 PM" with the AM/PM a little smaller and bolder, so the hour reads first. Any text
+ * works; only a time's " AM" / " PM" is touched.
+ */
+internal fun smallMeridiem(text: String): androidx.compose.ui.text.AnnotatedString = androidx.compose.ui.text.buildAnnotatedString {
+    var at = 0
+    Regex("(?<=\\d ?)[AP]M\\b").findAll(text).forEach { m ->
+        append(text.substring(at, m.range.first))
+        withStyle(androidx.compose.ui.text.SpanStyle(fontSize = androidx.compose.ui.unit.TextUnit(0.78f, androidx.compose.ui.unit.TextUnitType.Em), fontWeight = FontWeight.SemiBold, letterSpacing = 0.3.sp)) {
+            append(m.value)
+        }
+        at = m.range.last + 1
+    }
+    append(text.substring(at))
 }
 
 /** "Tonight", "Tomorrow", "in 4 days", "in 3 weeks" until [at] (or [day] when there's no time); null once it's here. */
@@ -809,9 +861,11 @@ private fun NotOutCard(st: SeriesStatus, app: WatchOption?) {
 
 @Composable
 fun Badge(text: String) {
+    // In the page's accent (a title page's own color), with text that reads on it.
+    val accent = LocalAccent.current
     Text(
-        text, style = TagText, color = androidx.compose.ui.graphics.Color.White,
-        modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.Accent).padding(horizontal = 8.dp, vertical = 3.dp),
+        text, style = TagText, color = onAccent(accent),
+        modifier = Modifier.clip(RoundedCornerShape(50)).background(accent).padding(horizontal = 8.dp, vertical = 3.dp),
     )
 }
 
@@ -823,6 +877,7 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
     val sweep = remember { androidx.compose.animation.core.Animatable(1f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val motionOn = rememberMotionOn()
+    val accent = LocalAccent.current
     Row(
         // At least 52dp, taller when large text wraps "Play on Paramount+" to a second line.
         Modifier.playDim().press(p).fillMaxWidth().heightIn(min = 52.dp).clip(Corners.Card)
@@ -835,7 +890,7 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
                     val x = -band + (size.width + band * 2f) * v
                     drawRect(
                         androidx.compose.ui.graphics.Brush.horizontalGradient(
-                            listOf(androidx.compose.ui.graphics.Color.Transparent, Palette.Accent.copy(alpha = 0.35f), androidx.compose.ui.graphics.Color.Transparent),
+                            listOf(androidx.compose.ui.graphics.Color.Transparent, accent.copy(alpha = 0.35f), androidx.compose.ui.graphics.Color.Transparent),
                             startX = x - band, endX = x + band,
                         ),
                     )
@@ -972,6 +1027,7 @@ private fun EpisodeRow(
     var expanded by remember(ep.key, startExpanded) { mutableStateOf(startExpanded) }
     // The next one to watch wears a soft blue outline, which moves on when you mark it watched.
     val lit by androidx.compose.animation.core.animateFloatAsState(if (upNext) 1f else 0f, androidx.compose.animation.core.tween(420, easing = Motion.Glide), label = "upNext")
+    val accent = LocalAccent.current
     var choosing by remember(ep.key) { mutableStateOf(false) }
     val best = if (ep.aired) ep.options.firstOrNull() else null
     hub.prefs.changes.collectAsState().value
@@ -981,8 +1037,8 @@ private fun EpisodeRow(
     val listable = ep.aired && shownOptions(ep.options, hub.prefs.hidePaidWhenMine).isNotEmpty()
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Card).background(Palette.Surface)
-            .background(Palette.Accent.copy(alpha = 0.08f * lit))
-            .border(1.dp, Palette.Accent.copy(alpha = 0.45f * lit), Corners.Card).padding(12.dp),
+            .background(accent.copy(alpha = 0.08f * lit))
+            .border(1.dp, accent.copy(alpha = 0.45f * lit), Corners.Card).padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (watched != null) {
@@ -1004,11 +1060,11 @@ private fun EpisodeRow(
                     if (ep.isNew && watched != true) { Spacer(Modifier.width(8.dp)); Badge("NEW") }
                 }
                 Text(
-                    buildString {
+                    smallMeridiem(buildString {
                         append(ep.airDate?.let { if (ep.aired) friendlyDate(it) else "Airs ${friendlyWhen(it, ep.outAt)}" } ?: "")
                         // A channel says so: "Prime Video · MGM+", not just "Prime Video".
                         if (best != null) { if (isNotEmpty()) append(" · "); append(best.serviceName); if (!best.included) append(" · ${best.label}") else best.channel?.let { append(" · $it") } }
-                    },
+                    }),
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -1064,7 +1120,7 @@ fun ComingCard(up: DeviceHub.Availability.Coming) {
                 },
                 fontWeight = FontWeight.SemiBold,
             )
-            Text(friendlyDate(up.date), color = Palette.Accent, style = MaterialTheme.typography.bodySmall)
+            Text(friendlyDate(up.date), color = LocalAccent.current, style = MaterialTheme.typography.bodySmall)
             // Coming, but not somewhere you can watch it without paying.
             when {
                 opt != null && !opt.included -> "Not one of your apps"
@@ -1144,7 +1200,7 @@ private fun NextEpisodeCard(
                 Column(Modifier.weight(1f)) {
                     // Both wrap: the time must never be cut off ("Sun, Dec 20 ·" lost "4:29 AM").
                     Text(name, style = MaterialTheme.typography.bodyLarge)
-                    if (whenText != null) Text(whenText, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
+                    if (whenText != null) Text(smallMeridiem(whenText), color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
                 }
                 trailing()
             }
@@ -1298,13 +1354,13 @@ private fun MarkEarlierBar(earlier: List<EpisodeItem>, onDismiss: () -> Unit, on
     }
     Row(
         Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).fillMaxWidth().clip(Corners.Card)
-            .background(Palette.Accent.copy(alpha = 0.16f)).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .background(LocalAccent.current.copy(alpha = 0.16f)).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(what, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         AppButton(
             onClick = { Haptics.click(); onMark() }, small = true,
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Palette.Accent, contentColor = androidx.compose.ui.graphics.Color.White),
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = LocalAccent.current, contentColor = onAccent(LocalAccent.current)),
         ) { Text("Mark") }
         Spacer(Modifier.width(8.dp))
         AppIconButton(AppIcons.Close, "Not now", size = 36.dp, iconSize = 18.dp, tint = Palette.TextDim, onClick = onDismiss)
@@ -1389,5 +1445,110 @@ internal fun SaveIcon(saved: Boolean, tint: androidx.compose.ui.graphics.Color, 
             if (on) AppIcons.Check else AppIcons.Add, null, tint = tint,
             modifier = Modifier.size(size).graphicsLayer { rotationZ = turn.value },
         )
+    }
+}
+
+/**
+ * Once the header has scrolled away, the title moves up into a frosted bar at the top of the page
+ * (with Back), so you always know which show you're on; the page scrolls on under it, blurred.
+ * Slides and fades in and out; nothing at all while the header is still in view.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.CollapsedTitleBar(
+    title: String,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    frost: Frost,
+    onClose: () -> Unit,
+) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val shown by androidx.compose.runtime.remember(listState) {
+        androidx.compose.runtime.derivedStateOf {
+            listState.firstVisibleItemIndex > 1 ||
+                (listState.firstVisibleItemIndex == 1 && listState.firstVisibleItemScrollOffset > with(density) { 110.dp.toPx() })
+        }
+    }
+    val t by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f, androidx.compose.animation.core.tween(240, easing = Motion.Glide), label = "titleBar")
+    if (t <= 0f) return
+    Row(
+        Modifier.align(Alignment.TopCenter).fillMaxWidth()
+            .graphicsLayer { alpha = t }
+            .frosted(frost)
+            .drawBehind {
+                val line = 1.dp.toPx()
+                drawRect(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.07f), androidx.compose.ui.geometry.Offset(0f, size.height - line), androidx.compose.ui.geometry.Size(size.width, line))
+            }
+            // Taps on the bar never reach the list under it.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("collapsed-title"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BackButton(onClick = onClose)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            title, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).graphicsLayer { translationY = (1f - t) * 10.dp.toPx() },
+        )
+    }
+}
+
+/**
+ * The caught up seal. Arriving here by marking the last episode ([celebrate]): a green ring draws
+ * itself round, the check lands with a little pop, a soft green flash spreads behind it, and the
+ * phone gives the success pulse. Opened already caught up: just the finished seal.
+ */
+@Composable
+internal fun CaughtUpSeal(celebrate: Boolean) {
+    val motionOn = rememberMotionOn()
+    val p = remember { androidx.compose.animation.core.Animatable(if (celebrate && motionOn) 0f else 1f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (p.value < 1f) {
+            Haptics.success()
+            p.animateTo(1f, androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing))
+        }
+    }
+    androidx.compose.foundation.Canvas(Modifier.size(38.dp).semantics { contentDescription = "Caught up" }) {
+        val t = p.value
+        fun seg(a: Float, b: Float) = ((t - a) / (b - a)).coerceIn(0f, 1f)
+        val ring = Motion.Glide.transform(seg(0f, 0.45f))
+        val check = Motion.Glide.transform(seg(0.38f, 0.62f))
+        val flash = seg(0.5f, 1f)
+        val c = center
+        val r = size.minDimension / 2f
+        val stroke = 2.4.dp.toPx()
+        // The flash: a green glow that spreads and fades.
+        if (flash in 0.001f..0.999f) {
+            val fr = r * (1f + 0.9f * flash)
+            drawCircle(
+                androidx.compose.ui.graphics.Brush.radialGradient(
+                    listOf(Palette.Green.copy(alpha = 0.45f * (1f - flash)), androidx.compose.ui.graphics.Color.Transparent), center = c, radius = fr,
+                ),
+                radius = fr, center = c,
+            )
+        }
+        drawCircle(Palette.Green.copy(alpha = 0.16f * ring), radius = r - stroke)
+        drawArc(
+            Palette.Green, startAngle = -90f, sweepAngle = 360f * ring, useCenter = false,
+            topLeft = androidx.compose.ui.geometry.Offset(stroke / 2f, stroke / 2f),
+            size = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+        )
+        if (check > 0f) {
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(size.width * 0.30f, size.height * 0.52f)
+                lineTo(size.width * 0.44f, size.height * 0.66f)
+                lineTo(size.width * 0.71f, size.height * 0.37f)
+            }
+            val measure = androidx.compose.ui.graphics.PathMeasure().apply { setPath(path, false) }
+            val part = androidx.compose.ui.graphics.Path()
+            measure.getSegment(0f, measure.length * check, part, true)
+            drawPath(
+                part, Palette.Green,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                    2.6.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                ),
+            )
+        }
     }
 }

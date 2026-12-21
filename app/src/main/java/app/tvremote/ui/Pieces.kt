@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -300,7 +301,12 @@ fun EmptyState(
         horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (icon != null) {
+        val art = EmptyArt.forIcon(icon)
+        if (art != null) {
+            // A small line drawing in the app's icon style, with one quiet idle movement.
+            EmptyIllustration(art)
+            Spacer(Modifier.height(4.dp))
+        } else if (icon != null) {
             Box(Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Palette.SurfaceHigh), contentAlignment = androidx.compose.ui.Alignment.Center) {
                 androidx.compose.material3.Icon(icon, null, tint = Palette.TextDim, modifier = Modifier.size(24.dp))
             }
@@ -311,6 +317,120 @@ fun EmptyState(
         if (action != null && onAction != null) {
             Spacer(Modifier.height(4.dp))
             AppButton(action, small = true, onClick = onAction)
+        }
+    }
+}
+
+/** The drawings for empty spots, picked by the icon the spot already names. */
+enum class EmptyArt {
+    /** A sleepy TV with swaying antennas: nothing coming up, no devices in a room. */
+    Tv,
+    /** A magnifier drifting over three dots: nothing found. */
+    Search,
+    /** Fanned poster outlines, the front one bobbing with a +: nothing saved yet. */
+    Shelf,
+    /** A clapperboard that slowly claps: nothing listed, nothing on your apps. */
+    Clapper;
+
+    companion object {
+        fun forIcon(icon: androidx.compose.ui.graphics.vector.ImageVector?): EmptyArt? = when (icon) {
+            null -> null
+            AppIcons.Schedule, AppIcons.SettingsRemote -> Tv
+            AppIcons.Search -> Search
+            AppIcons.VideoLibrary -> Shelf
+            AppIcons.Movie -> Clapper
+            else -> null
+        }
+    }
+}
+
+/** [EmptyArt] drawn in lines (dim grey, with one blue detail), 120×96dp. Still with Remove animations on. */
+@Composable
+fun EmptyIllustration(art: EmptyArt, modifier: Modifier = Modifier) {
+    val motionOn = rememberMotionOn()
+    val loop = androidx.compose.animation.core.rememberInfiniteTransition(label = "emptyArt")
+    val phase by if (motionOn) loop.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(3200, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "emptyPhase",
+    ) else androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0.25f) }
+    androidx.compose.foundation.Canvas(modifier.size(width = 120.dp, height = 96.dp)) {
+        val line = Palette.TextDim
+        val blue = Palette.Accent
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(2.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        val w = size.width
+        val h = size.height
+        val wave = kotlin.math.sin(phase * 2f * kotlin.math.PI.toFloat())
+        fun o(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x, y)
+        fun sz(x: Float, y: Float) = androidx.compose.ui.geometry.Size(x, y)
+        fun cr(r: Float) = androidx.compose.ui.geometry.CornerRadius(r, r)
+        when (art) {
+            EmptyArt.Tv -> {
+                // Antennas sway from their base.
+                val base = o(w * 0.5f, h * 0.30f)
+                rotate(wave * 6f, pivot = base) {
+                    drawLine(line, base, o(w * 0.36f, h * 0.08f), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(line, base, o(w * 0.65f, h * 0.06f), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawCircle(line, 2.6.dp.toPx(), o(w * 0.36f, h * 0.08f))
+                    drawCircle(line, 2.6.dp.toPx(), o(w * 0.65f, h * 0.06f))
+                }
+                drawRoundRect(line, o(w * 0.15f, h * 0.30f), sz(w * 0.70f, h * 0.54f), cr(10.dp.toPx()), style = stroke)
+                drawRoundRect(line.copy(alpha = 0.4f), o(w * 0.23f, h * 0.39f), sz(w * 0.54f, h * 0.36f), cr(5.dp.toPx()), style = stroke)
+                drawLine(line, o(w * 0.40f, h * 0.84f), o(w * 0.36f, h * 0.95f), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(line, o(w * 0.60f, h * 0.84f), o(w * 0.64f, h * 0.95f), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                // A sleepy face: closed eyes and a small smile, in blue.
+                drawLine(blue, o(w * 0.40f, h * 0.52f), o(w * 0.46f, h * 0.52f), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(blue, o(w * 0.54f, h * 0.52f), o(w * 0.60f, h * 0.52f), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawArc(blue, 20f, 140f, false, o(w * 0.43f, h * 0.53f), sz(w * 0.14f, h * 0.12f), style = stroke)
+            }
+            EmptyArt.Search -> {
+                // The magnifier drifts in a small circle over three dots that take turns lighting.
+                val dx = kotlin.math.cos(phase * 2f * kotlin.math.PI.toFloat()) * 5.dp.toPx()
+                val dy = wave * 4.dp.toPx()
+                for (i in 0..2) {
+                    val lit = ((phase * 3f - i).let { it - kotlin.math.floor(it) } < 0.5f)
+                    drawCircle(if (lit) blue else line.copy(alpha = 0.5f), 3.dp.toPx(), o(w * (0.36f + i * 0.12f), h * 0.46f))
+                }
+                val c = o(w * 0.48f + dx, h * 0.44f + dy)
+                val r = h * 0.27f
+                drawCircle(line, r, c, style = stroke)
+                drawLine(line, o(c.x + r * 0.72f, c.y + r * 0.72f), o(c.x + r * 1.35f, c.y + r * 1.35f), 3.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+            EmptyArt.Shelf -> {
+                val pw = w * 0.30f
+                val ph = pw * 1.5f
+                val top = h * 0.12f
+                rotate(-14f, pivot = o(w * 0.38f, top + ph)) { drawRoundRect(line.copy(alpha = 0.45f), o(w * 0.22f, top), sz(pw, ph), cr(6.dp.toPx()), style = stroke) }
+                rotate(14f, pivot = o(w * 0.62f, top + ph)) { drawRoundRect(line.copy(alpha = 0.45f), o(w * 0.48f, top), sz(pw, ph), cr(6.dp.toPx()), style = stroke) }
+                // The front poster bobs, with a blue + on it.
+                val bob = wave * 3.dp.toPx()
+                val fx = w * 0.35f
+                val fy = top - 2.dp.toPx() + bob
+                drawRoundRect(Palette.Background, o(fx, fy), sz(pw, ph), cr(6.dp.toPx()))
+                drawRoundRect(line, o(fx, fy), sz(pw, ph), cr(6.dp.toPx()), style = stroke)
+                val cx = fx + pw / 2f
+                val cy = fy + ph / 2f
+                val arm = pw * 0.2f
+                drawLine(blue, o(cx - arm, cy), o(cx + arm, cy), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(blue, o(cx, cy - arm), o(cx, cy + arm), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+            EmptyArt.Clapper -> {
+                val left = w * 0.22f
+                val right = w * 0.78f
+                val top = h * 0.38f
+                drawRoundRect(line, o(left, top), sz(right - left, h * 0.50f), cr(6.dp.toPx()), style = stroke)
+                // The clapper stick opens and shuts slowly from its hinge on the left.
+                val open = ((wave + 1f) / 2f) * 18f
+                rotate(-open, pivot = o(left, top - 2.dp.toPx())) {
+                    drawRoundRect(line, o(left, top - h * 0.16f), sz(right - left, h * 0.13f), cr(3.dp.toPx()), style = stroke)
+                    for (i in 0..3) {
+                        val x = left + (right - left) * (0.12f + i * 0.24f)
+                        drawLine(blue, o(x, top - h * 0.15f), o(x + w * 0.06f, top - h * 0.04f), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    }
+                }
+                drawLine(line.copy(alpha = 0.4f), o(left + 8.dp.toPx(), top + h * 0.22f), o(right - 8.dp.toPx(), top + h * 0.22f), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(line.copy(alpha = 0.4f), o(left + 8.dp.toPx(), top + h * 0.34f), o(w * 0.58f, top + h * 0.34f), stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            }
         }
     }
 }
