@@ -484,11 +484,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * What last played in the active room, for the off pad's "Last watched here": saved in the
      * last day, named, and not a live channel. Null otherwise.
      */
-    fun lastWatchedHere(now: Long = System.currentTimeMillis()): NowPlayingName? =
+    internal fun lastWatchedHere(now: Long = System.currentTimeMillis()): NowPlayingName? =
         savedName(_activeTvId.value)?.takeIf { !it.live && it.title.isNotBlank() && now - it.savedAt in 0..LAST_WATCHED_MS }
 
     /** The My List title [n] is, if it's saved there: then Turn on & resume can open it again. */
-    fun savedTitleFor(n: NowPlayingName): SavedTitle? =
+    internal fun savedTitleFor(n: NowPlayingName): SavedTitle? =
         library.items.value.firstOrNull { it.title.equals(n.title, ignoreCase = true) }
 
     /**
@@ -497,7 +497,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * the episode is known, else opens the show; a movie opens the movie. Doesn't mark anything as
      * watched. Not in My List, or no way to open it: the room just turns on.
      */
-    fun resume(n: NowPlayingName) {
+    internal fun resume(n: NowPlayingName) {
         val t = savedTitleFor(n) ?: run { allOn(); return }
         act {
             val sameApp = AppMatch.serviceId(n.app)
