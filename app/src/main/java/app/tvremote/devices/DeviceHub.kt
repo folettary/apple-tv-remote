@@ -25,6 +25,7 @@ import app.tvremote.core.search.TvAirings
 import app.tvremote.core.search.StreamingSearch
 import app.tvremote.core.search.StreamingService
 import app.tvremote.core.search.WatchOption
+import app.tvremote.core.search.AppMatch
 import app.tvremote.core.search.Tmdb
 import app.tvremote.core.search.TmdbItem
 import app.tvremote.BuildConfig
@@ -467,6 +468,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     private var nameSavedAt = 0L
+    private val LAST_WATCHED_MS = 24 * 3600_000L
 
     private fun sameItem(a: NowPlaying, b: NowPlaying) = a.title == b.title && a.subtitle == b.subtitle && a.app == b.app
 
@@ -477,6 +479,47 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     private fun savedName(room: String): NowPlayingName? = prefs.lastNamed(room)?.let { NowPlayingName.decode(it) }
+
+    /**
+     * What last played in the active room, for the off pad's "Last watched here": saved in the
+     * last day, named, and not a live channel. Null otherwise.
+     */
+    internal fun lastWatchedHere(now: Long = System.currentTimeMillis()): NowPlayingName? =
+        savedName(_activeTvId.value)?.takeIf { !it.live && it.title.isNotBlank() && now - it.savedAt in 0..LAST_WATCHED_MS }
+
+    /** The My List title [n] is, if it's saved there: then Turn on & resume can open it again. */
+    internal fun savedTitleFor(n: NowPlayingName): SavedTitle? =
+        library.items.value.firstOrNull { it.title.equals(n.title, ignoreCase = true) }
+
+    /**
+     * Turn on & resume: opens [n] again through Play (which turns the room on first), on the app it
+     * was playing in when that's one of the title's apps. A show goes back to the same episode when
+     * the episode is known, else opens the show; a movie opens the movie. Doesn't mark anything as
+     * watched. Not in My List, or no way to open it: the room just turns on.
+     */
+    internal fun resume(n: NowPlayingName) {
+        val t = savedTitleFor(n) ?: run { allOn(); return }
+        act {
+            val sameApp = AppMatch.serviceId(n.app)
+            fun pick(opts: List<WatchOption>) =
+                opts.firstOrNull { sameApp != null && it.serviceId == sameApp } ?: opts.firstOrNull()
+            fun streaming(a: Availability?) = (a as? Availability.Streaming)?.options?.filter { it.included }.orEmpty()
+            val ep = if (t.isSeries) n.episode else null
+            val episode = ep?.let { (s, e) ->
+                runCatching { library.cached(t.id) ?: library.episodes(t.id, t.imdbId, t.title, allowPaid = false, announce = false) }
+                    .getOrNull()?.episodes?.firstOrNull { it.season == s && it.number == e }
+            }
+            val fromEpisode = episode?.options?.let(::pick)
+            when {
+                fromEpisode != null -> watch(fromEpisode, t.title, series = true, episode = fromEpisode.url.isNotBlank(), ep = ep)
+                else -> {
+                    val opt = runCatching { if (t.isSeries) availability(t.id, t.imdbId) else library.movieAvailability(t) }.getOrNull().let(::streaming).let(::pick)
+                    if (opt != null) watch(opt, t.title, series = t.isSeries)
+                    else { allOn(); say("Couldn't find ${t.title} on your apps, so the room just turned on.") }
+                }
+            }
+        }
+    }
 
     private val playingEpisodes = java.util.concurrent.ConcurrentHashMap<String, Pair<SavedTitle, EpisodeItem>?>()
     private val episodeLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
