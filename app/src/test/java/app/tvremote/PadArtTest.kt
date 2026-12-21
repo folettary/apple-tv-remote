@@ -113,7 +113,7 @@ class PadArtTest {
         show(DeviceHub.NowPlaying(device = "Living Room", paused = false, app = "Netflix", positionMs = 750_000, title = "Netflix", artwork = picture))
         assertTrue("No full-pad art for a channel icon", compose.onAllNodesWithTag("pad-art", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         val (w, h) = sizeOf("pad-logo")
-        assertTrue("Logo ${w}x${h}dp", w in 60f..80f && h in 60f..80f)
+        assertTrue("Netflix's own wide logo, not the icon in a square: ${w}x${h}dp", w > 180f && h in 45f..60f)
     }
 
     /**
@@ -128,7 +128,7 @@ class PadArtTest {
         compose.mainClock.advanceTimeBy(1000)
         assertTrue("The app's name shows", hasText("YouTube TV"))
         val (w, h) = sizeOf("pad-app-logo")
-        assertTrue("Logo ${w}x${h}dp", w in 60f..80f && h in 60f..80f)
+        assertTrue("YouTube TV's own wide logo: ${w}x${h}dp", w > 200f && h in 35f..45f)
     }
 
     @Test fun onlyRealAppNamesShow() {

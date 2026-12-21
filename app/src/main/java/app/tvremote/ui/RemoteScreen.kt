@@ -207,6 +207,8 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
     // The device's own picture of what's on (Apple TV) fills the pad even when the app names
     // nothing; a Roku's channel icon is only a logo.
     val art: Any? = padArt(n)
+    // Only for an app whose logo isn't built in: the icon its device sent.
+    val icon = remember(n.artwork, svc, art == null) { if (art == null && padLogo(svc) == null) padIcon(n.artwork) else null }
     // Paused: the art steps back a little and loses some color. A finger on the pad: it steps back further.
     val dim by animateFloatAsState(if (n.paused) 0.55f else 1f, label = "padDim")
     val artAlpha = dim * (1f - 0.65f * touch)
@@ -232,14 +234,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
             Box(Modifier.fillMaxSize().brandWash(svc))
             Box(Modifier.fillMaxSize().testTag("pad-art")) { NowArt(art, Modifier.fillMaxSize().livingArt(drift, saturation), alpha = artAlpha) }
         } else {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.5f * touch }.brandWash(svc))
-            // The app's logo (a Roku channel's own icon when it sent one), above the middle.
-            val logoMod = Modifier.align(Alignment.Center).offset(y = (-80).dp).size(68.dp)
-                .graphicsLayer { alpha = 1f - 0.6f * touch }
-            if (n.artwork != null || svc != null) Box(logoMod.clip(Corners.Large).testTag("pad-logo")) {
-                if (n.artwork != null) NowArt(n.artwork, Modifier.fillMaxSize())
-                else if (svc != null) AppIconImage(svc, Corners.Large, Modifier.fillMaxSize())
-            }
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.5f * touch }.brandWash(svc, icon?.edge))
         }
         // The fade the words sit on.
         Box(
@@ -252,6 +247,8 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
                 ),
             ),
         )
+        // The app's logo, lit, over the fade.
+        if (art == null) PadLitLogo(n.app, svc, touch, "pad-logo", icon, reserveTop)
     }
     Column(
         Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 20.dp, top = reserveTop + 8.dp)
@@ -338,12 +335,14 @@ internal fun nowNamed(n: DeviceHub.NowPlaying): Boolean = !n.title.isNullOrBlank
 
 /** The streaming app behind an app or package name, for its color and logo. */
 internal fun nowService(appName: String?): app.tvremote.core.search.StreamingService? =
-    app.tvremote.core.search.AppMatch.serviceId(appName)?.let { app.tvremote.core.search.Services.byApiId(it) }
+    // Hulu counts as Disney+ for opening titles, but on the pad an open Hulu looks like Hulu.
+    (if (appName?.contains("hulu", ignoreCase = true) == true) "hulu" else app.tvremote.core.search.AppMatch.serviceId(appName))
+        ?.let { app.tvremote.core.search.Services.byApiId(it) }
 
-/** The app's color glowing from the upper middle into the pad's dark, or a quiet grey when the app is unknown. */
-internal fun Modifier.brandWash(svc: app.tvremote.core.search.StreamingService?): Modifier {
-    val c = svc?.let { runCatching { Color(android.graphics.Color.parseColor(it.colorHex)) }.getOrNull() }
-        ?.takeIf { it != Color.Black } ?: Palette.SurfaceHighest
+/** The app's color glowing from the upper middle into the pad's dark; [other] for an app without one, or a quiet grey. */
+internal fun Modifier.brandWash(svc: app.tvremote.core.search.StreamingService?, other: Color? = null): Modifier {
+    if (svc?.apiId == "peacock") return peacockWash()
+    val c = if (svc == null && other != null) other else washColor(svc)
     return drawBehind {
         drawRect(Color(0xFF151518))
         drawRect(
@@ -392,8 +391,9 @@ private fun NowPlayingButton(hub: DeviceHub) {
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(if (shown.paused) Palette.Amber else Palette.Green))
-                val thumb = shown.artwork ?: shown.artworkUrl
                 val svc = remember(shown.app) { nowService(shown.app) }
+                // Only the app is known: its own square icon, not the Roku's wide one with its sides cut off.
+                val thumb = (shown.artwork ?: shown.artworkUrl).takeIf { padArt(shown) != null || svc == null }
                 // No picture: the app's logo, so the button never sits empty.
                 if (thumb != null) NowArt(thumb, Modifier.fillMaxSize())
                 else if (svc != null) AppIconImage(svc, shape, Modifier.fillMaxSize())
@@ -412,7 +412,12 @@ private fun NowPlayingSheet(hub: DeviceHub, n: DeviceHub.NowPlaying, onClose: ()
     val pos = livePosition(n)
     AppSheet(null, onDismiss = onClose) {
         val art: Any? = n.wideArtUrl ?: n.artwork ?: n.artworkUrl
-        if (art != null) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(Corners.Card).background(Palette.SurfaceHigh)) {
+        val svc = remember(n.app) { nowService(n.app) }
+        // Only the app is known: its lit logo, like the pad, instead of a stretched channel icon.
+        val lit = padArt(n) == null && padLogo(svc) != null
+        if (lit) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(Corners.Card).brandWash(svc)) {
+            PadLitLogo(n.app, svc, 0f, "sheet-logo", centered = true)
+        } else if (art != null) Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(Corners.Card).background(Palette.SurfaceHigh)) {
             NowArt(art, Modifier.fillMaxSize())
         }
         Spacer(Modifier.height(4.dp))
