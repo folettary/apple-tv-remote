@@ -8,7 +8,8 @@ import org.junit.Test
 /**
  * How Play reaches a title on the Apple TV, app by app, as tested on Ryan's Apple TV: Netflix
  * ignores title links (search), Paramount+ and Peacock play through the Apple TV app's page,
- * Hulu titles go through the Apple TV app to Disney+, and every other app takes its own link.
+ * Hulu titles open on their Disney+ page (the Apple TV app only when none is found), and every
+ * other app takes its own link.
  * Shows and movies take the same route.
  */
 class AppleTvRoutesTest {
@@ -32,5 +33,10 @@ class AppleTvRoutesTest {
         expected.forEach { (id, route) -> assertEquals(id, route, routeFor(opt(id))) }
     }
 
-    @Test fun huluTitlesGoThroughTheAppleTvApp() = assertEquals(Route.APPLE_TV_APP, routeFor(opt("hulu", viaHulu = true)))
+    @Test fun huluTitlesOpenAsDisneyTitles() {
+        val o = app.tvremote.core.search.DisneyLinks.asDisney(opt("hulu", viaHulu = true), "https://www.disneyplus.com/browse/entity-1")
+        assertEquals(Route.DIRECT, routeFor(o))
+    }
+
+    @Test fun huluTitlesWithNoDisneyPageGoThroughTheAppleTvApp() = assertEquals(Route.APPLE_TV_APP, routeFor(opt("hulu", viaHulu = true)))
 }

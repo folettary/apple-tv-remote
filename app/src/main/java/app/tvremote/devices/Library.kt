@@ -1320,7 +1320,7 @@ class Library(context: Context, private val hub: DeviceHub) {
     fun play(showId: String, title: String, episode: EpisodeItem, option: WatchOption? = episode.options.firstOrNull()) {
         if (option == null) return
         if (option.serviceId == "youtubetv" || !(episode.pendingLink && option.url.isBlank())) {
-            hub.watch(option, title, series = true, episode = option.url.isNotBlank(), ep = episode.season to episode.number)
+            hub.watch(option, title, series = true, episode = option.url.isNotBlank(), ep = episode.season to episode.number, showId = showId)
         } else {
             // Came out after the links were saved: get fresh links for this show once, then play.
             hub.act {
@@ -1331,7 +1331,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 val opt = fresh.episodes.firstOrNull { it.key == episode.key }?.options
                     ?.firstOrNull { it.url.isNotBlank() && (option.serviceId.isBlank() || it.serviceId == option.serviceId) }
                     ?: option
-                hub.watch(opt, title, series = true, episode = opt !== option, ep = episode.season to episode.number)
+                hub.watch(opt, title, series = true, episode = opt !== option, ep = episode.season to episode.number, showId = showId)
             }
         }
         if (isSaved(showId)) setWatched(showId, listOf(episode.key), true)

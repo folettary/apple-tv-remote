@@ -12,6 +12,7 @@ import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
 import app.tvremote.core.atv.SearchPick
 import app.tvremote.core.search.AirTimes
+import app.tvremote.core.search.DisneyLinks
 import app.tvremote.core.search.MyApps
 import app.tvremote.core.search.PrimeChannel
 import app.tvremote.core.search.Ranking
@@ -74,8 +75,9 @@ private val ROUTES = mapOf(
     "peacock" to Route.APPLE_TV_APP,    // its links only open the app (Ryan, Dec 8); the Apple TV app page plays the title
 )
 /**
- * Everything else honors its own links. A Hulu title with only a Hulu link (no Disney+ one)
- * goes through the Apple TV app, which hands it to Disney+.
+ * Everything else honors its own links. A Hulu title opens on its Disney+ page, like any
+ * Disney+ title ([DeviceHub.huluInDisney]); only when none is found does it go through the Apple TV
+ * app, which hands it to Disney+.
  */
 internal fun routeFor(o: WatchOption) = if (o.viaHulu) Route.APPLE_TV_APP else ROUTES[o.serviceId] ?: Route.DIRECT
 
@@ -512,10 +514,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
             val fromEpisode = episode?.options?.let(::pick)
             when {
-                fromEpisode != null -> watch(fromEpisode, t.title, series = true, episode = fromEpisode.url.isNotBlank(), ep = ep)
+                fromEpisode != null -> watch(fromEpisode, t.title, series = true, episode = fromEpisode.url.isNotBlank(), ep = ep, showId = t.id)
                 else -> {
                     val opt = runCatching { if (t.isSeries) availability(t.id, t.imdbId) else library.movieAvailability(t) }.getOrNull().let(::streaming).let(::pick)
-                    if (opt != null) watch(opt, t.title, series = t.isSeries)
+                    if (opt != null) watch(opt, t.title, series = t.isSeries, showId = t.id)
                     else { allOn(); say("Couldn't find ${t.title} on your apps, so the room just turned on.") }
                 }
             }
@@ -1656,28 +1658,30 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /**
      * Plays a title on the Apple TV by the route known to work for its app ([ROUTES]):
      *  1. the app's own link to the title (most apps);
-     *  2. the title's page in the Apple TV app (Paramount+, Hulu titles with no Disney+ link),
+     *  2. the title's page in the Apple TV app (Paramount+, Hulu titles whose Disney+ page isn't found),
      *     which is also the first backup when a direct link fails;
      *  3. opening the app and typing the title into its search (Netflix, which isn't in the
      *     Apple TV app). Apps that take links just open, with a note on what went wrong.
      */
-    /** [ep]: the episode's season and number, when playing one episode of a show. */
-    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null) {
+    /** [ep]: the episode's season and number, when playing one episode of a show. [showId]: the title's id, when known (episode options don't carry it). */
+    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null, showId: String? = null) {
         val name = if (picked.viaHulu) "Disney+" else picked.serviceName
         // A saved show or movie you just played moves to the front of Continue watching.
         title?.let { library.touchByTitle(it) }
         val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
-        launches.noteSent(id, picked, series, ep)
+        // Episode options don't carry the title's id; a Hulu one needs it to find its Disney+ page.
+        val titleId = showId ?: picked.showId ?: if (picked.viaHulu) savedIdFor(title, series) else null
+        launches.noteSent(id, if (picked.viaHulu) picked.copy(showId = titleId) else picked, series, ep)
         act {
             runCatching {
                 when {
                     // A YouTube TV recording, or YouTube TV's own on-demand: there's no link to
                     // either, so YouTube TV opens and you pick it from your Library.
                     picked.serviceId == "youtubetv" && picked.url.isBlank() -> watchOnYouTubeTv(title, id)
-                    isRoku -> watchOnRoku(picked, title, series, episode, id)
-                    isGoogleTv -> watchOnGoogleTv(picked, title, id, ep)
-                    isFireTv -> watchOnFireTv(picked, title, id, ep)
-                    else -> watchOnAppleTv(picked, title, id)
+                    isRoku -> watchOnRoku(picked, title, series, episode, id, titleId)
+                    isGoogleTv -> watchOnGoogleTv(picked, title, id, ep, titleId)
+                    isFireTv -> watchOnFireTv(picked, title, id, ep, titleId)
+                    else -> watchOnAppleTv(picked, title, id, titleId)
                 }
             }.onFailure { launches.failed(id); if (it is kotlinx.coroutines.CancellationException) throw it; report(it) }
         }
@@ -1717,10 +1721,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private fun launchPoster(title: String): String? =
         library.items.value.firstOrNull { it.title.equals(title, ignoreCase = true) }?.poster ?: posterForPlaying(title)
 
-    private suspend fun watchOnAppleTv(picked: WatchOption, title: String?, id: Long) {
+    private suspend fun watchOnAppleTv(picked: WatchOption, title: String?, id: Long, showId: String? = null) {
         // A TMDB option gets its link here; if the catalog has none, the later steps still work.
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
-        val option = looked?.getOrNull() ?: picked
+        val option = huluInDisney(looked?.getOrNull() ?: picked, showId)
         val appleUrl = option.appleTvUrl ?: picked.showId?.let { id -> cachedDetails(id) }?.let { watchOptions(it.streamingOptions).firstNotNullOfOrNull { o -> o.appleTvUrl } }
         ensureWatching()
         val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }
@@ -1972,9 +1976,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * titles use the Prime app's gti link. Without one, the app opens and the search helper
      * types the title. Hulu titles go to Disney+, as everywhere.
      */
-    private suspend fun watchOnGoogleTv(picked: WatchOption, title: String?, id: Long, ep: Pair<Int, Int>? = null) {
+    private suspend fun watchOnGoogleTv(picked: WatchOption, title: String?, id: Long, ep: Pair<Int, Int>? = null, showId: String? = null) {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
-        val option = looked?.getOrNull() ?: picked
+        val option = huluInDisney(looked?.getOrNull() ?: picked, showId)
         ensureSmartOn()
         val serviceId = if (option.viaHulu) "disney" else option.serviceId
         val serviceName = if (option.viaHulu) "Disney+" else option.serviceName
@@ -2070,25 +2074,25 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * Apple TV app go straight to the title). Otherwise the app opens and the search helper types
      * the title. Hulu titles go to Disney+, as everywhere.
      */
-    private suspend fun watchOnFireTv(picked: WatchOption, title: String?, id: Long, ep: Pair<Int, Int>? = null) {
+    private suspend fun watchOnFireTv(picked: WatchOption, title: String?, id: Long, ep: Pair<Int, Int>? = null, showId: String? = null) {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
-        val option = looked?.getOrNull() ?: picked
+        val option = huluInDisney(looked?.getOrNull() ?: picked, showId)
         ensureSmartOn()
         val serviceId = if (option.viaHulu) "disney" else option.serviceId
         val serviceName = if (option.viaHulu) "Disney+" else option.serviceName
         val pkg = fireTv.packageFor(serviceId) ?: throw IOException("$serviceName isn't installed on ${activeName}'s Fire TV")
         // Prime Video takes only its own gti link (an Amazon web link does nothing); other apps take their web links.
         val url = when {
-            // Hulu titles live inside Disney+: its own link for the title when the catalog has one,
-            // else the Hulu link offered to Disney+ (which says no at once if it doesn't take it).
-            option.viaHulu -> runCatching { fireDisneyLinkForHulu(option, picked) }.getOrNull()
+            // A Hulu title with no Disney+ page found ([huluInDisney]): its Hulu link offered to Disney+
+            // (which says no at once if it doesn't take it, and then search runs).
+            option.viaHulu -> option.url.ifBlank { null }
             option.url.isBlank() -> null
             // One episode: its own Prime id, so Prime opens that episode, not the show's resume point.
             serviceId == "prime" -> (if (ep != null) runCatching { primeEpisodeLink(option.url, ep) }.getOrNull() else null)
                 ?: PrimeLinks.gti(option.url)?.let(PrimeLinks::appLink) ?: primeAppLink(option.url)
             else -> GoogleTvLinks.forTv(serviceId, option.url)
         }
-        fireTv.noteLink("play ${title ?: ""}${ep?.let { " S${it.first} E${it.second}" } ?: ""}: link ${option.url.ifBlank { "(none)" }} -> ${url ?: "(app + search)"}")
+        fireTv.noteLink("play ${title ?: ""}${ep?.let { " S${it.first} E${it.second}" } ?: ""}: link ${picked.url.ifBlank { "(none)" }} -> ${url ?: "(app + search)"}")
         val target = Launches.Target(appId = pkg)
         if (url != null) {
             // Was the app already on screen? Started cold, some apps (Disney+) drop the link.
@@ -2109,26 +2113,47 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         else { _messages.tryEmit("Opened $serviceName, but couldn't go straight to the title."); launches.sent(id, Launches.Landing.APP, target) }
     }
 
-    /** A Disney+ link for a Hulu title (Fire TV): the title's disneyplus.com link if the catalog lists one, else its Hulu link. */
-    private suspend fun fireDisneyLinkForHulu(option: WatchOption, picked: WatchOption): String? {
-        fun disney(u: String) = runCatching { java.net.URI(u.trim()).host?.lowercase() }.getOrNull()?.endsWith("disneyplus.com") == true
-        if (disney(option.url)) return option.url
-        val showId = option.showId ?: picked.showId
-        if (showId != null) {
-            val details = cachedDetails(showId) ?: runCatching { seriesDetails(showId) }.getOrNull()
-            details?.let { watchOptions(it.streamingOptions) }?.firstOrNull { disney(it.url) }?.let { return it.url }
-        }
-        return option.url.ifBlank { picked.url }.ifBlank { null }
+    private val disneyLinks by lazy { app.getSharedPreferences("disney_links", android.content.Context.MODE_PRIVATE) }
+
+    /**
+     * Every device, before it plays: a Hulu title becomes the Disney+ title it is, with its own
+     * Disney+ page ([DisneyLinks]), so it opens the way any Disney+ title does there. An episode opens
+     * its show's page. Unchanged when no Disney+ page is found (then each device's fallback runs), and
+     * for everything that isn't a Hulu title.
+     */
+    private suspend fun huluInDisney(option: WatchOption, showId: String?): WatchOption {
+        if (!option.viaHulu) return option
+        val link = option.url.takeIf(DisneyLinks::isDisney) ?: DisneyLinks.fromHulu(option.url)
+            ?: showId?.let { id -> runCatching { disneyPage(id) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull() }
+        return if (link == null) option else DisneyLinks.asDisney(option, link)
     }
+
+    private suspend fun disneyPage(showId: String): String? {
+        // Some titles are only found by their IMDb id.
+        suspend fun ask(get: suspend (String) -> app.tvremote.core.search.Show) =
+            try { get(showId) } catch (e: IOException) { get(tmdbImdb(showId) ?: throw e) }
+        runCatching { ask { seriesDetails(it) } }.getOrNull()?.let { DisneyLinks.titleLink(it.streamingOptions) }?.let { return it }
+        disneyLinks.getString(showId, null)?.let { return it }
+        val now = System.currentTimeMillis()
+        // Not on Disney+ anywhere last time: asked again after a week (each ask counts toward the monthly quota).
+        if (now - disneyLinks.getLong("none:$showId", 0L) < 7L * 24 * 3600_000) return null
+        val link = DisneyLinks.titleLink(ask { searchClient().everywhere(it) }.streamingOptions)
+        disneyLinks.edit().apply { if (link != null) putString(showId, link) else putLong("none:$showId", now) }.apply()
+        return link
+    }
+
+    /** The saved title of this name, when only one fits: for a play that came without the title's id. */
+    private fun savedIdFor(title: String?, series: Boolean?): String? =
+        library.items.value.filter { it.title.equals(title, ignoreCase = true) && (series == null || it.isSeries == series) }.singleOrNull()?.id
 
     /**
      * Plays a title on the Roku TV: the app's own deep link where the title id is known,
      * otherwise the app opens and the title is typed into its search. Hulu titles go to
      * Disney+, same as on the Apple TV.
      */
-    private suspend fun watchOnRoku(picked: WatchOption, title: String?, series: Boolean?, episode: Boolean, id: Long) {
+    private suspend fun watchOnRoku(picked: WatchOption, title: String?, series: Boolean?, episode: Boolean, id: Long, showId: String? = null) {
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
-        val option = looked?.getOrNull() ?: picked
+        val option = huluInDisney(looked?.getOrNull() ?: picked, showId)
         ensureSmartOn()
         val serviceId = if (option.viaHulu) "disney" else option.serviceId
         val service = (if (option.viaHulu) null else option.service) ?: Services.byApiId(serviceId)
@@ -2138,7 +2163,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             ?: RokuLinks.channelIds[serviceId]
             ?: throw IOException("$serviceName isn't installed on ${activeName}")
         val isSeries = series ?: option.showId?.let { cachedDetails(it)?.isSeries }
-        val link = if (!option.viaHulu && option.url.isNotBlank()) RokuLinks.fromUrl(serviceId, option.url, isSeries, episode) else null
+        // A Hulu title's Disney+ page is the show's or movie's, also when an episode was picked.
+        val fromHulu = !option.viaHulu && (picked.viaHulu || looked?.getOrNull()?.viaHulu == true)
+        val link = when {
+            option.viaHulu || option.url.isBlank() -> null
+            fromHulu -> RokuLinks.fromUrl(serviceId, option.url, isSeries ?: showId?.startsWith("movie/")?.not())
+            else -> RokuLinks.fromUrl(serviceId, option.url, isSeries, episode)
+        }
 
         if (link != null) {
             val launched = link.appId.takeIf { it in installed || installed.isEmpty() } ?: appId
