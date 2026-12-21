@@ -440,12 +440,14 @@ internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, comp
             )
         }
     }
-    if (why) AppDialog(
-        onDismissRequest = { why = false },
-        title = { Text("${s.name}: $word") },
-        text = { Text(s.state.why.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim) },
-        confirmButton = { AppButton(style = ButtonStyle.Primary, onClick = { why = false }) { Text("OK") } },
-    )
+    Leaving(why) {
+        AppDialog(
+            onDismissRequest = { why = false },
+            title = { Text("${s.name}: $word") },
+            text = { Text(s.state.why.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim) },
+            confirmButton = { AppButton(style = ButtonStyle.Primary, onClick = { why = false }) { Text("OK") } },
+        )
+    }
 }
 
 /** "the TV and Apple TV", "the Roku", "the TV, Vizio and Fire TV". */
@@ -614,7 +616,9 @@ internal fun BoxScope.PadKeyboard(hub: DeviceHub, s: PadState.Keyboard, touch: F
         touch = touch, compact = compact,
         actions = { AppButton("Type", style = ButtonStyle.Primary, pill = true, small = compact, icon = AppIcons.Keyboard) { typing = true } },
     )
-    if (typing) TypeDialog("Type on the Apple TV", "What you type here goes into the search box on the TV.", onSend = { hub.typeOnAppleTv(it) }) { typing = false }
+    Leaving(typing) {
+        TypeDialog("Type on the Apple TV", "What you type here goes into the search box on the TV.", onSend = { hub.typeOnAppleTv(it) }) { typing = false }
+    }
 }
 
 /** An app's name worth showing on the pad: not the home screen, not a bare package name. */

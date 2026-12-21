@@ -94,7 +94,70 @@ fun androidx.compose.ui.Modifier.flightSource(spot: androidx.compose.runtime.Mut
 @androidx.compose.runtime.Composable
 fun FlightLayer() {
     TitleFlight.current.value?.let { TitleFlightView(it) }
+    FaceFlight.current.value?.let { FaceFlightView(it) }
     MyListFlight.current.value?.let { MyListFlightView(it) }
+}
+
+/**
+ * Opening an actor from a face (a title's cast, or Discover's search): the photo flies to its
+ * place on their page and grows into it; Back carries it home to the row. Drawn by [FlightLayer].
+ */
+object FaceFlight {
+    class Flight(val id: Long, val person: app.tvremote.core.search.Person, val from: androidx.compose.ui.geometry.Rect, val home: androidx.compose.ui.geometry.Rect?)
+
+    val current = androidx.compose.runtime.mutableStateOf<Flight?>(null)
+
+    /** The open actor page's photo, in window coordinates. */
+    val target = androidx.compose.runtime.mutableStateOf<androidx.compose.ui.geometry.Rect?>(null)
+
+    /** Where each actor's face was tapped, for the way back. */
+    private val homes = HashMap<Any, androidx.compose.ui.geometry.Rect>()
+
+    fun tapped(person: app.tvremote.core.search.Person, from: androidx.compose.ui.geometry.Rect?) {
+        if (from == null) homes.remove(person.id) else homes[person.id] = from
+    }
+
+    /** The page for [person] is opening; [motionOn] is the phone's Remove animations setting. */
+    fun open(person: app.tvremote.core.search.Person, motionOn: Boolean) {
+        val from = homes[person.id]
+        target.value = null
+        current.value = if (from != null && motionOn) Flight(System.nanoTime(), person, from, home = null) else null
+    }
+
+    fun close(person: app.tvremote.core.search.Person, motionOn: Boolean) {
+        val from = target.value
+        val home = homes.remove(person.id)
+        current.value = if (from != null && !from.isEmpty && home != null && motionOn) Flight(System.nanoTime(), person, from, home) else null
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun FaceFlightView(f: FaceFlight.Flight) {
+    val t = androidx.compose.runtime.remember(f.id) { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(f.id) {
+        fun over() { if (FaceFlight.current.value?.id == f.id) FaceFlight.current.value = null }
+        if (f.home == null) {
+            val placed = kotlinx.coroutines.withTimeoutOrNull(500) {
+                androidx.compose.runtime.snapshotFlow { FaceFlight.target.value }.first { it != null }
+            }
+            if (placed == null) { over(); return@LaunchedEffect }
+        }
+        t.animateTo(1f, androidx.compose.animation.core.tween(if (f.home == null) 440 else 380, easing = Motion.Glide))
+        over()
+    }
+    val p = t.value
+    val r = androidx.compose.ui.geometry.lerp(f.from, f.home ?: FaceFlight.target.value ?: f.from, p)
+    var origin by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInWindow() }) {
+        Headshot(
+            f.person, with(density) { r.width.toDp() },
+            androidx.compose.ui.Modifier
+                .offset { androidx.compose.ui.unit.IntOffset((r.left - origin.x).toInt(), (r.top - origin.y).toInt()) }
+                // Lands, then melts into the real photo underneath.
+                .graphicsLayer { alpha = if (p > 0.88f) (1f - p) / 0.12f else 1f },
+        )
+    }
 }
 
 @androidx.compose.runtime.Composable

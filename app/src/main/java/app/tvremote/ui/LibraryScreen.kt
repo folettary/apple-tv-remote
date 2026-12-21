@@ -85,7 +85,8 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
     // Watched marks moved to TMDB's episode numbers: say what changed, once.
     val numberingReport by hub.library.numberingReport.collectAsState()
     var reportSeen by remember { mutableIntStateOf(hub.library.numberingReportSeen) }
-    if (numberingReport.size > reportSeen) {
+    Leaving(numberingReport.takeIf { it.size > reportSeen }) { report ->
+        val from = remember { reportSeen }
         val close = { hub.library.markNumberingReportSeen(); reportSeen = numberingReport.size }
         AppDialog(
             onDismissRequest = close,
@@ -96,7 +97,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text("My List now uses one episode list for every show. Where a show's seasons were numbered differently, your watched episodes moved with them:")
-                    numberingReport.drop(reportSeen).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    report.drop(from).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
             },
             confirmButton = { AppButton(style = ButtonStyle.Quiet, onClick = close) { Text("Got it") } },
@@ -279,7 +280,8 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
     fun theatersSince(t: SavedTitle): LocalDate? = t.theatersSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
     // One section opened as a full grid ("See all"): its page and its key, as "page:key".
     var seeAll by rememberSaveable { mutableStateOf<String?>(null) }
-    androidx.activity.compose.BackHandler(enabled = seeAll != null) { seeAll = null }
+    fun closeAll() { seeAll = null }
+    androidx.activity.compose.BackHandler(enabled = seeAll != null) { closeAll() }
     // All, Shows and Movies are pages you swipe between, under the same big titles as Discover.
     val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 3 })
     val filters = listOf("all", "tv", "movie")
@@ -287,10 +289,12 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
     val swipes = rememberPageSwipes(pager)
     Column(Modifier.fillMaxSize()) {
         // An open section has its own title and Back, so the page titles step aside.
-        if (seeAll == null) Row(Modifier.pageSwipes(swipes).padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PageTabs(listOf("All", "Shows", "Movies"), pager, Modifier.weight(1f))
-            // Where Play goes: a round TV button, green dot when that room's TV is on.
-            PlayTargetButton(hub, Modifier.padding(end = 12.dp))
+        androidx.compose.animation.AnimatedVisibility(seeAll == null, enter = UnfoldIn, exit = FoldOut) {
+            Row(Modifier.pageSwipes(swipes).padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PageTabs(listOf("All", "Shows", "Movies"), pager, Modifier.weight(1f))
+                // Where Play goes: a round TV button, green dot when that room's TV is on.
+                PlayTargetButton(hub, Modifier.padding(end = 12.dp))
+            }
         }
         androidx.compose.runtime.CompositionLocalProvider(LocalPageSwipes provides swipes) {
         androidx.compose.foundation.pager.HorizontalPager(
@@ -471,16 +475,40 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
             // One wording per poster row (see RowTags): kept per page.
             val rowTags = remember(filter) { RowTags() }
             androidx.compose.runtime.CompositionLocalProvider(LocalRowTags provides rowTags) {
-            if (open != null) {
-                // See all: the whole section, three across, under its own title and Back.
+            // See all: the row's posters spread out into their grid while the page around them fades,
+            // and on Back they gather into the row again, which is where you left it.
+            val spots = remember { UnfoldSpots() }
+            val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            androidx.compose.animation.AnimatedContent(
+                open?.key ?: "", Modifier.fillMaxSize(),
+                transitionSpec = {
+                    val opening = targetState.isNotEmpty()
+                    androidx.compose.animation.ContentTransform(
+                        if (opening) androidx.compose.animation.EnterTransition.None
+                            else androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, delayMillis = 120)),
+                        if (opening) androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(180))
+                            else androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(130, delayMillis = 270)),
+                        targetContentZIndex = if (opening) 1f else 0f, sizeTransform = null,
+                    )
+                },
+                label = "seeAll",
+            ) { key ->
+            places.SaveableStateProvider(key) {
+            if (key.isNotEmpty()) {
+                val open = sections.firstOrNull { it.key == key } ?: return@SaveableStateProvider
+                val spread = transition.animateFloat(
+                    { androidx.compose.animation.core.tween(if (targetState == androidx.compose.animation.EnterExitState.Visible) 460 else 380, easing = Motion.Glide) }, label = "spread",
+                ) { if (it == androidx.compose.animation.EnterExitState.Visible) 1f else 0f }
+                // The whole section, three across, under its own title and Back.
+                androidx.compose.runtime.CompositionLocalProvider(LocalUnfolding provides remember(spread, spots.home) { Unfolding(spread, spots.home) }) {
                 LazyColumn(
                     Modifier.fillMaxSize().testTag("seeAll:${open.key}"),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = LocalUnderBar.current),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     item(key = "seeAll-top") {
-                        Column {
-                            BackButton { seeAll = null }
+                        Column(Modifier.graphicsLayer { alpha = ((spread.value - 0.3f) / 0.7f).coerceIn(0f, 1f); translationY = (1f - spread.value) * 24.dp.toPx() }) {
+                            BackButton { closeAll() }
                             Spacer(Modifier.height(14.dp))
                             Text(open.title.lowercase().replaceFirstChar { it.uppercase() }, style = PageTitle, color = Palette.Text)
                             Text(
@@ -491,6 +519,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     }
                     posterRows(open.key, open.titles, open.widest, open.card)
                     item { Spacer(Modifier.height(24.dp)) }
+                }
                 }
             } else {
             // Side margins as content padding (not a clip), so swipe rows can run to the screen's edges.
@@ -523,10 +552,15 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     // Headers stay unkeyed: a section that turns up above (Continue watching once a
                     // show is started) then pushes the page down instead of being scrolled past.
                     item {
-                        Header(sec.title, count = sec.titles.size, onMore = if (!grid && sec.titles.size > 3) ({ seeAll = "$page:${sec.key}" }) else null)
+                        Header(sec.title, count = sec.titles.size, onMore = if (!grid && sec.titles.size > 3) ({
+                            spots.open()
+                            // Opened fresh each time, from its top.
+                            places.removeState(sec.key)
+                            seeAll = "$page:${sec.key}"
+                        }) else null)
                     }
                     if (grid) posterRows(sec.key, sec.titles, sec.widest, sec.card)
-                    else posterStrip(sec.key, sec.titles, sec.widest, sec.card)
+                    else posterStrip(sec.key, sec.titles, sec.widest, spots, sec.card)
                 }
                 // The quiet end of the page: smaller titles, small dim posters. A show that couldn't be
                 // checked isn't a section of its own; it waits here with a small retry mark (pull down
@@ -551,6 +585,8 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     item { SmallPosterStrip(theaters, caption = { t -> theatersSince(t)?.let { "Since ${it.format(badgeMonth)}" } }) { onOpen(it.toRef()) } }
                 }
                 item { Spacer(Modifier.height(24.dp)) }
+            }
+            }
             }
             }
             }
@@ -738,7 +774,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
         // The whole grid is one "row" for tag wording: every count says TO WATCH, or every one LEFT.
         androidx.compose.runtime.CompositionLocalProvider(LocalRowKey provides section, LocalRowWidest provides widest) {
             Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                rows[i].forEach { t -> Box(Modifier.weight(1f)) { WarmWhenShown(t.id, t.isSeries); card(t, Modifier.fillMaxWidth()) } }
+                rows[i].forEach { t -> Box(Modifier.weight(1f).unfolds("$section:${t.id}")) { WarmWhenShown(t.id, t.isSeries); card(t, Modifier.fillMaxWidth()) } }
                 repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -750,7 +786,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
  * sideways, so a long list never pushes the rest of the page down.
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
-    section: String, titles: List<SavedTitle>, widest: String? = null, card: @Composable (SavedTitle, Modifier) -> Unit,
+    section: String, titles: List<SavedTitle>, widest: String?, spots: UnfoldSpots, card: @Composable (SavedTitle, Modifier) -> Unit,
 ) {
     item(key = "$section-strip") {
         // Three posters and a quarter of a fourth fit before the screen's edge, so the row
@@ -772,7 +808,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
             items(titles, key = { it.id }) { t ->
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalSameHeight provides true, LocalRowKey provides section, LocalRowWidest provides widest,
-                ) { WarmWhenShown(t.id, t.isSeries); card(t, Modifier.width(cardWidth)) }
+                ) {
+                    WarmWhenShown(t.id, t.isSeries)
+                    // A title that moves up (or on to another row) lets the rest slide over.
+                    Box(Modifier.animateItem().then(spots.card("$section:${t.id}"))) { card(t, Modifier.width(cardWidth)) }
+                }
             }
         }
         }
@@ -817,7 +857,7 @@ private fun SmallPosterStrip(
             items(titles, key = { it.id }) { t ->
                 PosterCard(
                     t.poster, t.title, line1 = caption(t), compact = true, dim = true, paid = paid(t), retry = retry(t),
-                    modifier = Modifier.width(76.dp),
+                    modifier = Modifier.animateItem().width(76.dp),
                 ) { onOpen(t) }
             }
         }

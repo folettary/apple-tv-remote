@@ -159,8 +159,23 @@ fun AppSheet(
     action: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val sheet = androidx.compose.material3.rememberModalBottomSheetState()
+    // Answered (see [Leaving]): the check lands on the row you picked, then the sheet slides away.
+    val exit = LocalLeaving.current
+    val reopened = remember { booleanArrayOf(false) }
+    val leaving = exit?.leaving == true
+    LaunchedEffect(exit) {
+        if (exit == null) return@LaunchedEffect
+        if (exit.leaving) {
+            try {
+                if (sheet.isVisible) { kotlinx.coroutines.delay(130); sheet.hide() }
+            } finally { exit.done() }
+        } else if (reopened[0]) sheet.show()
+        reopened[0] = exit.leaving
+    }
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheet,
         containerColor = Palette.Surface,
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         dragHandle = {
@@ -168,7 +183,7 @@ fun AppSheet(
         },
     ) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
+            Modifier.fillMaxWidth().deafWhile(leaving).verticalScroll(rememberScrollState()).navigationBarsPadding()
                 .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -176,7 +191,8 @@ fun AppSheet(
                 Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 action?.invoke()
             }
-            content()
+            // A pop-up opened from in here leaves (or not) on its own.
+            androidx.compose.runtime.CompositionLocalProvider(LocalLeaving provides null) { content() }
         }
     }
 }
@@ -202,10 +218,10 @@ fun SheetRow(
     onClick: () -> Unit,
 ) {
     val shape = Corners.Card
+    val edge by androidx.compose.animation.animateColorAsState(if (selected) Palette.Accent else Palette.Accent.copy(alpha = 0f), tween(140), label = "rowEdge")
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(Palette.SurfaceHigh)
-            .border(1.5.dp, if (selected) Palette.Accent else Color.Transparent, shape)
-            .clickable { Haptics.tick(); onClick() }
+        Modifier.fillMaxWidth().tactile(shape) { onClick() }.background(Palette.SurfaceHigh)
+            .border(1.5.dp, edge, shape)
             .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -227,7 +243,12 @@ fun SheetRow(
             }
         }
         if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
-        if (selected) Icon(AppIcons.Check, "Selected", tint = Palette.Accent, modifier = Modifier.size(20.dp))
+        // The check pops onto the row you pick (and off the last one) before the sheet leaves.
+        androidx.compose.animation.AnimatedVisibility(
+            selected,
+            enter = androidx.compose.animation.scaleIn(Motion.pop(), initialScale = 0.3f) + androidx.compose.animation.fadeIn(tween(80)),
+            exit = androidx.compose.animation.scaleOut(tween(100), targetScale = 0.4f) + androidx.compose.animation.fadeOut(tween(90)),
+        ) { Icon(AppIcons.Check, "Selected", tint = Palette.Accent, modifier = Modifier.size(20.dp)) }
     }
 }
 
@@ -266,18 +287,22 @@ fun StepBar(progress: Float, segments: Int, modifier: Modifier = Modifier) {
 
 /**
  * The one choice chip (filters, genres, seasons, houses): white when picked, grey otherwise,
- * with the app's press feel. Every picker of this kind uses it, so they all match.
+ * with the app's press feel. Every picker of this kind uses it, so they all match. Inside a
+ * [GlideRow] the white is one highlight that slides from chip to chip.
  */
 @Composable
 fun AppChip(label: String, on: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, onClick: () -> Unit) {
     val bg by androidx.compose.animation.animateColorAsState(if (on) Palette.Text else Palette.SurfaceHigh, label = "chip")
     val fg by androidx.compose.animation.animateColorAsState(if (on) Palette.Background else Palette.Text, label = "chipText")
+    val glide = LocalGlide.current
+    val ground = if (glide != null) Modifier.glideItem(glide, label, on) else Modifier
     Text(
         label,
         color = fg,
         style = MaterialTheme.typography.labelLarge,
         maxLines = 1,
-        modifier = modifier.tactile(RoundedCornerShape(50)) { Haptics.tick(); onClick() }.background(bg)
+        modifier = modifier.then(ground).tactile(RoundedCornerShape(50)) { Haptics.tick(); onClick() }
+            .then(if (glide == null) Modifier.background(bg) else Modifier)
             .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp),
     )
 }

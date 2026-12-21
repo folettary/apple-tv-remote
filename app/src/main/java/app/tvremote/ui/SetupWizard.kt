@@ -4,9 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -99,23 +98,23 @@ fun SetupWizard(hub: DeviceHub, onCancel: (() -> Unit)? = null, onFinished: () -
                 AppButton(style = ButtonStyle.Quiet, small = true, onClick = onFinished) { Text("Skip setup") }
             }
         }
-        AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "wizard", modifier = Modifier.weight(1f)) { s ->
+        AnimatedContent(step, transitionSpec = { stepMotion { it.ordinal } }, label = "wizard", modifier = Modifier.weight(1f)) { s -> SetupStep {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 when (s) {
                     Step.WELCOME -> Welcome(onSkip = onFinished) { next() }
-                    Step.APPLE_TV -> AppleTvStep(hub, onDone = { next() })
-                    Step.TV -> TvStep(hub, onDone = { next() })
-                    Step.TV_EXTRAS -> TvExtrasStep(hub, onDone = { next() })
-                    Step.INPUT -> InputStep(hub, onDone = { next() })
-                    Step.SONOS -> SonosStep(hub, onDone = { next() })
-                    Step.SEARCH -> SearchStep(hub, onDone = { next() })
+                    Step.APPLE_TV -> AppleTvStep(hub, onDone = { if (step == s) next() })
+                    Step.TV -> TvStep(hub, onDone = { if (step == s) next() })
+                    Step.TV_EXTRAS -> TvExtrasStep(hub, onDone = { if (step == s) next() })
+                    Step.INPUT -> InputStep(hub, onDone = { if (step == s) next() })
+                    Step.SONOS -> SonosStep(hub, onDone = { if (step == s) next() })
+                    Step.SEARCH -> SearchStep(hub, onDone = { if (step == s) next() })
                     Step.DONE -> Done(hub, onFinished)
                 }
             }
-        }
+        } }
     }
 }
 
@@ -140,22 +139,59 @@ internal fun Secondary(text: String, onClick: () -> Unit) {
 @Composable
 internal fun Working(text: String) {
     Row(
-        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(18.dp),
+        Modifier.fillMaxWidth().arrives().clip(Corners.Card).background(Palette.Surface).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BusyDot(11.dp)
-        Spacer(Modifier.width(14.dp))
+        Radar()
+        Spacer(Modifier.width(10.dp))
         Text(text)
     }
 }
 
+/** Rings going out from a blue dot: the app is looking around the house. One still ring with Remove animations on. */
+@Composable
+private fun Radar() {
+    val motionOn = rememberMotionOn()
+    val t = if (motionOn) {
+        androidx.compose.animation.core.rememberInfiniteTransition(label = "radar").animateFloat(
+            0f, 1f, androidx.compose.animation.core.infiniteRepeatable(tween(2_100, easing = androidx.compose.animation.core.LinearEasing)), label = "radar",
+        )
+    } else null
+    androidx.compose.foundation.Canvas(Modifier.size(40.dp)) {
+        val full = size.minDimension / 2f
+        fun ring(p: Float) = drawCircle(Palette.Accent.copy(alpha = (1f - p) * 0.7f), radius = full * (0.18f + 0.82f * p), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx()))
+        if (t == null) ring(0.5f) else repeat(3) { i -> ring((t.value + i / 3f) % 1f) }
+        drawCircle(Palette.Accent, radius = 4.dp.toPx())
+    }
+}
+
+/** When this step came up: what's found after that is news (felt, and drawn in); what was already done isn't. */
+private val LocalStepStart = androidx.compose.runtime.staticCompositionLocalOf { 0L }
+
+/** Around each setup step's content. */
+@Composable
+internal fun SetupStep(content: @Composable () -> Unit) {
+    val at = remember { android.os.SystemClock.uptimeMillis() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalStepStart provides at, content = content)
+}
+
+/** The end of a setup: the drawn seal with its burst (when it's news), then what's ready. */
+@Composable
+internal fun AllSet(text: String, sub: String? = null, celebrate: Boolean = true) {
+    Box(Modifier.arrives()) { CaughtUpSeal(celebrate) }
+    Column(Modifier.arrives(3), verticalArrangement = Arrangement.spacedBy(12.dp)) { Title(text, sub) }
+}
+
 @Composable
 internal fun Success(text: String) {
+    val start = LocalStepStart.current
+    val news = remember { android.os.SystemClock.uptimeMillis() - start > 500 }
+    LaunchedEffect(Unit) { if (news) Haptics.success() }
     Row(
-        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Green.copy(alpha = 0.12f)).padding(18.dp),
+        Modifier.fillMaxWidth().arrives().clip(Corners.Card).background(Palette.Green.copy(alpha = 0.12f)).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(AppIcons.CheckCircle, null, tint = Palette.Green)
+        if (news) DrawnCheck(24.dp) else Icon(AppIcons.CheckCircle, null, tint = Palette.Green)
         Spacer(Modifier.width(12.dp))
         Text(text)
     }
@@ -165,15 +201,15 @@ internal fun Success(text: String) {
 internal fun Problem(text: String) {
     Text(
         text,
-        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Red.copy(alpha = 0.12f)).padding(18.dp),
+        Modifier.fillMaxWidth().arrives().clip(Corners.Card).background(Palette.Red.copy(alpha = 0.12f)).padding(18.dp),
     )
 }
 
 @Composable
-internal fun Choice(title: String, subtitle: String, onClick: () -> Unit) {
+internal fun Choice(title: String, subtitle: String, order: Int = 0, onClick: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface)
-            .border(1.dp, Palette.Outline, Corners.Card).clickable(onClick = onClick).padding(18.dp),
+        Modifier.fillMaxWidth().arrives(order).tactile(Corners.Card) { onClick() }.background(Palette.Surface)
+            .border(1.dp, Palette.Outline, Corners.Card).padding(18.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
@@ -183,7 +219,7 @@ internal fun Choice(title: String, subtitle: String, onClick: () -> Unit) {
 @Composable
 internal fun Numbered(vararg lines: String) {
     Column(
-        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(18.dp),
+        Modifier.fillMaxWidth().arrives(1).clip(Corners.Card).background(Palette.Surface).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         lines.forEachIndexed { i, line ->
@@ -318,7 +354,7 @@ internal fun AppleTvStep(hub: DeviceHub, onDone: () -> Unit) {
         }
         else -> {
             Text("Which one is yours?", style = MaterialTheme.typography.titleMedium)
-            found!!.forEach { atv -> Choice(atv.name, atv.host) { startPairing(atv) } }
+            found!!.forEachIndexed { i, atv -> Choice(atv.name, atv.host, order = i) { startPairing(atv) } }
             error?.let { Problem(it) }
         }
     }
@@ -330,12 +366,15 @@ internal fun AppleTvStep(hub: DeviceHub, onDone: () -> Unit) {
 private fun PinBoxes(pin: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
         repeat(4) { i ->
+            // Each digit pops into its box, and the box waiting for the next one lights up.
+            val edge by androidx.compose.animation.animateColorAsState(
+                if (i == pin.length) Palette.Accent else if (i < pin.length) Palette.TextDim else Palette.Outline, tween(200), label = "pinEdge",
+            )
             Box(
-                Modifier.size(width = 60.dp, height = 72.dp).clip(Corners.Card).background(Palette.SurfaceHigh)
-                    .border(1.dp, if (i == pin.length) Palette.Text else Palette.Outline, Corners.Card),
+                Modifier.size(width = 60.dp, height = 72.dp).clip(Corners.Card).background(Palette.SurfaceHigh).border(1.5.dp, edge, Corners.Card),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(pin.getOrNull(i)?.toString() ?: "", fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+                PopSwap(pin.getOrNull(i)?.toString() ?: "") { Text(it, fontSize = 30.sp, fontWeight = FontWeight.SemiBold) }
             }
         }
     }
@@ -399,7 +438,7 @@ internal fun TvStep(hub: DeviceHub, onDone: () -> Unit) {
         }
         else -> {
             Text("Which TV?", style = MaterialTheme.typography.titleMedium)
-            found!!.forEach { tv -> Choice(tv.name, "${tv.model} · ${tv.ip}") { connect(tv.ip, tv.name, tv.mac) } }
+            found!!.forEachIndexed { i, tv -> Choice(tv.name, "${tv.model} · ${tv.ip}", order = i) { connect(tv.ip, tv.name, tv.mac) } }
             Secondary("Type the address instead") { manual = true }
         }
     }
@@ -563,15 +602,15 @@ private fun SearchStep(hub: DeviceHub, onDone: () -> Unit) {
 private fun Done(hub: DeviceHub, onFinished: () -> Unit) {
     val prefs = hub.prefs
     Spacer(Modifier.height(32.dp))
-    Title("You're all set")
+    AllSet("You're all set")
     listOf(
         "Apple TV" to (prefs.atvCredentials != null),
         "Samsung TV" to (prefs.tvIp != null),
         "Instant power-on" to (prefs.tvIpControlToken != null),
         "Volume" to true,
         "Search" to (prefs.searchApiKey != null),
-    ).forEach { (label, done) ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    ).forEachIndexed { i, (label, done) ->
+        Row(Modifier.arrives(5 + i * 2), verticalAlignment = Alignment.CenterVertically) {
             Icon(AppIcons.CheckCircle, null, tint = if (done) Palette.Green else Palette.SurfaceHighest)
             Spacer(Modifier.width(12.dp))
             Text(label + if (!done) " (skipped, finish anytime in Settings)" else "", color = if (done) Palette.Text else Palette.TextDim)

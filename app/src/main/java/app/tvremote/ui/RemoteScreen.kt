@@ -140,7 +140,9 @@ private fun DeviceKeys(hub: DeviceHub, modifier: Modifier = Modifier) {
             RemoteButton(icon, label, size = 46.dp) { if (key != null) hub.tvKey(key) else typing = true }
         }
     }
-    if (typing) TypeDialog("Type on the TV", "Open a search box on the TV first. What you type here goes into it.", onSend = { hub.typeOnTv(it) }) { typing = false }
+    Leaving(typing) {
+        TypeDialog("Type on the TV", "Open a search box on the TV first. What you type here goes into it.", onSend = { hub.typeOnTv(it) }) { typing = false }
+    }
 }
 
 // ------------------------------------------------------------------------ now playing
@@ -401,7 +403,7 @@ private fun NowPlayingButton(hub: DeviceHub) {
     }
     // When the show ends, the player closes with it.
     LaunchedEffect(n == null) { if (n == null) open = false }
-    if (open && n != null) NowPlayingSheet(hub, n) { open = false }
+    Leaving(n.takeIf { open }) { NowPlayingSheet(hub, it) { open = false } }
 }
 
 /** The full player, from the picture in the top row. */
@@ -449,6 +451,7 @@ private fun NowPlayingSheet(hub: DeviceHub, n: DeviceHub.NowPlaying, onClose: ()
             AppIconButton(
                 if (n.paused) AppIcons.PlayArrow else AppIcons.Pause, if (n.paused) "Play" else "Pause",
                 size = 64.dp, iconSize = 26.dp, tint = Palette.Background, background = Palette.Text,
+                glyph = { PlayPauseGlyph(n.paused, 26.dp, Palette.Background) },
             ) { hub.playPause() }
             if (skips) RepeatButton(AppIcons.Forward10, "Forward", Modifier.size(52.dp)) { hub.skip(10) }
         }
@@ -585,8 +588,13 @@ private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false, anim
 
 /** The room, small, at the top right of the Remote tab: tap to pick another TV or add one. */
 @Composable
-internal fun RoomPicker(hub: DeviceHub, openRequest: androidx.compose.runtime.MutableState<Boolean>? = null) =
-    TvSwitcher(hub, compact = true, modifier = Modifier, small = true, iconOnly = true, openRequest = openRequest)
+internal fun RoomPicker(hub: DeviceHub, open: androidx.compose.runtime.MutableState<Boolean>? = null) =
+    TvSwitcher(hub, compact = true, modifier = Modifier, small = true, iconOnly = true, shared = open, sheet = open == null)
+
+/** The Remote tab's room sheet on its own: it stays up, sliding away, while the page under it changes rooms. */
+@Composable
+internal fun RoomPickerSheet(hub: DeviceHub, open: androidx.compose.runtime.MutableState<Boolean>) =
+    TvSwitcher(hub, compact = true, modifier = Modifier, small = true, iconOnly = true, shared = open, button = false)
 
 /**
  * The house pill's look: the house whose Wi-Fi you're on (green), or grey "No house". It says
@@ -687,15 +695,15 @@ internal fun roomPlayerName(hub: DeviceHub, roomId: String): String? {
 @Composable
 private fun TvSwitcher(
     hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false, bare: Boolean = false, iconOnly: Boolean = false,
-    /** Set to true from elsewhere (the Remote tab's room line) to open this picker. */
-    openRequest: androidx.compose.runtime.MutableState<Boolean>? = null,
+    /** Whether the sheet is open, kept by the caller (the Remote tab, whose room line opens it too). */
+    shared: androidx.compose.runtime.MutableState<Boolean>? = null,
+    /** Only the button, or only its sheet, when the two live in different places. */
+    button: Boolean = true, sheet: Boolean = true,
 ) {
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
-    var open by remember { mutableStateOf(false) }
-    if (openRequest != null) androidx.compose.runtime.LaunchedEffect(openRequest.value) {
-        if (openRequest.value) { open = true; openRequest.value = false }
-    }
+    val own = remember { mutableStateOf(false) }
+    var open by shared ?: own
     val tvs = remember(changes, activeId) { hub.allTvs() }
     val here by hub.hereHouse.collectAsState()
     // With more than one house: rooms grouped under their house, the house you're at first.
@@ -711,7 +719,8 @@ private fun TvSwitcher(
     val on by hub.activeOn.collectAsState()
     Box(modifier) {
         // The same corner on every page: the TV button, with the house you're at under it.
-        if (iconOnly) HouseUnder(hub, onClick = { open = true }) {
+        if (!button) Unit
+        else if (iconOnly) HouseUnder(hub, onClick = { open = true }) {
             Box(Modifier.size(40.dp)) {
             Box(
                 Modifier.tactile(CircleShape) { open = true }.size(40.dp).background(Palette.SurfaceHigh),
@@ -723,14 +732,16 @@ private fun TvSwitcher(
             ready?.let { ok ->
                 Box(
                     Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp).size(18.dp).clip(CircleShape).background(Palette.Background).padding(2.dp)
-                        .clip(CircleShape).background(if (ok) Palette.Green else Palette.Red),
+                        .clip(CircleShape).background(animateColorAsState(if (ok) Palette.Green else Palette.Red, label = "reach").value),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        if (ok) AppIcons.Check else AppIcons.Close,
-                        if (ok) "Connected to your devices" else "Can't reach any of your devices",
-                        tint = Color.White, modifier = Modifier.size(10.dp),
-                    )
+                    PopSwap(ok) { yes ->
+                        Icon(
+                            if (yes) AppIcons.Check else AppIcons.Close,
+                            if (yes) "Connected to your devices" else "Can't reach any of your devices",
+                            tint = Color.White, modifier = Modifier.size(10.dp),
+                        )
+                    }
                 }
             }
             }
@@ -755,6 +766,7 @@ private fun TvSwitcher(
             )
             Icon(AppIcons.ExpandMore, if (playTarget) "Play on another TV" else "Switch TV", tint = Palette.TextDim, modifier = if (small) Modifier.size(18.dp) else Modifier)
         }
+        if (!sheet) return@Box
         // The rooms as an app-style sheet: each room a card with the device it plays on, the
         // current one outlined and checked. Grouped by house when there's more than one.
         // While something plays here: Move here on the other rooms of this house (and the switch
@@ -773,8 +785,9 @@ private fun TvSwitcher(
                 if (plan.guessed) asking = plan else hub.moves.run(plan)
             }
         }
-        asking?.let { plan -> MoveChoicesDialog(hub, plan, onDismiss = { asking = null }) }
-        if (open) AppSheet(if (playTarget) "Play in" else "Rooms", onDismiss = { open = false }) {
+        Leaving(asking) { plan -> MoveChoicesDialog(hub, plan, onDismiss = { asking = null }) }
+        Leaving(open) {
+        AppSheet(if (playTarget) "Play in" else "Rooms", onDismiss = { open = false }) {
             val currentState = (if (hub.hasTv) (if (hub.smart != null) smartState(hub) else samsungState(hub)) else null) ?: appleTvState(hub)
             groups.forEach { (house, rooms) ->
                 if (house != null) SheetLabel(house)
@@ -814,6 +827,7 @@ private fun TvSwitcher(
                 Spacer(Modifier.width(8.dp))
                 Text("Add a room", color = Palette.Accent, fontWeight = FontWeight.SemiBold)
             }
+        }
         }
     }
 }
@@ -939,19 +953,22 @@ internal fun InputBar(hub: DeviceHub, inputs: List<Pair<String, String>>, pinned
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val inputScroll = rememberScrollState()
+        // One lit patch slides to the input you pick.
+        val glide = remember(activeId) { GlideState() }
         Row(
-            Modifier.weight(1f).clip(Corners.Small).keepsSideSwipes(inputScroll).horizontalScroll(inputScroll),
+            Modifier.weight(1f).clip(Corners.Small).keepsSideSwipes(inputScroll).horizontalScroll(inputScroll)
+                .glideGround(glide, on = Palette.SurfaceHighest, off = Color.Transparent, radius = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             inputs.forEach { (input, label) ->
                 val active = roomInput[activeId] == input
-                val bg by animateColorAsState(if (active) Palette.SurfaceHighest else Color.Transparent, label = "src")
+                val fg by animateColorAsState(if (active) Palette.Text else Palette.TextDim, label = "src")
                 Text(
                     label,
-                    color = if (active) Palette.Text else Palette.TextDim,
+                    color = fg,
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
-                    modifier = Modifier.clip(Corners.Small).background(bg)
+                    modifier = Modifier.glideItem(glide, input, active).clip(Corners.Small)
                         .clickable {
                             Haptics.tick()
                             if (roomInput[activeId] == input) hub.tvOnTo(input) else Guard.check(hub, "Switch to $label") { hub.tvOnTo(input) }
@@ -1464,12 +1481,7 @@ private fun Controls(hub: DeviceHub, size: Dp, arrive: List<Modifier> = emptyLis
                 }
             }
             Box(at(3)) {
-                RemoteButton(
-                    if (muted) AppIcons.VolumeOff else AppIcons.VolumeUp,
-                    if (muted) "Unmute" else "Mute",
-                    size = size,
-                    tint = if (muted) Palette.Red else Palette.Text,
-                ) { hub.toggleMute() }
+                RemoteButtonContent(if (muted) "Unmute" else "Mute", size, onClick = { hub.toggleMute() }) { MuteGlyph(muted) }
             }
         }
         Spacer(Modifier.width(gap + 6.dp))
@@ -1484,10 +1496,10 @@ private fun PlayPauseButton(size: Dp, hub: DeviceHub, onClick: () -> Unit) {
     val now by hub.nowPlaying.collectAsState()
     val paused = now?.paused
     RemoteButtonContent(if (paused == false) "Pause" else if (paused == true) "Play" else "Play/Pause", size, onClick = onClick) {
-        when (paused) {
-            false -> Icon(AppIcons.Pause, null, tint = Palette.Text, modifier = Modifier.size(24.dp))
-            true -> Icon(AppIcons.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(26.dp))
-            null -> Row(verticalAlignment = Alignment.CenterVertically) {
+        // The bars turn into the triangle and back; going to or from "not known" they pop.
+        PopSwap(paused != null) { known ->
+            if (known) PlayPauseGlyph(paused ?: true, 25.dp, Palette.Text)
+            else Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(AppIcons.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
                 Icon(AppIcons.Pause, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
             }
@@ -1561,7 +1573,7 @@ private fun AppsButton(hub: DeviceHub) {
     var open by remember { mutableStateOf(false) }
     // Just the icon: the status chips beside it need the room.
     AppIconButton(AppIcons.Apps, "Apps", iconSize = 19.dp) { open = true }
-    if (open) AppsSheet(hub) { open = false }
+    Leaving(open) { AppsSheet(hub) { open = false } }
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -1572,11 +1584,12 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
     var showAll by remember { mutableStateOf(false) }
     AppSheet("Open on ${hub.activeName}", onDismiss = onClose) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            mine.chunked(4).forEach { row ->
+            // The icons come up in a quick wave.
+            mine.chunked(4).forEachIndexed { y, row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    row.forEach { svc ->
+                    row.forEachIndexed { x, svc ->
                         Column(
-                            Modifier.weight(1f).clip(Corners.Card).clickable { Haptics.click(); onClose(); Guard.check(hub, "Open ${svc.displayName}") { hub.launchService(svc) } },
+                            Modifier.weight(1f).arrives(x + y).clip(Corners.Card).clickable { Haptics.click(); onClose(); Guard.check(hub, "Open ${svc.displayName}") { hub.launchService(svc) } },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             AppIconImage(svc, Corners.Large, Modifier.fillMaxWidth().aspectRatio(1f))
@@ -1591,7 +1604,7 @@ private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
                 if (showAll) "Hide other apps" else if (hub.isRoku) "All Roku apps" else if (hub.isGoogleTv) "All Google TV apps" else if (hub.isFireTv) "All Fire TV apps" else "All Apple TV apps",
                 style = ButtonStyle.Secondary, small = true,
             ) { showAll = !showAll }
-            if (showAll) {
+            androidx.compose.animation.AnimatedVisibility(showAll, enter = UnfoldIn, exit = FoldOut) {
                 val apps by androidx.compose.runtime.produceState<Map<String, String>?>(null) {
                     value = runCatching { hub.installedApps(refresh = true) }.getOrDefault(emptyMap())
                 }

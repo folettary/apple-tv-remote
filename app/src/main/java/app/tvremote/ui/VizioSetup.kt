@@ -103,7 +103,7 @@ internal fun VizioStep(hub: DeviceHub, onDone: (added: Boolean) -> Unit) {
         found == null -> Working("Looking for Vizio TVs…")
         else -> {
             if (found!!.isEmpty()) Problem("No Vizio TV found on this Wi-Fi. Turn the TV on, or type its address below.")
-            found!!.forEach { f -> Choice(f.info.name ?: "Vizio TV", listOfNotNull(f.info.model, f.ip).joinToString(" · ")) { pick(f) } }
+            found!!.forEachIndexed { i, f -> Choice(f.info.name ?: "Vizio TV", listOfNotNull(f.info.model, f.ip).joinToString(" · "), order = i) { pick(f) } }
             Spacer(Modifier.height(4.dp))
             Text("Or type its address (on the TV: Settings > Network > Network Information)")
             TextInput(ip, { ip = it.trim() }, "TV IP address", KeyboardType.Decimal)

@@ -88,7 +88,7 @@ internal fun LgStep(hub: DeviceHub, onDone: (added: Boolean) -> Unit) {
         found == null -> Working("Looking for LG TVs…")
         else -> {
             if (found!!.isEmpty()) Problem("No LG TV found on this Wi-Fi. Turn the TV on, or type its address below.")
-            found!!.forEach { f -> Choice(f.name ?: "LG TV", listOfNotNull(f.model, f.ip).joinToString(" · ")) { pick(f) } }
+            found!!.forEachIndexed { i, f -> Choice(f.name ?: "LG TV", listOfNotNull(f.model, f.ip).joinToString(" · "), order = i) { pick(f) } }
             Spacer(Modifier.height(4.dp))
             Text("Or type its address (on the TV: Settings > General > Network > Wi-Fi or Wired connection > Advanced)")
             TextInput(ip, { ip = it.trim() }, "TV IP address", KeyboardType.Decimal)

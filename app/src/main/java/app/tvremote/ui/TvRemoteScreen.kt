@@ -55,13 +55,18 @@ fun RemotePager(hub: DeviceHub) {
     // The remotes in this room: one page per device.
     val pages = remember(activeId, changes) { hub.remotePages() }
     val labels = pages.map { when (it) { "appletv" -> "Apple TV"; "smart" -> hub.smart?.homeLabel ?: "TV"; else -> if (hub.tvIsFire) "Fire TV" else "TV" } }
+    // Out here, so the room sheet can slide away while the room under it changes.
+    val pickRoom = remember { androidx.compose.runtime.mutableStateOf(false) }
+    RoomPickerSheet(hub, pickRoom)
+    val order = remember(changes) { hub.allTvs().map { it.first } }
+    // Rooms sit side by side: the new one slides in from its side.
+    RoomSlide(activeId, order) {
     // A fresh pager per room, so switching rooms starts on that room's first remote.
     key(activeId, pages) {
         val pager = rememberPagerState { pages.size.coerceAtLeast(1) } // saveable, so the tab comes back on the same page
         Column(Modifier.fillMaxSize()) {
             // Which room these remotes control, in small grey caps over the titles. Tap it to pick
             // another room (the same picker as the TV button).
-            val pickRoom = remember { androidx.compose.runtime.mutableStateOf(false) }
             if (pages.isNotEmpty()) Text(
                 hub.activeName.uppercase(), style = SectionLabel, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -84,6 +89,7 @@ fun RemotePager(hub: DeviceHub) {
                 DirectionLockedPage { if (pages[page] == "tv") TvRemoteScreen(hub) else RemoteScreen(hub) }
             }
         }
+    }
     }
 }
 

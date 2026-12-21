@@ -79,16 +79,12 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(hub: DeviceHub) {
-    val prefs = hub.prefs
-    val changes by prefs.changes.collectAsState()
-    val activeId by hub.activeTvId.collectAsState()
-    val context = LocalContext.current
     // A room's own page opens over the list; back returns to the list.
     var openRoom by rememberSaveable { mutableStateOf<String?>(null) }
     var addingHouse by rememberSaveable { mutableStateOf(false) }
     // With more than one house: a house's own page (its rooms) opens first, then a room's.
     var openHouse by rememberSaveable { mutableStateOf<String?>(null) }
-    if (addingHouse) {
+    Leaving(addingHouse) {
         var text by remember { mutableStateOf("") }
         AppDialog(
             onDismissRequest = { addingHouse = false },
@@ -107,34 +103,58 @@ fun SettingsScreen(hub: DeviceHub) {
             dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { addingHouse = false }) { Text("Cancel") } },
         )
     }
-    openRoom?.let { id ->
-        androidx.activity.compose.BackHandler { openRoom = null }
-        if (changes >= 0) RoomPage(hub, id) { openRoom = null }
-        return
-    }
-    openHouse?.let { hid ->
-        androidx.activity.compose.BackHandler { openHouse = null }
-        if (changes >= 0) HousePage(hub, hid, onOpenRoom = { openRoom = it }) { openHouse = null }
-        return
-    }
     var openApps by rememberSaveable { mutableStateOf(false) }
     var openApp by rememberSaveable { mutableStateOf<String?>(null) }
-    openApp?.let { id ->
-        androidx.activity.compose.BackHandler { openApp = null }
-        if (changes >= 0) AppPage(hub, id) { openApp = null }
-        return
-    }
-    if (openApps) {
-        androidx.activity.compose.BackHandler { openApps = false }
-        if (changes >= 0) MyAppsPage(hub, onOpen = { openApp = it }) { openApps = false }
-        return
-    }
     var openChannels by rememberSaveable { mutableStateOf(false) }
-    if (openChannels) {
-        androidx.activity.compose.BackHandler { openChannels = false }
-        if (changes >= 0) YouTubeTvChannelsPage(hub) { openChannels = false }
-        return
+    // The page on top, as "kind:id". Each opens by growing out of the row that was tapped.
+    val page = when {
+        openRoom != null -> "room:$openRoom"
+        openHouse != null -> "house:$openHouse"
+        openApp != null -> "app:$openApp"
+        openApps -> "apps"
+        openChannels -> "channels"
+        else -> "main"
     }
+    fun back() {
+        when (page.substringBefore(':')) {
+            "room" -> openRoom = null
+            "house" -> openHouse = null
+            "app" -> openApp = null
+            "apps" -> openApps = false
+            "channels" -> openChannels = false
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = page != "main") { back() }
+    GrowPages(
+        page,
+        depth = { when (it.substringBefore(':')) { "main" -> 0; "house", "apps", "channels" -> 1; else -> 2 } },
+    ) { shown ->
+        val id = shown.substringAfter(':')
+        // A page on its way out can't close the one under it.
+        val close = { if (shown == page) back() }
+        when (shown.substringBefore(':')) {
+            "room" -> RoomPage(hub, id, close)
+            "house" -> HousePage(hub, id, onOpenRoom = { openRoom = it }, onBack = close)
+            "app" -> AppPage(hub, id, close)
+            "apps" -> MyAppsPage(hub, onOpen = { openApp = it }, onBack = close)
+            "channels" -> YouTubeTvChannelsPage(hub, close)
+            else -> SettingsMain(
+                hub, onRoom = { openRoom = it }, onHouse = { openHouse = it }, onAddHouse = { addingHouse = true },
+                onApps = { openApps = true }, onChannels = { openChannels = true },
+            )
+        }
+    }
+}
+
+/** The main Settings page; every page it opens grows out of its row (see [GrowPages]). */
+@Composable
+private fun SettingsMain(
+    hub: DeviceHub, onRoom: (String) -> Unit, onHouse: (String) -> Unit, onAddHouse: () -> Unit, onApps: () -> Unit, onChannels: () -> Unit,
+) {
+    val prefs = hub.prefs
+    val changes by prefs.changes.collectAsState()
+    val activeId by hub.activeTvId.collectAsState()
+    val context = LocalContext.current
 
     // Whether Android still limits the app in the background; checked again each time you come back.
     fun limited() = !context.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
@@ -163,16 +183,16 @@ fun SettingsScreen(hub: DeviceHub) {
                             "You're here".takeIf { house.id == here },
                             "Remote is here".takeIf { rooms.any { it.first == activeId } && house.id != here },
                         )
-                        NavRow(title = house.name, subtitle = notes.joinToString(" · ")) { openHouse = house.id }
+                        NavRow(title = house.name, subtitle = notes.joinToString(" · ")) { onHouse(house.id) }
                     }
-                    ActionRow("Add a house", Palette.Accent, AppIcons.Add) { addingHouse = true }
+                    ActionRow("Add a house", Palette.Accent, AppIcons.Add) { onAddHouse() }
                 }
             } else {
                 Label("ROOMS")
                 Group {
-                    RoomRows(hub, hub.allTvs(), activeId) { openRoom = it }
+                    RoomRows(hub, hub.allTvs(), activeId, onRoom)
                     ActionRow("Add a room", Palette.Accent, AppIcons.Add) { AddTv.open(hub) }
-                    ActionRow("Add a house", Palette.Accent, AppIcons.Add) { addingHouse = true }
+                    ActionRow("Add a house", Palette.Accent, AppIcons.Add) { onAddHouse() }
                 }
             }
 
@@ -182,7 +202,7 @@ fun SettingsScreen(hub: DeviceHub) {
                 NavRow(
                     "My apps",
                     if (ranked.isEmpty()) "None yet" else ranked.take(3).joinToString(", ") + if (ranked.size > 3) " and ${ranked.size - 3} more" else "",
-                ) { openApps = true }
+                ) { onApps() }
                 Toggle(
                     "Hide rent and buy when my apps have it", prefs.hidePaidWhenMine, "Rent and buy show only when none of yours has it",
                 ) { prefs.hidePaidWhenMine = it }
@@ -194,7 +214,7 @@ fun SettingsScreen(hub: DeviceHub) {
                     info = "YouTube TV doesn't let other apps see your plan or your recordings. So the app keeps your channel list here, and on each show's page you mark the shows you record. When a show airs on one of your channels before it streams, My List shows both: the YouTube TV day and the streaming day.",
                 )
                 Group {
-                    NavRow("My YouTube TV channels", "${prefs.yttvChannels.size} channels") { openChannels = true }
+                    NavRow("My YouTube TV channels", "${prefs.yttvChannels.size} channels") { onChannels() }
                     Toggle(
                         "Play recordings first when they're sooner", prefs.preferYttv,
                         "For shows you record, when YouTube TV airs it first",
@@ -287,6 +307,8 @@ private fun RoomRows(hub: DeviceHub, rooms: List<Pair<String, String>>, activeId
 /** One house: its rooms, adding a room, and renaming or removing the house. */
 @Composable
 private fun HousePage(hub: DeviceHub, id: String, onOpenRoom: (String) -> Unit, onBack: () -> Unit) {
+    // Read here so this page redraws when a setting is saved (the screen above can skip redrawing it).
+    hub.prefs.changes.collectAsState().value
     val house = hub.prefs.houses.firstOrNull { it.id == id }
     if (house == null) { onBack(); return }
     val activeId by hub.activeTvId.collectAsState()
@@ -326,7 +348,7 @@ private fun HousePage(hub: DeviceHub, id: String, onOpenRoom: (String) -> Unit, 
         Spacer(Modifier.height(28.dp))
     }
 
-    if (renaming) {
+    Leaving(renaming) {
         var text by remember { mutableStateOf(house.name) }
         AppDialog(
             onDismissRequest = { renaming = false },
@@ -336,18 +358,22 @@ private fun HousePage(hub: DeviceHub, id: String, onOpenRoom: (String) -> Unit, 
             dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { renaming = false }) { Text("Cancel") } },
         )
     }
-    if (removing) AppDialog(
-        onDismissRequest = { removing = false },
-        title = { Text("Remove ${house.name}?") },
-        text = { Text("It has no rooms. You can add it again any time.") },
-        confirmButton = { AppButton(style = ButtonStyle.Danger, onClick = { removing = false; hub.removeHouse(id); onBack() }) { Text("Remove") } },
-        dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { removing = false }) { Text("Cancel") } },
-    )
+    Leaving(removing) {
+        AppDialog(
+            onDismissRequest = { removing = false },
+            title = { Text("Remove ${house.name}?") },
+            text = { Text("It has no rooms. You can add it again any time.") },
+            confirmButton = { AppButton(style = ButtonStyle.Danger, onClick = { removing = false; hub.removeHouse(id); onBack() }) { Text("Remove") } },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { removing = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
+    // Read here so this page redraws when a setting is saved (the screen above can skip redrawing it).
+    hub.prefs.changes.collectAsState().value
     val prefs = hub.prefs
     val dp = prefs.devices(id)
     val living = id == app.tvremote.data.LIVING_ROOM
@@ -439,7 +465,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
 
         if (devices.isNotEmpty()) {
             Disclosure("Advanced", "Addresses, extra pairings and troubleshooting", advanced) { advanced = !advanced }
-            AnimatedVisibility(advanced) {
+            AnimatedVisibility(advanced, enter = UnfoldIn, exit = FoldOut) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if ("appletv" in devices) AppleTvAdvanced(hub, id)
                     if ("samsung" in devices) SamsungAdvanced(hub, id)
@@ -453,7 +479,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
         Spacer(Modifier.height(28.dp))
     }
 
-    if (renamingRoom) {
+    Leaving(renamingRoom) {
         var text by remember { mutableStateOf(name) }
         AppDialog(
             onDismissRequest = { renamingRoom = false },
@@ -463,8 +489,8 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
             dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { renamingRoom = false }) { Text("Cancel") } },
         )
     }
-    renamingInput?.let { input ->
-        var text by remember(input) { mutableStateOf(inputs.first { it.first == input }.second) }
+    Leaving(renamingInput) { input ->
+        var text by remember(input) { mutableStateOf(inputs.firstOrNull { it.first == input }?.second.orEmpty()) }
         AppDialog(
             onDismissRequest = { renamingInput = null },
             title = { Text("Name for ${inputName(input)}") },
@@ -478,7 +504,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
             dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { renamingInput = null }) { Text("Cancel") } },
         )
     }
-    removingDevice?.let { d ->
+    Leaving(removingDevice) { d ->
         AppDialog(
             onDismissRequest = { removingDevice = null },
             title = { Text("Remove ${deviceName(d)} from $name?") },
@@ -487,13 +513,15 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
             dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { removingDevice = null }) { Text("Cancel") } },
         )
     }
-    if (removing) AppDialog(
-        onDismissRequest = { removing = false },
-        title = { Text("Remove $name?") },
-        text = { Text("The app stops controlling its devices. My List and everything else stay. You can add it again any time.") },
-        confirmButton = { AppButton("Remove", style = ButtonStyle.Danger) { removing = false; hub.removeTv(id); onBack() } },
-        dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { removing = false }) { Text("Cancel") } },
-    )
+    Leaving(removing) {
+        AppDialog(
+            onDismissRequest = { removing = false },
+            title = { Text("Remove $name?") },
+            text = { Text("The app stops controlling its devices. My List and everything else stay. You can add it again any time.") },
+            confirmButton = { AppButton("Remove", style = ButtonStyle.Danger) { removing = false; hub.removeTv(id); onBack() } },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { removing = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 // ------------------------------------------------------------------ device cards
@@ -634,7 +662,7 @@ private fun rememberAppleTvPairing(hub: DeviceHub, roomId: String): AppleTvPairi
         }
         error?.let { Note(it, Palette.Red) }
 
-        pairing?.let { (atv, session) ->
+        Leaving(pairing) { (atv, session) ->
             var pin by remember { mutableStateOf("") }
             var busy by remember { mutableStateOf(false) }
             var pinError by remember { mutableStateOf<String?>(null) }
@@ -735,7 +763,7 @@ private fun AirPlayPairButton(hub: DeviceHub, roomId: String, label: String, sty
     }
     error?.let { Note(it, Palette.Red) }
 
-    session?.let { s ->
+    Leaving(session) { s ->
         var pin by remember { mutableStateOf("") }
         var pinError by remember { mutableStateOf<String?>(null) }
         var working by remember { mutableStateOf(false) }
@@ -1164,12 +1192,14 @@ internal fun InfoButton(title: String, text: String, modifier: Modifier = Modifi
     ) {
         Icon(AppIcons.Info, "What's this?", tint = Palette.TextDim, modifier = Modifier.size(16.dp))
     }
-    if (open) AppDialog(
-        onDismissRequest = { open = false },
-        title = { Text(title) },
-        text = { Text(text, color = Palette.TextDim) },
-        confirmButton = { AppButton(style = ButtonStyle.Quiet, onClick = { open = false }) { Text("Got it") } },
-    )
+    Leaving(open) {
+        AppDialog(
+            onDismissRequest = { open = false },
+            title = { Text(title) },
+            text = { Text(text, color = Palette.TextDim) },
+            confirmButton = { AppButton(style = ButtonStyle.Quiet, onClick = { open = false }) { Text("Got it") } },
+        )
+    }
 }
 
 /** A rounded card holding rows (or, padded, free content). */
@@ -1202,8 +1232,10 @@ private fun Disclosure(title: String, subtitle: String, open: Boolean, onClick: 
 /** A row that opens something: title, grey subtitle, and a chevron (or a word like "Rename"). */
 @Composable
 private fun NavRow(title: String, subtitle: String? = null, trailing: String? = null, onClick: () -> Unit) {
+    // The page it opens grows out of this row.
+    val spot = remember { RowSpot() }
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().growsFrom(spot).clickable { GrowSpot.tapped(spot.rect); onClick() }.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -1431,18 +1463,26 @@ private fun RankedApps(hub: DeviceHub, order: List<String>, onOrder: (List<Strin
             androidx.compose.runtime.key(id) {
                 val lifted = dragging == id
                 val lift by animateFloatAsState(if (lifted) 1f else 0f, label = "lift")
+                // Rows make way by sliding, and the one you let go of settles into its slot.
+                val slot = i * rowPx
+                val y by animateFloatAsState(
+                    slot + if (lifted) dragY else 0f,
+                    if (lifted) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 500f),
+                    label = "rankRow",
+                )
+                val spot = remember { RowSpot() }
                 Row(
-                    Modifier.fillMaxWidth().height(RankRowHeight)
+                    Modifier.fillMaxWidth().height(RankRowHeight).growsFrom(spot)
                         .zIndex(if (lifted) 1f else 0f)
                         .graphicsLayer {
-                            translationY = if (lifted) dragY else 0f
+                            translationY = if (lifted) dragY else y - slot
                             scaleX = 1f + 0.02f * lift; scaleY = 1f + 0.02f * lift
                             shadowElevation = 10f * lift
                         }
                         .padding(horizontal = 6.dp)
                         .clip(Corners.Card)
                         .background(Palette.SurfaceHigh.copy(alpha = lift))
-                        .clickable { onOpen(id) }
+                        .clickable { GrowSpot.tapped(spot.rect); onOpen(id) }
                         .padding(start = 10.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

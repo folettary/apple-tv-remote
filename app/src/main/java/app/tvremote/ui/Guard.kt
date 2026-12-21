@@ -98,8 +98,13 @@ object Guard {
 
 @Composable
 fun GuardDialog(hub: DeviceHub) {
-    Guard.pendingOff.value?.let { OffSheet(hub, it); return }
-    val p = Guard.pending.value ?: return
+    Leaving(Guard.pendingOff.value) { OffSheet(hub, it) }
+    Leaving(Guard.pending.value.takeIf { Guard.pendingOff.value == null }) { InterruptSheet(it) }
+}
+
+/** Something is on: what, where and how far in, before taking over the screen. */
+@Composable
+private fun InterruptSheet(p: Guard.Pending) {
     val n = p.now
     val what = n.title?.let { t -> if (n.app != null && n.app != t) "$t (${n.app})" else t } ?: n.app ?: "Something"
     val at = n.positionNow()?.let { pos ->
@@ -192,14 +197,21 @@ fun ActionSheet(
     primaryIcon: ImageVector? = null,
     extra: @Composable ColumnScope.() -> Unit = {},
 ) {
+    val exit = LocalLeaving.current
+    val leaving = exit?.leaving == true
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        var shown by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { shown = true }
+        // Slides up from the bottom, and back down once it's answered (see [Leaving]).
+        val shown = remember { androidx.compose.animation.core.MutableTransitionState(false) }.apply { targetState = !leaving }
+        LaunchedEffect(exit, shown.isIdle) { if (leaving && shown.isIdle && !shown.currentState) exit?.done() }
         Box(
-            Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
+            Modifier.fillMaxSize().deafWhile(leaving).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            AnimatedVisibility(shown, enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200))) {
+            AnimatedVisibility(
+                visibleState = shown,
+                enter = slideInVertically(tween(380, easing = Motion.Glide)) { it } + fadeIn(tween(200)),
+                exit = androidx.compose.animation.slideOutVertically(tween(300, easing = Motion.Glide)) { it } + androidx.compose.animation.fadeOut(tween(220, delayMillis = 60)),
+            ) {
                 Column(
                     Modifier.fillMaxWidth().padding(10.dp).navigationBarsPadding()
                         .clip(Corners.Large).background(Palette.Surface)
