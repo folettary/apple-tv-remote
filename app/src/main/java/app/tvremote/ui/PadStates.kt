@@ -386,13 +386,7 @@ internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, comp
             )
         },
     )
-    // How far along turning on is: a little at once, then a share for each device that's on.
     val devices = room?.devices.orEmpty()
-    val onCount = devices.count { (_, st) -> st?.tone == Tone.ON || st?.tone == Tone.IDLE }
-    val progress by androidx.compose.animation.core.animateFloatAsState(
-        if (!s.busy) 0f else 0.15f + 0.75f * (if (devices.isEmpty()) 0f else onCount.toFloat() / devices.size),
-        androidx.compose.animation.core.tween(900, easing = Motion.Glide), label = "offArc",
-    )
     var why by remember { mutableStateOf(false) }
     val word = s.state.word
     val theName = the(s.name).replaceFirstChar { it.uppercase() }
@@ -428,7 +422,7 @@ internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, comp
     }
     Column(Modifier.matchParentSize()) {
         Box(Modifier.fillMaxWidth().weight(1f).padding(top = if (compact) 8.dp else 14.dp), contentAlignment = Alignment.Center) {
-            PowerOrb(if (compact) 72.dp else if (last != null) 96.dp else 112.dp, s.busy, progress, touch, hold)
+            PowerOrb(if (compact) 72.dp else if (last != null) 96.dp else 112.dp, s.busy, touch, hold)
         }
         Box(Modifier.fillMaxWidth().testTag("off-words")) {
             PadWords(
@@ -477,45 +471,54 @@ private fun Modifier.moonlight(): Modifier = drawBehind {
 }
 
 /**
- * The off pad's power button: raised, with two faint rings that breathe slowly. While things turn
- * on ([busy]), a blue arc fills around it to [progress]. It's only a picture: the whole pad takes the tap.
+ * The off pad's power button: raised, with two faint rings that breathe slowly. Holding it
+ * ([hold] 0..1) swells it a little and fills its rim with light, clockwise from the top. Once
+ * full, the room is turning on ([busy]): the rim stays full and glows softly in and out until
+ * the room is on, so there's nothing left to hold or wait on here (the words below say which
+ * device is still coming). It's only a picture: the whole pad takes the touch.
  */
 @Composable
-private fun PowerOrb(size: Dp, busy: Boolean, progress: Float, touch: Float, hold: Float = 0f) {
+private fun PowerOrb(size: Dp, busy: Boolean, touch: Float, hold: Float = 0f) {
     val motionOn = rememberMotionOn()
-    val breath = if (motionOn && !busy) {
-        val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "orb")
-        t.animateFloat(
-            0f, 1f,
-            androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2600, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
-            label = "breath",
-        ).value
-    } else 0f
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "orb")
+    val breath = if (motionOn && !busy) t.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(2600, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "breath",
+    ).value else 0f
+    val glowPulse = if (motionOn && busy) t.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "glowPulse",
+    ).value else if (busy) 1f else 0f
+    // The rim's light: the hold's charge, then full while it turns on.
+    val rim = if (busy) 1f else hold
     val ringsOut by androidx.compose.animation.core.animateFloatAsState(if (busy) 0f else 1f, androidx.compose.animation.core.tween(400), label = "rings")
     Box(Modifier.size(size + 64.dp).testTag("off-orb"), contentAlignment = Alignment.Center) {
-        // The two rings, the outer one fading as the arc takes over.
+        // The two rings, fading once it's turning on.
         Box(
             Modifier.size(size + 56.dp).graphicsLayer { val k = 1f + 0.03f * breath; scaleX = k; scaleY = k; alpha = ringsOut * (0.7f + 0.3f * breath) }
                 .border(1.dp, Color(0xFFA0B4FF).copy(alpha = 0.10f), CircleShape),
         )
         Box(
-            Modifier.size(size + 28.dp).graphicsLayer { val k = 1f + 0.018f * breath; scaleX = k; scaleY = k }
+            Modifier.size(size + 28.dp).graphicsLayer { val k = 1f + 0.018f * breath; scaleX = k; scaleY = k; alpha = ringsOut }
                 .border(1.dp, Color(0xFFA0B4FF).copy(alpha = 0.16f), CircleShape),
         )
-        if (busy || progress > 0f) Box(
-            Modifier.size(size + 28.dp).drawBehind {
-                val stroke = 3.dp.toPx()
-                val inset = stroke / 2f
-                val arcSize = androidx.compose.ui.geometry.Size(this.size.width - stroke, this.size.height - stroke)
-                val tl = androidx.compose.ui.geometry.Offset(inset, inset)
-                drawArc(Color.White.copy(alpha = 0.08f), 0f, 360f, false, tl, arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-                drawArc(Palette.Accent, -90f, 360f * progress, false, tl, arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+        // Turning on: a soft blue halo around the lit button, glowing in and out.
+        if (busy) Box(
+            Modifier.size(size + 56.dp).drawBehind {
+                val r = this.size.minDimension / 2f
+                drawCircle(
+                    Brush.radialGradient(
+                        0f to Color.Transparent, 0.62f to Palette.Accent.copy(alpha = 0.10f + 0.22f * glowPulse), 1f to Color.Transparent,
+                        center = center, radius = r,
+                    ),
+                    radius = r,
+                )
             },
         )
-        // Holding: the button swells a little and its rim fills with light, clockwise from the top.
-        // When it's full the room turns on and the blue arc takes over.
         Box(
-            Modifier.size(size).graphicsLayer { val k = 1f + 0.07f * hold - 0.04f * touch * (1f - hold); scaleX = k; scaleY = k }
+            Modifier.size(size).graphicsLayer { val k = 1f + 0.07f * rim - 0.04f * touch * (1f - rim); scaleX = k; scaleY = k }
                 .shadow(14.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(CircleShape)
                 .drawBehind {
@@ -530,18 +533,19 @@ private fun PowerOrb(size: Dp, busy: Boolean, progress: Float, touch: Float, hol
                 .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f + 0.1f * touch), Color.White.copy(alpha = 0.04f))), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(AppIcons.PowerSettingsNew, null, tint = androidx.compose.ui.graphics.lerp(Color.White.copy(alpha = 0.92f), Color(0xFFBFDBFF), hold), modifier = Modifier.size(size * 0.38f))
+            Icon(AppIcons.PowerSettingsNew, null, tint = androidx.compose.ui.graphics.lerp(Color.White.copy(alpha = 0.92f), Color(0xFFBFDBFF), rim), modifier = Modifier.size(size * 0.38f))
         }
-        if (hold > 0f) Box(
-            Modifier.size(size).graphicsLayer { val k = 1f + 0.07f * hold; scaleX = k; scaleY = k }.testTag("off-hold").drawBehind {
-                val w = 3.dp.toPx()
-                val arc = androidx.compose.ui.geometry.Size(this.size.width - w, this.size.height - w)
-                val tl = androidx.compose.ui.geometry.Offset(w / 2f, w / 2f)
-                drawArc(
-                    Brush.sweepGradient(listOf(Color(0xFF5AB0FF), Color.White, Color(0xFF5AB0FF))), -90f, 360f * hold, false, tl, arc,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round),
-                )
-            },
+        if (rim > 0f) Box(
+            Modifier.size(size).graphicsLayer { val k = 1f + 0.07f * rim; scaleX = k; scaleY = k; alpha = if (busy) 0.65f + 0.35f * glowPulse else 1f }
+                .testTag("off-hold").drawBehind {
+                    val w = 3.dp.toPx()
+                    val arc = androidx.compose.ui.geometry.Size(this.size.width - w, this.size.height - w)
+                    val tl = androidx.compose.ui.geometry.Offset(w / 2f, w / 2f)
+                    drawArc(
+                        Brush.sweepGradient(listOf(Color(0xFF5AB0FF), Color.White, Color(0xFF5AB0FF))), -90f, 360f * rim, false, tl, arc,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                    )
+                },
         )
     }
 }

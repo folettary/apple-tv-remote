@@ -105,6 +105,27 @@ object Haptics {
         wave(longArrayOf(0, 40, 40, 40, 40, 16), intArrayOf(0, 40, 90, 150, 0, 255), 60)
     }
 
+    /**
+     * One step while you hold the off pad to turn on, [p] how full it is (0..1): starts barely
+     * there and grows firmer as it fills (the pad calls it closer together, too).
+     */
+    fun holdStep(p: Float) {
+        val k = p.coerceIn(0f, 1f)
+        compose(listOf(Step(LOW_TICK, 0.12f + 0.6f * k))) {
+            if (!on) return@compose
+            val v = vibrator ?: return@compose
+            runCatching {
+                if (v.hasAmplitudeControl()) v.vibrate(VibrationEffect.createOneShot(6, (25 + 150 * k).toInt().coerceIn(1, 255)))
+                else if (k > 0.5f) tick()
+            }
+        }
+    }
+
+    /** The hold is full and the room turns on: one solid, satisfying thunk with a soft tail. */
+    fun holdLanded() = compose(listOf(Step(THUD, 1f), Step(CLICK, 0.9f, 25), Step(TICK, 0.35f, 60))) {
+        wave(longArrayOf(0, 30, 25, 14, 50, 8), intArrayOf(0, 255, 0, 200, 0, 70), 40)
+    }
+
     /** The TV is turning off: a falling thud. */
     fun powerOff() = compose(listOf(Step(THUD, 1f), Step(QUICK_FALL, 0.5f, 10))) {
         wave(longArrayOf(0, 24, 30, 30), intArrayOf(0, 255, 120, 40), 40)
