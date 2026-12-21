@@ -496,6 +496,12 @@ class Tmdb(
         Tmdb.laterOnApps(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
     }
 
+    /** See [theatricalSince]: the day a movie opened in theaters here, while it's only in theaters. */
+    suspend fun inTheatersSince(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): java.time.LocalDate? = withContext(Dispatchers.IO) {
+        val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
+        Tmdb.theatricalSince(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
+    }
+
     /** A movie's digital release in the last two weeks (TMDB's where-to-watch can lag behind it), or null. */
     suspend fun justReleased(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): DigitalRelease? = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
@@ -716,6 +722,18 @@ class Tmdb(
             dates.filter { it.type == 6 && !it.note.isNullOrBlank() }.mapNotNull { d ->
                 d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { DigitalRelease(it, d.note!!.trim()) }
             }.filter { !it.date.isBefore(today.minusDays(3)) }.minByOrNull { it.date }
+
+        /**
+         * The day a movie opened in theaters (TMDB types 2 and 3) while it's only in theaters: it
+         * opened on or before [today], within the last [days] days, and isn't out digitally (type 4)
+         * yet. Null otherwise.
+         */
+        internal fun theatricalSince(dates: List<TmdbReleaseDate>, today: java.time.LocalDate, days: Long = 150): java.time.LocalDate? {
+            fun day(d: TmdbReleaseDate) = d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+            if (dates.any { it.type == 4 && day(it)?.isAfter(today) == false }) return null
+            return dates.filter { it.type == 2 || it.type == 3 }.mapNotNull(::day)
+                .filter { !it.isAfter(today) && !it.isBefore(today.minusDays(days)) }.minOrNull()
+        }
 
         /** The latest digital (type 4) release on or before [today], within [days] days. */
         internal fun recentDigital(dates: List<TmdbReleaseDate>, today: java.time.LocalDate, days: Long = 14): DigitalRelease? =

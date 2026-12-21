@@ -2358,6 +2358,23 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
+    /** A movie's running time in minutes (0 when TMDB has none), or null if TMDB couldn't be reached. */
+    suspend fun movieRuntime(id: String): Int? {
+        val t = tmdb ?: return null
+        if (!id.startsWith("movie/")) return null
+        return tmdbCall { t.runtimeMinutes(id) ?: 0 }
+    }
+
+    /**
+     * The day a movie opened in theaters, while it's only in theaters (none if it isn't), or null
+     * if TMDB couldn't be reached.
+     */
+    suspend fun inTheatersSince(id: String): List<java.time.LocalDate>? {
+        val t = tmdb ?: return null
+        val num = id.takeIf { it.startsWith("movie/") }?.substringAfter('/')?.toIntOrNull() ?: return null
+        return tmdbCall { listOfNotNull(t.inTheatersSince(num)) }
+    }
+
     /** Drops the saved availability answer for a title, so the next ask is fresh. */
     fun forgetAvailability(id: String?) { if (id == null) availabilityCache.clear() else availabilityCache.remove(id) }
 
