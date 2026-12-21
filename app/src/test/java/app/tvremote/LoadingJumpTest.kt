@@ -74,7 +74,37 @@ class LoadingJumpTest {
 
     private fun isOpen() = compose.onAllNodesWithTag("reveal:open", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
+
+    // PROBE (audit only): who keeps changing state while the page should be idle.
+    private val probeCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var probing = false
+    private fun startProbe(name: String) {
+        androidx.compose.runtime.snapshots.Snapshot.registerApplyObserver { changed, _ ->
+            if (!probing) return@registerApplyObserver
+            val where = Thread.currentThread().stackTrace.firstOrNull { it.className.startsWith("app.tvremote") && !it.className.contains("LoadingJumpTest") }?.toString() ?: "?"
+            for (o in changed) {
+                val k = "APPLY ${o.javaClass.simpleName}=${o.toString().take(140)} @ $where"
+                probeCounts.merge(k, 1, Int::plus)
+            }
+        }
+        androidx.compose.runtime.snapshots.Snapshot.registerGlobalWriteObserver { o ->
+            if (!probing) return@registerGlobalWriteObserver
+            val st = Thread.currentThread().stackTrace.filter { it.className.startsWith("app.tvremote") && !it.className.contains("LoadingJumpTest") }.take(4).joinToString(" < ")
+            probeCounts.merge("WRITE[${Thread.currentThread().name.take(30)}] ${o.toString().take(120)} @ $st", 1, Int::plus)
+        }
+        Thread {
+            while (true) {
+                Thread.sleep(5000)
+                if (!probing) continue
+                val top = probeCounts.entries.sortedByDescending { it.value }.take(12)
+                println("PROBE $name ${top.sumOf { it.value }} changes in 5s")
+                top.forEach { println("PROBE   ${it.value}x ${it.key.replace("\n", " ")}") }
+                probeCounts.clear()
+            }
+        }.apply { isDaemon = true }.start()
+    }
     private fun check(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {
+        startProbe(name)
         org.robolectric.shadows.ShadowLog.stream = System.out
         compose.setContent {
             // Held until everything is in, however slow CI's network is: the check is about where
@@ -91,6 +121,7 @@ class LoadingJumpTest {
         compose.waitForIdle()
         val revealed = tops()
         println("JUMP $name revealed: $revealed")
+        probing = true
         shot("$name-2-revealed")
 
         // Late answers (prices, run years, pictures) must not move anything.
