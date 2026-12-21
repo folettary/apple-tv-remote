@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
@@ -71,7 +72,7 @@ class PadLogoTest {
 
     /** A pad as the Remote page draws it: rounded, with the ring in the middle. */
     @Composable
-    private fun Pad(w: Dp = 368.dp, h: Dp = 310.dp, ring: Boolean = true, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+    private fun Pad(w: Dp = 368.dp, h: Dp = 310.dp, ring: Boolean = true, content: @Composable BoxScope.() -> Unit) {
         Box(Modifier.size(w, h).clip(Corners.Card), contentAlignment = Alignment.Center) {
             content()
             if (ring) Box(Modifier.size(76.dp).border(1.5.dp, Color.White.copy(alpha = 0.22f), CircleShape).testTag("ring"))
@@ -101,21 +102,24 @@ class PadLogoTest {
         assertEquals("disney", nowService("Disney+")?.apiId)
     }
 
+    /** Pads two to a row; [draw] fills the one for a name. */
     @Composable
-    private fun Grid(apps: List<@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit>) =
+    private fun Grid(apps: List<String>, draw: @Composable BoxScope.(String) -> Unit) =
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            apps.chunked(2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { Pad(content = it) } } }
+            apps.chunked(2).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { a -> Pad { draw(a) } } } }
         }
 
-    @Test fun pictures1() { show { Grid(listOf("Netflix", "HBO Max", "Apple TV", "Disney+", "Paramount+", "Peacock").map { a -> { PadNowPlaying(roku(a), 0f) } }) }; shot("pads1") }
+    @Test fun pictures1() {
+        show { Grid(listOf("Netflix", "HBO Max", "Apple TV", "Disney+", "Paramount+", "Peacock")) { PadNowPlaying(roku(it), 0f) } }
+        shot("pads1")
+    }
 
     @Test fun pictures2() {
         val icon = channelIcon()
         show {
-            Grid(
-                listOf("Prime Video", "YouTube TV", "YouTube", "Hulu").map<String, @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit> { a -> { PadApp(PadState.InApp(a), 0f, false) } } +
-                    listOf({ PadNowPlaying(roku("Crunchyroll", icon), 0f) }, { PadApp(PadState.InApp("The Roku Channel"), 0f, false) }),
-            )
+            Grid(listOf("Prime Video", "YouTube TV", "YouTube", "Hulu", "Crunchyroll", "The Roku Channel")) {
+                if (it == "Crunchyroll") PadNowPlaying(roku(it, icon), 0f) else PadApp(PadState.InApp(it), 0f, false)
+            }
         }
         shot("pads2")
     }
