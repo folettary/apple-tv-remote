@@ -74,6 +74,12 @@ data class SavedTitle(
      * them, before). Null when it already was when first checked. Puts it first in its row for a week.
      */
     val readyAt: Long? = null,
+    /** A movie's running time in minutes, from TMDB (0: TMDB has none). Null until looked up. */
+    val runtime: Int? = null,
+    /** A movie that's only in theaters: the day it opened there ("2026-12-18"). Null otherwise. */
+    val theatersSince: String? = null,
+    /** When [theatersSince] was last checked (epoch ms); checked at most once a day. */
+    val theatersCheckedAt: Long? = null,
 ) {
     /** Since when you record it; before this field existed, the day YouTube TV support shipped. */
     val recordingSince: LocalDate get() = recordedSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: RECORDING_SHIPPED
@@ -350,6 +356,27 @@ class Library(context: Context, private val hub: DeviceHub) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { writeSnap(t.id) }
         }
         return a
+    }
+
+    /**
+     * A saved movie's running time (looked up once) and, while it's on none of your apps
+     * ([nowhere]), whether it's in theaters (checked at most once a day). Kept with the title, so
+     * My List shows both at once next time.
+     */
+    suspend fun refreshMovieFacts(t: SavedTitle, nowhere: Boolean) {
+        if (t.isSeries) return
+        val runtime = t.runtime ?: hub.movieRuntime(t.id)
+        val now = System.currentTimeMillis()
+        val check = nowhere && (t.theatersCheckedAt == null || now - t.theatersCheckedAt > 24 * 3600_000L)
+        val checked = if (check) hub.inTheatersSince(t.id) else null
+        val since = when {
+            !nowhere -> null
+            checked != null -> checked.firstOrNull()?.toString()
+            else -> t.theatersSince
+        }
+        val checkedAt = if (checked != null) now else t.theatersCheckedAt
+        if (runtime == t.runtime && since == t.theatersSince && checkedAt == t.theatersCheckedAt) return
+        save(_items.value.map { if (it.id == t.id) it.copy(runtime = runtime, theatersSince = since, theatersCheckedAt = checkedAt) else it })
     }
 
     private fun load(): List<SavedTitle> =
