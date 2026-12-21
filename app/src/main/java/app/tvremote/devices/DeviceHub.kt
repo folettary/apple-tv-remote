@@ -2716,8 +2716,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     // When each series' latest season began and its next one premieres (see Tmdb.seasonDates), kept
     // for the session: Newest and Coming soon ask for the same shows again as you scroll.
     private val seasonDatesCache = java.util.concurrent.ConcurrentHashMap<Int, app.tvremote.core.search.SeasonDates>()
+    // At most 3 at a time: a Coming soon batch can ask about dozens of shows, and those mustn't
+    // crowd out the page you're on (or trip TMDB's rate limit).
+    private val seasonLimit = kotlinx.coroutines.sync.Semaphore(3)
     private suspend fun seasonDates(t: Tmdb, tvId: Int): app.tvremote.core.search.SeasonDates? =
-        seasonDatesCache[tvId] ?: tmdbCall { t.seasonDates(tvId) }?.also { seasonDatesCache[tvId] = it }
+        seasonDatesCache[tvId] ?: seasonLimit.withPermit { seasonDatesCache[tvId] ?: tmdbCall { t.seasonDates(tvId) } }?.also { seasonDatesCache[tvId] = it }
 
     /** One batch: how many titles TMDB returned (0 = the end), and those on your apps. */
     private suspend fun browseBatch(t: Tmdb, mode: String, type: String, genre: app.tvremote.core.search.Genre?, batch: Int, apps: Set<String> = emptySet()): Pair<Int, List<SearchHit>> {
@@ -2807,7 +2810,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             } else emptyList()
             val seasonHits = coroutineScope {
                 seasonFinds.filter { (_, item) -> item.posterPath != null && Tmdb.forComingSoon(item) }
-                    .groupBy { it.second.id }.values.map { same ->
+                    .groupBy { it.second.id }.values
+                    // The best-known 30 per batch; scrolling on loads the next ones.
+                    .sortedByDescending { it.first().second.popularity }.take(30)
+                    .map { same ->
                         async {
                             val item = same.first().second
                             val d = seasonDates(t, item.id) ?: return@async null
