@@ -665,7 +665,8 @@ class AirPlayMrp(
     }
 
     /** Whether this player has a title for its current item. */
-    private fun Player.titled() = (meta[1] as? ByteArray)?.let { String(it).isNotBlank() } == true || legacy?.str(9)?.isNotBlank() == true
+    private fun Player.titled() = (meta[1] as? ByteArray)?.let { String(it).isNotBlank() } == true || legacy?.str(9)?.isNotBlank() == true ||
+        (meta[7] as? ByteArray)?.let { String(it).isNotBlank() && EPISODE_LINE.find(String(it)) == null } == true
 
     /**
      * A blank text field (HBO Max sends an empty title mid-movie) never replaces one that says
@@ -720,7 +721,10 @@ class AirPlayMrp(
         fun int(f: Int) = (p.meta[f] as? Long)?.toInt()
         fun flt(f: Int) = (p.meta[f] as? Int)?.let { java.lang.Float.intBitsToFloat(it).toDouble() }
         val legacy = p.legacy
-        val title = str(1) ?: legacy?.str(9)?.trim()?.ifBlank { null }
+        // Some apps (Disney+) put the episode in one line, field 7: "S6:E2 The Girl with the Curls".
+        val episodeLine = str(7)?.let { EPISODE_LINE.find(it) }
+        // HBO Max leaves the title (1) blank and names the movie in field 7 ("Meet the Fockers").
+        val title = str(1) ?: legacy?.str(9)?.trim()?.ifBlank { null } ?: str(7)?.takeIf { episodeLine == null }
         val rateRaw = flt(39) ?: legacy?.float(5)?.toDouble()
         // Playing needs the state AND a moving rate: some apps keep state=playing and only drop the rate.
         val playing = (p.state == 1 && (rateRaw == null || rateRaw > 0)) || (p.state == null && (rateRaw ?: 0.0) > 0)
@@ -743,8 +747,6 @@ class AirPlayMrp(
             legacy?.fields?.keys?.let { append("legacy fields: $it\n") }
             append("artwork: ${p.artwork?.size ?: 0} bytes, asked=${p.artworkAskedFor != null}")
         }
-        // Some apps (Disney+) put the episode in one line, field 7: "S6:E2 The Girl with the Curls".
-        val episodeLine = str(7)?.let { EPISODE_LINE.find(it) }
         _nowPlaying.value = AtvNowPlaying(
             app = p.app ?: APP_NAMES[p.bundle],
             bundleId = p.bundle.ifBlank { null },

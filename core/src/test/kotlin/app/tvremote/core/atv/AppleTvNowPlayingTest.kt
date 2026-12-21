@@ -75,6 +75,16 @@ class AppleTvNowPlayingTest {
         assertEquals(np.positionMs(np.elapsedAtMs), np.positionMs(np.elapsedAtMs + 60_000))
     }
 
+    /** Ryan, Dec 21: HBO Max sends a blank title and the movie's name in field 7. */
+    @Test fun hboMaxNamesTheMovieInFieldSeven() {
+        val m = mrp()
+        m.state(path("com.wbd.stream"), 1, "fockers", meta("", line = "Meet the Fockers", lengthS = 6923.0, positionS = 20.0))
+        val np = m.nowPlaying.value!!
+        assertEquals("HBO Max", np.app)
+        assertEquals("Meet the Fockers", np.title)
+        assertNull(np.season); assertNull(np.subtitle)
+    }
+
     @Test fun previewPlayerDoesNotWipeTheShow() {
         // PR 22: Netflix runs a second (trailer) player; its untitled item wiped the show's title and seek bar.
         val m = mrp()
