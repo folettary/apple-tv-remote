@@ -64,7 +64,7 @@ class OffPadTest {
         assertTrue(s.roomOff)
         show(s, "off-room")
         assertTrue("Title names the room", hasText("Living Room is off"))
-        assertTrue("Says what a tap turns on", hasText("Tap anywhere to turn on the TV and Apple TV."))
+        assertTrue("Says what a tap turns on", hasText("Hold anywhere to turn on the TV and Apple TV."))
         assertTrue("Kicker", hasText("ALL ASLEEP"))
         assertFalse("Not just the Apple TV any more", hasText("The Apple TV is asleep"))
         assertTrue("The power button", compose.onAllNodesWithTag("off-orb", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
@@ -86,7 +86,7 @@ class OffPadTest {
         assertTrue("The title", hasText("A Show Not In My List"))
         assertTrue("Episode, time left and app", hasText("S2 E7 · 18 min left · Apple TV+"))
         assertTrue("Kicker", hasText("LAST WATCHED HERE"))
-        assertFalse("Not in My List: no Resume (a tap still turns it on)", hasText("Turn on & resume"))
+        assertFalse("Not in My List: no Resume (a hold still turns it on)", hasText("Turn on & resume"))
     }
 
     @Test fun turningOnTicksOffEachDevice() {
@@ -94,6 +94,21 @@ class OffPadTest {
         assertTrue(hasText("TURNING ON"))
         assertTrue(hasText("TV is on"))
         assertTrue(hasText("Waking the Apple TV"))
+    }
+
+    /** Holding the pad charges the button: its rim fills with light before anything turns on. */
+    @Test fun holdingChargesTheButton() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            TvRemoteTheme {
+                Box(Modifier.size(371.dp, 560.dp)) {
+                    PadOff(app.hub, PadState.Off("Apple TV", asleep, busy = false, room = RoomOff("Living Room", listOf("TV" to standby, "Apple TV" to asleep))), touch = 1f, compact = false, hold = 0.6f)
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1000)
+        shot("off-holding")
+        assertTrue("The charge ring shows", compose.onAllNodesWithTag("off-hold", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test fun words() {

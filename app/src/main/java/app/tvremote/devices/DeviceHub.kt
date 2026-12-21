@@ -499,6 +499,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     internal fun resume(n: NowPlayingName) {
         val t = savedTitleFor(n) ?: run { allOn(); return }
+        notePowerIntent(true, "all"); notePoweringOn()
         act {
             val sameApp = AppMatch.serviceId(n.app)
             fun pick(opts: List<WatchOption>) =
@@ -1446,6 +1447,18 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         noteInput(_activeTvId.value, input)
     }
 
+    /**
+     * The last time you turned things on or off from the app, in which room and for what: "all"
+     * (the room's power button, the pad), "tv" (the TV's own remote) or "atv". The remote holds
+     * its look steady in that direction for a moment, so a device that reports on/off/on while it
+     * wakes or sleeps doesn't make the pad hop back and forth, and plays its power animations
+     * only for these (not when you just switch to a remote that's already off).
+     */
+    data class PowerIntent(val on: Boolean, val room: String, val scope: String, val at: Long = System.currentTimeMillis())
+    private val _powerIntent = kotlinx.coroutines.flow.MutableStateFlow<PowerIntent?>(null)
+    val powerIntent: kotlinx.coroutines.flow.StateFlow<PowerIntent?> = _powerIntent
+    private fun notePowerIntent(on: Boolean, scope: String) { _powerIntent.value = PowerIntent(on, _activeTvId.value, scope) }
+
     private val _poweringOn = kotlinx.coroutines.flow.MutableStateFlow(false)
     /**
      * The app just asked the room's devices to turn on: true until the room says it's on (or 20 s),
@@ -1466,7 +1479,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /** Everything on: the Apple TV (if any) and the TV, switched to the Apple TV's input. */
-    fun allOn(): Unit = run { notePoweringOn(); allOnNow() }
+    fun allOn(): Unit = run { notePowerIntent(true, "all"); notePoweringOn(); allOnNow() }
     private fun allOnNow() = act {
         val st = smart
         if (panelTv && st != null) { panelAndStickOn(st); return@act }
@@ -1485,7 +1498,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
-    fun allOff() = act { allOffNow() }
+    fun allOff() = run { notePowerIntent(false, "all"); act { allOffNow() } }
 
     /**
      * A Vizio or LG beside a stick: the TV on over the network, then the stick woken, which also
@@ -1566,12 +1579,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             else repeat(kotlin.math.abs(steps)) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
         }
     }
-    fun tvPower(on: Boolean) = run { if (on) notePoweringOn(); tvPowerNow(on) }
+    fun tvPower(on: Boolean) = run { notePowerIntent(on, "tv"); if (on) notePoweringOn(); tvPowerNow(on) }
     private fun tvPowerNow(on: Boolean) = act {
         smart?.takeIf { panelTv }?.let { st -> if (on) panelAndStickOn(st) else panelAndStickOff(st); return@act }
         smart?.let { st -> if (on) st.powerOn() else st.powerOff(); delay(3000); runCatching { st.refreshState() }; return@act }
         if (on) tv.powerOn() else tv.powerOff(); delay(3000); runCatching { tv.refreshPower() } }
-    fun appleTvPower(on: Boolean) = run { if (on) notePoweringOn(); appleTvPowerNow(on) }
+    fun appleTvPower(on: Boolean) = run { notePowerIntent(on, "atv"); if (on) notePoweringOn(); appleTvPowerNow(on) }
     private fun appleTvPowerNow(on: Boolean) = act {
         if (!on) atvOffAt = System.currentTimeMillis()
         appleTv.withClient { if (on) it.wake() else it.sleep() }; appleTv.setAwake(on)

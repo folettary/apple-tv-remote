@@ -144,7 +144,77 @@ internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
         fromSmart && st?.tone == Tone.ON -> padAppName(st.detail)?.let { PadState.InApp(it) } ?: PadState.Empty
         else -> PadState.Empty
     }
-    return settled(hub, kind, withRoom(hub, kind, raw))
+    return settled(hub, kind, withRoom(hub, kind, steady(hub, kind, raw, name)))
+}
+
+/** How long after you turn things on (or off) the pad holds that direction, at most. */
+private const val ON_HOLD_MS = 25_000L
+private const val OFF_HOLD_MS = 15_000L
+/** Once on, how long a stray "asleep" (a device still settling) is ignored. */
+private const val ARRIVED_HOLD_MS = 10_000L
+
+/** The power intent that speaks for this remote: this room, the right device, recent. Null otherwise. */
+@Composable
+internal fun powerIntentFor(hub: DeviceHub, kind: PadKind, withinMs: Long = ON_HOLD_MS): DeviceHub.PowerIntent? {
+    val intent by hub.powerIntent.collectAsState()
+    val room by hub.activeTvId.collectAsState()
+    // Ticks while an intent is fresh, so its window closes on time.
+    val now by androidx.compose.runtime.produceState(System.currentTimeMillis(), intent) {
+        val i = intent ?: return@produceState
+        while (System.currentTimeMillis() - i.at < maxOf(ON_HOLD_MS, OFF_HOLD_MS) + 1000) {
+            value = System.currentTimeMillis(); kotlinx.coroutines.delay(500)
+        }
+        value = System.currentTimeMillis()
+    }
+    val i = intent ?: return null
+    if (i.room != room || now - i.at > withinMs) return null
+    val mine = when (i.scope) {
+        "all" -> true
+        "tv" -> kind == PadKind.TV || hub.isSmart
+        else -> kind == PadKind.REMOTE && !hub.isSmart
+    }
+    return i.takeIf { mine }
+}
+
+/**
+ * Keeps the pad going one way after you turn things on or off, however the devices flicker on
+ * the way (an Apple TV can say awake, asleep, awake while it wakes):
+ *  - Turned on: it stays "turning on" until the device is really on, and once it is, a stray
+ *    asleep in the next [ARRIVED_HOLD_MS] keeps the on state.
+ *  - Turned off: it goes straight to off and stays there for [OFF_HOLD_MS], whatever the
+ *    devices say while they wind down. A problem or the Starting card still shows.
+ */
+@Composable
+private fun steady(hub: DeviceHub, kind: PadKind, raw: PadState, name: String): PadState {
+    val room by hub.activeTvId.collectAsState()
+    val intent = powerIntentFor(hub, kind, ON_HOLD_MS)
+    val now = System.currentTimeMillis()
+    // When this intent first reached on, and the last on state since.
+    val arrivedAt = remember(room, kind) { LongArray(1) }
+    val lastOn = remember(room, kind) { arrayOfNulls<PadState>(1) }
+    if (intent == null) return raw
+    val age = now - intent.at
+    if (!intent.on) {
+        if (age > OFF_HOLD_MS) return raw
+        return when (raw) {
+            is PadState.Off -> raw.copy(busy = false)
+            is PadState.Problem, is PadState.Start -> raw
+            else -> PadState.Off(name, DeviceState(Tone.ASLEEP, "Asleep"), busy = false)
+        }
+    }
+    val isOn = raw !is PadState.Off && raw !is PadState.Pending
+    if (isOn) {
+        if (arrivedAt[0] < intent.at) arrivedAt[0] = now
+        lastOn[0] = raw
+        return raw
+    }
+    val arrived = arrivedAt[0] >= intent.at
+    return when {
+        arrived && raw is PadState.Off && now - arrivedAt[0] < ARRIVED_HOLD_MS -> lastOn[0] ?: raw
+        arrived -> raw
+        raw is PadState.Off -> raw.copy(busy = true)
+        else -> raw
+    }
 }
 
 /**
@@ -159,7 +229,9 @@ private fun withRoom(hub: DeviceHub, kind: PadKind, raw: PadState): PadState {
     val on by hub.activeOn.collectAsState()
     val latch = remember(roomId, kind) { BooleanArray(1) }
     val off = raw as? PadState.Off
-    val whole = off != null && kind == PadKind.REMOTE && (on != true || (off.busy && latch[0]))
+    // Just turned off from here: the room, at once (the TV may still say on for a moment).
+    val turnedOff = powerIntentFor(hub, kind, OFF_HOLD_MS)?.let { !it.on } == true
+    val whole = off != null && kind == PadKind.REMOTE && (on != true || turnedOff || (off.busy && latch[0]))
     latch[0] = whole
     val devices = roomDevices(hub)
     val changes by hub.prefs.changes.collectAsState()
@@ -278,7 +350,7 @@ private fun Modifier.tintWash(c: Color, strength: Float = 0.45f): Modifier = dra
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, compact: Boolean) {
+internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, compact: Boolean, hold: Float = 0f) {
     val room = s.room
     val last = room?.last?.takeIf { !s.busy }
     val items by hub.library.items.collectAsState()
@@ -301,7 +373,9 @@ internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, comp
         )
     }
     // Turning on: a blue glow comes up behind the button.
-    val blue by androidx.compose.animation.core.animateFloatAsState(if (s.busy) 1f else 0f, androidx.compose.animation.core.tween(400), label = "offBlue")
+    val busyBlue by androidx.compose.animation.core.animateFloatAsState(if (s.busy) 1f else 0f, androidx.compose.animation.core.tween(400), label = "offBlue")
+    // Holding to turn on, the glow comes up with the charge.
+    val blue = maxOf(busyBlue, hold * 0.85f)
     if (blue > 0f) Box(
         Modifier.matchParentSize().graphicsLayer { alpha = blue }.drawBehind {
             drawRect(
@@ -347,14 +421,14 @@ internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, comp
             last.minutesLeft?.let { leftText(it) },
             last.app?.takeIf { !it.equals(last.title, ignoreCase = true) },
         ).joinToString(" · ").ifBlank { null }
-        room != null -> listOfNotNull(s.state.note, "Tap anywhere to turn on ${phrase(devices.map { it.first })}.").joinToString(" ")
-        s.state.note != null -> "${s.state.note} Tap the pad to wake ${the(s.name)}."
-        s.state.why != null -> "Tap the pad to try turning it on."
-        else -> "Tap the pad to turn it on."
+        room != null -> listOfNotNull(s.state.note, "Hold anywhere to turn on ${phrase(devices.map { it.first })}.").joinToString(" ")
+        s.state.note != null -> "${s.state.note} Hold the pad to wake ${the(s.name)}."
+        s.state.why != null -> "Hold the pad to try turning it on."
+        else -> "Hold the pad to turn it on."
     }
     Column(Modifier.matchParentSize()) {
         Box(Modifier.fillMaxWidth().weight(1f).padding(top = if (compact) 8.dp else 14.dp), contentAlignment = Alignment.Center) {
-            PowerOrb(if (compact) 72.dp else if (last != null) 96.dp else 112.dp, s.busy, progress, touch)
+            PowerOrb(if (compact) 72.dp else if (last != null) 96.dp else 112.dp, s.busy, progress, touch, hold)
         }
         Box(Modifier.fillMaxWidth().testTag("off-words")) {
             PadWords(
@@ -407,7 +481,7 @@ private fun Modifier.moonlight(): Modifier = drawBehind {
  * on ([busy]), a blue arc fills around it to [progress]. It's only a picture: the whole pad takes the tap.
  */
 @Composable
-private fun PowerOrb(size: Dp, busy: Boolean, progress: Float, touch: Float) {
+private fun PowerOrb(size: Dp, busy: Boolean, progress: Float, touch: Float, hold: Float = 0f) {
     val motionOn = rememberMotionOn()
     val breath = if (motionOn && !busy) {
         val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "orb")
@@ -438,8 +512,10 @@ private fun PowerOrb(size: Dp, busy: Boolean, progress: Float, touch: Float) {
                 drawArc(Palette.Accent, -90f, 360f * progress, false, tl, arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round))
             },
         )
+        // Holding: the button swells a little and its rim fills with light, clockwise from the top.
+        // When it's full the room turns on and the blue arc takes over.
         Box(
-            Modifier.size(size).graphicsLayer { val k = 1f - 0.05f * touch; scaleX = k; scaleY = k }
+            Modifier.size(size).graphicsLayer { val k = 1f + 0.07f * hold - 0.04f * touch * (1f - hold); scaleX = k; scaleY = k }
                 .shadow(14.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(CircleShape)
                 .drawBehind {
@@ -454,8 +530,19 @@ private fun PowerOrb(size: Dp, busy: Boolean, progress: Float, touch: Float) {
                 .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f + 0.1f * touch), Color.White.copy(alpha = 0.04f))), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(AppIcons.PowerSettingsNew, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(size * 0.38f))
+            Icon(AppIcons.PowerSettingsNew, null, tint = androidx.compose.ui.graphics.lerp(Color.White.copy(alpha = 0.92f), Color(0xFFBFDBFF), hold), modifier = Modifier.size(size * 0.38f))
         }
+        if (hold > 0f) Box(
+            Modifier.size(size).graphicsLayer { val k = 1f + 0.07f * hold; scaleX = k; scaleY = k }.testTag("off-hold").drawBehind {
+                val w = 3.dp.toPx()
+                val arc = androidx.compose.ui.geometry.Size(this.size.width - w, this.size.height - w)
+                val tl = androidx.compose.ui.geometry.Offset(w / 2f, w / 2f)
+                drawArc(
+                    Brush.sweepGradient(listOf(Color(0xFF5AB0FF), Color.White, Color(0xFF5AB0FF))), -90f, 360f * hold, false, tl, arc,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+                )
+            },
+        )
     }
 }
 
@@ -659,13 +746,20 @@ internal fun controlsAway(hub: DeviceHub, pad: PadState, kind: PadKind): Boolean
 }
 
 /**
+ * Whether the remote's buttons should animate coming and going: only right after you turned
+ * something on or off from the app, never when you just open or switch to a remote that's off.
+ */
+@Composable
+internal fun powerMotion(hub: DeviceHub, kind: PadKind): Boolean = powerIntentFor(hub, kind, 30_000L) != null
+
+/**
  * Where the remote's buttons come and go: the block opens (the pad settles to its size) while
  * the buttons inside rise into view one after another ([arrival]); going away they sink first,
  * then the block closes and the pad grows.
  */
 @Composable
-internal fun ArriveBlock(away: Boolean, modifier: Modifier = Modifier, content: @Composable androidx.compose.animation.AnimatedVisibilityScope.() -> Unit) {
-    val motionOn = rememberMotionOn()
+internal fun ArriveBlock(away: Boolean, animate: Boolean, modifier: Modifier = Modifier, content: @Composable androidx.compose.animation.AnimatedVisibilityScope.() -> Unit) {
+    val motionOn = rememberMotionOn() && animate
     androidx.compose.animation.AnimatedVisibility(
         !away, modifier,
         enter = if (!motionOn) androidx.compose.animation.EnterTransition.None else androidx.compose.animation.expandVertically(
@@ -681,8 +775,8 @@ internal fun ArriveBlock(away: Boolean, modifier: Modifier = Modifier, content: 
 
 /** In an [ArriveBlock]: the [i]th of [n] pieces rises 24 dp and fades in, 60 ms after the one before; it sinks away in reverse. */
 @Composable
-internal fun androidx.compose.animation.AnimatedVisibilityScope.arrival(i: Int, n: Int): Modifier {
-    val motionOn = rememberMotionOn()
+internal fun androidx.compose.animation.AnimatedVisibilityScope.arrival(i: Int, n: Int, animate: Boolean): Modifier {
+    val motionOn = rememberMotionOn() && animate
     val p by transition.animateFloat(
         transitionSpec = {
             when {

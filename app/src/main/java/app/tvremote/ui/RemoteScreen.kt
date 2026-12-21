@@ -83,13 +83,14 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
     // While the whole room is off, the inputs and buttons step away and the pad takes their room;
     // they rise back into view as it turns on. The quick remote keeps its buttons.
     val away = !compact && controlsAway(hub, pad, PadKind.REMOTE)
+    val animate = powerMotion(hub, PadKind.REMOTE)
     val gap = if (compact) 14.dp else 18.dp
     Column(
         (if (compact) modifier.fillMaxWidth() else modifier.fillMaxSize())
             .padding(horizontal = 20.dp, vertical = if (compact) 16.dp else 12.dp),
     ) {
-        Header(hub, compact, away)
-        SourceBar(hub, away, gap)
+        Header(hub, compact, away, animate)
+        SourceBar(hub, away, gap, animate)
         Spacer(Modifier.height(gap))
         // Now Playing, the Starting card and the device's state live inside the pad, so the pad
         // never shrinks for them (the quick remote's smaller pad too).
@@ -99,8 +100,8 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
             else Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp),
             compact = compact, state = pad,
         )
-        ArriveBlock(away) {
-            val a = List(6) { arrival(it, 6) }
+        ArriveBlock(away, animate) {
+            val a = List(6) { arrival(it, 6, animate) }
             Column(Modifier.padding(top = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
                 if (!compact) DeviceKeys(hub, a[0])
                 Controls(hub, if (compact) 60.dp else 68.dp, a.drop(1))
@@ -523,7 +524,7 @@ private fun clockText(ms: Long): String {
 // ----------------------------------------------------------------------------- header
 
 @Composable
-private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false) {
+private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false, animate: Boolean = false) {
     val activeId by hub.activeTvId.collectAsState()
     val isOn by hub.activeOn.collectAsState()
     val smartTv = hub.smart
@@ -558,7 +559,7 @@ private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false) {
             NowPlayingButton(hub)
             AppsButton(hub)
             // While the room is off the pad is the power button, so this one steps aside.
-            AwayPower(away) {
+            AwayPower(away, animate) {
                 Spacer(Modifier.width(8.dp))
                 PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
             }
@@ -882,16 +883,16 @@ internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
 val INPUTS = listOf("HDMI1", "HDMI2", "HDMI3", "HDMI4")
 
 @Composable
-private fun SourceBar(hub: DeviceHub, away: Boolean, gap: Dp) {
+private fun SourceBar(hub: DeviceHub, away: Boolean, gap: Dp, animate: Boolean) {
     val changes by hub.prefs.changes.collectAsState()
     val inputs = remember(changes, hub.activeTvId.collectAsState().value) { hub.roomInputs() }
-    if (inputs.isNotEmpty()) AwayBar(away) { Column { Spacer(Modifier.height(gap)); InputBar(hub, inputs) } }
+    if (inputs.isNotEmpty()) AwayBar(away, animate) { Column { Spacer(Modifier.height(gap)); InputBar(hub, inputs) } }
 }
 
 /** The input bar steps away while the room is off: it fades and folds up into the status row, and comes back down. */
 @Composable
-internal fun AwayBar(away: Boolean, content: @Composable () -> Unit) {
-    val motionOn = rememberMotionOn()
+internal fun AwayBar(away: Boolean, animate: Boolean, content: @Composable () -> Unit) {
+    val motionOn = rememberMotionOn() && animate
     androidx.compose.animation.AnimatedVisibility(
         !away,
         enter = if (!motionOn) androidx.compose.animation.EnterTransition.None else
@@ -906,8 +907,8 @@ internal fun AwayBar(away: Boolean, content: @Composable () -> Unit) {
 
 /** The status row's power button, fading out sideways while the room is off. */
 @Composable
-internal fun AwayPower(away: Boolean, content: @Composable () -> Unit) {
-    val motionOn = rememberMotionOn()
+internal fun AwayPower(away: Boolean, animate: Boolean, content: @Composable () -> Unit) {
+    val motionOn = rememberMotionOn() && animate
     androidx.compose.animation.AnimatedVisibility(
         !away,
         enter = if (!motionOn) androidx.compose.animation.EnterTransition.None else
@@ -989,6 +990,9 @@ internal fun InputMenuButton(onClick: () -> Unit) {
  * card after Play, a problem to fix, the device being off (then a tap anywhere turns it on), a
  * search box on the Apple TV, or what's playing. [compact] is the quick remote's smaller pad.
  */
+/** How long you hold the off pad to turn things on. */
+private const val HOLD_MS = 650
+
 /** How long a finger's trail lingers on the swipe pad. */
 private const val TRAIL_MS = 220L
 
@@ -1053,6 +1057,18 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         Haptics.powerOn()
         if (kind == PadKind.TV) hub.tvPower(true) else hub.allOn()
     }
+    // Off: hold the pad to turn on. The button charges up while you hold ([hold] 0..1) and the
+    // room turns on when it's full; let go early and it drains back. A quick tap only nudges it.
+    val hold = remember { androidx.compose.animation.core.Animatable(0f) }
+    val busyOff = (state as? PadState.Off)?.busy == true
+    LaunchedEffect(busyOff, state is PadState.Off) {
+        // Full, then turning on: the rim's light hands over to the blue arc around it.
+        if (state !is PadState.Off) hold.snapTo(0f) else if (busyOff) hold.animateTo(0f, androidx.compose.animation.core.tween(450))
+    }
+    // Power animations (the tube opening and closing, the buttons leaving and arriving) only
+    // when you turned something on or off from here, never when you just open or switch to a
+    // remote that's off.
+    val powerMotion = motionOn && powerIntentFor(hub, kind, 30_000L) != null
     fun arrow(key: String) {
         if (kind == PadKind.TV) hub.tvKey(key) else hub.press(
             when (key) { "KEY_UP" -> AtvButton.UP; "KEY_DOWN" -> AtvButton.DOWN; "KEY_LEFT" -> AtvButton.LEFT; "KEY_RIGHT" -> AtvButton.RIGHT; else -> AtvButton.SELECT },
@@ -1201,7 +1217,29 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 detectTapGestures(
                     onPress = { p ->
                         heldRepeat = false
-                        if (kind != PadKind.TV || off()) return@detectTapGestures
+                        if (off()) {
+                            if ((current as? PadState.Off)?.busy == true) return@detectTapGestures
+                            tick()
+                            var done = false
+                            val charging = scope.launch {
+                                hold.animateTo(1f, androidx.compose.animation.core.tween(((1f - hold.value) * HOLD_MS).toInt(), easing = androidx.compose.animation.core.LinearEasing))
+                                done = true
+                                powerOn()
+                            }
+                            val startedAt = android.os.SystemClock.uptimeMillis()
+                            tryAwaitRelease()
+                            if (!done) {
+                                charging.cancel()
+                                val quick = android.os.SystemClock.uptimeMillis() - startedAt < 200
+                                scope.launch {
+                                    // A tap: a small nudge, so it's clear the button wants a hold.
+                                    if (quick) hold.animateTo(0.14f, androidx.compose.animation.core.tween(120))
+                                    hold.animateTo(0f, androidx.compose.animation.core.tween(260, easing = Motion.Glide))
+                                }
+                            }
+                            return@detectTapGestures
+                        }
+                        if (kind != PadKind.TV) return@detectTapGestures
                         val key = keyAt(p, size.width.toFloat(), size.height.toFloat())
                         lit = key
                         val repeater = if (key == "KEY_ENTER") null else scope.launch {
@@ -1213,7 +1251,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         lit = null
                     },
                     onTap = { p ->
-                        if (off()) { powerOn(); return@detectTapGestures }
+                        if (off()) return@detectTapGestures
                         if (heldRepeat) return@detectTapGestures
                         Haptics.click()
                         arrow(keyAt(p, size.width.toFloat(), size.height.toFloat()))
@@ -1238,8 +1276,8 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
             state.slot,
             Modifier.matchParentSize(),
             transitionSpec = {
-                val wasOff = latest[initialState] is PadState.Off
-                val goesOff = latest[targetState] is PadState.Off
+                val wasOff = powerMotion && latest[initialState] is PadState.Off
+                val goesOff = powerMotion && latest[targetState] is PadState.Off
                 if (wasOff && !goesOff) {
                     // Turning on: the picture opens out of a line across the middle, like a tube TV warming up.
                     (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(120, delayMillis = 140)) +
@@ -1274,7 +1312,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 when (val m = latest[slot]) {
                     is PadState.Start -> PadStarting(hub, m.s, glow, compact = compact, reserveTop = reserve)
                     is PadState.Problem -> PadProblem(hub, m, glow, compact, reserve)
-                    is PadState.Off -> PadOff(hub, m, glow, compact)
+                    is PadState.Off -> PadOff(hub, m, glow, compact, hold = hold.value)
                     is PadState.Keyboard -> PadKeyboard(hub, m, glow, compact)
                     is PadState.Playing -> PadNowPlaying(m.n, glow, reserveTop = reserve)
                     is PadState.InApp -> PadApp(m, glow, compact, reserve)
@@ -1282,7 +1320,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 }
             }
         }
-        TubeLight(state is PadState.Off, motionOn)
+        TubeLight(state is PadState.Off, powerMotion)
         // The hints fade with the states too, so nothing pops: the dots only on an empty pad, the
         // ring whenever the pad takes taps as OK (not while off or still waiting for the device).
         val pending = state is PadState.Pending
