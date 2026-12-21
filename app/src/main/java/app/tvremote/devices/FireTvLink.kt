@@ -5,6 +5,9 @@ import app.tvremote.core.adb.AdbConnection
 import app.tvremote.core.adb.AdbFault
 import app.tvremote.core.adb.AdbNotAllowedException
 import app.tvremote.core.atv.AtvButton
+import app.tvremote.core.firetv.FireRemoteClient
+import app.tvremote.core.firetv.FireRemoteNotPairedException
+import app.tvremote.core.firetv.FireRemoteNotSentException
 import app.tvremote.core.firetv.FireTv
 import app.tvremote.core.firetv.FireTvPlaying
 import app.tvremote.core.firetv.FtvKey
@@ -265,6 +268,7 @@ class FireTvLink(
     init {
         scope.launch {
             for (first in keys) {
+                if (pressFast(first.code)) { first.done.complete(Unit); continue }
                 val batch = mutableListOf(first)
                 while (batch.size < 12) batch += keys.tryReceive().getOrNull() ?: break
                 val codes = batch.map { it.code }
@@ -294,6 +298,82 @@ class FireTvLink(
         if (out.contains(FireTv.WOKE_MARK)) note("screensaver was on: woke the Fire TV before opening")
     }
 
+    // ---------------------------------------------------------- fast presses
+
+    /** The Fire TV's own remote service, once paired with a PIN: far quicker than ADB for the keys it has. */
+    private class Fast(val ip: String, val token: String) {
+        val client = FireRemoteClient(ip, token)
+        /** Not worth trying before this (it's starting up, or just failed): presses go over ADB meanwhile. */
+        @Volatile var restUntil = 0L
+        @Volatile var checkedAt = 0L
+    }
+    @Volatile private var fastNow: Fast? = null
+    private fun fast(): Fast? {
+        val e = entry ?: return null
+        val token = e.remoteToken ?: return null
+        return fastNow?.takeIf { it.ip == e.ip && it.token == token } ?: Fast(e.ip, token).also { fastNow = it }
+    }
+
+    /** When [refresh] last read the Fire TV's state, screensaver included. */
+    @Volatile private var lookedAt = 0L
+
+    /**
+     * Presses [code] through the Fire TV's own remote service. False when it has to go over ADB:
+     * not paired, a key the service doesn't have, the Fire TV asleep or on its screensaver (which
+     * swallows a key, so ADB wakes it first), or the service didn't take the press.
+     */
+    private suspend fun pressFast(code: Int): Boolean {
+        val action = FireRemoteClient.actionFor(code) ?: return false
+        val f = fast() ?: return false
+        val now = System.currentTimeMillis()
+        if (_isOn.value != true || now < f.restUntil) return false
+        if (sawScreensaver || (now - lastKeysAt > 45_000 && now - lookedAt > 20_000)) return false
+        return try {
+            f.client.press(action)
+            lastKeysAt = System.currentTimeMillis()
+            true
+        } catch (e: FireRemoteNotPairedException) {
+            note("remote service: wants a new PIN; pressing over ADB")
+            f.restUntil = now + 10 * 60_000L
+            false
+        } catch (e: FireRemoteNotSentException) {
+            note("remote service: ${e.message} Pressing over ADB")
+            f.restUntil = System.currentTimeMillis() + 2000
+            f.checkedAt = 0L
+            warmFast()
+            false
+        } catch (e: IOException) {
+            // It may have taken the press: sending it again could press twice.
+            note("remote service: no answer to $action (${e.message})")
+            f.restUntil = System.currentTimeMillis() + 2000
+            true
+        }
+    }
+
+    /** Keeps the remote service started and connected while the Fire TV is on, so a press goes straight out. */
+    private fun warmFast() {
+        val f = fast() ?: return
+        val now = System.currentTimeMillis()
+        // Starting the service could turn on a sleeping Fire TV, so only when it's known to be on.
+        if (_isOn.value != true || now - f.checkedAt < 10_000) return
+        f.checkedAt = now
+        scope.launch { if (!f.client.ready()) f.client.start() }
+    }
+
+    /** Shows a PIN on the Fire TV at [ip], for its own remote service. */
+    suspend fun showRemotePin(ip: String) {
+        val c = FireRemoteClient(ip)
+        if (!c.ready()) {
+            c.start()
+            // The service takes a moment to come up.
+            for (i in 1..8) { delay(700); if (c.ready()) break }
+        }
+        c.showPin("TV Remote")
+    }
+
+    /** Checks the PIN typed; returns the token to save. */
+    suspend fun checkRemotePin(ip: String, pin: String): String = FireRemoteClient(ip).verifyPin(pin)
+
     suspend fun key(code: Int) {
         val p = KeyPress(code)
         keys.send(p)
@@ -309,7 +389,8 @@ class FireTvLink(
             return _isOn.value
         }
         st.awake?.let { _isOn.value = it }
-        if (st.awake != null) { sawScreensaver = st.dreaming; _screensaver.value = st.awake == true && st.dreaming }
+        if (st.awake != null) { lookedAt = System.currentTimeMillis(); sawScreensaver = st.dreaming; _screensaver.value = st.awake == true && st.dreaming }
+        warmFast()
         frontPackage = st.app
         frontActivity = st.activity
         _app.value = st.app?.let { FireTv.appName(it) }

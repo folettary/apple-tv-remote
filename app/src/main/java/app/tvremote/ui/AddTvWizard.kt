@@ -78,7 +78,7 @@ object AddTv {
         request.value = AddRequest(roomId, googleTv = true)
     }
 
-    /** Straight to Fire TV setup for a room: [part] is "setup", "allow" or "cec" (see [AddRequest.fireTv]). */
+    /** Straight to Fire TV setup for a room: [part] is "setup", "allow", "remote" or "cec" (see [AddRequest.fireTv]). */
     fun openFireTv(hub: DeviceHub, roomId: String, part: String = "setup") {
         open(hub, roomId)
         request.value = AddRequest(roomId, fireTv = part)
