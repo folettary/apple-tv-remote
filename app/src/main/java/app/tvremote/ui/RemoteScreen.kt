@@ -1053,8 +1053,8 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     var shownGlow by remember { mutableStateOf<List<Color>?>(null) }
     if (glowColors != null) shownGlow = glowColors
     fun off() = current is PadState.Off
-    fun powerOn() {
-        Haptics.powerOn()
+    fun powerOn(landed: Boolean = false) {
+        if (landed) Haptics.holdLanded() else Haptics.powerOn()
         if (kind == PadKind.TV) hub.tvPower(true) else hub.allOn()
     }
     // Off: hold the pad to turn on. The button charges up while you hold ([hold] 0..1) and the
@@ -1062,8 +1062,8 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     val hold = remember { androidx.compose.animation.core.Animatable(0f) }
     val busyOff = (state as? PadState.Off)?.busy == true
     LaunchedEffect(busyOff, state is PadState.Off) {
-        // Full, then turning on: the rim's light hands over to the blue arc around it.
-        if (state !is PadState.Off) hold.snapTo(0f) else if (busyOff) hold.animateTo(0f, androidx.compose.animation.core.tween(450))
+        // Full, then turning on: the button keeps its lit rim by itself (see PowerOrb).
+        if (state !is PadState.Off || busyOff) hold.snapTo(0f)
     }
     // Power animations (the tube opening and closing, the buttons leaving and arriving) only
     // when you turned something on or off from here, never when you just open or switch to a
@@ -1219,12 +1219,21 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         heldRepeat = false
                         if (off()) {
                             if ((current as? PadState.Off)?.busy == true) return@detectTapGestures
-                            tick()
                             var done = false
                             val charging = scope.launch {
+                                // Felt as well as seen: soft ticks from the first moment, closer
+                                // together and firmer as it fills, then one solid thunk as it turns on.
+                                val feel = launch {
+                                    while (true) {
+                                        val p = hold.value
+                                        Haptics.holdStep(p)
+                                        delay((110f - 70f * p).toLong())
+                                    }
+                                }
                                 hold.animateTo(1f, androidx.compose.animation.core.tween(((1f - hold.value) * HOLD_MS).toInt(), easing = androidx.compose.animation.core.LinearEasing))
+                                feel.cancel()
                                 done = true
-                                powerOn()
+                                powerOn(landed = true)
                             }
                             val startedAt = android.os.SystemClock.uptimeMillis()
                             tryAwaitRelease()
