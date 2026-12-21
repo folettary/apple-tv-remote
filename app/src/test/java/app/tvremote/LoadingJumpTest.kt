@@ -78,7 +78,9 @@ class LoadingJumpTest {
     // PROBE (audit only): who keeps changing state while the page should be idle.
     private val probeCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     @Volatile private var probing = false
+    @Volatile private var current = ""
     private fun startProbe(name: String) {
+        current = name
         androidx.compose.runtime.snapshots.Snapshot.registerApplyObserver { changed, _ ->
             if (!probing) return@registerApplyObserver
             val where = Thread.currentThread().stackTrace.firstOrNull { it.className.startsWith("app.tvremote") && !it.className.contains("LoadingJumpTest") }?.toString() ?: "?"
@@ -99,6 +101,24 @@ class LoadingJumpTest {
                 val top = probeCounts.entries.sortedByDescending { it.value }.take(12)
                 println("PROBE $name ${top.sumOf { it.value }} changes in 5s")
                 top.forEach { println("PROBE   ${it.value}x ${it.key.replace("\n", " ")}") }
+                if (top.isEmpty() && name == current) {
+                    val seen = HashMap<String, Int>()
+                    repeat(40) {
+                        Thread.getAllStackTraces().entries.firstOrNull { it.key.name.contains("Main Thread") }?.value
+                            ?.take(18)?.joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+                            ?.let { st -> seen.merge(st, 1, Int::plus) }
+                        Thread.sleep(25)
+                    }
+                    seen.entries.sortedByDescending { it.value }.take(4).forEach { println("PROBE   MAIN ${it.value}/40 ${it.key}") }
+                    runCatching {
+                        val q = android.os.Looper.getMainLooper().queue
+                        var m = q.javaClass.getDeclaredField("mMessages").apply { isAccessible = true }.get(q) as android.os.Message?
+                        var n = 0
+                        val now = android.os.SystemClock.uptimeMillis()
+                        while (m != null && n < 12) { println("PROBE   QUEUE when+${m.`when` - now} ${m}"); m = m.javaClass.getDeclaredField("next").apply { isAccessible = true }.get(m) as android.os.Message?; n++ }
+                        println("PROBE   QUEUE shown $n")
+                    }.onFailure { println("PROBE   QUEUE ? $it") }
+                }
                 probeCounts.clear()
             }
         }.apply { isDaemon = true }.start()
