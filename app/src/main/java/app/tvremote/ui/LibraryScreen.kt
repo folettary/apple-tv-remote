@@ -515,13 +515,15 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 // one strip under the art for the thing that matters, one short line underneath.
                 // The header says how many; past three, its chevron opens the whole section.
                 for (sec in sections) {
+                    // On the Movies page Ready to watch is its only playable section, so it stays a
+                    // grid that already shows every title (no See all).
+                    val grid = filter == "movie" && sec.key == "startNow"
                     // Headers stay unkeyed: a section that turns up above (Continue watching once a
                     // show is started) then pushes the page down instead of being scrolled past.
                     item {
-                        Header(sec.title, count = sec.titles.size, onMore = if (sec.titles.size > 3) ({ seeAll = "$page:${sec.key}" }) else null)
+                        Header(sec.title, count = sec.titles.size, onMore = if (!grid && sec.titles.size > 3) ({ seeAll = "$page:${sec.key}" }) else null)
                     }
-                    // On the Movies page Ready to watch is its only playable section, so it stays a grid.
-                    if (filter == "movie" && sec.key == "startNow") posterRows(sec.key, sec.titles, sec.widest, sec.card)
+                    if (grid) posterRows(sec.key, sec.titles, sec.widest, sec.card)
                     else posterStrip(sec.key, sec.titles, sec.widest, sec.card)
                 }
                 // The quiet end of the page: smaller titles, small dim posters. A show that couldn't be
