@@ -2,6 +2,7 @@ package app.tvremote.core.search
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -79,9 +80,55 @@ class RankingTest {
         val hits = listOf(
             TmdbPersonHit(1, "person", "Pedro Pascal", department = "Acting", popularity = 80.0),
             TmdbPersonHit(2, "person", "Someone Else", department = "Acting", popularity = 300.0),
-            TmdbPersonHit(3, "person", "Pedro Almodovar Lookalike", department = "Acting", popularity = 2.0),
+            TmdbPersonHit(3, "person", "Pedro Almodovar Lookalike", profilePath = "/l.jpg", department = "Acting", popularity = 2.0),
         )
         assertEquals(listOf("Pedro Pascal", "Pedro Almodovar Lookalike"), People.actors(hits, query = "pedro").map { it.name })
         assertEquals(listOf("Pedro Pascal"), People.actors(hits, query = "pedro pasal").map { it.name })
+    }
+
+    @Test fun nobodiesWithoutAPhotoAreLeftOut() {
+        val hits = listOf(
+            TmdbPersonHit(1, "person", "The Bear", department = "Acting", popularity = 0.6),
+            TmdbPersonHit(2, "person", "Bart the Bear", profilePath = "/b.jpg", department = "Acting", popularity = 1.0),
+        )
+        assertEquals(listOf("Bart the Bear"), People.actors(hits, query = "the bear").map { it.name })
+    }
+
+    @Test fun theShowBeatsActorsWhoShareAWord() {
+        val pitt = TmdbItem(id = 250307, mediaType = "tv", name = "The Pitt", popularity = 60.0, posterPath = "/p.jpg", voteCount = 500, voteAverage = 8.7)
+        val brad = Person(287, "Brad Pitt", "x", popularity = 9.0, match = Ranking.match("pitt", "Brad Pitt"))
+        assertFalse(Tmdb.peopleGoFirst("pitt", listOf(pitt), listOf(brad)))
+        val doc = TmdbItem(id = 1, mediaType = "movie", title = "Tom Hanks: The Nomad", popularity = 0.5, posterPath = "/d.jpg")
+        val tom = Person(31, "Tom Hanks", "x", popularity = 30.0, match = Ranking.match("tom hanks", "Tom Hanks"))
+        assertTrue(Tmdb.peopleGoFirst("tom hanks", listOf(doc), listOf(tom)))
+    }
+
+    @Test fun podcastsAndPosterlessStubsSinkBelowTheShow() {
+        val items = listOf(
+            TmdbItem(id = 1, mediaType = "tv", name = "The Pitt Podcast", popularity = 70.0, posterPath = "/a.jpg", firstAirDate = "2026-01-09"),
+            TmdbItem(id = 2, mediaType = "tv", name = "Bridgerton spin-off based on the story of young Violet", popularity = 30.0, firstAirDate = ""),
+            TmdbItem(id = 3, mediaType = "tv", name = "The Pitt Show", popularity = 5.0, posterPath = "/b.jpg", voteCount = 30, voteAverage = 7.0, firstAirDate = "2025-01-09"),
+        )
+        assertEquals(3, Tmdb.rank("pitt", items).first().id)
+    }
+
+    @Test fun firstLettersKeepOnlyWellKnownStarts() {
+        assertTrue(Ranking.isPartial("sev"))
+        assertFalse(Ranking.isPartial("seve"))
+        val items = listOf(
+            TmdbItem(id = 1, mediaType = "tv", name = "Sev Kardesim", popularity = 2.0, posterPath = "/a.jpg"),
+            TmdbItem(id = 2, mediaType = "tv", name = "Severance", popularity = 48.0, posterPath = "/b.jpg"),
+            TmdbItem(id = 3, mediaType = "tv", name = "La que se avecina", popularity = 40.0, posterPath = "/c.jpg"),
+        )
+        assertEquals(listOf(2), Tmdb.wellKnownStarts("sev", items, emptySet()).map { it.id })
+        assertEquals(listOf(1, 2), Tmdb.wellKnownStarts("sev", items, setOf("tv/1")).map { it.id })
+    }
+
+    @Test fun comingSoonLeavesOutPodcastsAndAwardShows() {
+        assertTrue(Tmdb.notComingSoonMaterial("The Land Official Podcast"))
+        assertTrue(Tmdb.notComingSoonMaterial("The Oscars"))
+        assertTrue(Tmdb.notComingSoonMaterial("Dick Clark's New Year's Rockin' Eve with Ryan Seacrest"))
+        assertFalse(Tmdb.notComingSoonMaterial("The Traitors"))
+        assertFalse(Tmdb.notComingSoonMaterial("Mayor of Kingstown"))
     }
 }

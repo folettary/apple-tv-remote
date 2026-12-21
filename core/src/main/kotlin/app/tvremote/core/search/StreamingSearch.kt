@@ -125,6 +125,8 @@ data class Show(
     val imageSet: ImageSet? = null,
     val streamingOptions: Map<String, List<StreamingOption>> = emptyMap(),
     val seasons: List<Season>? = null,
+    /** Where a series was made, from TMDB ("US", "GB"); null when unknown. */
+    val country: String? = null,
 ) {
     val year: Int? get() = releaseYear ?: firstAirYear
     val poster: String? get() = imageSet?.verticalPoster?.let { it.w360 ?: it.w480 ?: it.w240 ?: it.w600 ?: it.w720 }
@@ -172,7 +174,11 @@ data class WatchOption(
         }
 }
 
-data class SearchHit(val show: Show, val options: List<WatchOption>, val releaseDate: String? = null) {
+/**
+ * [season]: on Coming soon, the new season of a running series that premieres on [releaseDate]
+ * (null for a brand-new show or a movie).
+ */
+data class SearchHit(val show: Show, val options: List<WatchOption>, val releaseDate: String? = null, val season: Int? = null) {
     val included: List<WatchOption> get() = options.filter { it.included }
     val other: List<WatchOption> get() = options.filterNot { it.included }
 }
@@ -373,6 +379,9 @@ object Ranking {
     internal fun norm(s: String) = s.lowercase().replace("&", " and ").replace("+", " plus ")
         .replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
         .removePrefix("the ").removePrefix("a ")
+
+    /** Under four letters: most likely the start of a word still being typed ("sev", "th"). */
+    fun isPartial(query: String) = norm(query).replace(" ", "").length < 4 && query.trim().length < 4
 
     /**
      * How well [query] names [title], 0-100: exact 100, abbreviation of it ("SVU" for "Law & Order:

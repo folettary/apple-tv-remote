@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Text
 import app.tvremote.core.search.WatchOption
 import coil.compose.AsyncImage
 
@@ -47,6 +48,8 @@ fun PosterFoot(
     options: List<WatchOption> = emptyList(),
     paid: (@Composable () -> Unit)? = null,
     inList: Boolean = false,
+    /** A second, white tag after [tag]: "S2" for a new season, "NEW" for a new show (Coming soon). */
+    badge: String? = null,
 ) {
     val blurs = android.os.Build.VERSION.SDK_INT >= 31
     Box(
@@ -76,7 +79,8 @@ fun PosterFoot(
                     val words = shorterTag(tag) ?: tag
                     measurer.measure(words, TagText.copy(fontSize = small), softWrap = false, maxLines = 1).size.width.toDp() +
                         (if (compact) 8.dp else 12.dp) + 2.dp
-                }
+                } + (if (badge.isNullOrBlank()) 0.dp else
+                    measurer.measure(badge, TagText.copy(fontSize = small), softWrap = false, maxLines = 1).size.width.toDp() + (if (compact) 8.dp else 12.dp) + 5.dp)
                 val room = maxWidth - pad * 2 - check - tagW - (if (paid != null) logo + 3.dp else 0.dp)
                 (room / (logo + 3.dp)).toInt().coerceIn(0, most)
             }
@@ -86,8 +90,14 @@ fun PosterFoot(
             ) {
                 if (inList) { InListCheck(logo); Spacer(Modifier.width(4.dp)) }
                 // The tag takes what the logos leave; a long one shortens ("FRI · 4 DAYS" to "FRI").
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     if (tag != null && tag.isNotBlank()) FootTag(tag, tagColor, compact = compact)
+                    if (!badge.isNullOrBlank()) {
+                        Spacer(Modifier.width(3.dp))
+                        Box(Modifier.clip(Corners.Tag).background(Palette.Text).padding(horizontal = if (compact) 4.dp else 5.dp, vertical = 2.dp)) {
+                            Text(badge, style = TagText, fontSize = if (compact) 9.5.sp else 10.5.sp, color = Palette.Background, maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
                 if (paid != null) { Spacer(Modifier.width(3.dp)); paid() }
                 options.distinctBy { it.serviceName }.take(shown).forEach { o ->
