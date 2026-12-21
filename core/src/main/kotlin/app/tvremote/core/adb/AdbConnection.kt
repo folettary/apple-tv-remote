@@ -18,6 +18,30 @@ import java.util.concurrent.atomic.AtomicInteger
 /** The device didn't accept this phone's key (and no prompt was allowed, or it was declined). */
 class AdbNotAllowedException(message: String) : IOException(message)
 
+/** Why a device couldn't be reached over ADB, as far as the failed connection shows. */
+enum class AdbFault {
+    /** Something is at the address, but not with ADB debugging on. */
+    REFUSED,
+    /** Nothing at the address answered at all. */
+    SILENT,
+    /** The connection opened, but the device never finished signing in: its ADB is stuck. */
+    STUCK,
+    OTHER;
+
+    companion object {
+        fun of(e: Throwable): AdbFault = when {
+            e.message?.contains("refused", ignoreCase = true) == true -> REFUSED
+            e is AdbStuckException -> STUCK
+            e is SocketTimeoutException || e is java.net.NoRouteToHostException ||
+                e.message?.contains("EHOSTUNREACH") == true || e.message?.contains("ETIMEDOUT") == true -> SILENT
+            else -> OTHER
+        }
+    }
+}
+
+/** The device took the connection but didn't answer the sign-in. */
+class AdbStuckException(message: String, cause: Throwable) : IOException(message, cause)
+
 /**
  * A network ADB connection (the "ADB debugging" a Fire TV offers on port 5555). It signs in
  * with [key]; a device that doesn't know the key yet shows "Allow USB debugging?" when
@@ -79,7 +103,9 @@ class AdbConnection(
             while (true) {
                 val m = try { read() } catch (t: SocketTimeoutException) {
                     throw if (offered) AdbNotAllowedException("Nobody pressed Allow on the TV in time.")
-                    else IOException("The device at $host didn't answer.", t)
+                    else AdbStuckException("The device at $host took the connection but didn't answer.", t)
+                } catch (t: java.io.EOFException) {
+                    throw if (offered) t else AdbStuckException("The device at $host closed the connection before signing in.", t)
                 }
                 when (m.command) {
                     CNXN -> { banner = String(m.payload).trimEnd('\u0000'); break }

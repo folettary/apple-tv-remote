@@ -1373,8 +1373,10 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 Box(Modifier.align(a).padding(18.dp).size(5.dp).graphicsLayer { alpha = dotsAlpha }.clip(CircleShape).background(hint))
             }
             // Off: the power button in the pad takes the ring's place.
-            if (ringAlpha > 0f) Box(
-                Modifier.size(76.dp).graphicsLayer { alpha = ringAlpha }.clip(CircleShape)
+            // A problem: its sentence runs through the middle, so the ring would cross the words.
+            val centerAlpha by animateFloatAsState(if (state is PadState.Problem) 0f else ringAlpha, androidx.compose.animation.core.tween(260), label = "center")
+            if (centerAlpha > 0f) Box(
+                Modifier.testTag("pad-ring").size(76.dp).graphicsLayer { alpha = centerAlpha }.clip(CircleShape)
                     .border(1.5.dp, Color.White.copy(alpha = (if (covered) 0.22f else 0.08f) + 0.10f * glow), CircleShape),
             )
         }
