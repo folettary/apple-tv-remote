@@ -48,8 +48,8 @@ class MotionTest {
             ) { selected = it }
         }
         compose.waitForIdle()
-        fun pillLeft() = compose.onNodeWithTag("tab-pill").getUnclippedBoundsInRoot().left
-        fun iconLeft(i: Int) = compose.onNodeWithTag("tab-icon-$i").getUnclippedBoundsInRoot().left
+        fun pillLeft() = compose.onNodeWithTag("tab-pill", useUnmergedTree = true).getUnclippedBoundsInRoot().left
+        fun iconLeft(i: Int) = compose.onNodeWithTag("tab-icon-$i", useUnmergedTree = true).getUnclippedBoundsInRoot().left
         assertEquals(iconLeft(0).value, pillLeft().value, 1f)
         compose.onNodeWithText("My List").performClick()
         compose.waitForIdle()
