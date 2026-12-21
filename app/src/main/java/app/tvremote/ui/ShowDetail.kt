@@ -348,7 +348,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 // with the reveal (or don't) never move My List.
                 Column(Modifier.weight(1f).heightIn(min = 165.dp)) {
                     // A long title ("The Lord of the Rings: The Fellowship of the Ring") is set smaller and wraps; it's never cut.
-                    Text(ref.title, style = if (ref.title.length > 32) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium)
+                    WordText(ref.title, style = if (ref.title.length > 32) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium)
                     // Year and kind at once; where it airs joins them with the reveal, in a soft cross-fade.
                     val meta = listOfNotNull(ref.year?.toString(), if (ref.isSeries) "Show" else "Movie", loaded?.outlet?.takeIf { open }).joinToString(" · ")
                     androidx.compose.animation.Crossfade(meta, animationSpec = androidx.compose.animation.core.tween(220), label = "meta") { m ->
@@ -684,7 +684,7 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
                     (androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(200)) { -it / 3 } + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))) using androidx.compose.animation.SizeTransform(clip = false)
             },
             label = "heroTitle",
-        ) { Text(it, style = MaterialTheme.typography.titleMedium) }
+        ) { WordText(it, style = MaterialTheme.typography.titleMedium) }
         if (progress != null && progress.airedCount > 0) {
             // How far behind: a bar and "3 of 15 watched · newest out is S2 E5". The bar glides when it changes.
             val done by androidx.compose.animation.core.animateFloatAsState(
@@ -1056,7 +1056,7 @@ private fun EpisodeRow(
                 Row(verticalAlignment = Alignment.Top) {
                     Text("E${ep.number}", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 2.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(ep.title, modifier = Modifier.weight(1f, fill = false))
+                    WordText(ep.title, modifier = Modifier.weight(1f, fill = false))
                     if (ep.isNew && watched != true) { Spacer(Modifier.width(8.dp)); Badge("NEW") }
                 }
                 Text(
@@ -1199,7 +1199,7 @@ private fun NextEpisodeCard(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     // Both wrap: the time must never be cut off ("Sun, Dec 20 ·" lost "4:29 AM").
-                    Text(name, style = MaterialTheme.typography.bodyLarge)
+                    WordText(name, style = MaterialTheme.typography.bodyLarge)
                     if (whenText != null) Text(smallMeridiem(whenText), color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
                 }
                 trailing()

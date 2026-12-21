@@ -217,7 +217,7 @@ fun SettingsScreen(hub: DeviceHub) {
                 Toggle("Vibrate when you tap a button", prefs.haptics) { prefs.haptics = it }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Volume change per tap", style = MaterialTheme.typography.bodyLarge)
+                        WordText("Volume change per tap", style = MaterialTheme.typography.bodyLarge)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(1, 2, 3, 5).forEach { s -> Pill("$s", prefs.volumeStep == s) { prefs.volumeStep = s } }

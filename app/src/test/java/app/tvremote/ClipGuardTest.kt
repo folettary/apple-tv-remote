@@ -24,6 +24,7 @@ import app.tvremote.ui.ShowDetail
 import app.tvremote.ui.TitleRef
 import app.tvremote.ui.TvRemoteTheme
 import app.tvremote.ui.WatchScreen
+import app.tvremote.ui.breaksWord
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,8 +35,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Nothing may be cut off. Renders the real screens (live TMDB data, as on the phone) on a narrow
  * 360dp phone at normal text size, 130% and 200%, and fails if any text runs past its box (cut
- * at the side or the bottom) or ends in "…" without being marked [mayShorten]. Pictures of every
- * screen go to build/clip-guard and to the log (IMG lines, base64) for a look by eye, since a
+ * at the side or the bottom) or ends in "…" without being marked [mayShorten]. A wrap that splits a word ("MIS-ADVENTURE / S") fails too.
+ * Pictures of every screen go to build/clip-guard and to the log (IMG lines, base64) for a look by eye, since a
  * badge or icon cut by its parent's clip can't be seen from here.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -71,6 +72,8 @@ class ClipGuardTest {
             Triple("from", "Season", @Composable { ShowDetail(hub, TitleRef("tv/124364", "From", null, null, true, 2022)) {} }),
             Triple("snl", "Season", @Composable { ShowDetail(hub, TitleRef("tv/1667", "Saturday Night Live", null, null, true, 1975)) {} }),
             Triple("movie", "Cast", @Composable { ShowDetail(hub, TitleRef("movie/120", "The Lord of the Rings: The Fellowship of the Ring", null, null, false, 2001)) {} }),
+            // One long hyphenated word in the title, and "Yahya Abdul-Mateen II" in the cast.
+            Triple("cliffbooth", "Cast", @Composable { ShowDetail(hub, TitleRef("movie/1457866", "THE FURTHER MIS-ADVENTURES OF CLIFF BOOTH", null, null, false, 2026)) {} }),
         )
         for ((name, waitFor, content) in pages) audit(name, waitFor, content)
         // An actor page: Martin Sheen (long character names).
@@ -123,6 +126,7 @@ class ClipGuardTest {
                     val tall = r.multiParagraph.height > r.size.height + slack
                     val kind = when {
                         ell && !ok -> "ends in \u2026"
+                        r.breaksWord() -> "breaks a word across lines"
                         !ell && tall -> "cut at the bottom"
                         !ell && wide -> "cut at the side"
                         else -> null

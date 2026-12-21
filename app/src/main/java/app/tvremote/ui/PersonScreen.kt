@@ -79,7 +79,7 @@ fun PersonResult(person: Person, onClick: () -> Unit) {
         Headshot(person, 56.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(person.name, style = MaterialTheme.typography.titleMedium)
+            WordText(person.name, style = MaterialTheme.typography.titleMedium)
             Text(
                 if (person.knownFor.isEmpty()) "Actor" else "Actor · " + person.knownFor.joinToString(", "),
                 style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -109,8 +109,8 @@ fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
                 ) {
                     Headshot(p, 64.dp)
                     Spacer(Modifier.height(6.dp))
-                    Text(p.name, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
-                    if (p.character.isNotBlank()) Text(
+                    WordText(p.name, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+                    if (p.character.isNotBlank()) WordText(
                         p.character, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, textAlign = TextAlign.Center,
                     )
                 }
@@ -183,7 +183,7 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
                 Headshot(person.takeIf { it.photo != null } ?: f?.person ?: person, 88.dp)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(person.name, style = MaterialTheme.typography.headlineMedium)
+                    WordText(person.name, style = MaterialTheme.typography.headlineMedium)
                     // The count joins "Actor" with the reveal, in a soft cross-fade.
                     val line = if (f == null || !reveal.open) "Actor" else "Actor · ${f.credits.size} ${if (f.credits.size == 1) "title" else "titles"}"
                     androidx.compose.animation.Crossfade(line, animationSpec = androidx.compose.animation.core.tween(220), label = "count") { t ->
@@ -265,15 +265,15 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
         }
         Spacer(Modifier.height(5.dp))
         // Title, part and year each wrap in full; the row's tiles stay top-aligned.
-        Text(show.title, style = MaterialTheme.typography.labelMedium)
-        if (c.character.isNotBlank()) Text(
+        WordText(show.title, style = MaterialTheme.typography.labelMedium)
+        if (c.character.isNotBlank()) WordText(
             "as ${c.character}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
         // A series' end year comes a moment later: it cross-fades in ("2017–" to "2017–2022").
         androidx.compose.animation.Crossfade(
             (if (show.isSeries) runYears ?: show.year?.let { "$it–" } else show.year?.toString()) ?: "Coming",
             animationSpec = androidx.compose.animation.core.tween(220), label = "years",
-        ) { years -> Text(years, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+        ) { years -> WordText(years, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
     }
 }
 
