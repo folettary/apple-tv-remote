@@ -50,6 +50,11 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_TITLE = "title"
         /** From the notification's Move: open the room sheet to move what's playing. */
         const val EXTRA_MOVE = "move"
+        /** A home screen shortcut: go to this room's remote. */
+        const val EXTRA_ROOM = "room"
+        /** The Play next shortcut: this saved show's episode, played on the current room. */
+        const val EXTRA_PLAY_SHOW = "playShow"
+        const val EXTRA_PLAY_EPISODE = "playEpisode"
     }
 
     /** A title page asked for by a notification, opened once the screen is up. */
@@ -63,6 +68,29 @@ class MainActivity : ComponentActivity() {
         intent.getIntExtra(EXTRA_TAB, -1).takeIf { it >= 0 }?.let { pendingTab.intValue = it }
         intent.getStringExtra(EXTRA_TITLE)?.let { pendingTitle.value = it }
         if (intent.getBooleanExtra(EXTRA_MOVE, false)) MoveSheet.request.value = true
+        fromShortcut(intent)
+    }
+
+    /** A home screen shortcut: switch to its room, or play the next episode (the Remote tab follows it). */
+    private fun fromShortcut(intent: android.content.Intent?) {
+        intent ?: return
+        intent.getStringExtra(EXTRA_ROOM)?.let { id ->
+            if (hub.allTvs().any { it.first == id }) hub.switchTo(id)
+            pendingTab.intValue = TAB_REMOTE
+        }
+        val show = intent.getStringExtra(EXTRA_PLAY_SHOW)
+        val ep = intent.getStringExtra(EXTRA_PLAY_EPISODE)
+        if (show != null && ep != null) {
+            sendBroadcast(
+                android.content.Intent(this, app.tvremote.service.ActionReceiver::class.java)
+                    .setAction(app.tvremote.service.ActionReceiver.PLAY_EPISODE)
+                    .putExtra(app.tvremote.service.ActionReceiver.EXTRA_SHOW, show)
+                    .putExtra(app.tvremote.service.ActionReceiver.EXTRA_EPISODE, ep),
+            )
+            pendingTab.intValue = TAB_REMOTE
+        }
+        // Handled once: rotating or coming back must not do it again.
+        intent.removeExtra(EXTRA_ROOM); intent.removeExtra(EXTRA_PLAY_SHOW); intent.removeExtra(EXTRA_PLAY_EPISODE)
     }
 
     private val hub get() = (application as TvRemoteApp).hub
@@ -79,6 +107,7 @@ class MainActivity : ComponentActivity() {
         intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { pendingTab.intValue = it }
         intent?.getStringExtra(EXTRA_TITLE)?.let { pendingTitle.value = it }
         if (intent?.getBooleanExtra(EXTRA_MOVE, false) == true) MoveSheet.request.value = true
+        if (savedInstanceState == null) fromShortcut(intent)
         if (prefs.setupDone && !prefs.batteryAsked) { prefs.batteryAsked = true; askToRunInBackground(this) }
         app.tvremote.service.HomeNetwork.check(this)
 
@@ -150,7 +179,21 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                // Play that reached the TV is felt as a rising double pulse; one that didn't open, as two taps.
+                LaunchedEffect(Unit) {
+                    var felt = -1L
+                    hub.launches.launch.collect { l ->
+                        if (l == null || l.id == felt) return@collect
+                        when (l.stage) {
+                            app.tvremote.devices.Launches.Stage.PLAYING -> { felt = l.id; Haptics.success() }
+                            app.tvremote.devices.Launches.Stage.NOT_OPENED -> { felt = l.id; Haptics.fail() }
+                            else -> Unit
+                        }
+                    }
+                }
                 CrashReportDialog()
+                // The tab bar is frosted glass: Discover, My List and title pages scroll on under it.
+                val tabFrost = rememberFrost()
                 Scaffold(
                     containerColor = Palette.Background,
                     bottomBar = {
@@ -162,11 +205,17 @@ class MainActivity : ComponentActivity() {
                                 TabItem("Settings", AppIcons.Settings, 3),
                             ),
                             selected = tab,
+                            frost = tabFrost,
                         ) { index -> tab = index; pages = emptyList(); returnTo = null }
                     },
                 ) { padding ->
+                    // With blur, the page runs on under the tab bar (lists pad their foot by
+                    // LocalUnderBar); the Remote and Settings tabs still stop above it.
+                    val under = if (tabFrost.on) padding.calculateBottomPadding() else 0.dp
+                    val stopAbove = Modifier.padding(bottom = under)
                     Box(
-                        Modifier.padding(padding).pointerInput(Unit) {
+                        Modifier.padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() - under)
+                            .frostSource(tabFrost).pointerInput(Unit) {
                             // A tap on empty space (not on a button or field) closes the keyboard.
                             detectTapGestures(onTap = { focusManager.clearFocus(); keyboard?.hide() })
                         },
@@ -188,11 +237,13 @@ class MainActivity : ComponentActivity() {
                             label = "tabs",
                         ) { t ->
                             tabStates.SaveableStateProvider(t) {
-                                when (t) {
-                                    0 -> RemotePager(hub)
-                                    1 -> WatchScreen(hub, onPerson = { pages = listOf(Page.Actor(it)) }) { openTitle(it) }
-                                    4 -> LibraryScreen(hub, onDiscover = { tab = 1 }) { openTitle(it) }
-                                    else -> SettingsScreen(hub)
+                                androidx.compose.runtime.CompositionLocalProvider(LocalUnderBar provides under) {
+                                    when (t) {
+                                        0 -> Box(stopAbove) { RemotePager(hub) }
+                                        1 -> WatchScreen(hub, onPerson = { pages = listOf(Page.Actor(it)) }) { openTitle(it) }
+                                        4 -> LibraryScreen(hub, onDiscover = { tab = 1 }) { openTitle(it) }
+                                        else -> Box(stopAbove) { SettingsScreen(hub) }
+                                    }
                                 }
                             }
                         }
@@ -235,9 +286,11 @@ class MainActivity : ComponentActivity() {
                                         pages = pages.dropLast(1)
                                     }
                                     pageStates.SaveableStateProvider("$n:${p.key}") {
-                                        when (p) {
-                                            is Page.Title -> ShowDetail(hub, p.ref, onPerson = { push(Page.Actor(it)) }, onClose = pop)
-                                            is Page.Actor -> PersonPage(hub, p.person, onOpen = { push(Page.Title(it)) }, onClose = pop)
+                                        androidx.compose.runtime.CompositionLocalProvider(LocalUnderBar provides under) {
+                                            when (p) {
+                                                is Page.Title -> ShowDetail(hub, p.ref, onPerson = { push(Page.Actor(it)) }, onClose = pop)
+                                                is Page.Actor -> PersonPage(hub, p.person, onOpen = { push(Page.Title(it)) }, onClose = pop)
+                                            }
                                         }
                                     }
                                 }
@@ -247,7 +300,7 @@ class MainActivity : ComponentActivity() {
                         NoticeHost(hub, Modifier.align(Alignment.TopCenter))
                         GuardDialog(hub)
                         // On the Remote tab the Starting card shows the search steps instead.
-                        if (tab != 0) SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter))
+                        if (tab != 0) SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter).padding(bottom = under))
                     }
                 }
                 // A poster added to My List flies down into its tab, over everything.
@@ -260,6 +313,13 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         hub.wake()
         hub.pickRoomOnOpen()
+        app.tvremote.service.HomeScreen.refresh(this)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // What you just watched or marked shows on the home screen shortcuts and widget.
+        app.tvremote.service.HomeScreen.refresh(this)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =

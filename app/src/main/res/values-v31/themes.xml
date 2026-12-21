@@ -6,6 +6,9 @@
         <item name="android:forceDarkAllowed">false</item>
         <!-- Launch screen: the app icon on the app's own near-black, so opening has no color step. -->
         <item name="android:windowSplashScreenBackground">@color/app_background</item>
+        <!-- The icon draws itself in (splash_icon_animated), then the app opens on the remote. -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon_animated</item>
+        <item name="android:windowSplashScreenAnimationDuration">720</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

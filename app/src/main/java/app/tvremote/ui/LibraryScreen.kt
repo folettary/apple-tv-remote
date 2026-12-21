@@ -317,7 +317,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
             val rowTags = remember(filter) { RowTags() }
             androidx.compose.runtime.CompositionLocalProvider(LocalRowTags provides rowTags) {
             // Side margins as content padding (not a clip), so swipe rows can run to the screen's edges.
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, bottom = LocalUnderBar.current), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (items.isNotEmpty() && ((filter == "tv" && series.isEmpty()) || (filter == "movie" && allMovies.isEmpty()))) item {
                     Text(
                         if (filter == "tv") "No shows saved yet. Tap + on a show in Discover." else "No movies saved yet. Tap + on a movie in Discover.",
@@ -734,7 +734,8 @@ private fun PosterCard(
     val corners = if (compact) Corners.Small else Corners.Control
     Column(modifier.clickable(onClick = onClick)) {
         // Badges sit in a solid strip attached under the art, so they never cover the poster's title.
-        Column(Modifier.fillMaxWidth().clip(corners)) {
+        // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
+        Column(Modifier.fillMaxWidth().pressTilt(corners).clip(corners)) {
             Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
                 PosterArt(poster, title, Modifier.fillMaxSize(), alpha = if (dim) 0.75f else 1f)
                 // Next episode: a clock and the day, in a small glass pill that fits its text. On a

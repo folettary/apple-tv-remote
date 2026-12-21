@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import app.tvremote.devices.DeviceHub
 import kotlinx.coroutines.delay
@@ -88,6 +89,8 @@ fun NoticeHost(hub: DeviceHub, modifier: Modifier = Modifier) {
     if (n != null) last = n
     LaunchedEffect(n?.id) {
         if (n == null) return@LaunchedEffect
+        // A new error is felt as well as seen: two short taps (not again for each repeat).
+        if (n.error && n.count == 1) Haptics.fail()
         delay(if (n.action != null) 6000 else 3500)
         if (current?.id == n.id) current = null
     }
@@ -144,14 +147,16 @@ class TabItem(val label: String, val icon: ImageVector, val index: Int)
  * tab lit in the accent color with a soft pill behind its icon, and shorter than Android's stock bar.
  */
 @Composable
-fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
+fun TabBar(items: List<TabItem>, selected: Int, frost: Frost? = null, onSelect: (Int) -> Unit) {
     // Where each tab's icon sits in the row, so one pill can glide between them.
     val spots = remember { androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
     val density = androidx.compose.ui.platform.LocalDensity.current
     var rowAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     val spot = spots[selected]?.translate(-rowAt.x, -rowAt.y)
-    Column(Modifier.fillMaxWidth().background(Palette.Background).navigationBarsPadding()) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Outline))
+    // Frosted glass over the page scrolling under it (solid where blur isn't available).
+    val ground = if (frost != null) Modifier.frosted(frost) else Modifier.background(Palette.Background)
+    Column(Modifier.fillMaxWidth().then(ground).navigationBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(if (frost?.on == true) Color.White.copy(alpha = 0.07f) else Palette.Outline))
         Box(Modifier.fillMaxWidth().height(58.dp).onGloballyPositioned { rowAt = it.positionInRoot() }) {
             // The soft blue pill slides to the selected tab and settles with a small overshoot.
             if (spot != null) {

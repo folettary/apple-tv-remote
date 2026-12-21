@@ -262,7 +262,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
         val reveal = rememberReveal("search", ready = hits != null, stage = hits)
         if (hits != null || loading || error != null) {
             // Searching: results take over the page, across both Discover and Coming soon.
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalUnderBar.current), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 // Searching: placeholder cards shaped like results, not a spinner.
                 if (loading && hits == null) items(3, key = { "skeleton-$it" }) { ResultCardSkeleton() }
                 error?.let { msg -> item { ErrorCard("Search didn't work", msg) { retryTick++ } } }
@@ -357,7 +357,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, trendType: String, genreLab
     PullRefresh(refreshing, { refresh() }, Modifier.fillMaxSize()) {
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag(if (reveal.open && browse != null) "reveal:open" else "reveal:hold"),
-        state = listState, verticalArrangement = Arrangement.spacedBy(10.dp),
+        state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalUnderBar.current), verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         val list = browse
         if (list == null) {
@@ -409,7 +409,8 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onCli
     val saved by hub.library.items.collectAsState()
     val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
     WarmWhenShown(hit.show.id, hit.show.isSeries)
-    Column(modifier.clip(Corners.Control).background(Palette.SurfaceHigh).clickable(onClick = onClick)) {
+    // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
+    Column(modifier.pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh).clickable(onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
         }
