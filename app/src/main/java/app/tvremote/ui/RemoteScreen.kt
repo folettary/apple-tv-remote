@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -1090,7 +1091,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     }
                     val r = 150.dp.toPx()
                     drawCircle(Brush.radialGradient(listOf(Palette.Accent.copy(alpha = 0.42f * k), Color.Transparent), center = at, radius = r), radius = r, center = at)
-                    androidx.compose.ui.graphics.drawscope.rotate(turn, pivot = at) {
+                    rotate(turn, pivot = at) {
                         val cx = at.x - 24.dp.toPx() + 6.dp.toPx() * k
                         val s = 9.dp.toPx()
                         val chevron = androidx.compose.ui.graphics.Path().apply { moveTo(cx - s / 2f, at.y - s); lineTo(cx + s / 2f, at.y); lineTo(cx - s / 2f, at.y + s) }

@@ -48,7 +48,6 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.animation.using
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
