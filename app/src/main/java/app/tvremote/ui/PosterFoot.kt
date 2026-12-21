@@ -90,14 +90,19 @@ fun PosterFoot(
             ) {
                 if (inList) { InListCheck(logo); Spacer(Modifier.width(4.dp)) }
                 // The tag takes what the logos leave; a long one shortens ("FRI · 4 DAYS" to "FRI").
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    if (tag != null && tag.isNotBlank()) FootTag(tag, tagColor, compact = compact)
-                    if (!badge.isNullOrBlank()) {
-                        Spacer(Modifier.width(3.dp))
-                        Box(Modifier.clip(Corners.Tag).background(Palette.Text).padding(horizontal = if (compact) 4.dp else 5.dp, vertical = 2.dp)) {
-                            Text(badge, style = TagText, fontSize = if (compact) 9.5.sp else 10.5.sp, color = Palette.Background, maxLines = 1, softWrap = false)
-                        }
+                // A season or NEW tag comes first, sized in dp like the logos so large text never
+                // pushes it out; the date takes what's left and shortens to fit.
+                if (!badge.isNullOrBlank()) {
+                    Box(Modifier.clip(Corners.Tag).background(Palette.Text).padding(horizontal = if (compact) 3.dp else 4.dp, vertical = 2.dp)) {
+                        Text(
+                            badge, style = TagText, fontSize = with(density) { (if (compact) 9.5.dp else 10.5.dp).toSp() },
+                            color = Palette.Background, maxLines = 1, softWrap = false,
+                        )
                     }
+                    Spacer(Modifier.width(3.dp))
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (tag != null && tag.isNotBlank()) FootTag(tag, tagColor, compact = compact)
                 }
                 if (paid != null) { Spacer(Modifier.width(3.dp)); paid() }
                 options.distinctBy { it.serviceName }.take(shown).forEach { o ->

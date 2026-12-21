@@ -334,7 +334,8 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                                 if (hideSaved) ActiveFilterChip("Not in My List", null) { hideKeyboard(); hideSaved = false }
                                 if (includePaid && soonOnly) ActiveFilterChip("Rent or buy", null) { hideKeyboard(); includePaid = false }
                             }
-                            SortMenu(sort, soonOnly, iconOnly = !wide || apps.isNotEmpty() || genreLabel != null, onOpen = hideKeyboard) { sort = it }
+                            // Coming soon is always soonest first, so it needs no sort button.
+                            if (!soonOnly) SortMenu(sort, soonOnly, iconOnly = !wide || apps.isNotEmpty() || genreLabel != null, onOpen = hideKeyboard) { sort = it }
                             val active = (if (genreLabel != null) 1 else 0) + apps.size + (if (hideSaved) 1 else 0) + (if (includePaid) 1 else 0)
                             FilterButton(active) { hideKeyboard(); showFilters = true }
                         }

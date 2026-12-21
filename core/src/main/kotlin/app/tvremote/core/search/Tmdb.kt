@@ -321,6 +321,9 @@ class Tmdb(
             ranked = wellKnownStarts(query, ranked, saved)
             people = people.filter { it.popularity >= 5.0 }
         }
+        // The title itself was typed ("the bear", "severance"): only well-known actors share the
+        // list, not every namesake (the animals credited as Bart the Bear, Joan Severance).
+        if (ranked.firstOrNull()?.let { Ranking.match(query, it.name ?: it.title ?: "") } == 100) people = people.filter { it.popularity >= 8.0 }
         return SearchResults(ranked, people, peopleFirst = peopleGoFirst(query, ranked, people))
     }
 
@@ -768,6 +771,16 @@ class Tmdb(
 
         /** A companion podcast, aftershow or ambience video rather than the show itself. */
         fun isExtra(title: String) = extraWords.containsMatchIn(title)
+
+        private val englishSpeaking = setOf("US", "GB", "CA", "AU", "IE", "NZ")
+
+        /**
+         * Worth a place on Coming soon: made in an English-speaking country, or popular enough
+         * here anyway (a big K-drama), so it isn't filled with other countries' local versions.
+         */
+        fun forComingSoon(item: TmdbItem): Boolean =
+            !notComingSoonMaterial(item.name ?: item.title ?: "") &&
+                (item.originCountry.isEmpty() || item.originCountry.any { it in englishSpeaking } || item.popularity >= 40.0)
 
         /** Not a show to look forward to: podcasts, aftershows, award shows, New Year's Eve specials. */
         fun notComingSoonMaterial(title: String) = isExtra(title) || eventWords.containsMatchIn(title)
