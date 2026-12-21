@@ -1,5 +1,7 @@
 package app.tvremote.ui
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -126,10 +128,22 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadStarting(hub: Device
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
             )
             val text = statusText(l, a, onPad = true)
-            if (text.isNotBlank()) Text(
-                text, color = Palette.Text.copy(alpha = 0.82f), fontSize = 14.sp, maxLines = if (compact) 1 else 3, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false).mayShorten(),
-            )
+            // Each new step's words rise into place.
+            if (text.isNotBlank()) androidx.compose.animation.AnimatedContent(
+                text,
+                transitionSpec = {
+                    (androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(300, easing = Motion.Glide)) { it / 3 } +
+                        androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220, delayMillis = 40))) togetherWith
+                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+                },
+                modifier = Modifier.weight(1f, fill = false),
+                label = "startText",
+            ) { t ->
+                Text(
+                    t, color = Palette.Text.copy(alpha = 0.82f), fontSize = 14.sp, maxLines = if (compact) 1 else 3, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.mayShorten(),
+                )
+            }
         }
         FlowRow(
             Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -192,9 +206,23 @@ private fun StageIcon(stage: Stage?, assist: SearchAssist.Stage?, small: Boolean
     // On the pad it sits before the app's name, and takes no room when there's nothing to show.
     if (small && !done && !busy) return
     Box(Modifier.size(if (small) 22.dp else 28.dp).then(if (small) Modifier.padding(end = 6.dp) else Modifier), contentAlignment = Alignment.CenterStart) {
-        when {
-            done -> Icon(AppIcons.CheckCircle, null, tint = Palette.Green, modifier = Modifier.size(if (small) 14.dp else 20.dp))
-            busy -> BusyDot(if (small) 8.dp else 10.dp)
+        // Each step lands with a check that draws itself in; once it plays, small bars move.
+        androidx.compose.animation.AnimatedContent(
+            when { stage == Stage.PLAYING && assist == null -> 2; done -> 1; busy -> 0; else -> -1 },
+            transitionSpec = {
+                (androidx.compose.animation.scaleIn(Motion.pop(), initialScale = 0.5f) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(140))) togetherWith
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
+            },
+            contentAlignment = Alignment.CenterStart,
+            label = "stageIcon",
+        ) { k ->
+            val sz = if (small) 14.dp else 20.dp
+            when (k) {
+                2 -> PlayingBars(sz)
+                1 -> DrawnCheck(sz)
+                0 -> BusyDot(if (small) 8.dp else 10.dp)
+                else -> Unit
+            }
         }
     }
 }
@@ -212,4 +240,51 @@ private fun assistWords(s: SearchAssist): String = when (s.stage) {
     SearchAssist.Stage.RESULT -> "Opened the top result in ${s.service}. If it's ${s.text}, press Play."
     SearchAssist.Stage.PRESSED -> "Pressing Play…"
     SearchAssist.Stage.WRONG -> "That's ${s.playingInstead ?: "another title"}, not ${s.text}. Go back and pick it from the results."
+}
+
+/** A green circle whose check draws itself in. */
+@Composable
+internal fun DrawnCheck(size: androidx.compose.ui.unit.Dp) {
+    val draw = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { draw.animateTo(1f, androidx.compose.animation.core.tween(320, delayMillis = 80, easing = Motion.Glide)) }
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        drawCircle(Palette.Green)
+        val check = androidx.compose.ui.graphics.Path().apply {
+            moveTo(this@Canvas.size.width * 0.28f, this@Canvas.size.height * 0.52f)
+            lineTo(this@Canvas.size.width * 0.44f, this@Canvas.size.height * 0.67f)
+            lineTo(this@Canvas.size.width * 0.73f, this@Canvas.size.height * 0.36f)
+        }
+        val measure = androidx.compose.ui.graphics.PathMeasure().apply { setPath(check, false) }
+        val part = androidx.compose.ui.graphics.Path()
+        measure.getSegment(0f, measure.length * draw.value, part, true)
+        drawPath(
+            part, Palette.Background,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                this@Canvas.size.width * 0.12f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round,
+            ),
+        )
+    }
+}
+
+/** Three small green bars bouncing, like a level meter: it's playing. Still with Remove animations on. */
+@Composable
+internal fun PlayingBars(size: androidx.compose.ui.unit.Dp) {
+    val motionOn = rememberMotionOn()
+    val beat = androidx.compose.animation.core.rememberInfiniteTransition(label = "playingBars")
+    val t by beat.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing)),
+        label = "beat",
+    )
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val w = this.size.width / 5f
+        repeat(3) { i ->
+            val phase = if (motionOn) ((t + i * 0.33f) % 1f) else 0.5f
+            val h = this.size.height * (0.35f + 0.65f * kotlin.math.abs(kotlin.math.sin(phase * kotlin.math.PI.toFloat())))
+            drawRoundRect(
+                Palette.Green, topLeft = androidx.compose.ui.geometry.Offset(w * (i * 2f), this.size.height - h),
+                size = androidx.compose.ui.geometry.Size(w, h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 2f),
+            )
+        }
+    }
 }

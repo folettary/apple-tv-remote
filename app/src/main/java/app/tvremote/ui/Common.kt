@@ -1,5 +1,6 @@
 package app.tvremote.ui
 
+import kotlinx.coroutines.launch
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -149,18 +150,34 @@ fun PullRefresh(
     androidx.compose.runtime.LaunchedEffect(held) { if (held) { kotlinx.coroutines.delay(700); held = false } }
     val spinning = refreshing || held
     val gap = 52.dp
+    // When the refresh ends the list springs home with a small overshoot past the top, and the
+    // dots pop away, instead of everything just sliding back.
+    val settle = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    val popAway = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(1f) }
+    var wasSpinning by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val motionOn = rememberMotionOn()
+    androidx.compose.runtime.LaunchedEffect(spinning) {
+        if (spinning) { wasSpinning = true; popAway.snapTo(1f); return@LaunchedEffect }
+        if (!wasSpinning || !motionOn) return@LaunchedEffect
+        wasSpinning = false
+        kotlinx.coroutines.coroutineScope {
+            launch { popAway.snapTo(0f); popAway.animateTo(1f, androidx.compose.animation.core.tween(320, easing = Motion.Glide)) }
+            settle.animateTo(-7f, androidx.compose.animation.core.tween(170, delayMillis = 120, easing = Motion.Glide))
+            settle.animateTo(0f, Motion.bouncy())
+        }
+    }
     androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         isRefreshing = spinning,
         onRefresh = { held = true; Haptics.tick(); onRefresh() },
         modifier = modifier.clipToBounds(),
         state = state,
-        indicator = { RefreshDots(state, spinning, gap, Modifier.align(Alignment.TopCenter)) },
+        indicator = { RefreshDots(state, spinning, gap, popAway.value, Modifier.align(Alignment.TopCenter)) },
     ) {
         // The content rides down with the pull (and sits lowered while refreshing), opening a
         // gap at the top for the dots instead of a disc floating over the posters.
         Box(
             Modifier.fillMaxSize().graphicsLayer {
-                translationY = state.distanceFraction.coerceIn(0f, 1.5f) * gap.toPx()
+                translationY = state.distanceFraction.coerceIn(0f, 1.5f) * gap.toPx() + settle.value.dp.toPx()
             },
         ) { content() }
     }
@@ -173,6 +190,7 @@ private fun RefreshDots(
     state: androidx.compose.material3.pulltorefresh.PullToRefreshState,
     refreshing: Boolean,
     gap: Dp,
+    popAway: Float,
     modifier: Modifier,
 ) {
     val wave = androidx.compose.animation.core.rememberInfiniteTransition(label = "refreshDots")
@@ -207,9 +225,13 @@ private fun RefreshDots(
                         } else {
                             (state.distanceFraction * 3f - i).coerceIn(0f, 1f)
                         }
-                        val s = if (refreshing) 0.7f + 0.45f * lit else 0.6f + 0.4f * lit
+                        // Just finished: each dot swells and fades out ([popAway] 0 to 1).
+                        val gone = if (popAway < 1f) popAway else 0f
+                        val s = (if (refreshing) 0.7f + 0.45f * lit else 0.6f + 0.4f * lit) * (1f + 0.7f * gone)
                         scaleX = s; scaleY = s
-                        alpha = 0.25f + 0.75f * lit
+                        // While loading the dots also hop, so the wave reads as a ripple.
+                        if (refreshing) translationY = -4.dp.toPx() * lit
+                        alpha = (0.25f + 0.75f * lit) * (if (popAway < 1f) 1f - popAway else 1f)
                     }
                     .clip(CircleShape)
                     .background(Palette.Accent),

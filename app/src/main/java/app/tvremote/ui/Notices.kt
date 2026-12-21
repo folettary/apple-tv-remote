@@ -34,6 +34,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -126,6 +133,9 @@ fun NoticeHost(hub: DeviceHub, modifier: Modifier = Modifier) {
     }
 }
 
+/** The My List tab's index (where added posters fly to). */
+internal const val MY_LIST_TAB = 4
+
 /** One tab of [TabBar]. */
 class TabItem(val label: String, val icon: ImageVector, val index: Int)
 
@@ -135,33 +145,75 @@ class TabItem(val label: String, val icon: ImageVector, val index: Int)
  */
 @Composable
 fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit) {
+    // Where each tab's icon sits in the row, so one pill can glide between them.
+    val spots = remember { androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.geometry.Rect>() }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var rowAt by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    val spot = spots[selected]?.translate(-rowAt.x, -rowAt.y)
     Column(Modifier.fillMaxWidth().background(Palette.Background).navigationBarsPadding()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Outline))
-        Row(Modifier.fillMaxWidth().height(58.dp)) {
-            items.forEach { item ->
-                val on = item.index == selected
-                Column(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .clickable(remember { MutableInteractionSource() }, indication = null) { Haptics.tick(); onSelect(item.index) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-                ) {
-                    // The selected tab's icon sits in a soft blue pill that fades in.
-                    val pill by androidx.compose.animation.animateColorAsState(
-                        if (on) Palette.Accent.copy(alpha = 0.16f) else Palette.Accent.copy(alpha = 0f), label = "tabPill",
-                    )
-                    val tint by androidx.compose.animation.animateColorAsState(if (on) Palette.Accent else Palette.TextDim, label = "tabTint")
-                    Box(
-                        Modifier.clip(RoundedCornerShape(50)).background(pill).padding(horizontal = 16.dp, vertical = 3.dp),
-                        contentAlignment = Alignment.Center,
+        Box(Modifier.fillMaxWidth().height(58.dp).onGloballyPositioned { rowAt = it.positionInRoot() }) {
+            // The soft blue pill slides to the selected tab and settles with a small overshoot.
+            if (spot != null) {
+                val x by androidx.compose.animation.core.animateFloatAsState(spot.left, Motion.bouncy(), label = "pillX")
+                Box(
+                    Modifier
+                        .offset { androidx.compose.ui.unit.IntOffset(x.toInt(), spot.top.toInt()) }
+                        .size(with(density) { spot.width.toDp() }, with(density) { spot.height.toDp() })
+                        .clip(RoundedCornerShape(50))
+                        .background(Palette.Accent.copy(alpha = 0.16f))
+                        .testTag("tab-pill"),
+                )
+            }
+            Row(Modifier.fillMaxWidth().fillMaxHeight()) {
+                items.forEach { item ->
+                    val on = item.index == selected
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .clickable(remember { MutableInteractionSource() }, indication = null) { Haptics.tick(); onSelect(item.index) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                     ) {
-                        Icon(item.icon, null, tint = tint, modifier = Modifier.size(23.dp))
+                        val tint by androidx.compose.animation.animateColorAsState(if (on) Palette.Accent else Palette.TextDim, label = "tabTint")
+                        // The newly picked icon gives a small bump.
+                        val bump = remember { androidx.compose.animation.core.Animatable(1f) }
+                        LaunchedEffect(on) {
+                            if (on && spots.isNotEmpty()) {
+                                bump.animateTo(1.16f, androidx.compose.animation.core.tween(90))
+                                bump.animateTo(1f, Motion.pop())
+                            }
+                        }
+                        // My List also bumps when a poster added elsewhere lands in it.
+                        if (item.index == MY_LIST_TAB) {
+                            val landed = MyListFlight.landed.intValue
+                            LaunchedEffect(landed) {
+                                if (landed > 0) {
+                                    bump.animateTo(1.3f, androidx.compose.animation.core.tween(110))
+                                    bump.animateTo(1f, Motion.pop())
+                                }
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .onGloballyPositioned { c ->
+                                    spots[item.index] = c.boundsInRoot()
+                                    if (item.index == MY_LIST_TAB) MyListFlight.target = c.boundsInWindow()
+                                }
+                                .testTag("tab-icon-${item.index}")
+                                .padding(horizontal = 16.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                item.icon, null, tint = tint,
+                                modifier = Modifier.size(23.dp).graphicsLayer { scaleX = bump.value; scaleY = bump.value },
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            item.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                            color = if (on) Palette.Text else Palette.TextDim, maxLines = 1, softWrap = false,
+                        )
                     }
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        item.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                        color = if (on) Palette.Text else Palette.TextDim, maxLines = 1, softWrap = false,
-                    )
                 }
             }
         }
