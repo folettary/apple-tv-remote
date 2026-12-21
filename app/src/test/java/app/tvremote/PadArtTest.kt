@@ -12,7 +12,10 @@ import androidx.compose.ui.unit.dp
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.NowPlayingName
 import app.tvremote.devices.keepSavedName
+import app.tvremote.ui.PadApp
 import app.tvremote.ui.PadNowPlaying
+import app.tvremote.ui.PadState
+import app.tvremote.ui.padAppName
 import app.tvremote.ui.TvRemoteTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -111,6 +114,29 @@ class PadArtTest {
         assertTrue("No full-pad art for a channel icon", compose.onAllNodesWithTag("pad-art", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         val (w, h) = sizeOf("pad-logo")
         assertTrue("Logo ${w}x${h}dp", w in 60f..80f && h in 60f..80f)
+    }
+
+    /**
+     * Ryan, Dec 21: a Google TV on YouTube TV left the pad blank. Whenever an app is open and
+     * nothing says what's in it, the pad takes the app's color and logo, on every kind of device.
+     */
+    @Test fun openAppFillsThePadWithItsLogo() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            TvRemoteTheme { Box(Modifier.size(411.dp, 408.dp).testTag("pad")) { PadApp(PadState.InApp("YouTube TV"), touch = 0f, compact = false) } }
+        }
+        compose.mainClock.advanceTimeBy(1000)
+        assertTrue("The app's name shows", hasText("YouTube TV"))
+        val (w, h) = sizeOf("pad-app-logo")
+        assertTrue("Logo ${w}x${h}dp", w in 60f..80f && h in 60f..80f)
+    }
+
+    @Test fun onlyRealAppNamesShow() {
+        assertEquals("YouTube TV", padAppName("YouTube TV"))
+        assertEquals("Plex", padAppName("Plex"))
+        assertNull("The home screen isn't an app", padAppName("Home"))
+        assertNull("A package name isn't a name", padAppName("com.example.someapp"))
+        assertNull(padAppName(null)); assertNull(padAppName(" "))
     }
 
     // The name across a restart.

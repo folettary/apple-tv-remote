@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -60,6 +61,11 @@ internal sealed interface PadState {
     /** A search box is up on the Apple TV: type on the phone. */
     data class Keyboard(val app: String?) : PadState
     data class Playing(val n: DeviceHub.NowPlaying) : PadState
+    /**
+     * An app is open but nothing says what's in it (a Google TV never does; a Roku or Fire TV
+     * between shows): the pad takes the app's color and logo.
+     */
+    data class InApp(val app: String) : PadState
     data object Empty : PadState
     /** The device's state isn't in yet (just opened, connecting): the pad waits, blank, then fades the state in. */
     data object Pending : PadState
@@ -68,7 +74,7 @@ internal sealed interface PadState {
 /** A small number per kind of state, so the pad crossfades between kinds but not on every update. */
 internal val PadState.slot: Int get() = when (this) {
     is PadState.Start -> 1; is PadState.Problem -> 2; is PadState.Off -> 3
-    is PadState.Keyboard -> 4; is PadState.Playing -> 5; PadState.Empty -> 0; PadState.Pending -> -1
+    is PadState.Keyboard -> 4; is PadState.Playing -> 5; is PadState.InApp -> 6; PadState.Empty -> 0; PadState.Pending -> -1
 }
 
 /** How long a problem must last before the pad shows it, and how long the pad waits, blank, for a first answer. */
@@ -92,6 +98,7 @@ internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
         smart != null -> smart.kindName to smartState(hub)
         else -> "TV" to samsungState(hub)
     }
+    val fromSmart = smart != null && (kind == PadKind.TV || hub.isSmart)
     val blocked = hub.tvIsRoku && !rokuControl && (kind == PadKind.TV || hub.isSmart)
     val raw = when {
         starting != null -> PadState.Start(starting)
@@ -117,6 +124,8 @@ internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
         now != null -> PadState.Playing(now)
         // Still connecting or checking: not known yet, so nothing to show (see below).
         st?.tone == Tone.BUSY -> PadState.Pending
+        // The Roku, Google TV or Fire TV says which app is in front (the chip's "On · YouTube TV").
+        fromSmart && st?.tone == Tone.ON -> padAppName(st.detail)?.let { PadState.InApp(it) } ?: PadState.Empty
         else -> PadState.Empty
     }
     return settled(hub, kind, raw)
@@ -278,6 +287,32 @@ internal fun BoxScope.PadKeyboard(hub: DeviceHub, s: PadState.Keyboard, touch: F
         actions = { AppButton("Type", style = ButtonStyle.Primary, pill = true, small = compact, icon = AppIcons.Keyboard) { typing = true } },
     )
     if (typing) TypeDialog("Type on the Apple TV", "What you type here goes into the search box on the TV.", onSend = { hub.typeOnAppleTv(it) }) { typing = false }
+}
+
+/** An app's name worth showing on the pad: not the home screen, not a bare package name. */
+internal fun padAppName(front: String?): String? {
+    val a = front?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (a.equals("Home", ignoreCase = true) || a.equals("Home screen", ignoreCase = true)) return null
+    if (!a.contains(' ') && a.count { it == '.' } >= 2) return null
+    return a
+}
+
+/**
+ * An app is open and nothing says what's playing in it: the app's color glows from the top of
+ * the pad with its logo, like Now Playing when an app names nothing. Only a picture: every swipe
+ * and tap still goes to the TV.
+ */
+@Composable
+internal fun BoxScope.PadApp(s: PadState.InApp, touch: Float, compact: Boolean, reserveTop: Dp = 0.dp) {
+    val svc = remember(s.app) { nowService(s.app) }
+    Box(Modifier.matchParentSize().graphicsLayer { alpha = 1f - 0.5f * touch }.brandWash(svc))
+    val logo = Modifier.align(Alignment.Center).offset(y = if (compact) (-36).dp else (-80).dp).size(if (compact) 48.dp else 68.dp)
+        .graphicsLayer { alpha = 1f - 0.6f * touch }.testTag("pad-app-logo")
+    if (svc != null) AppIconImage(svc, Corners.Large, logo)
+    else Box(logo.clip(Corners.Large).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+        Text(s.app.take(1).uppercase(), color = Palette.Text, fontWeight = FontWeight.Bold, fontSize = if (compact) 22.sp else 30.sp)
+    }
+    PadWords(kicker = "ON THE TV", title = s.app, line = null, touch = touch, reserveTop = reserveTop, compact = compact)
 }
 
 /** Typing into the TV's search box from the phone: one field and Send. */
