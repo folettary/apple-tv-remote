@@ -2806,7 +2806,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 }.awaitAll().flatten()
             } else emptyList()
             val seasonHits = coroutineScope {
-                seasonFinds.filter { (_, item) -> item.posterPath != null && !Tmdb.notComingSoonMaterial(item.name ?: "") }
+                seasonFinds.filter { (_, item) -> item.posterPath != null && Tmdb.forComingSoon(item) }
                     .groupBy { it.second.id }.values.map { same ->
                         async {
                             val item = same.first().second
@@ -2825,7 +2825,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     }.awaitAll().filterNotNull()
             }
             val hits = coroutineScope {
-                merged.values.filter { (item, _) -> (item.firstAirDate ?: "") >= today && !Tmdb.notComingSoonMaterial(item.name ?: item.title ?: "") }.map { (item, opts) ->
+                merged.values.filter { (item, _) -> (item.firstAirDate ?: "") >= today && Tmdb.forComingSoon(item) }.map { (item, opts) ->
                     async {
                         // Anything watchable anywhere, or with an episode out, isn't "soon",
                         // whatever its listed premiere date says. Unknown also stays out.

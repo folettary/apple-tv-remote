@@ -131,4 +131,18 @@ class RankingTest {
         assertFalse(Tmdb.notComingSoonMaterial("The Traitors"))
         assertFalse(Tmdb.notComingSoonMaterial("Mayor of Kingstown"))
     }
+
+    @Test fun aWholeSurnameBeatsTheStartOfAFirstName() {
+        val hits = listOf(
+            TmdbPersonHit(1, "person", "Pacino Khan", profilePath = "/k.jpg", department = "Acting", popularity = 0.8),
+            TmdbPersonHit(2, "person", "Al Pacino", profilePath = "/a.jpg", department = "Acting", popularity = 9.0),
+        )
+        assertEquals("Al Pacino", People.actors(hits, query = "pacino").first().name)
+    }
+
+    @Test fun comingSoonSkipsOtherCountriesLocalVersions() {
+        assertFalse(Tmdb.forComingSoon(TmdbItem(id = 1, name = "LOL: Last One Laughing Germany", originCountry = listOf("DE"), popularity = 6.0)))
+        assertTrue(Tmdb.forComingSoon(TmdbItem(id = 2, name = "Ballard", originCountry = listOf("US"), popularity = 30.0)))
+        assertTrue(Tmdb.forComingSoon(TmdbItem(id = 3, name = "Big K-drama", originCountry = listOf("KR"), popularity = 90.0)))
+    }
 }
