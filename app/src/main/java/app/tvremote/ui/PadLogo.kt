@@ -13,13 +13,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
@@ -116,7 +113,29 @@ internal fun padIcon(bytes: ByteArray?): PadIcon? {
     }
     // A see-through edge has no color to melt into: the quiet grey.
     val edge = if (n < 40) Palette.SurfaceHighest else Color((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
-    return PadIcon(bmp.asImageBitmap(), edge)
+    return PadIcon(meltedEdges(bmp).asImageBitmap(), edge)
+}
+
+/** Fades a picture out toward all four edges, so its square disappears into what's behind it. */
+internal fun meltedEdges(src: android.graphics.Bitmap): android.graphics.Bitmap {
+    val w = src.width
+    val h = src.height
+    val px = IntArray(w * h)
+    src.getPixels(px, 0, w, 0, 0, w, h)
+    // 0 at the very edge to 1 a sixth of the way in, easing at both ends.
+    fun ramp(i: Int, n: Int): Float {
+        val t = (minOf(i, n - 1 - i) / (n * 0.16f)).coerceIn(0f, 1f)
+        return t * t * (3 - 2 * t)
+    }
+    val across = FloatArray(w) { ramp(it, w) }
+    for (y in 0 until h) {
+        val down = ramp(y, h)
+        for (x in 0 until w) {
+            val p = px[y * w + x]
+            px[y * w + x] = (((p ushr 24) * down * across[x]).toInt() shl 24) or (p and 0xFFFFFF)
+        }
+    }
+    return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888)
 }
 
 /**
@@ -178,7 +197,7 @@ internal fun BoxScope.PadLitLogo(
                 if (w > width) { w = width; h = w / ratio }
                 Image(
                     icon.image, app, contentScale = ContentScale.Fit,
-                    modifier = at(w, h).size(w, h).testTag(tag).meltedEdges(),
+                    modifier = at(w, h).size(w, h).testTag(tag),
                 )
             }
             else -> Box(at(width, 60.dp).size(width, 60.dp), contentAlignment = Alignment.Center) {
@@ -196,12 +215,4 @@ internal fun BoxScope.PadLitLogo(
             }
         }
     }
-}
-
-/** Fades a picture out toward all four edges, so its square disappears into what's behind it. */
-private fun Modifier.meltedEdges(): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
-    drawContent()
-    val stops = arrayOf(0f to Color.Transparent, 0.16f to Color.Black, 0.84f to Color.Black, 1f to Color.Transparent)
-    drawRect(Brush.horizontalGradient(*stops), blendMode = BlendMode.DstIn)
-    drawRect(Brush.verticalGradient(*stops), blendMode = BlendMode.DstIn)
 }

@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -33,6 +34,7 @@ import app.tvremote.ui.PadState
 import app.tvremote.ui.TvMiniArrows
 import app.tvremote.ui.TvRemoteTheme
 import app.tvremote.ui.nowService
+import app.tvremote.ui.padIcon
 import app.tvremote.ui.padLogo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -95,6 +97,16 @@ class PadLogoTest {
     private fun apart(a: Rect, b: Rect, what: String) = assertTrue("$what: $a vs $b", !a.overlaps(b))
 
     @Test fun everyAppHasALogo() = Services.all.forEach { assertNotNull("${it.displayName} has no lit logo", padLogo(it)) }
+
+    /** An app without a built-in logo: its icon's edges are see-through, its middle whole. */
+    @Test fun rokuIconMeltsIntoThePad() {
+        val icon = padIcon(channelIcon())!!
+        assertEquals("The pad takes the icon's own color", Color(244, 117, 33), icon.edge)
+        val px = icon.image.asAndroidBitmap()
+        fun alpha(x: Int, y: Int) = android.graphics.Color.alpha(px.getPixel(x, y))
+        assertEquals(255, alpha(px.width / 2, px.height / 2))
+        for ((x, y) in listOf(0 to px.height / 2, px.width - 1 to px.height / 2, px.width / 2 to 0, px.width / 2 to px.height - 1)) assertEquals("Edge $x,$y", 0, alpha(x, y))
+    }
 
     @Test fun huluLooksLikeHulu() {
         assertEquals("hulu", nowService("Hulu")?.apiId)
