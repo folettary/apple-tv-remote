@@ -273,7 +273,7 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
         androidx.compose.animation.Crossfade(
             (if (show.isSeries) runYears ?: show.year?.let { "$it–" } else show.year?.toString()) ?: "Coming",
             animationSpec = androidx.compose.animation.core.tween(220), label = "years",
-        ) { years -> Text(years, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
+        ) { years -> WordText(years, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
     }
 }
 

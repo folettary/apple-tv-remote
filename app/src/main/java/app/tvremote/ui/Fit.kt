@@ -136,7 +136,8 @@ fun LabelAndPill(label: @Composable () -> Unit, pill: (@Composable () -> Unit)?,
  * Text that wraps only between words, never inside one ("MIS-ADVENTURE / S", "Abdul-Mat / een").
  * A hyphen inside a word is offered as a place to wrap ("Abdul- / Mateen II"). If a word still
  * doesn't fit its box (a narrow cast card, large text), the text steps down in size until every
- * word fits whole, down to 70% of its size; only past that does it hyphenate the word.
+ * word fits whole, down to 70% of its size (with large text, to a little under its normal-text
+ * size, as [FitText] does); only past that does it hyphenate the word.
  * For text that can wrap onto more than one line; one-line labels use [FitText].
  */
 @Composable
@@ -168,10 +169,11 @@ fun WordText(
                 shown, s, maxLines = maxLines, overflow = overflow,
                 constraints = androidx.compose.ui.unit.Constraints(maxWidth = max),
             ).breaksWord(shown)
+            val floor = minOf(0.7f, 0.9f / density.fontScale.coerceAtLeast(1f))
             var scale = 1f
-            while (scale >= 0.7f) { if (whole(at(scale))) return@remember at(scale); scale -= 0.04f }
-            // Even 70% can't hold the word whole: a proper hyphen beats a bare cut.
-            at(0.7f).copy(hyphens = androidx.compose.ui.text.style.Hyphens.Auto)
+            while (scale >= floor) { if (whole(at(scale))) return@remember at(scale); scale -= 0.04f }
+            // Even the floor can't hold the word whole: a proper hyphen beats a bare cut.
+            at(floor).copy(hyphens = androidx.compose.ui.text.style.Hyphens.Auto)
         }
         Text(shown, style = fitted, color = color, maxLines = maxLines, overflow = overflow)
     }
