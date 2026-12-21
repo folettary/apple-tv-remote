@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -628,19 +627,25 @@ internal fun padAppName(front: String?): String? {
 
 /**
  * An app is open and nothing says what's playing in it: the app's color glows from the top of
- * the pad with its logo, like Now Playing when an app names nothing. Only a picture: every swipe
+ * the pad with its lit logo, like Now Playing when an app names nothing. Only a picture: every swipe
  * and tap still goes to the TV.
  */
 @Composable
 internal fun BoxScope.PadApp(s: PadState.InApp, touch: Float, compact: Boolean, reserveTop: Dp = 0.dp) {
     val svc = remember(s.app) { nowService(s.app) }
     Box(Modifier.matchParentSize().graphicsLayer { alpha = 1f - 0.5f * touch }.brandWash(svc))
-    val logo = Modifier.align(Alignment.Center).offset(y = if (compact) (-36).dp else (-80).dp).size(if (compact) 48.dp else 68.dp)
-        .graphicsLayer { alpha = 1f - 0.6f * touch }.testTag("pad-app-logo")
-    if (svc != null) AppIconImage(svc, Corners.Large, logo)
-    else Box(logo.clip(Corners.Large).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
-        Text(s.app.take(1).uppercase(), color = Palette.Text, fontWeight = FontWeight.Bold, fontSize = if (compact) 22.sp else 30.sp)
-    }
+    // The same fade as Now Playing, so an app looks the same whether or not something plays in it.
+    Box(
+        Modifier.matchParentSize().background(
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 0.15f),
+                0.45f to Color.Black.copy(alpha = 0.25f),
+                0.78f to Palette.Background.copy(alpha = 0.88f),
+                1f to Palette.Background.copy(alpha = 0.95f),
+            ),
+        ),
+    )
+    PadLitLogo(s.app, svc, touch, "pad-app-logo", reserveTop = reserveTop)
     PadWords(kicker = "ON THE TV", title = s.app, line = null, touch = touch, reserveTop = reserveTop, compact = compact)
 }
 

@@ -31,7 +31,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -92,12 +91,6 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadStarting(hub: Device
             androidx.compose.animation.Crossfade(art, Modifier.fillMaxSize(), label = "startArt") { url ->
                 FadeImage(url, null, Modifier.fillMaxSize(), alpha = artAlpha) {}
             }
-        } else if (svc != null) {
-            // Just the app (opened from Apps, or no art): its logo above the middle, like Now Playing.
-            AppIconImage(
-                svc, Corners.Large,
-                Modifier.align(Alignment.Center).offset(y = (-80).dp).size(68.dp).graphicsLayer { alpha = 1f - 0.6f * touch },
-            )
         }
         Box(
             Modifier.fillMaxSize().background(
@@ -109,6 +102,8 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadStarting(hub: Device
                 ),
             ),
         )
+        // Just the app (opened from Apps, or no art): its lit logo, like Now Playing.
+        if (art == null && svc != null) PadLitLogo(service, svc, touch, "start-logo", reserveTop = reserveTop, clearEnd = 58.dp)
     }
     AppIconButton(
         AppIcons.Close, "Close", Modifier.align(Alignment.TopEnd).padding(14.dp), size = 36.dp, iconSize = 18.dp,
