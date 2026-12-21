@@ -145,7 +145,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         set(v) { field = v; appleTv.keepAlive = v }
     /** The app is on screen. */
     @Volatile var inForeground = false
-        set(v) { field = v; appleTv.inForeground = v }
+        set(v) { field = v; appleTv.inForeground = v; if (v) pokes.value++ }
 
     // ---------------------------------------------------------------- TVs
 
@@ -437,7 +437,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (np != null && np.device == "Apple TV" && !np.paused) np.title?.let { library.touchByTitle(it) }
             // An answer that arrives after a room switch belongs to the old room: never show it.
             emit(if (room == _activeTvId.value) np?.withPending() else null)
-            kotlinx.coroutines.withTimeoutOrNull(if (isRoku || isFireTv) 4000L else 1000L) {
+            kotlinx.coroutines.withTimeoutOrNull(
+                // Each look makes a Fire TV stick run a command: with only the notification watching, look less often.
+                if (isFireTv && !inForeground) 20_000L else if (isRoku || isFireTv) 4000L else 1000L,
+            ) {
                 kotlinx.coroutines.flow.combine(pokes, _activeTvId) { p, r -> p to r }.first { it != seen to room }
             }
         }
@@ -893,6 +896,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Whether any of a room's devices answers on this network. */
     private suspend fun reachable(id: String): Boolean {
+        // Already connected to its Fire TV: no need to knock on its door as well.
+        if (fireTv.entry?.id == id && fireTv.status.value == LinkStatus.CONNECTED) return true
         val targets = probeTargets(id)
         if (targets.isEmpty()) return false
         return coroutineScope {

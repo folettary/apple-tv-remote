@@ -69,7 +69,7 @@ class FireTvLink(
 
     private fun note(line: String) = synchronized(diag) {
         diag.addLast(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + "  " + line)
-        while (diag.size > 60) diag.removeFirst()
+        while (diag.size > 120) diag.removeFirst()
     }
     fun diagnostics(): String = "Build ${BuildConfig.VERSION_CODE}\n" + synchronized(diag) { diag.joinToString("\n") }
 
@@ -150,6 +150,7 @@ class FireTvLink(
             try { open(moved) } catch (io2: IOException) { _isOn.value = false; fail(io2.message); throw io2 }
         }
         conn = c
+        note("connected to ${entry?.ip}")
         notAllowed = false
         backoffMs = 3000L
         lastError = null
@@ -159,12 +160,18 @@ class FireTvLink(
         c
     }
 
-    private suspend fun open(ip: String): AdbConnection = withContext(Dispatchers.IO) {
+    private suspend fun open(ip: String): AdbConnection {
         val c = AdbConnection(ip, prefs.adbKey)
         c.onClosed = { onClosed(c) }
-        // Never prompt here: an "Allow" box popping up on a TV out of nowhere is only for setup.
-        c.connect(timeoutMs = 3500, allowPrompt = false)
-        c
+        try {
+            // Never prompt here: an "Allow" box popping up on a TV out of nowhere is only for setup.
+            withContext(Dispatchers.IO) { c.connect(timeoutMs = 3500, allowPrompt = false) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Whoever asked stopped waiting: don't leave a connection open on the Fire TV that nobody uses.
+            c.close()
+            throw e
+        }
+        return c
     }
 
     private fun fail(why: String?) {
@@ -176,6 +183,7 @@ class FireTvLink(
         if (c !== conn) return
         conn = null
         fail(c.lastError ?: "Connection closed")
+        note("connection dropped: ${c.lastError ?: "closed by the Fire TV"}")
         // Come back on our own while someone is using the app; never hammer the device.
         if (wanted() && entry != null && !notAllowed && retry?.isActive != true) retry = scope.launch {
             delay(backoffMs)
@@ -306,6 +314,8 @@ class FireTvLink(
         /** Not worth trying before this (it's starting up, or just failed): presses go over ADB meanwhile. */
         @Volatile var restUntil = 0L
         @Volatile var checkedAt = 0L
+        /** How long until the next check: longer each time the service doesn't come up, so a Fire TV without it isn't asked over and over. */
+        @Volatile var waitMs = 10_000L
     }
     @Volatile private var fastNow: Fast? = null
     private fun fast(): Fast? {
@@ -339,7 +349,7 @@ class FireTvLink(
         } catch (e: FireRemoteNotSentException) {
             note("remote service: ${e.message} Pressing over ADB")
             f.restUntil = System.currentTimeMillis() + 2000
-            f.checkedAt = 0L
+            if (f.waitMs <= 20_000L) f.checkedAt = 0L
             warmFast()
             false
         } catch (e: IOException) {
@@ -355,9 +365,12 @@ class FireTvLink(
         val f = fast() ?: return
         val now = System.currentTimeMillis()
         // Starting the service could turn on a sleeping Fire TV, so only when it's known to be on.
-        if (_isOn.value != true || now - f.checkedAt < 10_000) return
+        if (_isOn.value != true || now - f.checkedAt < f.waitMs) return
         f.checkedAt = now
-        scope.launch { if (!f.client.ready()) f.client.start() }
+        scope.launch {
+            if (f.client.ready()) f.waitMs = 10_000L
+            else { f.waitMs = (f.waitMs * 2).coerceAtMost(10 * 60_000L); f.client.start() }
+        }
     }
 
     /** Shows a PIN on the Fire TV at [ip], for its own remote service. */
