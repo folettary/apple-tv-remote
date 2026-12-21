@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -100,31 +101,44 @@ internal class PadIcon(val image: ImageBitmap, val edge: Color)
 internal fun padIcon(bytes: ByteArray?): PadIcon? {
     val bmp = bytes?.let { runCatching { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() } ?: return null
     if (bmp.width < 8 || bmp.height < 8) return null
-    var r = 0L; var g = 0L; var b = 0L; var n = 0
-    fun take(x: Int, y: Int) {
-        val p = bmp.getPixel(x, y)
-        if (android.graphics.Color.alpha(p) < 128) return
-        r += android.graphics.Color.red(p); g += android.graphics.Color.green(p); b += android.graphics.Color.blue(p); n++
-    }
+    val rim = ArrayList<Int>()
+    fun take(x: Int, y: Int) { bmp.getPixel(x, y).let { if (android.graphics.Color.alpha(it) >= 128) rim += it } }
     for (i in 0 until 40) {
         val x = i * (bmp.width - 1) / 39
         val y = i * (bmp.height - 1) / 39
         take(x, 2); take(x, bmp.height - 3); take(2, y); take(bmp.width - 3, y)
     }
     // A see-through edge has no color to melt into: the quiet grey.
-    val edge = if (n < 40) Palette.SurfaceHighest else Color((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
-    return PadIcon(meltedEdges(bmp).asImageBitmap(), edge)
+    if (rim.size < 40) return PadIcon(meltedEdges(bmp, null).asImageBitmap(), Palette.SurfaceHighest)
+    fun mean(part: (Int) -> Int) = rim.sumOf { part(it) } / rim.size
+    val edge = android.graphics.Color.rgb(mean(android.graphics.Color::red), mean(android.graphics.Color::green), mean(android.graphics.Color::blue))
+    // One flat color all around: that's only the tile behind the logo, so it goes and the logo stays.
+    val flat = rim.count { colorGap(it, edge) < 28f } >= rim.size * 0.9f
+    // A white tile would light the pad up like a lamp: it glows a soft grey instead.
+    val bright = Color(edge).luminance() > 0.6f
+    return PadIcon(meltedEdges(bmp, edge.takeIf { flat }).asImageBitmap(), if (bright) Color(0xFF8E8E9A) else Color(edge))
 }
 
-/** Fades a picture out toward all four edges, so its square disappears into what's behind it. */
-internal fun meltedEdges(src: android.graphics.Bitmap): android.graphics.Bitmap {
+/** How different two colors look, 0 to about 440. */
+private fun colorGap(a: Int, b: Int): Float {
+    val r = (a shr 16 and 0xFF) - (b shr 16 and 0xFF)
+    val g = (a shr 8 and 0xFF) - (b shr 8 and 0xFF)
+    val bl = (a and 0xFF) - (b and 0xFF)
+    return kotlin.math.sqrt((r * r + g * g + bl * bl).toFloat())
+}
+
+/**
+ * Fades a picture out toward all four edges, so its square disappears into what's behind it.
+ * With a [tile] color, everything in that color goes too, leaving only the logo drawn on it.
+ */
+private fun meltedEdges(src: android.graphics.Bitmap, tile: Int?): android.graphics.Bitmap {
     val w = src.width
     val h = src.height
     val px = IntArray(w * h)
     src.getPixels(px, 0, w, 0, 0, w, h)
-    // 0 at the very edge to 1 a sixth of the way in, easing at both ends.
+    // 0 at the very edge to 1 a sixth of the way in, easing at both ends (sooner when the tile goes anyway).
     fun ramp(i: Int, n: Int): Float {
-        val t = (minOf(i, n - 1 - i) / (n * 0.16f)).coerceIn(0f, 1f)
+        val t = (minOf(i, n - 1 - i) / (n * (if (tile != null) 0.04f else 0.16f))).coerceIn(0f, 1f)
         return t * t * (3 - 2 * t)
     }
     val across = FloatArray(w) { ramp(it, w) }
@@ -132,7 +146,8 @@ internal fun meltedEdges(src: android.graphics.Bitmap): android.graphics.Bitmap 
         val down = ramp(y, h)
         for (x in 0 until w) {
             val p = px[y * w + x]
-            px[y * w + x] = (((p ushr 24) * down * across[x]).toInt() shl 24) or (p and 0xFFFFFF)
+            val keep = if (tile == null) 1f else ((colorGap(p, tile) - 20f) / 70f).coerceIn(0f, 1f)
+            px[y * w + x] = (((p ushr 24) * down * across[x] * keep).toInt() shl 24) or (p and 0xFFFFFF)
         }
     }
     return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888)
@@ -172,14 +187,7 @@ internal fun BoxScope.PadLitLogo(
                 val h = logo.h * s
                 val edge = GLOW_EDGE * s
                 // A wide soft light, then the logo's own shape glowing, then the logo.
-                Box(
-                    at(w * 1.7f, h * 3.2f).size(w * 1.7f, h * 3.2f).drawBehind {
-                        withTransform({ scale(1f, size.height / size.width, center) }) {
-                            val r = size.width / 2f
-                            drawCircle(Brush.radialGradient(listOf(logo.glowColor.copy(alpha = 0.4f), Color.Transparent), center = center, radius = r), radius = r)
-                        }
-                    },
-                )
+                SoftLight(logo.glowColor, at(w * 1.7f, h * 3.2f).size(w * 1.7f, h * 3.2f))
                 Image(
                     painterResource(logo.glow), null, contentScale = ContentScale.FillBounds, colorFilter = ColorFilter.tint(logo.glowColor),
                     modifier = at(w + edge * 2, h + edge * 2).requiredSize(w + edge * 2, h + edge * 2),
@@ -195,6 +203,7 @@ internal fun BoxScope.PadLitLogo(
                 var h = min(zone - 14.dp, 96.dp)
                 var w = h * ratio
                 if (w > width) { w = width; h = w / ratio }
+                SoftLight(icon.edge, at(w * 1.6f, h * 2f).size(w * 1.6f, h * 2f))
                 Image(
                     icon.image, app, contentScale = ContentScale.Fit,
                     modifier = at(w, h).size(w, h).testTag(tag),
@@ -216,3 +225,14 @@ internal fun BoxScope.PadLitLogo(
         }
     }
 }
+
+/** A soft oval of light filling its box, brightest in the middle. */
+@Composable
+private fun SoftLight(color: Color, modifier: Modifier) = Box(
+    modifier.drawBehind {
+        withTransform({ scale(1f, size.height / size.width, center) }) {
+            val r = size.width / 2f
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.4f), Color.Transparent), center = center, radius = r), radius = r)
+        }
+    },
+)

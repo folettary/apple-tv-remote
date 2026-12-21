@@ -104,7 +104,8 @@ class PadLogoTest {
         assertEquals("The pad takes the icon's own color", Color(244, 117, 33), icon.edge)
         val px = icon.image.asAndroidBitmap()
         fun alpha(x: Int, y: Int) = android.graphics.Color.alpha(px.getPixel(x, y))
-        assertEquals(255, alpha(px.width / 2, px.height / 2))
+        assertEquals("The logo itself stays", 255, alpha(px.width / 2, px.height / 2))
+        assertEquals("The flat tile around it goes", 0, alpha(px.width / 6, px.height / 2))
         for ((x, y) in listOf(0 to px.height / 2, px.width - 1 to px.height / 2, px.width / 2 to 0, px.width / 2 to px.height - 1)) assertEquals("Edge $x,$y", 0, alpha(x, y))
     }
 
