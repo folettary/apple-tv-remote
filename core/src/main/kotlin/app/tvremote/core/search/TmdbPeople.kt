@@ -29,6 +29,9 @@ data class Person(
     val character: String = "",
     /** Two or three titles they're known for ("The Last of Us, Gladiator II"), in search. */
     val knownFor: List<String> = emptyList(),
+    /** TMDB popularity and how well the name matched the search (0-100), for ranking against titles. */
+    val popularity: Double = 0.0,
+    val match: Int = 0,
 )
 
 /** One title in an actor's filmography, with the part they played. */
@@ -104,13 +107,26 @@ object People {
     }
 
     /**
+     * How well [query] names a person: as [Ranking.match], but a whole surname ("pacino" for Al
+     * Pacino) counts as much as the start of a name (Pacino Khan), so the famous one comes first.
+     */
+    fun nameMatch(query: String, name: String): Int {
+        val m = Ranking.match(query, name)
+        val q = Ranking.norm(query)
+        return if (m < 75 && ' ' !in q && q.length >= 3 && Ranking.norm(name).split(' ').drop(1).contains(q)) 75 else m
+    }
+
+    /**
      * People from a search: actors only, at most [max]. With the typed [query], only names that
      * really match it (every word, a typo allowed) are kept, closest and best-known first.
      */
     fun actors(hits: List<TmdbPersonHit>, max: Int = 3, query: String? = null): List<Person> =
         hits.filter { it.mediaType == "person" && !it.adult && it.department == "Acting" && !it.name.isNullOrBlank() }
-            .map { it to (query?.let { q -> Ranking.match(q, it.name!!) } ?: 0) }
+            .map { it to (query?.let { q -> nameMatch(q, it.name!!) } ?: 0) }
             .filter { (_, m) -> query == null || m >= 50 }
+            // In a search, someone with no photo and hardly any following is almost never who's
+            // meant (the animals credited as "The Bear", a crew member named Dexter).
+            .filter { (h, _) -> query == null || h.profilePath != null || h.popularity >= 5.0 }
             .sortedByDescending { (h, m) -> m + minOf(60.0, kotlin.math.ln(1 + h.popularity) * 12.0) }
             .map { it.first }
             .take(max)
@@ -118,6 +134,8 @@ object People {
                 Person(
                     id = h.id, name = h.name!!, photo = photo(h.profilePath),
                     knownFor = h.knownFor.mapNotNull { it.name ?: it.title }.filter { it.isNotBlank() }.distinct().take(2),
+                    popularity = h.popularity,
+                    match = query?.let { q -> nameMatch(q, h.name!!) } ?: 0,
                 )
             }
 

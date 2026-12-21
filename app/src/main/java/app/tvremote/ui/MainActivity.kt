@@ -206,7 +206,11 @@ class MainActivity : ComponentActivity() {
                             ),
                             selected = tab,
                             frost = tabFrost,
-                        ) { index -> tab = index; pages = emptyList(); returnTo = null }
+                        ) { index ->
+                            // Discover tapped while you're on it: back to the top, cursor in the search bar.
+                            if (index == tab && index == 1 && pages.isEmpty()) DiscoverTab.reselect.intValue++
+                            tab = index; pages = emptyList(); returnTo = null
+                        }
                     },
                 ) { padding ->
                     // With blur, the page runs on under the tab bar (lists pad their foot by

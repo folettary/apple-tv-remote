@@ -30,6 +30,8 @@ data class TmdbItem(
     /** Series details only: "Ended", "Canceled", "Returning Series"... */
     val status: String? = null,
     @SerialName("last_air_date") val lastAirDate: String? = null,
+    /** Where a series was made ("US", "GB"); tells same-named titles apart. */
+    @SerialName("origin_country") val originCountry: List<String> = emptyList(),
 ) {
     fun isSeries(fallbackType: String? = null) = (mediaType ?: fallbackType) == "tv"
 
@@ -71,6 +73,7 @@ data class TmdbItem(
             firstAirYear = if (series) year else null,
             rating = if (voteCount >= 20) (voteAverage * 10).toInt() else null,
             imageSet = img?.let { ImageSet(it) },
+            country = originCountry.firstOrNull(),
         )
     }
 }
@@ -79,6 +82,9 @@ data class TmdbItem(
 internal data class TmdbPage(val results: List<TmdbItem> = emptyList())
 
 /** A channel sold inside Prime Video: its name ("MGM+"), TMDB's provider id for it, and its logo. */
+/** A search's answer: titles best first, matching actors, and whether the actors go above the titles. */
+data class SearchResults(val titles: List<TmdbItem>, val people: List<Person>, val peopleFirst: Boolean)
+
 data class PrimeChannel(val name: String, val providerId: Int, val logo: String?)
 
 @Serializable
@@ -132,7 +138,24 @@ internal data class TmdbCountryReleases(@SerialName("iso_3166_1") val country: S
 internal data class TmdbReleaseDates(val results: List<TmdbCountryReleases> = emptyList())
 
 @Serializable
-internal data class TmdbEpisodeRef(@SerialName("air_date") val airDate: String? = null)
+internal data class TmdbEpisodeRef(
+    @SerialName("air_date") val airDate: String? = null,
+    @SerialName("season_number") val season: Int = 0,
+    @SerialName("episode_number") val episode: Int = 0,
+)
+
+@Serializable
+internal data class TmdbTvSeasons(
+    @SerialName("next_episode_to_air") val nextEpisodeToAir: TmdbEpisodeRef? = null,
+    val seasons: List<TmdbSeasonRef> = emptyList(),
+)
+
+/**
+ * A series' seasons by date: [nextSeason] premieres on [nextDate] (its first episode, still to
+ * come; null when no new season is dated), and the latest season that has started began on
+ * [latestStart] ("2026-12-04"), or null.
+ */
+data class SeasonDates(val nextSeason: Int?, val nextDate: String?, val latestStart: String?)
 
 @Serializable
 internal data class TmdbTvDetails(
@@ -270,7 +293,16 @@ class Tmdb(
      * actors. When nothing matches well (a typo, "and" for "&", a trailing abbreviation) it makes one
      * looser search and merges it in, still ranked against what was typed. Only free TMDB calls.
      */
-    suspend fun smartSearch(query: String, saved: Set<String> = emptySet()): Pair<List<TmdbItem>, List<Person>> {
+    suspend fun smartSearch(query: String, saved: Set<String> = emptySet()): Pair<List<TmdbItem>, List<Person>> =
+        searchAll(query, saved).let { it.titles to it.people }
+
+    /**
+     * [smartSearch], plus whether the actors belong above the titles: only when the best actor is a
+     * better answer than the best title ("tom hanks", not "pitt" or "the bear"). A short start of a
+     * word (under four letters, still being typed) keeps only well-known titles and actors that
+     * match it well, so the first letters don't fill the list with obscure namesakes.
+     */
+    suspend fun searchAll(query: String, saved: Set<String> = emptySet()): SearchResults {
         var (titles, people) = searchWithPeople(query)
         fun merge(more: List<TmdbItem>) {
             titles = titles + more.filter { m -> titles.none { it.id == m.id && it.mediaType == m.mediaType } }
@@ -284,7 +316,15 @@ class Tmdb(
             merge(more)
             people = morePeople.filter { Ranking.match(query, it.name) >= 50 }
         }
-        return rank(query, titles, saved, alias) to people
+        var ranked = rank(query, titles, saved, alias)
+        if (alias == null && Ranking.isPartial(query)) {
+            ranked = wellKnownStarts(query, ranked, saved)
+            people = people.filter { it.popularity >= 5.0 }
+        }
+        // The title itself was typed ("the bear", "severance"): only well-known actors share the
+        // list, not every namesake (the animals credited as Bart the Bear, Joan Severance).
+        if (ranked.firstOrNull()?.let { Ranking.match(query, it.name ?: it.title ?: "") } == 100) people = people.filter { it.popularity >= 8.0 }
+        return SearchResults(ranked, people, peopleFirst = peopleGoFirst(query, ranked, people))
     }
 
     /** An actor and their acting roles in shows and movies, newest first. */
@@ -323,7 +363,15 @@ class Tmdb(
                 put("page", "$page")
                 put("include_adult", "false")
                 if (genreIds.isNotEmpty()) put("with_genres", genreIds.joinToString("|"))
-                if (sort == "new") {
+                if (sort == "new" && type == "tv") {
+                    // Shows with an episode out in the last six weeks (a new season counts, not just
+                    // a premiere); the caller orders them by when their latest season began.
+                    put("air_date.gte", java.time.LocalDate.now().minusDays(42).toString())
+                    put("air_date.lte", today)
+                    put("without_genres", NotShows)
+                    put("sort_by", "popularity.desc")
+                    put("vote_count.gte", "5")
+                } else if (sort == "new") {
                     put("sort_by", "$dateField.desc")
                     put("$dateField.lte", today)
                     put("vote_count.gte", "5")
@@ -348,6 +396,7 @@ class Tmdb(
                 if (genreIds.isNotEmpty()) put("with_genres", genreIds.joinToString("|"))
                 if (type == "tv") {
                     put("with_networks", networkIds.joinToString("|"))
+                    put("without_genres", NotShows)
                     put("first_air_date.gte", today.plusDays(1).toString())
                     put("first_air_date.lte", today.plusMonths(6).toString())
                     put("sort_by", "popularity.desc")
@@ -361,6 +410,38 @@ class Tmdb(
             }
             json.decodeFromString<TmdbPage>(get("discover/$type", params)).results.map { it.copy(mediaType = type) }
         }
+
+    /**
+     * Coming soon, new seasons: series already running on [networkIds] (premiered two months or
+     * more ago) with an episode dated in the next [days] days, most popular first. Which of them is
+     * a season's first episode is for [seasonDates] to say.
+     */
+    suspend fun discoverSeasonsSoon(networkIds: List<Int>, genreIds: List<Int>, page: Int = 1, days: Long = 120): List<TmdbItem> =
+        withContext(Dispatchers.IO) {
+            val today = java.time.LocalDate.now()
+            val params = buildMap {
+                put("language", "en-US")
+                put("page", "$page")
+                put("include_adult", "false")
+                put("with_networks", networkIds.joinToString("|"))
+                put("without_genres", NotShows)
+                put("air_date.gte", today.plusDays(1).toString())
+                put("air_date.lte", today.plusDays(days).toString())
+                put("first_air_date.lte", today.minusDays(60).toString())
+                put("sort_by", "popularity.desc")
+                if (genreIds.isNotEmpty()) put("with_genres", genreIds.joinToString("|"))
+            }
+            json.decodeFromString<TmdbPage>(get("discover/tv", params)).results.map { it.copy(mediaType = "tv") }
+        }
+
+    /** A series' next season premiere and when its latest season began (see [SeasonDates]). One call. */
+    suspend fun seasonDates(tvId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): SeasonDates = withContext(Dispatchers.IO) {
+        val d = json.decodeFromString<TmdbTvSeasons>(get("tv/$tvId", mapOf("language" to "en-US")))
+        val now = today.toString()
+        val next = d.nextEpisodeToAir?.takeIf { it.episode == 1 && it.season >= 1 && (it.airDate ?: "") > now }
+        val latest = d.seasons.filter { it.number >= 1 && !it.airDate.isNullOrBlank() && it.airDate!! <= now }.maxByOrNull { it.number }?.airDate
+        SeasonDates(next?.season, next?.airDate, latest)
+    }
 
     /** Movies with a digital (streaming/on-demand) release in the country over the next four months. */
     suspend fun discoverDigitalSoon(genreIds: List<Int>, page: Int = 1): List<TmdbItem> = withContext(Dispatchers.IO) {
@@ -666,6 +747,44 @@ class Tmdb(
          * famous show found by its abbreviation or a typo beats an obscure title that happens to
          * contain the typed letters. Titles on My List ([saved] ids like "tv/2734") get a nudge.
          */
+        /** How good an answer a title or an actor is: name match plus a capped popularity bonus. */
+        fun relevance(match: Int, popularity: Double): Double = match + minOf(60.0, kotlin.math.ln(1 + popularity) * 12.0)
+
+        /** Whether the best actor is a better answer than the best title (both scored by [relevance]). */
+        fun peopleGoFirst(query: String, titles: List<TmdbItem>, people: List<Person>): Boolean {
+            val p = people.firstOrNull() ?: return false
+            val t = titles.firstOrNull() ?: return true
+            return relevance(p.match, p.popularity) > relevance(Ranking.match(query, t.name ?: t.title ?: ""), t.popularity)
+        }
+
+        /** For the first letters of a word: only well-known titles that start with them (and saved ones). */
+        fun wellKnownStarts(query: String, ranked: List<TmdbItem>, saved: Set<String>): List<TmdbItem> = ranked.filter {
+            "${if (it.isSeries()) "tv" else "movie"}/${it.id}" in saved ||
+                (Ranking.match(query, it.name ?: it.title ?: "") >= 75 && it.popularity >= 12.0 && it.posterPath != null)
+        }
+
+        /** TMDB genres that aren't shows to watch: talk (10767) and news (10763). */
+        const val NotShows = "10767|10763"
+
+        private val extraWords = Regex("(?i)\\b(podcast|fireplace|aftershow|after show)\\b")
+        private val eventWords = Regex("(?i)\\b(oscars|academy awards|grammys|grammy awards|emmys|emmy awards|golden globes?|awards|rockin' eve|kennedy center honors|tony awards)\\b")
+
+        /** A companion podcast, aftershow or ambience video rather than the show itself. */
+        fun isExtra(title: String) = extraWords.containsMatchIn(title)
+
+        private val englishSpeaking = setOf("US", "GB", "CA", "AU", "IE", "NZ")
+
+        /**
+         * Worth a place on Coming soon: made in an English-speaking country, or popular enough
+         * here anyway (a big K-drama), so it isn't filled with other countries' local versions.
+         */
+        fun forComingSoon(item: TmdbItem): Boolean =
+            !notComingSoonMaterial(item.name ?: item.title ?: "") &&
+                (item.originCountry.isEmpty() || item.originCountry.any { it in englishSpeaking } || item.popularity >= 40.0)
+
+        /** Not a show to look forward to: podcasts, aftershows, award shows, New Year's Eve specials. */
+        fun notComingSoonMaterial(title: String) = isExtra(title) || eventWords.containsMatchIn(title)
+
         fun rank(query: String, items: List<TmdbItem>, saved: Set<String> = emptySet(), alias: String? = null): List<TmdbItem> {
             val nowYear = java.time.Year.now().value
             return items.withIndex().sortedByDescending { (i, it) ->
@@ -685,6 +804,10 @@ class Tmdb(
                     else -> 0.0
                 }
                 if ("${if (it.isSeries()) "tv" else "movie"}/${it.id}" in saved) score += 15.0
+                // Companion podcasts, fireplace videos and entries with no poster are rarely what
+                // anyone is looking for: below the real titles they share a name with.
+                if (isExtra(title) && !isExtra(query)) score -= 30.0
+                if (it.posterPath == null) score -= 20.0
                 score - i * 0.5
             }.map { it.value }
         }

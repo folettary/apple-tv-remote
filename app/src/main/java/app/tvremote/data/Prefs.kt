@@ -103,6 +103,10 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("my_services", null)
             ?: setOf("hbo", "netflix", "apple", "disney", "paramount", "peacock", "youtubetv", "prime")
         set(v) = edit { putStringSet("my_services", v) }
+    /** Discover searches you finished (pressed Search or opened a result), newest first, at most 8. */
+    var recentSearches: List<String>
+        get() = str("recent_searches")?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+        set(v) = edit { putString("recent_searches", v.take(8).joinToString("\n")) }
     /** Your apps, best first (service ids). Apps it doesn't name come after, in the usual order. */
     var appOrder: List<String>
         get() = str("app_order")?.split(',')?.filter { it.isNotBlank() }.orEmpty()
