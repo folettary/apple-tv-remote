@@ -1067,6 +1067,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     is PadState.Off -> PadOff(hub, m, glow, compact)
                     is PadState.Keyboard -> PadKeyboard(hub, m, glow, compact)
                     is PadState.Playing -> PadNowPlaying(m.n, glow, reserveTop = reserve)
+                    is PadState.InApp -> PadApp(m, glow, compact, reserve)
                     else -> Unit
                 }
             }
