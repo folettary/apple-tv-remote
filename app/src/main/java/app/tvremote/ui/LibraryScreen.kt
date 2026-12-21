@@ -283,20 +283,22 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
     // All, Shows and Movies are pages you swipe between, under the same big titles as Discover.
     val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 3 })
     val filters = listOf("all", "tv", "movie")
+    // Decides up/down or sideways for every touch, then turns the page or moves the row (PageSwipes.kt).
+    val swipes = rememberPageSwipes(pager)
     Column(Modifier.fillMaxSize()) {
         // An open section has its own title and Back, so the page titles step aside.
-        if (seeAll == null) Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (seeAll == null) Row(Modifier.pageSwipes(swipes).padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             PageTabs(listOf("All", "Shows", "Movies"), pager, Modifier.weight(1f))
             // Where Play goes: a round TV button, green dot when that room's TV is on.
             PlayTargetButton(hub, Modifier.padding(end = 12.dp))
         }
+        androidx.compose.runtime.CompositionLocalProvider(LocalPageSwipes provides swipes) {
         androidx.compose.foundation.pager.HorizontalPager(
             pager,
-            Modifier.fillMaxSize().testTag("reveal:open").graphicsLayer { alpha = entrance.value; translationY = (1f - entrance.value) * 8.dp.toPx() },
-            beyondViewportPageCount = 2, key = { it }, userScrollEnabled = seeAll == null,
+            Modifier.fillMaxSize().pageSwipes(swipes, enabled = seeAll == null).then(swipes.edge).testTag("reveal:open").graphicsLayer { alpha = entrance.value; translationY = (1f - entrance.value) * 8.dp.toPx() },
+            beyondViewportPageCount = 2, key = { it }, userScrollEnabled = false,
         ) { page ->
-            // Swipe rows keep their own swipes, and a mostly up/down drag never turns the page (SwipeRows.kt).
-            DirectionLockedPage {
+            Box(propagateMinConstraints = true) {
             val filter = filters[page]
             val showShows = filter != "movie"
             val showMovies = filter != "tv"
@@ -555,6 +557,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
             }
             }
         }
+        }
     }
 }
 
@@ -757,9 +760,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
         val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
         LazyRow(
             // Runs past the page's side margins to the screen's edges; the first poster still
-            // lines up with the page. Keeps its swipes, even at its ends (never turns the page).
-            Modifier.requiredWidth(maxWidth + 40.dp).keepsSideSwipes(rowState).testTag("strip:$section"),
-            state = rowState,
+            // lines up with the page. Keeps its swipes; only one that starts with the row
+            // resting at its end turns the page (PageSwipes.kt).
+            Modifier.requiredWidth(maxWidth + 40.dp).pageRow(rowState).testTag("strip:$section"),
+            state = rowState, userScrollEnabled = false, // pageRow moves it
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(StripGap), verticalAlignment = Alignment.Top,
         ) {
@@ -805,8 +809,8 @@ private fun SmallPosterStrip(
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
         LazyRow(
-            Modifier.requiredWidth(maxWidth + 40.dp).keepsSideSwipes(rowState),
-            state = rowState,
+            Modifier.requiredWidth(maxWidth + 40.dp).pageRow(rowState),
+            state = rowState, userScrollEnabled = false, // pageRow moves it
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(StripGap), verticalAlignment = Alignment.Top,
         ) {

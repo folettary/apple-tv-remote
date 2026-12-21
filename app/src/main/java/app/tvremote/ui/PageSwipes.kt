@@ -1,0 +1,305 @@
+package app.tvremote.ui
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.OverscrollEffect
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.overscroll
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.semantics.scrollBy
+import androidx.compose.ui.semantics.scrollToIndex
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sign
+
+/*
+ * One judge for every touch on My List and Discover's pages.
+ *
+ * Left to themselves, the page (up/down), each poster row (sideways) and the pager (sideways) race
+ * for a touch, and the innermost one to notice wins: a quick diagonal flick goes to whichever sits
+ * deepest, and anything still gliding grabs the next touch whatever its direction. Here one place
+ * looks at the whole movement first and decides, once per touch:
+ *
+ *  - Up/down: the page scrolls natively. Rows and the pager never see it.
+ *  - Sideways: the page's scroll is called off (even mid-glide) and this file moves the row under
+ *    the finger, or turns the page when there's no row there.
+ *
+ * A row keeps its swipes. Only a row already resting at its end (or start) hands a new swipe that
+ * way to the pager; flicking through a row and hitting its end never turns the page.
+ *
+ * The remotes don't use this (their touchpad must see touches first): see SwipeRows.kt.
+ */
+
+internal enum class Swipe { UNDECIDED, SIDEWAYS, UP_DOWN }
+
+/**
+ * Which way a touch is going, from how far it has moved ([total]) since it landed. Clearly sideways
+ * is settled at touch slop. Anything else is watched up to three times that, because a thumb's
+ * sideways swipe often starts with a small hook up or down; then the longer axis wins for good.
+ */
+internal fun judgeSwipe(total: Offset, slop: Float): Swipe {
+    val x = abs(total.x)
+    val y = abs(total.y)
+    val far = total.getDistance()
+    return when {
+        far <= slop -> Swipe.UNDECIDED
+        x >= y * 1.5f -> Swipe.SIDEWAYS
+        far >= slop * 3f -> if (x > y) Swipe.SIDEWAYS else Swipe.UP_DOWN
+        else -> Swipe.UNDECIDED
+    }
+}
+
+/**
+ * The page a sideways swipe lands on: a light flick or a fifth of the page's [width] is enough.
+ * Flicking back the other way before letting go stays on [base].
+ */
+internal fun pageAfterSwipe(base: Int, moved: Float, velocity: Float, width: Int, pages: Int, minFlick: Float): Int {
+    val way = when {
+        abs(velocity) >= minFlick -> -sign(velocity).toInt()
+        abs(moved) >= width * 0.2f -> -sign(moved).toInt()
+        else -> 0
+    }
+    if (way != -sign(moved).toInt()) return base
+    return (base + way).coerceIn(0, (pages - 1).coerceAtLeast(0))
+}
+
+/** How long a row must have been still at its end before a swipe there turns the page. */
+private const val REST_MS = 600L
+
+/** Something a finger drags sideways: a poster row or the pager, with the system's edge stretch. */
+@OptIn(ExperimentalFoundationApi::class)
+private class SideDrag(
+    scope: CoroutineScope, private val state: ScrollableState, private val stretch: OverscrollEffect,
+    private val settle: suspend (moved: Float, velocity: Velocity) -> Unit,
+) {
+    private val moves = Channel<Float>(Channel.UNLIMITED)
+    private var moved = 0f
+    private var velocity = Velocity.Zero
+    val job: Job = scope.launch {
+        state.scroll(MutatePriority.UserInput) {
+            for (dx in moves) {
+                stretch.applyToScroll(Offset(dx, 0f), NestedScrollSource.UserInput) { Offset(-scrollBy(-it.x), 0f) }
+            }
+        }
+        settle(moved, velocity)
+    }
+    fun by(dx: Float) { moved += dx; moves.trySend(dx) }
+    fun release(v: Float) { velocity = Velocity(v, 0f); moves.close() }
+}
+
+/** A poster row on the page: how it glides, and whether it has come to rest. */
+@OptIn(ExperimentalFoundationApi::class)
+internal class SideRow(
+    val state: LazyListState, private val scope: CoroutineScope,
+    private val glide: FlingBehavior, private val stretch: OverscrollEffect,
+) {
+    /** False from the moment it's swiped until a moment after it stops. */
+    private var rested = true
+    private var moving: Job? = null
+
+    /** A row whose posters all fit doesn't swipe: the page turns from there as from anywhere. */
+    val swipes get() = state.canScrollForward || state.canScrollBackward
+
+    /** Whether a swipe this way is the row's own (see the top of this file). */
+    fun keeps(forward: Boolean) = (if (forward) state.canScrollForward else state.canScrollBackward) || !rested
+
+    /** A finger landed on it mid-glide: stop there, and let go of any stretch. */
+    fun halt() {
+        moving?.cancel()
+        rested = false
+        moving = scope.launch {
+            stretch.applyToFling(Velocity.Zero) { state.scroll(MutatePriority.UserInput) {}; Velocity.Zero }
+            rest()
+        }
+    }
+
+    fun drag(): Pair<(Float) -> Unit, (Float) -> Unit> {
+        moving?.cancel()
+        rested = false
+        val d = SideDrag(scope, state, stretch) { _, velocity ->
+            stretch.applyToFling(velocity) { v ->
+                var left = 0f
+                state.scroll { left = with(glide) { performFling(-v.x) } }
+                Velocity(v.x + left, 0f)
+            }
+            rest()
+        }
+        moving = d.job
+        return d::by to d::release
+    }
+
+    private suspend fun rest() { delay(REST_MS); rested = true }
+}
+
+/** The sideways side of a set of swipeable pages: which row a touch is on, and turning the page. */
+@OptIn(ExperimentalFoundationApi::class)
+class PageSwipes internal constructor(
+    private val pager: PagerState, private val scope: CoroutineScope,
+    private val stretch: OverscrollEffect, private val minFlick: Float,
+) {
+    /** The row under the finger, set by the row itself as the touch lands. */
+    internal var touched: SideRow? = null
+    /** Where the pager is sliding to after a swipe, so a second quick swipe counts from there. */
+    private var settlingTo: Int? = null
+
+    internal val edge: Modifier get() = Modifier.overscroll(stretch)
+
+    internal fun drag(row: SideRow?, forward: Boolean): Pair<(Float) -> Unit, (Float) -> Unit> {
+        // No page that way either: the row stretches, as it does at any end.
+        val pageThere = if (forward) pager.currentPage < pager.pageCount - 1 else pager.currentPage > 0
+        if (row != null && row.swipes && (row.keeps(forward) || !pageThere)) return row.drag()
+        val base = settlingTo ?: if (pager.isScrollInProgress) pager.targetPage else pager.currentPage
+        settlingTo = null
+        val d = SideDrag(scope, pager, stretch) { moved, velocity ->
+            val target = pageAfterSwipe(base, moved, velocity.x, pager.layoutInfo.pageSize, pager.pageCount, minFlick)
+            settlingTo = target
+            try {
+                stretch.applyToFling(velocity) { v -> pager.scroll { slideTo(target, -v.x) }; v }
+                if (abs(pager.currentPageOffsetFraction) > 1e-4f || pager.currentPage != target) pager.scrollToPage(target)
+            } finally {
+                if (settlingTo == target) settlingTo = null
+            }
+        }
+        return d::by to d::release
+    }
+
+    /** Springs to [target] carrying the finger's speed, and never past it. */
+    private suspend fun ScrollScope.slideTo(target: Int, velocity: Float) {
+        val size = pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing
+        val distance = (target - pager.currentPage - pager.currentPageOffsetFraction) * size
+        if (abs(distance) < 0.5f) return
+        val toward = if (velocity * distance > 0f) velocity else 0f
+        var at = 0f
+        animate(0f, distance, toward, spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.5f)) { v, _ ->
+            val next = if (distance > 0f) v.coerceIn(at, distance) else v.coerceIn(distance, at)
+            scrollBy(next - at)
+            at = next
+        }
+    }
+}
+
+internal val LocalPageSwipes = staticCompositionLocalOf<PageSwipes?> { null }
+
+/** Swiping for [pager]. Provide it as [LocalPageSwipes] around the pager so its rows take part. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun rememberPageSwipes(pager: PagerState): PageSwipes {
+    val scope = rememberCoroutineScope()
+    val stretch = ScrollableDefaults.overscrollEffect()
+    // Half of what the stock pager asks for, so an easy flick turns the page.
+    val minFlick = with(androidx.compose.ui.platform.LocalDensity.current) { 200.dp.toPx() }
+    return remember(pager, scope, stretch, minFlick) { PageSwipes(pager, scope, stretch, minFlick) }
+}
+
+/**
+ * Judges every touch here and turns [swipes]' pages. Goes on the HorizontalPager itself, which must
+ * have userScrollEnabled = false, and on the page titles above it, so a swipe there works too.
+ */
+fun Modifier.pageSwipes(swipes: PageSwipes, enabled: Boolean = true): Modifier = pointerInput(swipes, enabled) {
+    if (!enabled) return@pointerInput
+    awaitEachGesture {
+        // Seen on the way in, before the page's own scroll, so the verdict always comes first.
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        swipes.touched = null
+        awaitPointerEvent(PointerEventPass.Main) // the same touch once the rows have seen it
+        val row = swipes.touched
+        val slop = viewConfiguration.touchSlop
+        val speed = VelocityTracker().apply { addPointerInputChange(down) }
+        var move: ((Float) -> Unit)? = null
+        var release: ((Float) -> Unit)? = null
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                val calledOff = change.isConsumed // the system took the touch away
+                speed.addPointerInputChange(change)
+                if (move == null) {
+                    val total = change.position - down.position
+                    when (judgeSwipe(total, slop)) {
+                        Swipe.UP_DOWN -> break
+                        Swipe.SIDEWAYS -> swipes.drag(row, forward = total.x < 0f).let { (m, r) -> move = m; release = r }
+                        Swipe.UNDECIDED -> {
+                            if (!change.pressed) break
+                            // A held poster opened its menu and is using the touch: leave it alone.
+                            val held = change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+                            awaitPointerEvent(PointerEventPass.Main)
+                            if (held && total.getDistance() <= slop && change.isConsumed) break
+                            continue
+                        }
+                    }
+                }
+                val dx = change.positionChangeIgnoreConsumed().x
+                event.changes.forEach { it.consume() }
+                if (!change.pressed) {
+                    val max = viewConfiguration.maximumFlingVelocity
+                    val v = if (calledOff) 0f else speed.calculateVelocity(Velocity(max, max)).x
+                    release?.invoke(if (v.isNaN()) 0f else v)
+                    release = null
+                    break
+                }
+                move?.invoke(dx)
+            }
+        } finally {
+            release?.invoke(0f)
+        }
+    }
+}
+
+/**
+ * Put on a LazyRow inside [pageSwipes] pages, with the row's state, and turn off the row's own
+ * swiping (userScrollEnabled = false): [pageSwipes] moves it instead.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.pageRow(state: LazyListState): Modifier {
+    val swipes = LocalPageSwipes.current ?: return this
+    val scope = rememberCoroutineScope()
+    val glide = ScrollableDefaults.flingBehavior()
+    val stretch = ScrollableDefaults.overscrollEffect()
+    val row = remember(state, scope, glide, stretch) { SideRow(state, scope, glide, stretch) }
+    return this
+        // What the row's own swiping gave TalkBack.
+        .semantics {
+            scrollBy { x, _ -> scope.launch { state.animateScrollBy(x) }; true }
+            scrollToIndex { i -> scope.launch { state.scrollToItem(i) }; true }
+        }
+        .pointerInput(swipes, row) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                // Touching a gliding row stops it, and isn't a tap on the poster that was passing.
+                if (state.isScrollInProgress) { row.halt(); down.consume() }
+                awaitPointerEvent(PointerEventPass.Main)
+                swipes.touched = row
+            }
+        }
+        .overscroll(stretch)
+}

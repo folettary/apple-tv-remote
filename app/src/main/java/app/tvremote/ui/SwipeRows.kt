@@ -17,8 +17,8 @@ import androidx.compose.ui.unit.Velocity
 import kotlin.math.abs
 
 /*
- * Sideways rows inside swipeable pages (My List's All / Shows / Movies, Discover / Coming soon,
- * the remotes). Two rules keep a row's swipe from turning the page:
+ * Sideways rows inside the remotes' swipeable pages, where the touchpad must see touches first
+ * (My List and Discover use PageSwipes.kt). Two rules keep a row's swipe from turning the page:
  *
  *  1. A row keeps every sideways swipe that starts on it ([keepsSideSwipes]). At either end of
  *     the row the swipe just stops there; it never spills over into the next page, and neither
