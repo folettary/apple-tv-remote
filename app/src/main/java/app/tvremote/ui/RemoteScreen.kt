@@ -79,23 +79,33 @@ import kotlin.math.hypot
  */
 @Composable
 fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = Modifier) {
+    val pad = padState(hub, PadKind.REMOTE)
+    // While the whole room is off, the inputs and buttons step away and the pad takes their room;
+    // they rise back into view as it turns on. The quick remote keeps its buttons.
+    val away = !compact && controlsAway(hub, pad, PadKind.REMOTE)
+    val gap = if (compact) 14.dp else 18.dp
     Column(
         (if (compact) modifier.fillMaxWidth() else modifier.fillMaxSize())
             .padding(horizontal = 20.dp, vertical = if (compact) 16.dp else 12.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 14.dp else 18.dp),
     ) {
-        Header(hub, compact)
-        SourceBar(hub)
+        Header(hub, compact, away)
+        SourceBar(hub, away, gap)
+        Spacer(Modifier.height(gap))
         // Now Playing, the Starting card and the device's state live inside the pad, so the pad
         // never shrinks for them (the quick remote's smaller pad too).
         Touchpad(
             hub, PadKind.REMOTE,
             if (compact) Modifier.fillMaxWidth().aspectRatio(1.45f)
             else Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp),
-            compact = compact,
+            compact = compact, state = pad,
         )
-        if (!compact) DeviceKeys(hub)
-        Controls(hub, if (compact) 60.dp else 68.dp)
+        ArriveBlock(away) {
+            val a = List(6) { arrival(it, 6) }
+            Column(Modifier.padding(top = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+                if (!compact) DeviceKeys(hub, a[0])
+                Controls(hub, if (compact) 60.dp else 68.dp, a.drop(1))
+            }
+        }
     }
 }
 
@@ -106,7 +116,7 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
  * Apple TV or Google TV page, so those remotes stay exactly as they are.
  */
 @Composable
-private fun DeviceKeys(hub: DeviceHub) {
+private fun DeviceKeys(hub: DeviceHub, modifier: Modifier = Modifier) {
     val activeId by hub.activeTvId.collectAsState()
     val st = remember(activeId) { hub.smart.takeIf { hub.isSmart } } ?: return
     val keys: List<Triple<androidx.compose.ui.graphics.vector.ImageVector, String, String?>> = when (st) {
@@ -124,7 +134,7 @@ private fun DeviceKeys(hub: DeviceHub) {
         else -> return
     }
     var typing by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
         keys.forEach { (icon, label, key) ->
             RemoteButton(icon, label, size = 46.dp) { if (key != null) hub.tvKey(key) else typing = true }
         }
@@ -513,7 +523,7 @@ private fun clockText(ms: Long): String {
 // ----------------------------------------------------------------------------- header
 
 @Composable
-private fun Header(hub: DeviceHub, compact: Boolean) {
+private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false) {
     val activeId by hub.activeTvId.collectAsState()
     val isOn by hub.activeOn.collectAsState()
     val smartTv = hub.smart
@@ -546,8 +556,12 @@ private fun Header(hub: DeviceHub, compact: Boolean) {
             Row(Modifier.weight(1f).keepsSideSwipes(chipScroll).horizontalScroll(chipScroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
             Spacer(Modifier.width(8.dp))
             NowPlayingButton(hub)
-            AppsButton(hub); Spacer(Modifier.width(8.dp))
-            PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
+            AppsButton(hub)
+            // While the room is off the pad is the power button, so this one steps aside.
+            AwayPower(away) {
+                Spacer(Modifier.width(8.dp))
+                PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
+            }
         }
         return
     }
@@ -868,10 +882,42 @@ internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
 val INPUTS = listOf("HDMI1", "HDMI2", "HDMI3", "HDMI4")
 
 @Composable
-private fun SourceBar(hub: DeviceHub) {
+private fun SourceBar(hub: DeviceHub, away: Boolean, gap: Dp) {
     val changes by hub.prefs.changes.collectAsState()
     val inputs = remember(changes, hub.activeTvId.collectAsState().value) { hub.roomInputs() }
-    if (inputs.isNotEmpty()) InputBar(hub, inputs)
+    if (inputs.isNotEmpty()) AwayBar(away) { Column { Spacer(Modifier.height(gap)); InputBar(hub, inputs) } }
+}
+
+/** The input bar steps away while the room is off: it fades and folds up into the status row, and comes back down. */
+@Composable
+internal fun AwayBar(away: Boolean, content: @Composable () -> Unit) {
+    val motionOn = rememberMotionOn()
+    androidx.compose.animation.AnimatedVisibility(
+        !away,
+        enter = if (!motionOn) androidx.compose.animation.EnterTransition.None else
+            androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(420, easing = Motion.Glide), expandFrom = Alignment.Top) +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(300, delayMillis = 100)),
+        exit = if (!motionOn) androidx.compose.animation.ExitTransition.None else
+            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200, delayMillis = 100)) +
+                androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(380, delayMillis = 240, easing = Motion.Glide), shrinkTowards = Alignment.Top),
+        label = "awayBar",
+    ) { content() }
+}
+
+/** The status row's power button, fading out sideways while the room is off. */
+@Composable
+internal fun AwayPower(away: Boolean, content: @Composable () -> Unit) {
+    val motionOn = rememberMotionOn()
+    androidx.compose.animation.AnimatedVisibility(
+        !away,
+        enter = if (!motionOn) androidx.compose.animation.EnterTransition.None else
+            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(300, delayMillis = 150)) +
+                androidx.compose.animation.expandHorizontally(androidx.compose.animation.core.tween(380, easing = Motion.Glide), expandFrom = Alignment.Start),
+        exit = if (!motionOn) androidx.compose.animation.ExitTransition.None else
+            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)) +
+                androidx.compose.animation.shrinkHorizontally(androidx.compose.animation.core.tween(380, delayMillis = 150, easing = Motion.Glide), shrinkTowards = Alignment.Start),
+        label = "awayPower",
+    ) { Row(verticalAlignment = Alignment.CenterVertically) { content() } }
 }
 
 /**
@@ -950,7 +996,7 @@ private const val TRAIL_MS = 220L
 private val TrailBlue = Color(0xFF5AB0FF)
 
 @Composable
-internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact: Boolean = false) {
+internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact: Boolean = false, state: PadState = padState(hub, kind)) {
     val haptics = hub.prefs.haptics
     fun tick() { if (haptics) Haptics.tick() }
     var touch by remember { mutableStateOf<Offset?>(null) }
@@ -992,7 +1038,6 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         scope.launch { ring.snapTo(0f); ring.animateTo(1f, androidx.compose.animation.core.tween(560, easing = Motion.Glide)) }
     }
 
-    val state = padState(hub, kind)
     val current by androidx.compose.runtime.rememberUpdatedState(state)
     // What's playing glows softly around the pad in the art's own colors (dimmer while paused).
     val playing = state as? PadState.Playing
@@ -1343,7 +1388,8 @@ private fun androidx.compose.foundation.layout.BoxScope.TubeLight(off: Boolean, 
 // ---------------------------------------------------------------------------- buttons
 
 @Composable
-private fun Controls(hub: DeviceHub, size: Dp) {
+private fun Controls(hub: DeviceHub, size: Dp, arrive: List<Modifier> = emptyList()) {
+    fun at(i: Int) = arrive.getOrElse(i) { Modifier }
     val sonosMuted by hub.sonos.muted.collectAsState()
     val activeId by hub.activeTvId.collectAsState()
     // Any room with a Sonos shows its mute state (hub.sonos is the active room's).
@@ -1351,25 +1397,31 @@ private fun Controls(hub: DeviceHub, size: Dp) {
     val gap = 14.dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-            RemoteButton(AppIcons.ArrowBackIos, "Back", size = size, onLongClick = { hub.press(AtvButton.HOME) }) {
-                hub.press(AtvButton.MENU)
+            Box(at(0)) {
+                RemoteButton(AppIcons.ArrowBackIos, "Back", size = size, onLongClick = { hub.press(AtvButton.HOME) }) {
+                    hub.press(AtvButton.MENU)
+                }
             }
-            PlayPauseButton(size, hub) { hub.playPause() }
+            Box(at(2)) { PlayPauseButton(size, hub) { hub.playPause() } }
         }
         Spacer(Modifier.width(gap + 6.dp))
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-            RemoteButton(AppIcons.Tv, "Home", size = size, onLongClick = { hub.longPress(AtvButton.HOME) }) {
-                hub.press(AtvButton.HOME)
+            Box(at(1)) {
+                RemoteButton(AppIcons.Tv, "Home", size = size, onLongClick = { hub.longPress(AtvButton.HOME) }) {
+                    hub.press(AtvButton.HOME)
+                }
             }
-            RemoteButton(
-                if (muted) AppIcons.VolumeOff else AppIcons.VolumeUp,
-                if (muted) "Unmute" else "Mute",
-                size = size,
-                tint = if (muted) Palette.Red else Palette.Text,
-            ) { hub.toggleMute() }
+            Box(at(3)) {
+                RemoteButton(
+                    if (muted) AppIcons.VolumeOff else AppIcons.VolumeUp,
+                    if (muted) "Unmute" else "Mute",
+                    size = size,
+                    tint = if (muted) Palette.Red else Palette.Text,
+                ) { hub.toggleMute() }
+            }
         }
         Spacer(Modifier.width(gap + 6.dp))
-        VolumeRocker(hub, width = size, height = size * 2 + gap)
+        Box(at(4)) { VolumeRocker(hub, width = size, height = size * 2 + gap) }
     }
 }
 

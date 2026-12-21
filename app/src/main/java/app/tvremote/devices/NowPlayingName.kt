@@ -16,6 +16,10 @@ internal data class NowPlayingName(
     val artworkUrl: String?,
     val wideArtUrl: String?,
     val savedAt: Long,
+    /** Where it was when saved (saved about every 30 s while it plays), for "18 min left". */
+    val positionMs: Long? = null,
+    /** A live channel: nothing to go back to. */
+    val live: Boolean = false,
 ) {
     fun encode(): String = JSONObject().apply {
         put("device", device); put("title", title); put("savedAt", savedAt)
@@ -24,11 +28,29 @@ internal data class NowPlayingName(
         durationMs?.let { put("durationMs", it) }
         artworkUrl?.let { put("artworkUrl", it) }
         wideArtUrl?.let { put("wideArtUrl", it) }
+        positionMs?.let { put("positionMs", it) }
+        if (live) put("live", true)
     }.toString()
 
+    /** "S2 E7" from a subtitle like "S2 E7 · Chikhai Bardo", or null. */
+    val episode: Pair<Int, Int>? get() = subtitle?.let { EPISODE.find(it) }?.let { m ->
+        m.groupValues[1].toInt() to m.groupValues[2].toInt()
+    }
+
+    /** What's left of it in minutes when the length and position are known ("18 min left"). */
+    val minutesLeft: Long? get() {
+        val d = durationMs?.takeIf { it > 0 } ?: return null
+        val p = positionMs ?: return null
+        if (live || p >= d) return null
+        return ((d - p) / 60_000L).coerceAtLeast(1)
+    }
+
     companion object {
+        private val EPISODE = Regex("""^S(\d+)\s*E(\d+)""")
+
         fun of(n: DeviceHub.NowPlaying, now: Long = System.currentTimeMillis()) = NowPlayingName(
             n.device, n.app, n.title.orEmpty(), n.subtitle, n.durationMs, n.artworkUrl, n.wideArtUrl, now,
+            positionMs = n.positionNow(now), live = n.live,
         )
 
         fun decode(s: String): NowPlayingName? = runCatching {
@@ -38,6 +60,8 @@ internal data class NowPlayingName(
                 o.getString("device"), opt("app"), o.getString("title"), opt("subtitle"),
                 if (o.has("durationMs")) o.getLong("durationMs") else null,
                 opt("artworkUrl"), opt("wideArtUrl"), o.getLong("savedAt"),
+                positionMs = if (o.has("positionMs")) o.getLong("positionMs") else null,
+                live = o.optBoolean("live", false),
             )
         }.getOrNull()
     }

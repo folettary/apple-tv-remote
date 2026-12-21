@@ -108,10 +108,12 @@ private fun EmptyRoom(hub: DeviceHub) {
 fun TvRemoteScreen(hub: DeviceHub) {
     val isOn by hub.activeOn.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
+    val pad = padState(hub, PadKind.TV)
+    // While the TV is off its inputs and buttons step away and the pad takes their room; they
+    // rise back into view as it turns on (the same as every remote).
+    val away = controlsAway(hub, pad, PadKind.TV)
+    val gap = 18.dp
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
         // Status row: this TV's state and its own power (the TV only), sliding in with the page.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f)) {
@@ -121,46 +123,61 @@ fun TvRemoteScreen(hub: DeviceHub) {
                 if (state != null) DeviceStatusChip(hub, st?.kindName ?: "TV", state)
                 else DeviceChip("TV", Palette.TextDim, "Not set up")
             }
-            PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn the TV off") { hub.tvPower(false) } else hub.tvPower(true) }
+            AwayPower(away) {
+                PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn the TV off") { hub.tvPower(false) } else hub.tvPower(true) }
+            }
         }
 
         // The same input bar as the Apple TV remote, with the TV's own Input menu pinned at the end.
         // (A Fire TV can't change the TV's input, so it has no bar.)
-        if (!hub.tvIsFire) InputBar(
-            hub,
-            remember(changes) { hub.roomInputs() },
-        ) { if (!hub.tvIsRoku) InputMenuButton { hub.tvKey("KEY_SOURCE") } }
+        if (!hub.tvIsFire) AwayBar(away) {
+            Column {
+                Spacer(Modifier.height(gap))
+                InputBar(
+                    hub,
+                    remember(changes) { hub.roomInputs() },
+                ) { if (!hub.tvIsRoku) InputMenuButton { hub.tvKey("KEY_SOURCE") } }
+            }
+        }
+        Spacer(Modifier.height(gap))
 
         // The pad, as on every remote; here its sides are the arrow keys and the middle is OK.
-        Touchpad(hub, PadKind.TV, Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp))
+        Touchpad(hub, PadKind.TV, Modifier.fillMaxWidth().weight(1f).heightIn(min = 220.dp), state = pad)
 
-        // The TV's own extra keys, where the Roku keeps ✱ and replay.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
-            RemoteButton(AppIcons.Settings, "Settings", size = 46.dp) { hub.tvKey("KEY_MENU") }
-            RemoteButton(AppIcons.FastRewind, "Rewind", size = 46.dp) { hub.tvKey("KEY_REWIND") }
-            RemoteButton(AppIcons.FastForward, "Fast forward", size = 46.dp) { hub.tvKey("KEY_FF") }
-        }
+        ArriveBlock(away) {
+            val a = List(7) { arrival(it, 7) }
+            Column(Modifier.padding(top = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+                // The TV's own extra keys, where the Roku keeps ✱ and replay.
+                Row(a[0].fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
+                    RemoteButton(AppIcons.Settings, "Settings", size = 46.dp) { hub.tvKey("KEY_MENU") }
+                    RemoteButton(AppIcons.FastRewind, "Rewind", size = 46.dp) { hub.tvKey("KEY_REWIND") }
+                    RemoteButton(AppIcons.FastForward, "Fast forward", size = 46.dp) { hub.tvKey("KEY_FF") }
+                }
 
-        // The same controls as the other remotes: Back / Play-Pause, Home / Mute, VOL, and CH.
-        val size = 64.dp
-        val gap = 14.dp
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                RemoteButton(AppIcons.ArrowBackIos, "Back", size = size, onLongClick = { hub.tvKey("KEY_EXIT") }) { hub.tvKey("KEY_RETURN") }
-                RemoteButtonContent("Play/Pause", size, onClick = { hub.tvKey("KEY_PLAY") }, onLongClick = { hub.tvKey("KEY_PAUSE") }) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(AppIcons.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(22.dp))
-                        Icon(AppIcons.Pause, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
+                // The same controls as the other remotes: Back / Play-Pause, Home / Mute, VOL, and CH.
+                val size = 64.dp
+                val keyGap = 14.dp
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                    Column(verticalArrangement = Arrangement.spacedBy(keyGap)) {
+                        Box(a[1]) { RemoteButton(AppIcons.ArrowBackIos, "Back", size = size, onLongClick = { hub.tvKey("KEY_EXIT") }) { hub.tvKey("KEY_RETURN") } }
+                        Box(a[3]) {
+                            RemoteButtonContent("Play/Pause", size, onClick = { hub.tvKey("KEY_PLAY") }, onLongClick = { hub.tvKey("KEY_PAUSE") }) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(AppIcons.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(22.dp))
+                                    Icon(AppIcons.Pause, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
                     }
+                    Column(verticalArrangement = Arrangement.spacedBy(keyGap)) {
+                        Box(a[2]) { RemoteButton(AppIcons.Home, "Home", size = size) { hub.tvKey("KEY_HOME") } }
+                        Box(a[4]) { RemoteButton(AppIcons.VolumeOff, "Mute", size = size) { hub.toggleMute() } }
+                    }
+                    Box(a[5]) { Rocker("VOL", { hub.tvVolume(+1) }, { hub.tvVolume(-1) }, width = size, height = size * 2 + keyGap) }
+                    // A Fire TV has no channels (the keys do nothing there), so no channel rocker.
+                    if (!hub.tvIsFire) Box(a[6]) { Rocker("CH", { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") }, width = size, height = size * 2 + keyGap) }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                RemoteButton(AppIcons.Home, "Home", size = size) { hub.tvKey("KEY_HOME") }
-                RemoteButton(AppIcons.VolumeOff, "Mute", size = size) { hub.toggleMute() }
-            }
-            Rocker("VOL", { hub.tvVolume(+1) }, { hub.tvVolume(-1) }, width = size, height = size * 2 + gap)
-            // A Fire TV has no channels (the keys do nothing there), so no channel rocker.
-            if (!hub.tvIsFire) Rocker("CH", { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") }, width = size, height = size * 2 + gap)
         }
     }
 }
