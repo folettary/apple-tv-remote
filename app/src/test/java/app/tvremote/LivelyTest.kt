@@ -65,12 +65,14 @@ class LivelyTest {
         assertTrue(shows("Which room?"))
         compose.mainClock.autoAdvance = false
         open = null
+        compose.waitForIdle() // the change reaches the screen on the next frame; the clock below plays it
         compose.mainClock.advanceTimeBy(100)
         assertTrue("still there while it slides away", shows("Which room?"))
         compose.mainClock.advanceTimeBy(400)
         assertTrue("gone once it has", !shows("Which room?"))
         // Opened again with something else: the new one, not the old.
         open = "Which app?"
+        compose.waitForIdle() // the change reaches the screen on the next frame; the clock below plays it
         compose.mainClock.advanceTimeBy(100)
         assertTrue(shows("Which app?") && !shows("Which room?"))
     }
