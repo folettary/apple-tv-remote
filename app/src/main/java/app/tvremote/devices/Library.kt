@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -349,7 +350,7 @@ class Library(context: Context, private val hub: DeviceHub) {
         // Seen arriving: it wasn't watchable on your apps last time, and now it is.
         if (before != null && !watchable(before) && watchable(a)) {
             val now = System.currentTimeMillis()
-            save(_items.value.map { if (it.id == t.id) it.copy(readyAt = now) else it })
+            saveWith { l -> l.map { if (it.id == t.id) it.copy(readyAt = now) else it } }
         }
         if (before != a) {
             movieSnaps[t.id] = a
@@ -376,7 +377,7 @@ class Library(context: Context, private val hub: DeviceHub) {
         }
         val checkedAt = if (checked != null) now else t.theatersCheckedAt
         if (runtime == t.runtime && since == t.theatersSince && checkedAt == t.theatersCheckedAt) return
-        save(_items.value.map { if (it.id == t.id) it.copy(runtime = runtime, theatersSince = since, theatersCheckedAt = checkedAt) else it })
+        saveWith { l -> l.map { if (it.id == t.id) it.copy(runtime = runtime, theatersSince = since, theatersCheckedAt = checkedAt) else it } }
     }
 
     private fun load(): List<SavedTitle> =
@@ -384,6 +385,15 @@ class Library(context: Context, private val hub: DeviceHub) {
 
     private fun save(list: List<SavedTitle>) {
         _items.value = list
+        sp.edit().putString("items", json.encodeToString(list)).apply()
+    }
+
+    /**
+     * Changes the saved list from whatever it is at that moment (compare-and-set), so a change made
+     * off the main thread never writes back an older list over one you just made (a watched mark).
+     */
+    private fun saveWith(change: (List<SavedTitle>) -> List<SavedTitle>) {
+        val list = _items.updateAndGet(change)
         sp.edit().putString("items", json.encodeToString(list)).apply()
     }
 
@@ -543,14 +553,14 @@ class Library(context: Context, private val hub: DeviceHub) {
     fun setWatched(alias: String, keys: Collection<String>, watched: Boolean) {
         val id = byId(alias)?.id ?: alias
         val now = System.currentTimeMillis()
-        save(
-            _items.value.map {
+        saveWith { l ->
+            l.map {
                 if (it.id != id) it else it.copy(
                     watched = if (watched) it.watched + keys else it.watched - keys.toSet(),
                     lastWatchedAt = if (watched) now else it.lastWatchedAt,
                 )
-            },
-        )
+            }
+        }
     }
 
     /**
