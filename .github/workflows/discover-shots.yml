@@ -2,12 +2,17 @@ name: Discover shots (audit only)
 on:
   push:
     branches: [claude/discover-shots-1797840882]
-  workflow_dispatch:
 jobs:
-  shots:
+  channel:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [claude/discover-shots-1797840882, main]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -17,14 +22,8 @@ jobs:
         with:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-android-all-14
-      - name: Live audit
-        env:
-          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
-        run: ./gradlew :core:test --tests '*DiscoverUxLiveAudit*' --rerun-tasks; cat core/build/discover-ux.txt || true
-      - name: Shots
+      - name: channelShow x3
         env:
           TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
         run: |
-          ./gradlew :app:testDebugUnitTest --tests '*DiscoverShotsTest*' > out.txt 2>&1 || echo "GRADLE FAILED"
-          grep -E "IMG |SHOT|FAILED|Exception" out.txt || true
-          tail -40 out.txt
+          for i in 1 2 3; do ./gradlew :app:testDebugUnitTest --tests '*LoadingJumpTest.channelShow*' --rerun-tasks > out$i.txt 2>&1 && echo "RUN $i PASS" || echo "RUN $i FAIL"; grep -E "JUMP|AppNotIdle" out$i.txt | cut -c1-300; done
