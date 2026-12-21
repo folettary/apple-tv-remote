@@ -1,6 +1,7 @@
 package app.tvremote.core.firetv
 
 import app.tvremote.core.adb.AdbConnection
+import app.tvremote.core.adb.AdbFault
 import app.tvremote.core.adb.AdbConnection.Companion.AUTH
 import app.tvremote.core.adb.AdbConnection.Companion.CLSE
 import app.tvremote.core.adb.AdbConnection.Companion.CNXN
@@ -173,6 +174,22 @@ class FakeFireTvTest {
         val tv = FakeAdbd(allowNewKeys = true) { "" }
         assertFailsWith<AdbNotAllowedException> { AdbConnection("127.0.0.1", key, tv.port).use { it.connect(allowPrompt = false) } }
         assertEquals(0, tv.prompts)
+    }
+
+    @Test
+    fun saysWhyItCantBeReached() {
+        fun fault(port: Int) = AdbFault.of(assertFailsWith<java.io.IOException> { AdbConnection("127.0.0.1", key, port).use { it.connect(timeoutMs = 400) } })
+        val closed = ServerSocket(0).use { it.localPort }
+        assertEquals(AdbFault.REFUSED, fault(closed))
+        // Takes the connection, then never says a word.
+        ServerSocket(0).use { assertEquals(AdbFault.STUCK, fault(it.localPort)) }
+        // Takes the connection and hangs up.
+        ServerSocket(0).use { s ->
+            thread(isDaemon = true) { runCatching { s.accept().use { c -> c.getInputStream().read(ByteArray(64)) } } }
+            assertEquals(AdbFault.STUCK, fault(s.localPort))
+        }
+        assertEquals(AdbFault.SILENT, AdbFault.of(java.net.SocketTimeoutException("failed to connect to /10.0.0.9 (port 5555) after 3500ms")))
+        assertEquals(AdbFault.REFUSED, AdbFault.of(java.net.ConnectException("failed to connect to /10.0.0.9 (port 5555): connect failed: ECONNREFUSED (Connection refused)")))
     }
 
     @Test

@@ -2,6 +2,7 @@ package app.tvremote.devices
 
 import app.tvremote.BuildConfig
 import app.tvremote.core.adb.AdbConnection
+import app.tvremote.core.adb.AdbFault
 import app.tvremote.core.adb.AdbNotAllowedException
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.firetv.FireTv
@@ -81,6 +82,8 @@ class FireTvLink(
 
     /** Last connection problem, for Settings. */
     @Volatile var lastError: String? = null; private set
+    /** What to do about it, in plain words, while it can't be reached (null: nothing known). */
+    @Volatile var whyOffline: String? = null; private set
     /** The Fire TV no longer accepts this phone (approve it again from Settings). */
     @Volatile var notAllowed = false; private set
 
@@ -96,7 +99,7 @@ class FireTvLink(
             if (changed) {
                 conn?.close(); conn = null
                 _isOn.value = null; _app.value = null; frontPackage = null; installed = null
-                notAllowed = false
+                notAllowed = false; whyOffline = null; lastError = null
             }
             if (v == null) _status.value = LinkStatus.NOT_SET_UP
             else if (changed) _status.value = LinkStatus.OFFLINE
@@ -121,16 +124,25 @@ class FireTvLink(
         val c = try {
             open(e.ip)
         } catch (na: AdbNotAllowedException) {
-            notAllowed = true
-            fail("It no longer allows this phone")
-            throw IOException("${e.name}'s Fire TV no longer allows this phone. In Settings > Rooms > ${e.name}, tap Approve again.", na)
+            // The router may have given this address to another Fire TV: look for ours before asking you to approve.
+            val moved = relocate().ip
+            if (moved != null) try { open(moved) } catch (io: IOException) { _isOn.value = false; fail(io.message); throw io }
+            else {
+                notAllowed = true
+                fail("It no longer allows this phone")
+                throw IOException("${e.name}'s Fire TV no longer allows this phone. In Settings > Rooms > ${e.name}, tap Approve again.", na)
+            }
         } catch (io: IOException) {
             // The router may have given it a new address: look for it by its serial number.
-            val moved = relocate()
+            val search = relocate()
+            val moved = search.ip
             if (moved == null) {
                 _isOn.value = false
+                val why = whyUnreachable(AdbFault.of(io), e.ip, search.refusedBy)
+                note("can't reach it at ${e.ip}: ${io.message}; others with ADB that don't know this phone: ${search.refusedBy.ifEmpty { listOf("none") }}")
+                whyOffline = why
                 fail(io.message)
-                throw IOException("Couldn't reach the Fire TV in ${e.name}. Is it plugged in and on Wi-Fi, with ADB debugging on?", io)
+                throw IOException(why, io)
             }
             try { open(moved) } catch (io2: IOException) { _isOn.value = false; fail(io2.message); throw io2 }
         }
@@ -138,6 +150,7 @@ class FireTvLink(
         notAllowed = false
         backoffMs = 3000L
         lastError = null
+        whyOffline = null
         _status.value = LinkStatus.CONNECTED
         c
     }
@@ -171,22 +184,27 @@ class FireTvLink(
      * Finds the Fire TV again after the router hands it a new address: anything on the Wi-Fi with
      * ADB open that already knows this phone's key (no prompt is ever shown) and has the same serial.
      */
-    private suspend fun relocate(): String? {
-        val e = entry ?: return null
-        val serial = e.serial ?: return null
+    private suspend fun relocate(): Search {
+        val e = entry ?: return Search(null)
+        val serial = e.serial ?: return Search(null)
+        val refusedBy = mutableListOf<String>()
         val hosts = runCatching { discovery.scanPort(5555) }.getOrDefault(emptyList()).filter { it != e.ip }
         for (h in hosts) {
             val s = withContext(Dispatchers.IO) {
-                runCatching { AdbConnection(h, prefs.adbKey).use { c -> c.connect(2500, allowPrompt = false); c.shell("getprop ro.serialno", 3000).trim() } }.getOrNull()
+                runCatching { AdbConnection(h, prefs.adbKey).use { c -> c.connect(2500, allowPrompt = false); c.shell("getprop ro.serialno", 3000).trim() } }
+                    .onFailure { if (it is AdbNotAllowedException) refusedBy += h }.getOrNull()
             }
             if (s == serial) {
                 prefs.updateTv(e.id) { it.copy(ip = h) }
                 entry = e.copy(ip = h)
-                return h
+                return Search(h)
             }
         }
-        return null
+        return Search(null, refusedBy)
     }
+
+    /** Where the Fire TV was found ([ip]), or else the addresses with ADB on that don't know this phone. */
+    private class Search(val ip: String?, val refusedBy: List<String> = emptyList())
 
     /**
      * Runs [command] on the connection; if that connection turns out dead, once more on a fresh one.
@@ -469,7 +487,7 @@ class FireTvLink(
         val e = entry ?: throw NotSetUpException("The Fire TV")
         try { connection() } catch (io: IOException) {
             if (notAllowed) throw io
-            throw IOException("The Fire TV in ${e.name} isn't answering. Check that it's plugged in (not into the TV's USB port) and on Wi-Fi.", io)
+            throw IOException(whyOffline ?: "The Fire TV in ${e.name} isn't answering. Check that it's plugged in (not into the TV's USB port) and on Wi-Fi.", io)
         }
         // Waking the Fire TV turns the TV on and switches it to the Fire TV over HDMI-CEC.
         key(FtvKey.WAKEUP)
@@ -503,6 +521,14 @@ class FireTvLink(
     override suspend fun refreshState() { refresh() }
 
     companion object {
+        /** Why the Fire TV at [ip] can't be reached, and what to do about it. The pad shows at most 4 lines: keep each under 150 characters. */
+        internal fun whyUnreachable(fault: AdbFault, ip: String, refusedBy: List<String>): String = when {
+            refusedBy.isNotEmpty() -> "A Fire TV at ${refusedBy.first()} doesn't know this phone. If it's this one, run Setup guide in Settings > Rooms > Advanced."
+            fault == AdbFault.REFUSED -> "ADB debugging is off at $ip. On the Fire TV: Settings > My Fire TV > Developer options, then turn on ADB debugging."
+            fault == AdbFault.STUCK -> "It's on the Wi-Fi, but it isn't taking the connection. Restart it: Settings > My Fire TV > Restart."
+            else -> "Nothing answered at $ip. Check that the Fire TV is plugged in, on this phone's Wi-Fi, and has ADB debugging on."
+        }
+
         const val VOLUME_OFF = "This TV doesn't take volume from the Fire TV, so use the TV's own remote for volume. " +
             "You can test it again in Settings > Rooms."
 

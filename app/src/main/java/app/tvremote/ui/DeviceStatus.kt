@@ -151,7 +151,7 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
                 note = if (fire && hub.fireTv.entry?.cecPowerOff == false) "This TV stays on when the Fire TV sleeps. Turn it off with its own remote." else null,
             )
             // A sleeping Fire TV still answers, so silence means a real problem.
-            fire -> cantReach("Fire TV")
+            fire -> cantReach("Fire TV", hub.fireTv.whyOffline)
             google -> DeviceState(
                 Tone.OFF, "Off",
                 why = "The TV is fully off, so it isn't on the network. To let the app turn it on, turn on network standby on the TV (often Settings > System > Power, called Wake on Wi-Fi or Network standby).",
@@ -188,9 +188,9 @@ fun panelStateNow(hub: DeviceHub): DeviceState? {
 fun roomStateNow(hub: DeviceHub): DeviceState? =
     panelStateNow(hub) ?: (if (hub.hasTv) (if (hub.smart != null) smartStateNow(hub) else samsungStateNow(hub)) else null) ?: appleTvStateNow(hub)
 
-private fun cantReach(what: String) = DeviceState(
+private fun cantReach(what: String, known: String? = null) = DeviceState(
     Tone.PROBLEM, "Can't reach",
-    why = "The $what didn't answer. Check that it's plugged in and on this Wi-Fi. If its address changed, the app looks for it again on its own.",
+    why = known ?: "The $what didn't answer. Check that it's plugged in and on this Wi-Fi. If its address changed, the app looks for it again on its own.",
 )
 
 /**
