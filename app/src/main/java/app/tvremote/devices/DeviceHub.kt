@@ -2638,13 +2638,34 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * those apps (service ids from your apps, empty = all of them).
      */
     suspend fun browse(mode: String, type: String, genre: app.tvremote.core.search.Genre?, more: Boolean = false, fresh: Boolean = false, apps: Set<String> = emptySet()): List<SearchHit> = browseLock.withLock {
+        browseLocked(mode, type, genre, more, fresh, apps)
+    }
+
+    private suspend fun browseLocked(mode: String, type: String, genre: app.tvremote.core.search.Genre?, more: Boolean, fresh: Boolean, apps: Set<String>): List<SearchHit> {
+        // Coming soon, All: exactly the Shows list plus the Movies list, by date. Paging both
+        // together by popularity left out movies that the Movies filter shows.
+        if (mode == "soon" && type == "all") {
+            val (shows, movies) = coroutineScope {
+                val tv = async { browseLocked(mode, "tv", genre, more, fresh, apps) }
+                val mv = async { browseLocked(mode, "movie", genre, more, fresh, apps) }
+                tv.await() to mv.await()
+            }
+            val all = (shows + movies).distinctBy { it.show.id }.sortedBy { it.releaseDate }
+            val key = browseKey(mode, type, genre, apps)
+            browseLists[key] = BrowseList(System.currentTimeMillis()).apply {
+                hits += all; all.forEach { seen += it.show.id }
+                done = browseHasMore(mode, "tv", genre, apps).not() && browseHasMore(mode, "movie", genre, apps).not()
+            }
+            if (all.isNotEmpty()) kotlinx.coroutines.withContext(Dispatchers.IO) { saveBrowse(key, all) }
+            return all
+        }
         val t = tmdb ?: throw IOException("Browsing needs the free TMDB key.")
         val key = browseKey(mode, type, genre, apps)
         // Swiped down: start the list over from TMDB.
         if (fresh) browseLists.remove(key)
         var list = browseLists[key]?.takeIf { System.currentTimeMillis() - it.at < 3 * 3600_000L }
         if (list == null) { list = BrowseList(System.currentTimeMillis()); browseLists[key] = list }
-        if (list.hits.isNotEmpty() && !more) return@withLock list.hits.toList()
+        if (list.hits.isNotEmpty() && !more) return list.hits.toList()
         // Keep loading batches until there's a screenful of new titles (or nothing left).
         val before = list.hits.size
         var tries = 0
@@ -2656,7 +2677,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             hits.forEach { h -> if (list.seen.add(h.show.id)) list.hits += h }
         }
         if (before == 0 && list.hits.isNotEmpty()) list.hits.toList().let { first -> kotlinx.coroutines.withContext(Dispatchers.IO) { saveBrowse(key, first) } }
-        list.hits.toList()
+        return list.hits.toList()
     }
 
     // Discover and Coming soon as they last looked, kept on the phone, so the pages draw at once
@@ -2711,7 +2732,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Whether the list for these filters has more to load. */
     fun browseHasMore(mode: String, type: String, genre: app.tvremote.core.search.Genre?, apps: Set<String> = emptySet()): Boolean =
-        browseLists[browseKey(mode, type, genre, apps)]?.done != true
+        if (mode == "soon" && type == "all") browseHasMore(mode, "tv", genre, apps) || browseHasMore(mode, "movie", genre, apps)
+        else browseLists[browseKey(mode, type, genre, apps)]?.done != true
 
     // When each series' latest season began and its next one premieres (see Tmdb.seasonDates), kept
     // for the session: Newest and Coming soon ask for the same shows again as you scroll.
