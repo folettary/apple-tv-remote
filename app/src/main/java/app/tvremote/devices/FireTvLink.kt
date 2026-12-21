@@ -533,7 +533,7 @@ class FireTvLink(
             refusedBy.isNotEmpty() -> "A Fire TV at ${refusedBy.first()} doesn't know this phone. If it's this one, run Setup guide in Settings > Rooms > Advanced."
             fault == AdbFault.REFUSED -> "ADB debugging is off at $ip. On the Fire TV: Settings > My Fire TV > Developer options, then turn on ADB debugging."
             fault == AdbFault.STUCK -> "It's on the Wi-Fi, but it isn't taking the connection. Restart it: Settings > My Fire TV > Restart."
-            else -> "Nothing answered at $ip. Check that the Fire TV is plugged in, on this phone's Wi-Fi, and has ADB debugging on."
+            else -> "Nothing answered at $ip. Check that the Fire TV is on this phone's Wi-Fi, then restart it: Settings > My Fire TV > Restart."
         }
 
         const val VOLUME_OFF = "This TV doesn't take volume from the Fire TV, so use the TV's own remote for volume. " +
