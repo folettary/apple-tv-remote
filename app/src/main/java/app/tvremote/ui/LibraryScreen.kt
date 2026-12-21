@@ -515,7 +515,9 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 // one strip under the art for the thing that matters, one short line underneath.
                 // The header says how many; past three, its chevron opens the whole section.
                 for (sec in sections) {
-                    item(key = "header-${sec.key}") {
+                    // Headers stay unkeyed: a section that turns up above (Continue watching once a
+                    // show is started) then pushes the page down instead of being scrolled past.
+                    item {
                         Header(sec.title, count = sec.titles.size, onMore = if (sec.titles.size > 3) ({ seeAll = "$page:${sec.key}" }) else null)
                     }
                     // On the Movies page Ready to watch is its only playable section, so it stays a grid.
@@ -641,17 +643,20 @@ private fun Header(text: String, quiet: Boolean = false, count: Int? = null, onM
             .then(if (onMore != null) Modifier.clickable(onClick = onMore) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(width = 4.dp, height = if (quiet) 14.dp else 18.dp).clip(Corners.Pill)
-            .background(if (quiet) Palette.SurfaceHighest else Palette.Accent))
-        Spacer(Modifier.width(10.dp))
-        if (quiet) Text(title, style = QuietSectionTitle, color = Palette.TextDim)
-        else Text(title, style = HeaderTitle, color = Palette.Text, modifier = Modifier.weight(1f, fill = false))
-        if (!quiet && count != null) {
-            Spacer(Modifier.width(8.dp))
-            Text("$count", style = CaptionStrong, color = Palette.TextDim, maxLines = 1, softWrap = false)
+        // The title and its count take the row; the chevron keeps its own room at the end.
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(width = 4.dp, height = if (quiet) 14.dp else 18.dp).clip(Corners.Pill)
+                .background(if (quiet) Palette.SurfaceHighest else Palette.Accent))
+            Spacer(Modifier.width(10.dp))
+            if (quiet) Text(title, style = QuietSectionTitle, color = Palette.TextDim)
+            else Text(title, style = HeaderTitle, color = Palette.Text, modifier = Modifier.weight(1f, fill = false))
+            if (!quiet && count != null) {
+                Spacer(Modifier.width(8.dp))
+                Text("$count", style = CaptionStrong, color = Palette.TextDim, maxLines = 1, softWrap = false)
+            }
         }
         if (onMore != null) {
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
             AppIconButton(AppIcons.ChevronRight, "See all $title", size = HeaderMin, iconSize = 16.dp, tint = Palette.TextDim, onClick = onMore)
         }
     }
