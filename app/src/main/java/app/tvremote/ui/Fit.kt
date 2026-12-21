@@ -131,3 +131,62 @@ fun LabelAndPill(label: @Composable () -> Unit, pill: (@Composable () -> Unit)?,
         }
     }
 }
+
+/**
+ * Text that wraps only between words, never inside one ("MIS-ADVENTURE / S", "Abdul-Mat / een").
+ * A hyphen inside a word is offered as a place to wrap ("Abdul- / Mateen II"). If a word still
+ * doesn't fit its box (a narrow cast card, large text), the text steps down in size until every
+ * word fits whole, down to 70% of its size; only past that does it hyphenate the word.
+ * For text that can wrap onto more than one line; one-line labels use [FitText].
+ */
+@Composable
+fun WordText(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = LocalTextStyle.current,
+    color: Color = Color.Unspecified,
+    fontWeight: androidx.compose.ui.text.font.FontWeight? = null,
+    textAlign: androidx.compose.ui.text.style.TextAlign? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+) {
+    val shown = remember(text) { wrapAtHyphens(text) }
+    val base0 = style.merge(TextStyle(fontWeight = fontWeight, textAlign = textAlign ?: androidx.compose.ui.text.style.TextAlign.Unspecified))
+    val base = if (base0.fontSize == TextUnit.Unspecified) base0.copy(fontSize = 14.sp) else base0
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier) {
+        val max = constraints.maxWidth
+        val fitted = remember(shown, base, max, maxLines, density) {
+            if (!constraints.hasBoundedWidth) return@remember base
+            fun at(scale: Float) = base.copy(
+                fontSize = base.fontSize * scale,
+                lineHeight = if (base.lineHeight.isSp) base.lineHeight * scale else base.lineHeight,
+                letterSpacing = if (base.letterSpacing.isSp) base.letterSpacing * scale else base.letterSpacing,
+            )
+            fun whole(s: TextStyle) = !measurer.measure(
+                shown, s, maxLines = maxLines, overflow = overflow,
+                constraints = androidx.compose.ui.unit.Constraints(maxWidth = max),
+            ).breaksWord(shown)
+            var scale = 1f
+            while (scale >= 0.7f) { if (whole(at(scale))) return@remember at(scale); scale -= 0.04f }
+            // Even 70% can't hold the word whole: a proper hyphen beats a bare cut.
+            at(0.7f).copy(hyphens = androidx.compose.ui.text.style.Hyphens.Auto)
+        }
+        Text(shown, style = fitted, color = color, maxLines = maxLines, overflow = overflow)
+    }
+}
+
+/** A zero-width break after each hyphen between letters, so a wrap can fall there ("Abdul-" / "Mateen"). */
+internal fun wrapAtHyphens(text: String): String =
+    if ('-' !in text) text else Regex("(?<=\\p{L})-(?=\\p{L})").replace(text, "-\u200B")
+
+private fun Char.inWord() = isLetterOrDigit() || this == '\'' || this == '\u2019'
+
+/** Whether any line of this layout ends inside a word (a letter on both sides of the wrap). */
+fun androidx.compose.ui.text.TextLayoutResult.breaksWord(text: String = layoutInput.text.text): Boolean =
+    (0 until lineCount - 1).any { i ->
+        if (isLineEllipsized(i)) return@any false
+        val e = getLineEnd(i)
+        e in 1 until text.length && text[e - 1].inWord() && text[e].inWord()
+    }

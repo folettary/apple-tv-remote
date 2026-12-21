@@ -658,7 +658,7 @@ private fun PeopleRow(people: List<app.tvremote.core.search.Person>, onPerson: (
             ) {
                 Headshot(p, 60.dp)
                 Spacer(Modifier.height(6.dp))
-                Text(p.name, style = MaterialTheme.typography.labelMedium, color = Palette.Text, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2)
+                WordText(p.name, style = MaterialTheme.typography.labelMedium, color = Palette.Text, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2)
                 Text(p.knownFor.firstOrNull() ?: "Actor", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -786,7 +786,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(show.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                WordText(show.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(metaLine(show), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                 Spacer(Modifier.height(6.dp))
                 // Where it's available, as small app icons; paid ones show their price.
@@ -996,7 +996,7 @@ private fun ResultRow(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Unit
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(show.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            WordText(show.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(metaLine(show), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1087,7 +1087,7 @@ private fun MyListMatchRow(hub: DeviceHub, t: app.tvremote.devices.SavedTitle, o
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            WordText(t.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOfNotNull(t.year?.toString(), if (t.isSeries) "Show" else "Movie", next?.let { "${it.code} next" }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
