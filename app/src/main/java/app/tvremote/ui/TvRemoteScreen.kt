@@ -173,8 +173,8 @@ private fun Rocker(label: String, up: () -> Unit, down: () -> Unit, width: Dp = 
             .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(50)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        RepeatButton(AppIcons.Add, "$label up", Modifier.fillMaxWidth().weight(1f), up)
+        RepeatButton(AppIcons.Add, "$label up", Modifier.fillMaxWidth().weight(1f), action = up)
         Text(label, color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        RepeatButton(AppIcons.Remove, "$label down", Modifier.fillMaxWidth().weight(1f), down)
+        RepeatButton(AppIcons.Remove, "$label down", Modifier.fillMaxWidth().weight(1f), action = down)
     }
 }
