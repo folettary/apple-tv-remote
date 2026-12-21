@@ -21,9 +21,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
-import app.tvremote.ui.DirectionLockedPage
 import app.tvremote.ui.LocalPageSwipes
-import app.tvremote.ui.keepsSideSwipes
 import app.tvremote.ui.pageRow
 import app.tvremote.ui.pageSwipes
 import app.tvremote.ui.rememberPageSwipes
@@ -48,14 +46,14 @@ class PageSwipesTest {
     private lateinit var list: LazyListState
     private var taps = 0
 
-    private fun show(start: Int = 1, old: Boolean = false) {
+    private fun show(start: Int = 1) {
         compose.setContent {
             pager = rememberPagerState(initialPage = start, pageCount = { 3 })
             val swipes = rememberPageSwipes(pager)
             CompositionLocalProvider(LocalPageSwipes provides swipes) {
                 HorizontalPager(
-                    pager, (if (old) Modifier else Modifier.pageSwipes(swipes).then(swipes.edge)).fillMaxSize().testTag("pages"),
-                    userScrollEnabled = old,
+                    pager, Modifier.pageSwipes(swipes).then(swipes.edge).fillMaxSize().testTag("pages"),
+                    userScrollEnabled = false,
                 ) { page ->
                     val body = @androidx.compose.runtime.Composable {
                         val l = rememberLazyListState(); val r = rememberLazyListState()
@@ -64,14 +62,14 @@ class PageSwipesTest {
                             item { Box(Modifier.fillMaxWidth().height(80.dp).testTag("header$page")) }
                             item {
                                 LazyRow(
-                                    Modifier.fillMaxWidth().height(200.dp).then(if (old) Modifier.keepsSideSwipes(r) else Modifier.pageRow(r)).testTag("row$page"),
-                                    state = r, userScrollEnabled = old,
+                                    Modifier.fillMaxWidth().height(200.dp).pageRow(r).testTag("row$page"),
+                                    state = r, userScrollEnabled = false,
                                 ) { items(12) { Box(Modifier.width(110.dp).height(200.dp).clickable { taps++ }) } }
                             }
                             items(30) { Box(Modifier.fillMaxWidth().height(200.dp)) }
                         }
                     }
-                    if (old) DirectionLockedPage { body() } else Box { body() }
+                    Box { body() }
                 }
             }
         }
