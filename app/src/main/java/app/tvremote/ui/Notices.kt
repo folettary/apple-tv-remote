@@ -5,6 +5,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,14 +95,15 @@ fun NoticeHost(hub: DeviceHub, modifier: Modifier = Modifier) {
         if (n == null) return@LaunchedEffect
         // A new error is felt as well as seen: two short taps (not again for each repeat).
         if (n.error && n.count == 1) Haptics.fail()
-        delay(if (n.action != null) 6000 else 3500)
+        delay(if (n.action != null) ActionMs else 3500L)
         if (current?.id == n.id) current = null
     }
     AnimatedVisibility(
         visible = n != null,
         modifier = modifier,
-        enter = fadeIn() + slideInVertically { -it / 2 },
-        exit = fadeOut() + slideOutVertically { -it / 2 },
+        // Drops in and settles with a small bounce; leaves the way it came.
+        enter = fadeIn(tween(140)) + slideInVertically(Motion.bouncy()) { -it } + scaleIn(Motion.bouncy(), initialScale = 0.86f),
+        exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = Motion.Glide)) { -it } + scaleOut(tween(240, easing = Motion.Glide), targetScale = 0.9f),
     ) {
         val shown = n ?: last ?: return@AnimatedVisibility
         val shape = Corners.Large
@@ -109,17 +114,26 @@ fun NoticeHost(hub: DeviceHub, modifier: Modifier = Modifier) {
                 .padding(start = 16.dp, end = if (shown.actionLabel != null) 6.dp else 16.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (shown.error) {
-                Box(Modifier.size(8.dp).clip(CircleShape).background(Palette.Red))
-                Spacer(Modifier.width(10.dp))
+            // A new message rolls up into the same pill as the old one leaves.
+            androidx.compose.animation.AnimatedContent(
+                shown.text to shown.error, Modifier.weight(1f, fill = false),
+                transitionSpec = {
+                    (slideInVertically(tween(300, easing = Motion.Glide)) { it / 2 } + fadeIn(tween(200, delayMillis = 50))) togetherWith
+                        (slideOutVertically(tween(200)) { -it / 2 } + fadeOut(tween(120)))
+                },
+                label = "notice",
+            ) { (text, error) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (error) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(Palette.Red))
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Text(text, color = Palette.Text, style = MaterialTheme.typography.bodyMedium)
+                }
             }
-            Text(
-                shown.text, color = Palette.Text, style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f, fill = false),
-            )
             if (shown.count > 1) {
                 Spacer(Modifier.width(8.dp))
-                Text("×${shown.count}", color = Palette.TextDim, style = MaterialTheme.typography.labelMedium)
+                RollingCount(shown.count) { Text("×$it", color = Palette.TextDim, style = MaterialTheme.typography.labelMedium) }
             }
             val label = shown.actionLabel
             val action = shown.action
@@ -131,8 +145,37 @@ fun NoticeHost(hub: DeviceHub, modifier: Modifier = Modifier) {
                         .clickable { Haptics.click(); current = null; action() }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 )
+                TimeRing(shown.id, ActionMs)
+                Spacer(Modifier.width(8.dp))
             }
         }
+    }
+}
+
+/** How long a message with a button (Undo) stays. */
+private const val ActionMs = 6000L
+
+/**
+ * How long Undo is still there: a small ring that empties. It's drawn from the clock, so it can't
+ * drift from the message's own time. Not shown with Remove animations on (it wouldn't move).
+ */
+@Composable
+private fun TimeRing(id: Long, totalMs: Long) {
+    if (!rememberMotionOn()) return
+    val left by androidx.compose.runtime.produceState(1f, id) {
+        var from = -1L
+        while (value > 0f) androidx.compose.animation.core.withInfiniteAnimationFrameMillis { t ->
+            if (from < 0) from = t
+            value = (1f - (t - from) / totalMs.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+    androidx.compose.foundation.Canvas(Modifier.size(16.dp)) {
+        val w = 2.dp.toPx()
+        val box = androidx.compose.ui.geometry.Size(size.width - w, size.height - w)
+        val at = androidx.compose.ui.geometry.Offset(w / 2f, w / 2f)
+        val line = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        drawArc(Palette.Text.copy(alpha = 0.14f), 0f, 360f, false, at, box, style = line)
+        drawArc(Palette.Accent, -90f, 360f * left, false, at, box, style = line)
     }
 }
 

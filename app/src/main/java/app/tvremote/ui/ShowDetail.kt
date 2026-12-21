@@ -2,6 +2,7 @@ package app.tvremote.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -243,6 +244,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val eps = loaded?.episodes
     val err = error
     val shownSeason = season
+    // The season whose rows are drawn: the old one a moment longer, while it slides away.
+    val slide = remember(ref.id) { SeasonSlide(scope) }
+    val rowsSeason = slide.leaving ?: shownSeason
     val comingNow = upcoming
     // A movie only on TV that you don't record: not "coming", but the card still offers to record it.
     val tvOnly = if (ref.isSeries || comingNow != null) null else hub.tvPremiere(ref.id)
@@ -421,7 +425,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                         overview, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                         maxLines = if (all) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
                         onTextLayout = { if (!all) cut = it.hasVisualOverflow },
-                        modifier = Modifier.mayShorten(),
+                        // More unrolls it line by line, pushing the page down with it.
+                        modifier = Modifier.mayShorten().animateContentSize(androidx.compose.animation.core.tween(320, easing = Motion.Glide)),
                     )
                     if (cut || all) Text(if (all) "Less" else "More", color = LocalAccent.current, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 2.dp))
                 }
@@ -528,28 +533,25 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 val seasons = eps.map { it.season }.distinct()
                 item(key = "seasons") {
                     Revealed(reveal, order = 5, modifier = Modifier.testTag("section:seasons")) {
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                        GlideRow(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
                             seasons.forEach { s ->
                                 val active = s == shownSeason
                                 val out = eps.any { it.season == s && it.aired }
-                                AppChip(if (out) "Season $s" else "Season $s · Soon", active) { season = s }
+                                AppChip(if (out) "Season $s" else "Season $s · Soon", active) { if (s != season) { slide.go(from = season, to = s); season = s } }
                             }
                         }
                     }
                 }
-                val inSeason = eps.filter { it.season == shownSeason && it.aired }.map { it.key }
+                val inSeason = eps.filter { it.season == rowsSeason && it.aired }.map { it.key }
                 if (savedTitle != null && inSeason.isNotEmpty()) item(key = "mark") {
                     Revealed(reveal, order = 6) {
-                        AppButton("Mark season $shownSeason watched", Modifier.padding(horizontal = 20.dp), style = ButtonStyle.Secondary, small = true, pill = true, icon = AppIcons.Check) { hub.library.setWatched(ref.id, inSeason, true) }
+                        AppButton("Mark season $rowsSeason watched", Modifier.then(slide.row(0)).padding(horizontal = 20.dp), style = ButtonStyle.Secondary, small = true, pill = true, icon = AppIcons.Check) { hub.library.setWatched(ref.id, inSeason, true) }
                     }
                 }
-                val rows = eps.filter { it.season == shownSeason }.distinctBy { it.key }
+                val rows = eps.filter { it.season == rowsSeason }.distinctBy { it.key }
                 itemsIndexed(rows, key = { _, it -> it.key }) { i, ep ->
                     Revealed(reveal, order = 7 + i, modifier = if (i == 0) Modifier.testTag("section:episodes") else Modifier) {
-                      Column {
+                      Column(slide.row(i + 1)) {
                         EpisodeRow(
                             ep = ep,
                             // The next episode to watch opens already expanded.
@@ -573,10 +575,17 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             still = ep.still?.takeIf { it !in badStills },
                             upNext = behind && ep.key == hero?.key,
                         )
-                        val offer = markEarlier
-                        if (offer != null && offer.first == ep.key) MarkEarlierBar(offer.second, onDismiss = { markEarlier = null }) {
-                            hub.library.setWatched(ref.id, offer.second.map { it.key }, true)
-                            markEarlier = null
+                        // Slides out from under its row, and folds back up once it's answered.
+                        val offer = markEarlier?.takeIf { it.first == ep.key }
+                        val last = remember { arrayOf(offer) }
+                        if (offer != null) last[0] = offer
+                        AnimatedVisibility(offer != null, enter = UnfoldIn, exit = FoldOut) {
+                            last[0]?.let { o ->
+                                MarkEarlierBar(o.second, onDismiss = { markEarlier = null }) {
+                                    hub.library.setWatched(ref.id, o.second.map { it.key }, true)
+                                    markEarlier = null
+                                }
+                            }
                         }
                       }
                     }
@@ -590,7 +599,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     }
     }
 
-    if (askCaughtUp) {
+    Leaving(askCaughtUp) {
         AppDialog(
             onDismissRequest = { askCaughtUp = false },
             title = { Text("Add ${ref.title}") },
@@ -707,7 +716,7 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
         Spacer(Modifier.height(6.dp))
         var choosing by remember(ep.key) { mutableStateOf(false) }
         PlayPill(best) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) }
-        if (choosing) PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) }
+        Leaving(choosing) { PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) } }
     }
 }
 
@@ -1012,6 +1021,44 @@ fun ServiceBadge(opt: WatchOption, sizeDp: Int) {
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+/**
+ * Another season picked: the old rows slide off to one side, and the new ones come in from the
+ * other, one just after another. A later season comes from the right, an earlier one from the left.
+ */
+private class SeasonSlide(private val scope: kotlinx.coroutines.CoroutineScope) {
+    /** The season still on its way out, or null. */
+    var leaving by mutableStateOf<Int?>(null)
+        private set
+    private var dir = 1
+    private val out = androidx.compose.animation.core.Animatable(0f)
+    private val enter = androidx.compose.animation.core.Animatable(1f)
+    private var job: kotlinx.coroutines.Job? = null
+
+    fun go(from: Int, to: Int) {
+        job?.cancel()
+        if (leaving == null) leaving = from
+        dir = if (to > from) 1 else -1
+        job = scope.launch {
+            out.animateTo(1f, androidx.compose.animation.core.tween(130))
+            enter.snapTo(0f)
+            leaving = null
+            out.snapTo(0f)
+            enter.animateTo(1f, androidx.compose.animation.core.tween(InMs, easing = androidx.compose.animation.core.LinearEasing))
+        }
+    }
+
+    fun row(order: Int): Modifier = Modifier.graphicsLayer {
+        val o = out.value
+        val e = enter.value
+        if (o == 0f && e == 1f) return@graphicsLayer
+        val mine = Motion.Glide.transform(((e * InMs - order.coerceAtMost(7) * 40f) / 340f).coerceIn(0f, 1f))
+        alpha = (1f - o) * mine
+        translationX = dir * size.width * (0.32f * (1f - mine) - 0.18f * o)
+    }
+
+    private companion object { const val InMs = 620 }
+}
+
 @Composable
 private fun EpisodeRow(
     ep: EpisodeItem,
@@ -1077,10 +1124,10 @@ private fun EpisodeRow(
                         .pressClick(p) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) },
                     contentAlignment = Alignment.Center,
                 ) { Icon(AppIcons.PlayArrow, "Play", tint = if (best.included) Palette.Background else Palette.Text) }
-                if (choosing) PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) }
+                Leaving(choosing) { PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) } }
             }
         }
-        AnimatedVisibility(expanded) {
+        AnimatedVisibility(expanded, enter = UnfoldIn, exit = FoldOut) {
             Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 still?.let { EpisodeStill(it, ep.title) }
                 ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
@@ -1262,7 +1309,10 @@ private fun NextEpisodeCard(
     }
     // Record (or the Recording pill) opens this: tell the app you record it, or go set it up in
     // YouTube TV. Replaces the old "I record this" switch under the card.
-    if (recordSheet && saved != null) AppSheet("Record on YouTube TV", onDismiss = { recordSheet = false }) {
+    Leaving(saved.takeIf { recordSheet }) { shown ->
+    AppSheet("Record on YouTube TV", onDismiss = { recordSheet = false }) {
+        // The newest answer, so the check moves to the row you picked.
+        val saved = saved ?: shown
         Text(
             "YouTube TV doesn't share your recordings with other apps, so tell the app here.",
             style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim, modifier = Modifier.padding(bottom = 4.dp),
@@ -1279,7 +1329,8 @@ private fun NextEpisodeCard(
             recordSheet = false; openYouTubeTvOnPhone(context)
         }
     }
-    if (picking && saved != null && st != null && streamApp != null) StreamTimeDialog(hub, saved, st, streamApp) { picking = false }
+    }
+    Leaving(picking) { if (saved != null && st != null && streamApp != null) StreamTimeDialog(hub, saved, st, streamApp) { picking = false } }
 }
 
 /**

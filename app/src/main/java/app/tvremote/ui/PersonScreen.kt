@@ -37,6 +37,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -57,8 +59,8 @@ sealed interface Page {
 
 /** A round headshot, or their initials on a dark disc when TMDB has no photo. */
 @Composable
-fun Headshot(person: Person, size: Dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+fun Headshot(person: Person, size: Dp, modifier: Modifier = Modifier) {
+    Box(modifier.size(size).clip(CircleShape).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
         // The photo fades in over the shimmer; initials only when there's no photo (or it fails).
         FadeImage(person.photo, person.name, Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -103,11 +105,12 @@ fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
             // large text the cards widen so a word isn't broken across lines.
             val wide = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
             cast.forEach { p ->
+                val spot = remember(p.id) { RowSpot() }
                 Column(
-                    Modifier.width(82.dp * wide).tactile(Corners.Small) { onPerson(p) }.padding(6.dp),
+                    Modifier.width(82.dp * wide).tactile(Corners.Small) { FaceFlight.tapped(p, spot.rect); onPerson(p) }.padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Headshot(p, 64.dp)
+                    Headshot(p, 64.dp, Modifier.growsFrom(spot))
                     Spacer(Modifier.height(6.dp))
                     WordText(p.name, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                     if (p.character.isNotBlank()) WordText(
@@ -169,6 +172,9 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
         postersDone = true
     }
     val reveal = rememberReveal(person.id, ready = (f != null && postersDone) || error, instant = f != null, stage = f != null)
+    // Another chip: posters in both lists glide to their new places and the new ones grow in.
+    val shuffle = remember(person.id) { Shuffle() }
+    shuffle.listChanged(if (f == null) null else credits.map { it.item.toShow().id })
     LazyColumn(Modifier.fillMaxSize().background(Palette.Background).testTag(if (reveal.open) "reveal:open" else "reveal:hold"), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalUnderBar.current), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -180,7 +186,7 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
         item {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The photo it opened with stays (no swap to a second copy of the same face).
-                Headshot(person.takeIf { it.photo != null } ?: f?.person ?: person, 88.dp)
+                Headshot(person.takeIf { it.photo != null } ?: f?.person ?: person, 88.dp, Modifier.onGloballyPositioned { FaceFlight.target.value = it.boundsInWindow() })
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     WordText(person.name, style = MaterialTheme.typography.headlineMedium)
@@ -194,7 +200,7 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
         }
         item {
             // The same chips, in the same order, as Discover's All · Shows · Movies.
-            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlideRow(Modifier.padding(horizontal = 20.dp)) {
                 listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) -> AppChip(label, kind == k) { kind = k } }
             }
         }
@@ -217,19 +223,19 @@ fun PersonPage(hub: DeviceHub, person: Person, onOpen: (TitleRef) -> Unit, onClo
             }
             else -> {
                 val rows = credits.chunked(3)
-                items(rows.size, key = { "credits-$kind-$it" }) { i ->
+                items(rows.size, key = { "credits-$it" }) { i ->
                   Revealed(reveal, order = 2 + i, modifier = if (i == 0) Modifier.testTag("section:credits") else Modifier) {
                     // Same gap between posters as Discover.
                     Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
-                        rows[i].forEach { c ->
+                        rows[i].forEachIndexed { col, c -> androidx.compose.runtime.key(c.item.toShow().id) {
                             val show = remember(c) { c.item.toShow() }
                             val inList = remember(saved, show.id) { hub.library.find(show) != null }
                             // A series' end year isn't in the credits list: its details say when it ended.
                             val years by androidx.compose.runtime.produceState(hub.knownRunYears(show.id), show.id) {
                                 if (value == null && show.isSeries) value = runCatching { hub.runYears(show.id) }.getOrNull()
                             }
-                            CreditTile(hub, c, show, years, inList, Modifier.weight(1f)) { onOpen(show.toRef(emptyList())) }
-                        }
+                            CreditTile(hub, c, show, years, inList, Modifier.weight(1f).then(shuffle.tile(show.id, i * 3 + col))) { onOpen(show.toRef(emptyList())) }
+                        } }
                         repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
                     }
                   }

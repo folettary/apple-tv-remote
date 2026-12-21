@@ -173,16 +173,23 @@ fun AppDialog(
     text: (@Composable () -> Unit)? = null,
     @Suppress("UNUSED_PARAMETER") containerColor: Color = Palette.SurfaceHigh,
 ) {
+    val exit = LocalLeaving.current
+    val leaving = exit?.leaving == true
     Dialog(onDismissRequest = onDismissRequest) {
-        // Eases in (a slight grow and fade) instead of Android's plain pop.
-        val shown = remember { androidx.compose.animation.core.MutableTransitionState(false) }.apply { targetState = true }
+        // Eases in (a slight grow and fade) instead of Android's plain pop, and back out once
+        // it's answered (see [Leaving]).
+        val shown = remember { androidx.compose.animation.core.MutableTransitionState(false) }.apply { targetState = !leaving }
+        LaunchedEffect(exit, shown.isIdle) { if (leaving && shown.isIdle && !shown.currentState) exit?.done() }
         androidx.compose.animation.AnimatedVisibility(
             visibleState = shown,
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) +
                 androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 700f), initialScale = 0.92f),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)) +
+                androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(180, easing = Motion.Glide), targetScale = 0.92f),
         ) {
+        CompositionLocalProvider(LocalLeaving provides null) {
         Column(
-            modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
+            modifier.deafWhile(leaving).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
                 .border(1.dp, Palette.Outline, Corners.Large).padding(22.dp),
         ) {
             if (title != null) {
@@ -206,6 +213,7 @@ fun AppDialog(
             }
         }
         }
+        }
     }
 }
 
@@ -227,6 +235,8 @@ fun AppIconButton(
     tint: Color = Palette.Text,
     background: Color = Palette.SurfaceHigh,
     enabled: Boolean = true,
+    /** Drawn instead of [icon], for an icon that changes shape (Play and Pause). */
+    glyph: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val p = rememberPress()
@@ -241,7 +251,7 @@ fun AppIconButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize))
+        if (glyph != null) glyph() else Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
 

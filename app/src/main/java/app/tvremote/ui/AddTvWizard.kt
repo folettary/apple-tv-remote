@@ -3,9 +3,6 @@ package app.tvremote.ui
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -134,47 +131,57 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
     // The device steps act on the active room.
     LaunchedEffect(roomId) { roomId?.let { if (hub.activeTvId.value != it) hub.switchTo(it) } }
 
-    if (step == AddDeviceStep.ROKU) {
-        AddTvWizard(hub, roomId, testsOnly = req.roku == "tests") { ok ->
-            when {
-                req.roku != null -> onFinished()
-                ok -> { step = AddDeviceStep.DONE; added = if (hub.roku.isPlayer) "Roku" else "Roku TV" }
-                else -> step = AddDeviceStep.KIND // backed out before adding: back to the list of devices
+    // A Roku, Google TV or Fire TV has a setup of its own: it slides in like the next step, and
+    // out again to the list or the end.
+    val own = when (step) { AddDeviceStep.ROKU, AddDeviceStep.GOOGLE_TV, AddDeviceStep.FIRE_TV -> step; else -> null }
+    // The list stays as it was while it slides away.
+    val listed = remember { arrayOf(step) }
+    if (own == null) listed[0] = step
+    AnimatedContent(own, transitionSpec = { stepMotion { if (it == null && step != AddDeviceStep.DONE) 0 else if (it == null) 2 else 1 } }, label = "deviceSetup") { kind ->
+        when (kind) {
+            null -> AddDeviceSteps(hub, req, listed[0], roomId, added, onRoom = { roomId = it }, onAdded = { added = it }, onStep = { step = it }, onFinished = onFinished)
+            AddDeviceStep.ROKU -> AddTvWizard(hub, roomId, testsOnly = req.roku == "tests") { ok ->
+                when {
+                    req.roku != null -> onFinished()
+                    ok -> { step = AddDeviceStep.DONE; added = if (hub.roku.isPlayer) "Roku" else "Roku TV" }
+                    else -> step = AddDeviceStep.KIND // backed out before adding: back to the list of devices
+                }
+            }
+            AddDeviceStep.GOOGLE_TV -> roomId?.let { id ->
+                GoogleTvWizard(hub, id) { ok ->
+                    if (ok) { added = "Google TV"; step = AddDeviceStep.DONE }
+                    else if (req.googleTv) onFinished() else step = AddDeviceStep.KIND
+                }
+            }
+            else -> roomId?.let { id ->
+                FireTvWizard(hub, id, startAt = req.fireTv?.takeIf { it != "setup" }) { ok ->
+                    if (req.fireTv != null) onFinished()
+                    else if (ok) { added = "Fire TV"; step = AddDeviceStep.DONE }
+                    else step = AddDeviceStep.KIND
+                }
             }
         }
-        return
     }
-    if (step == AddDeviceStep.GOOGLE_TV) {
-        roomId?.let { id ->
-            GoogleTvWizard(hub, id) { ok ->
-                if (ok) { added = "Google TV"; step = AddDeviceStep.DONE }
-                else if (req.googleTv) onFinished() else step = AddDeviceStep.KIND
-            }
-        }
-        return
-    }
-    if (step == AddDeviceStep.FIRE_TV) {
-        roomId?.let { id ->
-            FireTvWizard(hub, id, startAt = req.fireTv?.takeIf { it != "setup" }) { ok ->
-                if (req.fireTv != null) onFinished()
-                else if (ok) { added = "Fire TV"; step = AddDeviceStep.DONE }
-                else step = AddDeviceStep.KIND
-            }
-        }
-        return
-    }
+}
+
+/** The steps of [AddDeviceFlow] that aren't a setup of their own: the room, the list of devices, and the shorter ones. */
+@Composable
+private fun AddDeviceSteps(
+    hub: DeviceHub, req: AddRequest, step: AddDeviceStep, roomId: String?, added: String,
+    onRoom: (String) -> Unit, onAdded: (String) -> Unit, onStep: (AddDeviceStep) -> Unit, onFinished: () -> Unit,
+) {
     BackHandler {
         when (step) {
             AddDeviceStep.NAME_ROOM, AddDeviceStep.DONE -> onFinished()
             AddDeviceStep.KIND -> if (req.roomId == null && roomId != null) onFinished() else onFinished()
-            else -> step = AddDeviceStep.KIND
+            else -> onStep(AddDeviceStep.KIND)
         }
     }
     Column(Modifier.fillMaxSize().background(Palette.Background).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             AppButton(style = ButtonStyle.Quiet, small = true, onClick = onFinished) { Text(if (step == AddDeviceStep.DONE) "Close" else "Cancel") }
         }
-        AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "adddevice", modifier = Modifier.weight(1f)) { s ->
+        AnimatedContent(step, transitionSpec = { stepMotion { it.ordinal } }, label = "adddevice", modifier = Modifier.weight(1f)) { s -> SetupStep {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -195,61 +202,61 @@ fun AddDeviceFlow(hub: DeviceHub, req: AddRequest, onFinished: () -> Unit) {
                             }
                         }
                         Primary("Next", enabled = name.isNotBlank()) {
-                            roomId = hub.addRoom(name, house)
-                            step = AddDeviceStep.KIND
+                            onRoom(hub.addRoom(name, house))
+                            onStep(AddDeviceStep.KIND)
                         }
                     }
                     AddDeviceStep.KIND -> {
                         val have = roomId?.let { hub.devicesIn(it) }.orEmpty()
                         Spacer(Modifier.height(24.dp))
                         Title("Add a device to ${roomId?.let { hub.roomName(it) } ?: "this room"}", "Be on the same Wi-Fi as the device. Setup finds it for you.")
-                        Choice("Apple TV", if ("appletv" in have) "Replaces this room's Apple TV" else "A code shows on the TV; you type it here") { step = AddDeviceStep.APPLE_TV }
-                        Choice("Samsung TV", if ("samsung" in have) "Replaces this room's TV" else "Power, inputs and volume, and turning it on with everything else") { step = AddDeviceStep.TV }
-                        Choice("Roku TV", if ("roku" in have) "Replaces this room's Roku" else if ("googletv" in have) "Replaces this room's Google TV" else if ("firetv" in have) "Replaces this room's Fire TV" else "TCL, Hisense, onn. and other TVs with Roku built in") { step = AddDeviceStep.ROKU }
-                        Choice("Google TV", if ("googletv" in have) "Replaces this room's Google TV" else if ("firetv" in have) "Replaces this room's Fire TV" else "Sony, TCL, Hisense and other TVs with Google TV, and Chromecast with Google TV") { step = AddDeviceStep.GOOGLE_TV }
+                        Choice("Apple TV", if ("appletv" in have) "Replaces this room's Apple TV" else "A code shows on the TV; you type it here") { onStep(AddDeviceStep.APPLE_TV) }
+                        Choice("Samsung TV", if ("samsung" in have) "Replaces this room's TV" else "Power, inputs and volume, and turning it on with everything else") { onStep(AddDeviceStep.TV) }
+                        Choice("Roku TV", if ("roku" in have) "Replaces this room's Roku" else if ("googletv" in have) "Replaces this room's Google TV" else if ("firetv" in have) "Replaces this room's Fire TV" else "TCL, Hisense, onn. and other TVs with Roku built in") { onStep(AddDeviceStep.ROKU) }
+                        Choice("Google TV", if ("googletv" in have) "Replaces this room's Google TV" else if ("firetv" in have) "Replaces this room's Fire TV" else "Sony, TCL, Hisense and other TVs with Google TV, and Chromecast with Google TV") { onStep(AddDeviceStep.GOOGLE_TV) }
                         val smartHere = listOf("roku", "googletv", "firetv").firstOrNull { it in have }
                         Choice(
                             "Fire TV Stick",
                             if (smartHere != null) "Replaces this room's ${deviceName(smartHere)}" else "Fire TV Stick, Fire TV Cube and Fire TV. Works with any TV, old ones too",
-                        ) { step = AddDeviceStep.FIRE_TV }
+                        ) { onStep(AddDeviceStep.FIRE_TV) }
                         Choice(
                             "Vizio TV",
                             if ("vizio" in have) "Pairs this room's Vizio again" else "Turns a Vizio on and off and sets its volume, for a Roku or Fire TV stick plugged into it",
-                        ) { step = AddDeviceStep.VIZIO }
+                        ) { onStep(AddDeviceStep.VIZIO) }
                         Choice(
                             "LG TV",
                             if ("lg" in have) "Pairs this room's LG again" else "Turns an LG on and off and sets its volume, for a Roku or Fire TV stick plugged into it",
-                        ) { step = AddDeviceStep.LG }
-                        Choice("Sonos", "Exact volume for this room") { step = AddDeviceStep.SONOS }
+                        ) { onStep(AddDeviceStep.LG) }
+                        Choice("Sonos", "Exact volume for this room") { onStep(AddDeviceStep.SONOS) }
                     }
-                    AddDeviceStep.APPLE_TV -> AppleTvStep(hub) { added = "Apple TV"; step = AddDeviceStep.INPUT }
-                    AddDeviceStep.TV -> TvStep(hub) { added = "Samsung TV"; step = AddDeviceStep.TV_EXTRAS }
-                    AddDeviceStep.TV_EXTRAS -> TvExtrasStep(hub) { step = AddDeviceStep.INPUT }
-                    AddDeviceStep.INPUT -> InputStep(hub) { step = AddDeviceStep.DONE }
-                    AddDeviceStep.SONOS -> SonosStep(hub) { added = "Sonos"; step = AddDeviceStep.DONE }
+                    AddDeviceStep.APPLE_TV -> AppleTvStep(hub) { onAdded("Apple TV"); onStep(AddDeviceStep.INPUT) }
+                    AddDeviceStep.TV -> TvStep(hub) { onAdded("Samsung TV"); onStep(AddDeviceStep.TV_EXTRAS) }
+                    AddDeviceStep.TV_EXTRAS -> TvExtrasStep(hub) { onStep(AddDeviceStep.INPUT) }
+                    AddDeviceStep.INPUT -> InputStep(hub) { onStep(AddDeviceStep.DONE) }
+                    AddDeviceStep.SONOS -> SonosStep(hub) { onAdded("Sonos"); onStep(AddDeviceStep.DONE) }
                     AddDeviceStep.VIZIO -> VizioStep(hub) { ok ->
                         if (req.vizio) onFinished()
-                        else if (ok) { added = "Vizio TV"; step = AddDeviceStep.DONE }
-                        else step = AddDeviceStep.KIND
+                        else if (ok) { onAdded("Vizio TV"); onStep(AddDeviceStep.DONE) }
+                        else onStep(AddDeviceStep.KIND)
                     }
                     AddDeviceStep.LG -> LgStep(hub) { ok ->
                         if (req.lg) onFinished()
-                        else if (ok) { added = "LG TV"; step = AddDeviceStep.DONE }
-                        else step = AddDeviceStep.KIND
+                        else if (ok) { onAdded("LG TV"); onStep(AddDeviceStep.DONE) }
+                        else onStep(AddDeviceStep.KIND)
                     }
                     AddDeviceStep.ROKU, AddDeviceStep.GOOGLE_TV, AddDeviceStep.FIRE_TV -> Unit
                     AddDeviceStep.DONE -> {
                         Spacer(Modifier.height(24.dp))
-                        Title(
-                            if (added.isBlank()) "Nothing added yet" else "$added added",
-                            "Add another device to ${roomId?.let { hub.roomName(it) } ?: "this room"}, or start using its remote.",
-                        )
-                        Primary("Add another device") { step = AddDeviceStep.KIND }
+                        val more = "Add another device to ${roomId?.let { hub.roomName(it) } ?: "this room"}, or start using its remote."
+                        // A Roku, Google TV or Fire TV already had its moment at the end of its own setup.
+                        if (added.isBlank()) Title("Nothing added yet", more)
+                        else AllSet("$added added", more, celebrate = "Roku" !in added && added != "Google TV" && added != "Fire TV")
+                        Primary("Add another device") { onStep(AddDeviceStep.KIND) }
                         Secondary("Done", onClick = onFinished)
                     }
                 }
             }
-        }
+        } }
     }
 }
 
@@ -300,7 +307,7 @@ fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = fal
             if (step == AddStep.KIND) AppIconButton(AppIcons.Close, "Cancel") { back() } else BackButton { back() }
             StepBar(step.ordinal / (steps.size - 1f), steps.size - 1, Modifier.weight(1f).padding(horizontal = 12.dp))
         }
-        AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "addtv", modifier = Modifier.weight(1f)) { s ->
+        AnimatedContent(step, transitionSpec = { stepMotion { it.ordinal } }, label = "addtv", modifier = Modifier.weight(1f)) { s -> SetupStep {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -332,7 +339,7 @@ fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = fal
                     AddStep.DONE -> AddDone(savedName.ifBlank { hub.activeName }) { onFinished(true) }
                 }
             }
-        }
+        } }
     }
 }
 
@@ -340,7 +347,7 @@ fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = fal
 private fun KindStep(onRoku: () -> Unit) {
     Spacer(Modifier.height(24.dp))
     Title("Add a TV", "Pick the kind of TV. The remote, Watch and My List all work on it the same way.")
-    Choice("Roku TV", "TCL, Hisense, onn., Sharp and other TVs with Roku built in. Roku streaming sticks work too.", onRoku)
+    Choice("Roku TV", "TCL, Hisense, onn., Sharp and other TVs with Roku built in. Roku streaming sticks work too.", onClick = onRoku)
 }
 
 @Composable
@@ -637,7 +644,7 @@ private fun RokuVolumeStep(hub: DeviceHub, roomId: String, onDone: () -> Unit) {
 @Composable
 private fun AddDone(name: String, onFinished: () -> Unit) {
     Spacer(Modifier.height(24.dp))
-    Success("$name is ready")
+    AllSet("$name is ready")
     Numbered(
         "The remote now controls $name.",
         "To switch TVs, tap the TV's name at the top of the Remote tab.",

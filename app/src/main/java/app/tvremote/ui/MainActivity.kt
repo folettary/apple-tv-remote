@@ -135,7 +135,19 @@ class MainActivity : ComponentActivity() {
                     if (d == null && last != null && last.second == tab && motionOn) TitleFlight.close(last.first.poster)
                     lastTitle = if (d is Page.Title && pages.size == 1) d.ref to tab else if (d == null) null else lastTitle
                 }
-                fun push(page: Page) { pages = pages + page }
+                fun openActor(person: app.tvremote.core.search.Person) {
+                    // The face that was tapped flies to its place on their page (FaceFlight).
+                    FaceFlight.open(person, motionOn)
+                    TitleFlight.origin = androidx.compose.ui.graphics.TransformOrigin.Center
+                    pages = listOf(Page.Actor(person))
+                }
+                fun push(page: Page) {
+                    when (page) {
+                        is Page.Actor -> FaceFlight.open(page.person, motionOn)
+                        is Page.Title -> if (motionOn) TitleFlight.open(page.ref.poster, androidx.compose.ui.geometry.Size(rootView.width.toFloat(), rootView.height.toFloat()))
+                    }
+                    pages = pages + page
+                }
                 // Where Play was pressed, so Back on the Remote tab goes back there.
                 var returnTo by remember { mutableStateOf<Pair<Int, List<Page>>?>(null) }
                 // Changing tabs or opening/closing a title puts the keyboard away.
@@ -153,16 +165,21 @@ class MainActivity : ComponentActivity() {
                 }
                 // Keeps each tab's saved state (search text, scroll position) while you're on another tab.
                 val tabStates = rememberSaveableStateHolder()
-                if (changes >= 0 && !prefs.setupDone) {
+                // Setup, and adding a device, rise over the app and drop away again when they're done.
+                val adding = AddTv.request.value
+                val lastAdding = remember { arrayOf(adding) }
+                if (adding != null) lastAdding[0] = adding
+                val stage = if (changes >= 0 && !prefs.setupDone) 2 else if (adding != null) 1 else 0
+                androidx.compose.animation.AnimatedContent(
+                    stage, Modifier.fillMaxSize().background(Palette.Background), transitionSpec = { overApp() }, label = "stage",
+                ) { over -> Box(Modifier.fillMaxSize()) {
+                if (over == 2) {
                     // Re-run from Settings (devices already set up): back on the first step returns to the app.
                     val canLeave = prefs.atvCredentials != null || prefs.tvIp != null
                     SetupWizard(hub, onCancel = if (canLeave) ({ prefs.setupDone = true }) else null) { prefs.setupDone = true }
-                    return@TvRemoteTheme
-                }
-                AddTv.request.value?.let { req ->
-                    androidx.compose.runtime.key(req) { AddDeviceFlow(hub, req) { AddTv.close(); tab = 0 } }
-                    return@TvRemoteTheme
-                }
+                } else if (over == 1) {
+                    lastAdding[0]?.let { req -> key(req) { AddDeviceFlow(hub, req) { AddTv.close(); tab = 0 } } }
+                } else {
                 // Back on any tab but Remote goes to Remote; back on Remote leaves the app as usual.
                 // (A show page and anything open inside a tab handle back first.)
                 BackHandler(enabled = detail == null && tab != 0) { tab = 0 }
@@ -244,7 +261,7 @@ class MainActivity : ComponentActivity() {
                                 androidx.compose.runtime.CompositionLocalProvider(LocalUnderBar provides under) {
                                     when (t) {
                                         0 -> Box(stopAbove) { RemotePager(hub) }
-                                        1 -> WatchScreen(hub, onPerson = { pages = listOf(Page.Actor(it)) }) { openTitle(it) }
+                                        1 -> WatchScreen(hub, onPerson = { openActor(it) }) { openTitle(it) }
                                         4 -> LibraryScreen(hub, onDiscover = { tab = 1 }) { openTitle(it) }
                                         else -> Box(stopAbove) { SettingsScreen(hub) }
                                     }
@@ -274,19 +291,19 @@ class MainActivity : ComponentActivity() {
                                     // Taps on the page must never reach the list underneath.
                                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
                             ) {
-                                // A page on top of another (actor from a title, title from an actor) cross-fades in.
+                                // A page on top of another (actor from a title, title from an actor) slides over
+                                // it, with the face or poster that was tapped flying along; Back slides it off.
                                 val depth = shownPages.size
                                 androidx.compose.animation.AnimatedContent(
                                     depth to d,
-                                    transitionSpec = {
-                                        androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) togetherWith
-                                            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120))
-                                    },
+                                    transitionSpec = { stepMotion { it.first } },
                                     contentKey = { (n, p) -> "$n:${p.key}" },
                                     label = "pages",
                                 ) { (n, p) ->
                                     val pop: () -> Unit = {
                                         pageStates.removeState("$n:${p.key}")
+                                        if (p is Page.Actor) FaceFlight.close(p.person, motionOn)
+                                        else if (p is Page.Title && n > 1 && motionOn) TitleFlight.close(p.ref.poster)
                                         pages = pages.dropLast(1)
                                     }
                                     pageStates.SaveableStateProvider("$n:${p.key}") {
@@ -307,6 +324,7 @@ class MainActivity : ComponentActivity() {
                         if (tab != 0) SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter).padding(bottom = under))
                     }
                 }
+                } } }
                 // A poster added to My List flies down into its tab, over everything.
                 FlightLayer()
             }
@@ -360,7 +378,7 @@ fun askToRunInBackground(context: android.content.Context) {
 private fun CrashReportDialog() {
     val context = androidx.compose.ui.platform.LocalContext.current
     var report by remember { mutableStateOf(app.tvremote.CrashLog.pending(context)) }
-    val text = report ?: return
+    Leaving(report) { text ->
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val close = { app.tvremote.CrashLog.markSeen(context); report = null }
     AppDialog(
@@ -382,6 +400,7 @@ private fun CrashReportDialog() {
         confirmButton = { AppButton("Copy") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(text)); close() } },
         dismissButton = { AppButton("Close", style = ButtonStyle.Quiet) { close() } },
     )
+    }
 }
 
 /** A tab's place in the tab bar, left to right (Remote, Discover, My List, Settings). */

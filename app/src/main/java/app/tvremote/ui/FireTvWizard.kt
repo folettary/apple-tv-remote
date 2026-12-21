@@ -3,9 +3,6 @@ package app.tvremote.ui
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -87,7 +84,7 @@ fun FireTvWizard(hub: DeviceHub, roomId: String, startAt: String? = null, onFini
             if (step == FtvStep.PREP) AppIconButton(AppIcons.Close, "Cancel") { back() } else BackButton { back() }
             StepBar(step.ordinal / (FtvStep.entries.size - 1f), FtvStep.entries.size - 1, Modifier.weight(1f).padding(horizontal = 12.dp))
         }
-        AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "ftv", modifier = Modifier.weight(1f)) { s ->
+        AnimatedContent(step, transitionSpec = { stepMotion { it.ordinal } }, label = "ftv", modifier = Modifier.weight(1f)) { s -> SetupStep {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -108,7 +105,7 @@ fun FireTvWizard(hub: DeviceHub, roomId: String, startAt: String? = null, onFini
                     FtvStep.DONE -> {
                         val e = hub.prefs.extraTvs.firstOrNull { it.id == roomId }
                         Spacer(Modifier.height(24.dp))
-                        Success("${hub.roomName(roomId)}'s Fire TV is ready")
+                        AllSet("${hub.roomName(roomId)}'s Fire TV is ready")
                         Numbered(
                             "The Remote tab controls it: arrows, select, back, home, play/pause and skipping.",
                             "Apps opens your streaming apps on it. Typing goes into its search boxes.",
@@ -122,7 +119,7 @@ fun FireTvWizard(hub: DeviceHub, roomId: String, startAt: String? = null, onFini
                     }
                 }
             }
-        }
+        } }
     }
 }
 
@@ -202,7 +199,7 @@ private fun FindFireTvStep(hub: DeviceHub, onFound: (FoundFireTv) -> Unit) {
         }
         else -> {
             Text("Which one?", style = MaterialTheme.typography.titleMedium)
-            list.forEach { tv -> Choice(tv.name ?: "Fire TV", tv.host) { onFound(tv) } }
+            list.forEachIndexed { i, tv -> Choice(tv.name ?: "Fire TV", tv.host, order = i) { onFound(tv) } }
             Secondary("Type the address instead") { manual = true }
             Secondary("Search again") { scanTick++ }
         }

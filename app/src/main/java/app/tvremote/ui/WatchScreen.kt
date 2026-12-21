@@ -1,6 +1,19 @@
 package app.tvremote.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -194,13 +208,13 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
     BackHandler(enabled = query.isNotEmpty()) { query = ""; results = null; error = null; focus.clearFocus() }
 
     val hideKeyboard = { focus.clearFocus(); keyboard?.hide(); Unit }
-    if (showFilters) FiltersSheet(
+    Leaving(showFilters) { FiltersSheet(
         hub = hub, trendType = if (soonOnly) "all" else trendType, soonOnly = soonOnly, genreLabel = genreLabel, apps = apps,
         hideSaved = hideSaved, includePaid = includePaid,
         onGenre = { genreLabel = it }, onApps = { appsPicked = it.toList() }, onHideSaved = { hideSaved = it }, onIncludePaid = { includePaid = it },
         // Clear keeps you on the page you're on.
         onClear = { genreLabel = null; appsPicked = emptyList(); hideSaved = false; includePaid = false }, onClose = { showFilters = false },
-    )
+    ) }
     // The search bar and filter row scroll away with the posters, pixel for pixel under your finger
     // (fading as they go), and slide back the moment you scroll up. The posters move up by exactly
     // what the bar gives up, so nothing jumps. A half-hidden bar settles to the nearer side when
@@ -260,11 +274,13 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
             // The page titles double as the switch, and follow your finger as you swipe. While you
             // search, the results cover both pages, so the title just says Search.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (searching) Text(
-                    "Search", style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, color = Palette.Text, maxLines = 1,
-                    modifier = Modifier.weight(1f).padding(top = 8.dp, bottom = 4.dp).testTag("search-title"),
-                )
-                else PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.weight(1f).padding(top = 8.dp, bottom = 4.dp))
+                AnimatedContent(searching, Modifier.weight(1f), transitionSpec = { liftMotion() }, label = "searchTitle") { on ->
+                    if (on) Text(
+                        "Search", style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, color = Palette.Text, maxLines = 1,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).testTag("search-title"),
+                    )
+                    else PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp))
+                }
                 // Where Play goes: a round TV button, green dot when that room's TV is on.
                 PlayTargetButton(hub)
             }
@@ -283,7 +299,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
             ) {
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SearchField(
-                        query, loading, fieldFocus,
+                        query, loading, focused, fieldFocus,
                         onFocus = { focused = it },
                         onChange = { query = it }, onSearch = { runSearch() }, onClear = { query = ""; results = null; error = null },
                         onVoice = {
@@ -299,7 +315,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                         },
                     )
                     // Searching: All, Shows and Movies narrow the results (no sort or filters there).
-                    if (searching) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AnimatedContent(searching, transitionSpec = { liftMotion() }, label = "searchChips") { on -> if (on) GlideRow(gap = 6.dp) {
                         listOf("all" to "All", "tv" to "Shows", "movie" to "Movies").forEach { (k, label) ->
                             Chip(label, searchType == k, compact = true) { hideKeyboard(); searchType = k }
                         }
@@ -320,26 +336,37 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                             chips + 12.dp + w(sortLabel) + 16.dp + 8.dp + 6.dp + 32.dp <= maxWidth
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                types.forEach { (k, label) ->
-                                    val on = if (soonOnly) soonKind == k else trendType == k
-                                    Chip(label, on, compact = true) { hideKeyboard(); if (soonOnly) soonKind = k else trendType = k }
-                                }
-                                apps.sortedBy { hub.myApps.rank(it) }.forEach { id ->
-                                    ActiveFilterChip(app.tvremote.core.search.Services.byApiId(id)?.displayName ?: id, app.tvremote.core.search.Services.byApiId(id)) {
-                                        hideKeyboard(); appsPicked = appsPicked - id
+                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                                GlideRow(gap = 6.dp) {
+                                    types.forEach { (k, label) ->
+                                        val picked = if (soonOnly) soonKind == k else trendType == k
+                                        Chip(label, picked, compact = true) { hideKeyboard(); if (soonOnly) soonKind = k else trendType = k }
                                     }
                                 }
-                                genreLabel?.let { g -> ActiveFilterChip(g, null) { hideKeyboard(); genreLabel = null } }
-                                if (hideSaved) ActiveFilterChip("Not in My List", null) { hideKeyboard(); hideSaved = false }
-                                if (includePaid && soonOnly) ActiveFilterChip("Rent or buy", null) { hideKeyboard(); includePaid = false }
+                                // The filters that are on pop in, and shrink away when they're taken off.
+                                val active = apps.sortedBy { hub.myApps.rank(it) }.map { ActiveFilter.App(it) } + listOfNotNull(
+                                    genreLabel?.let { ActiveFilter.Genre(it) },
+                                    ActiveFilter.HideSaved.takeIf { hideSaved }, ActiveFilter.Paid.takeIf { includePaid && soonOnly },
+                                )
+                                Popping(active) { f ->
+                                    Box(Modifier.padding(start = 6.dp)) {
+                                        when (f) {
+                                            is ActiveFilter.App -> Services.byApiId(f.id).let { s ->
+                                                ActiveFilterChip(s?.displayName ?: f.id, s) { hideKeyboard(); appsPicked = appsPicked - f.id }
+                                            }
+                                            is ActiveFilter.Genre -> ActiveFilterChip(f.label, null) { hideKeyboard(); genreLabel = null }
+                                            ActiveFilter.HideSaved -> ActiveFilterChip("Not in My List", null) { hideKeyboard(); hideSaved = false }
+                                            ActiveFilter.Paid -> ActiveFilterChip("Rent or buy", null) { hideKeyboard(); includePaid = false }
+                                        }
+                                    }
+                                }
                             }
                             // Coming soon is always soonest first, so it needs no sort button.
                             if (!soonOnly) SortMenu(sort, soonOnly, iconOnly = !wide || apps.isNotEmpty() || genreLabel != null, onOpen = hideKeyboard) { sort = it }
                             val active = (if (genreLabel != null) 1 else 0) + apps.size + (if (hideSaved) 1 else 0) + (if (includePaid) 1 else 0)
                             FilterButton(active) { hideKeyboard(); showFilters = true }
                         }
-                    }
+                    } }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -349,7 +376,16 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
         val reveal = rememberReveal("search", ready = hits != null, stage = hits)
         // Recent searches: the field is focused and empty, or what you're typing starts one.
         val showRecents = focused && typed.isEmpty() && recents.isNotEmpty()
-        if (searching || showRecents) {
+        // Search rises over the page and the page settles back; clearing it brings the page forward
+        // again, scrolled where it was. Results on their way out keep showing what they showed.
+        val searchUp = searching || showRecents
+        val nowShown = SearchShown(recentMatches, showRecents, mine, searching, loading, hits, error, answered, people, peopleFirst)
+        val kept = remember { arrayOf(nowShown) }
+        if (searchUp) kept[0] = nowShown
+        val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        AnimatedContent(searchUp, Modifier.fillMaxSize(), transitionSpec = { searchMotion() }, label = "search") { up -> places.SaveableStateProvider(up) {
+        if (up) {
+            val (recentMatches, showRecents, mine, searching, loading, hits, error, answered, people, peopleFirst) = kept[0]
             // Searching: results take over the page, across both Discover and Coming soon.
             LazyColumn(
                 Modifier.fillMaxSize().padding(horizontal = 20.dp), state = listState,
@@ -359,15 +395,18 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                 if (recentMatches.isNotEmpty() && (showRecents || mine.isEmpty())) {
                     item(key = "recent-label") { Text("RECENT", style = SectionLabel, modifier = Modifier.padding(top = 2.dp)) }
                     items(recentMatches, key = { "recent-$it" }) { r ->
-                        RecentRow(r, onPick = { query = r; submitted = r; keepRecent(r); hideKeyboard() }) {
-                            recents = recents - r; hub.prefs.recentSearches = recents
+                        // Forgetting one fades it out and the rest close the gap.
+                        Box(Modifier.animateItem()) {
+                            RecentRow(r, onPick = { query = r; submitted = r; keepRecent(r); hideKeyboard() }) {
+                                recents = recents - r; hub.prefs.recentSearches = recents
+                            }
                         }
                     }
                 }
                 // My List first: matches you can play at once, before anything from the network.
                 if (mine.isNotEmpty()) {
                     item(key = "mine-label") { Text("IN MY LIST", style = SectionLabel, modifier = Modifier.padding(top = 4.dp)) }
-                    items(mine, key = { "mine-${it.id}" }) { t -> MyListMatchRow(hub, t) { keepRecent(typed); onOpen(t.toRef()) } }
+                    items(mine, key = { "mine-${it.id}" }) { t -> Box(Modifier.animateItem()) { MyListMatchRow(hub, t) { keepRecent(typed); onOpen(t.toRef()) } } }
                 }
                 // Searching: placeholder rows shaped like results, not a spinner.
                 if (searching && loading && hits == null) items(3, key = { "skeleton-$it" }) { ResultRowSkeleton() }
@@ -427,7 +466,47 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                 }
             }
         }
+        } }
     }
+}
+
+/** What the search results show, held still while they leave. */
+private data class SearchShown(
+    val recentMatches: List<String>, val showRecents: Boolean, val mine: List<app.tvremote.devices.SavedTitle>, val searching: Boolean, val loading: Boolean,
+    val hits: List<SearchHit>?, val error: String?, val answered: String, val people: List<app.tvremote.core.search.Person>, val peopleFirst: Boolean,
+)
+
+/** One filter that's on, in the filter row. */
+private sealed interface ActiveFilter {
+    data class App(val id: String) : ActiveFilter
+    data class Genre(val label: String) : ActiveFilter
+    data object HideSaved : ActiveFilter
+    data object Paid : ActiveFilter
+}
+
+/** Search (true) rises out of the page as the page settles back a little; closing it is the reverse. */
+private fun AnimatedContentTransitionScope<Boolean>.searchMotion(): ContentTransform {
+    val glide = tween<Float>(360, easing = Motion.Glide)
+    return if (targetState) ContentTransform(
+        fadeIn(tween(220, delayMillis = 40)) + slideInVertically(tween(360, easing = Motion.Glide)) { it / 10 },
+        fadeOut(tween(180)) + scaleOut(glide, targetScale = 0.95f),
+        targetContentZIndex = 1f, sizeTransform = null,
+    ) else ContentTransform(
+        fadeIn(tween(260, delayMillis = 40)) + scaleIn(glide, initialScale = 0.95f),
+        fadeOut(tween(160)) + slideOutVertically(tween(300, easing = Motion.Glide)) { it / 10 },
+        targetContentZIndex = 0f, sizeTransform = null,
+    )
+}
+
+/** The title and chips above it, changing with the page: the new ones rise in as the old lift away. */
+private fun AnimatedContentTransitionScope<Boolean>.liftMotion(): ContentTransform {
+    val up = if (targetState) 1 else -1
+    val glide = tween<androidx.compose.ui.unit.IntOffset>(300, easing = Motion.Glide)
+    return ContentTransform(
+        fadeIn(tween(200, delayMillis = 70)) + slideInVertically(glide) { up * it / 2 },
+        fadeOut(tween(120)) + slideOutVertically(glide) { -up * it / 2 },
+        sizeTransform = SizeTransform(clip = false) { _, _ -> tween(300, easing = Motion.Glide) },
+    )
 }
 
 /** What a browse page shows: type ("all", "tv", "movie"), genre, apps, and Coming soon's own choices. */
@@ -483,8 +562,12 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
     // Posters a little below the screen, fetched ahead so they're there when you scroll to them.
     LaunchedEffect(list) { list?.let { l -> Prefetch.images(context, l.take(36).map { it.show.poster }) } }
     val gridAlpha by androidx.compose.animation.core.animateFloatAsState(if (switching) 0.35f else 1f, label = "grid")
+    // Another filter: posters in both lists glide to their new places and the new ones grow in.
+    val shuffle = remember { Shuffle() }
+    val ids = remember(list) { list?.map { it.show.id } }
+    shuffle.listChanged(ids)
     // First load: tile skeletons, then the grid fades in row by row (at once when it was kept from last time).
-    val reveal = rememberReveal(mode, ready = browse != null, instant = browse != null, stage = list?.size)
+    val reveal = rememberReveal(mode, ready = browse != null, instant = browse != null, stage = shuffle.stage)
     fun loadMore() {
         if (loadingMore || !live || browse == null || !hub.browseHasMore(mode, trendType, genre, apps)) return
         val forKey = filterKey
@@ -524,7 +607,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
     }
     // Long press on a poster: add it or play it without opening its page.
     var quick by remember { mutableStateOf<SearchHit?>(null) }
-    quick?.let { h -> QuickActions(hub, h, onOpen = { quick = null; onOpen(h.show.toRef(h.options)) }) { quick = null } }
+    Leaving(quick) { h -> QuickActions(hub, h, onOpen = { quick = null; onOpen(h.show.toRef(h.options)) }) { quick = null } }
     PullRefresh(refreshing, { refresh() }, Modifier.fillMaxSize()) {
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag(if (reveal.open && browse != null) "reveal:open" else "reveal:hold"),
@@ -559,12 +642,15 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
                 val rows = hitsInGroup.chunked(3)
                 rows.forEachIndexed { i, row ->
                     val at = rowNo++
-                    item(key = "browse-$mode-$filterKey-${group?.key}-$i") {
-                        Revealed(reveal, order = at, modifier = Modifier.animateItem().then(if (at == 0 && group == null) Modifier.testTag("section:grid") else Modifier)) {
+                    item(key = "browse-${group?.key}-$i") {
+                        Revealed(reveal, order = at, modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = tween(160)).then(if (at == 0 && group == null) Modifier.testTag("section:grid") else Modifier)) {
                             Row(Modifier.graphicsLayer { alpha = gridAlpha }, horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
-                                row.forEach { hit ->
-                                    PosterTile(hub, hit, Modifier.weight(1f), onLongClick = { Haptics.heavy(); quick = hit }) { onOpen(hit.show.toRef(hit.options)) }
-                                }
+                                row.forEachIndexed { col, hit -> key(hit.show.id) {
+                                    PosterTile(
+                                        hub, hit, Modifier.weight(1f).then(shuffle.tile(hit.show.id, at * 3 + col)),
+                                        onLongClick = { Haptics.heavy(); quick = hit },
+                                    ) { onOpen(hit.show.toRef(hit.options)) }
+                                } }
                                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
@@ -652,11 +738,12 @@ private fun PeopleRow(people: List<app.tvremote.core.search.Person>, onPerson: (
     val wide = LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         people.forEach { p ->
+            val spot = remember(p.id) { RowSpot() }
             Column(
-                Modifier.width(82.dp * wide).tactile(Corners.Small) { onPerson(p) }.padding(vertical = 6.dp, horizontal = 4.dp),
+                Modifier.width(82.dp * wide).tactile(Corners.Small) { FaceFlight.tapped(p, spot.rect); onPerson(p) }.padding(vertical = 6.dp, horizontal = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Headshot(p, 60.dp)
+                Headshot(p, 60.dp, Modifier.growsFrom(spot))
                 Spacer(Modifier.height(6.dp))
                 WordText(p.name, style = MaterialTheme.typography.labelMedium, color = Palette.Text, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 2)
                 Text(p.knownFor.firstOrNull() ?: "Actor", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
@@ -722,14 +809,19 @@ private fun Chip(label: String, on: Boolean, compact: Boolean = false, onClick: 
 
 @Composable
 private fun SearchField(
-    value: String, loading: Boolean, focusRequester: androidx.compose.ui.focus.FocusRequester, onFocus: (Boolean) -> Unit,
+    value: String, loading: Boolean, focused: Boolean, focusRequester: androidx.compose.ui.focus.FocusRequester, onFocus: (Boolean) -> Unit,
     onChange: (String) -> Unit, onSearch: () -> Unit, onClear: () -> Unit, onVoice: () -> Unit,
 ) {
+    // Tapped: the field lifts a touch and its edge lights up.
+    val lit by animateFloatAsState(if (focused) 1f else 0f, tween(260, easing = Motion.Glide), label = "searchFocus")
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(Corners.Card).background(Palette.SurfaceHigh).padding(horizontal = 14.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(Corners.Card)
+            .background(androidx.compose.ui.graphics.lerp(Palette.SurfaceHigh, Palette.SurfaceHighest, lit * 0.6f))
+            .border(1.5.dp, Palette.Accent.copy(alpha = 0.75f * lit), Corners.Card)
+            .padding(horizontal = 14.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(AppIcons.Search, null, tint = Palette.TextDim)
+        Icon(AppIcons.Search, null, tint = androidx.compose.ui.graphics.lerp(Palette.TextDim, Palette.Accent, lit))
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
             if (value.isEmpty()) FitText("Shows, movies, actors…", color = Palette.TextDim, style = MaterialTheme.typography.bodyLarge)
@@ -744,10 +836,10 @@ private fun SearchField(
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onFocusChanged { onFocus(it.isFocused) },
             )
         }
-        if (loading) BusyDot(8.dp)
+        AnimatedVisibility(loading, enter = fadeIn(tween(160)) + scaleIn(Motion.pop()), exit = fadeOut(tween(160)) + scaleOut(tween(160))) { BusyDot(8.dp) }
         Spacer(Modifier.width(8.dp))
-        if (value.isNotEmpty()) AppIconButton(AppIcons.Clear, "Clear", size = 34.dp, iconSize = 17.dp, tint = Palette.TextDim, background = Palette.SurfaceHighest, onClick = onClear)
-        else AppIconButton(AppIcons.Mic, "Voice search", size = 36.dp, iconSize = 19.dp, background = Palette.SurfaceHighest, onClick = onVoice)
+        PopSwap(value.isNotEmpty()) { typed -> if (typed) AppIconButton(AppIcons.Clear, "Clear", size = 34.dp, iconSize = 17.dp, tint = Palette.TextDim, background = Palette.SurfaceHighest, onClick = onClear)
+        else AppIconButton(AppIcons.Mic, "Voice search", size = 36.dp, iconSize = 19.dp, background = Palette.SurfaceHighest, onClick = onVoice) }
     }
 }
 
@@ -845,7 +937,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
             val ep = next ?: return
             Guard.play(hub, "Play ${show.title}") { hub.library.play(t.id, show.title, ep, opt) }
         }
-        if (choosing && next != null) PlayChoiceDialog(next, onDismiss = { choosing = false }) { choosing = false; playNext(it) }
+        Leaving(next.takeIf { choosing }) { ep -> PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; playNext(it) } }
         when {
             show.isSeries && next != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallAction("Episodes", Modifier.weight(1f)) { onOpen(ref) }
@@ -893,9 +985,11 @@ private fun SortMenu(sort: String, soonOnly: Boolean, iconOnly: Boolean = false,
             else Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1, softWrap = false)
             Icon(AppIcons.ExpandMore, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
         }
-        if (open) AppSheet("Sort", onDismiss = { open = false }) {
-            labels.forEach { (k, label) ->
-                SheetRow(label, sortHints[k], selected = k == sort) { onSort(k); open = false }
+        Leaving(open) {
+            AppSheet("Sort", onDismiss = { open = false }) {
+                labels.forEach { (k, label) ->
+                    SheetRow(label, sortHints[k], selected = k == sort) { onSort(k); open = false }
+                }
             }
         }
     }
@@ -1077,7 +1171,7 @@ private fun MyListMatchRow(hub: DeviceHub, t: app.tvremote.devices.SavedTitle, o
     }
     var choosing by remember(t.id) { mutableStateOf(false) }
     fun playNext(opt: WatchOption) { val ep = next ?: return; Guard.play(hub, "Play ${t.title}") { hub.library.play(t.id, t.title, ep, opt) } }
-    if (choosing && next != null) PlayChoiceDialog(next, onDismiss = { choosing = false }) { choosing = false; playNext(it) }
+    Leaving(next.takeIf { choosing }) { ep -> PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; playNext(it) } }
     Row(
         Modifier.fillMaxWidth().tactile(Corners.Card) { onOpen() }.padding(vertical = 6.dp).testTag("mylist-match"),
         verticalAlignment = Alignment.CenterVertically,
@@ -1103,8 +1197,8 @@ private fun MyListMatchRow(hub: DeviceHub, t: app.tvremote.devices.SavedTitle, o
 @Composable
 private fun QuickActions(hub: DeviceHub, hit: SearchHit, onOpen: () -> Unit, onDismiss: () -> Unit) {
     val show = hit.show
-    val saved by hub.library.items.collectAsState()
-    val entry = remember(saved, show.id) { hub.library.find(show) }
+    // As it was when the sheet opened, so the row you tap doesn't change its words as the sheet leaves.
+    val entry = remember(show.id) { hub.library.find(show) }
     val best = hit.included.firstOrNull()?.takeIf { hit.releaseDate == null }
     AppSheet(show.title, onDismiss = onDismiss) {
         if (entry != null) SheetRow("Remove from My List", icon = AppIcons.Check) { hub.library.removeWithUndo(entry.id); onDismiss() }

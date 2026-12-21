@@ -214,16 +214,18 @@ fun DeviceStatusChip(hub: DeviceHub, device: String, state: DeviceState) {
         Spacer(Modifier.width(5.dp))
         Text(state.text, style = MaterialTheme.typography.labelMedium, color = if (state.tone == Tone.ON) Palette.Green else if (state.tone == Tone.PROBLEM) Palette.Red else Palette.TextDim, maxLines = 1)
     }
-    if (explain && why != null) AppDialog(
-        onDismissRequest = { explain = false },
-        title = { Text("$device: ${state.word}") },
-        text = { Text(why, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim) },
-        confirmButton = {
-            AppButton(style = ButtonStyle.Primary, onClick = {
-                explain = false
-                hub.act { runCatching { refreshActivePower() }; if (hasAppleTv) runCatching { appleTv.refreshAwake() } }
-            }) { Text("Try again") }
-        },
-        dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { explain = false }) { Text("OK") } },
-    )
+    Leaving(why.takeIf { explain }) { reason ->
+        AppDialog(
+            onDismissRequest = { explain = false },
+            title = { Text("$device: ${state.word}") },
+            text = { Text(reason, style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim) },
+            confirmButton = {
+                AppButton(style = ButtonStyle.Primary, onClick = {
+                    explain = false
+                    hub.act { runCatching { refreshActivePower() }; if (hasAppleTv) runCatching { appleTv.refreshAwake() } }
+                }) { Text("Try again") }
+            },
+            dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { explain = false }) { Text("OK") } },
+        )
+    }
 }

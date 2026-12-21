@@ -3,9 +3,6 @@ package app.tvremote.ui
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -74,7 +71,7 @@ fun GoogleTvWizard(hub: DeviceHub, roomId: String, onFinished: (added: Boolean) 
             if (step == GtvStep.FIND) AppIconButton(AppIcons.Close, "Cancel") { back() } else BackButton { back() }
             StepBar(step.ordinal / (GtvStep.entries.size - 1f), GtvStep.entries.size - 1, Modifier.weight(1f).padding(horizontal = 12.dp))
         }
-        AnimatedContent(step, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "gtv", modifier = Modifier.weight(1f)) { s ->
+        AnimatedContent(step, transitionSpec = { stepMotion { it.ordinal } }, label = "gtv", modifier = Modifier.weight(1f)) { s -> SetupStep {
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -92,7 +89,7 @@ fun GoogleTvWizard(hub: DeviceHub, roomId: String, onFinished: (added: Boolean) 
                     GtvStep.POWER -> GoogleTvPowerStep(hub) { step = GtvStep.DONE }
                     GtvStep.DONE -> {
                         Spacer(Modifier.height(24.dp))
-                        Success("${hub.roomName(roomId)}'s Google TV is ready")
+                        AllSet("${hub.roomName(roomId)}'s Google TV is ready")
                         Numbered(
                             "The Remote tab controls it: buttons, volume, inputs and power.",
                             "Apps opens your streaming apps on it.",
@@ -102,7 +99,7 @@ fun GoogleTvWizard(hub: DeviceHub, roomId: String, onFinished: (added: Boolean) 
                     }
                 }
             }
-        }
+        } }
     }
 }
 
@@ -149,7 +146,7 @@ private fun FindGoogleTvStep(hub: DeviceHub, onFound: (FoundGoogleTv) -> Unit) {
         }
         else -> {
             Text("Which one?", style = MaterialTheme.typography.titleMedium)
-            list.forEach { tv -> Choice(tv.serviceName, tv.host) { onFound(tv) } }
+            list.forEachIndexed { i, tv -> Choice(tv.serviceName, tv.host, order = i) { onFound(tv) } }
             Secondary("Type the address instead") { manual = true }
             Secondary("Search again") { scanTick++ }
         }
