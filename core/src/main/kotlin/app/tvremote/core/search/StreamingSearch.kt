@@ -158,6 +158,8 @@ data class WatchOption(
     val recording: Boolean = false,
     /** Reached through the Hulu tile in Disney+: comes after a title's own app, whatever your order. */
     val throughHulu: Boolean = false,
+    /** The title's own page, where [url] may start a video (a show's first episode) instead. */
+    val page: String? = null,
 ) {
     val label: String
         get() = when (kind) {
@@ -355,6 +357,7 @@ class StreamingSearch(
                     serviceName = Services.byApiId(serviceId)?.displayName ?: o.service.name,
                     service = Services.byApiId(serviceId),
                     url = o.videoLink ?: o.link,
+                    page = o.link,
                     kind = if (disneyHulu(o) || huluInDisney || channelMine) "subscription" else o.type,
                     price = o.price?.formatted,
                     included = included,
