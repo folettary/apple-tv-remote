@@ -15,7 +15,7 @@ import java.io.File
  * Futurama S11 E1 (build 508): the catalog has no link for the newest season, so the episode
  * offered Disney+ with no link and no title id, and Play fell to the search card on every try.
  * An episode like that opens its show's own page, on any app. The listing is the real one, saved
- * on the phone, so nothing here asks the network.
+ * on the phone, so only the whole-list test asks the network (TMDB).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -45,6 +45,22 @@ class PendingEpisodeLinkTest {
         val o = ready(pending("disney"), "tv/615")
         assertEquals(page, o.url)
         assertFalse(o.viaHulu)
+    }
+
+    /** The whole list (live TMDB episodes): "Beef" is S11 E1 here, and plays and says Disney+'s S14 E1. */
+    @Test fun theListPlaysTheEpisodeItselfOnceHulusPageIsRead() {
+        saveListing("tv/615", hulu, disney)
+        val app = ApplicationProvider.getApplicationContext<TvRemoteApp>()
+        File(File(app.filesDir, "hulu").apply { mkdirs() }, "85bf4cc1-cd8b-4469-ad87-7289217a0b74.json").writeText(
+            """{"at":${System.currentTimeMillis()},"episodes":[{"season":14,"number":1,"title":"Beef","id":"f7af321b-5762-4028-9c53-adb387c8eb70","date":"2026-08-03"}]}""",
+        )
+        val list = runBlocking { kotlinx.coroutines.withTimeout(60_000) { hub.library.episodes("tv/615", null, "Futurama") } }.episodes
+        val beef = list.first { it.key == "S11E1" }
+        assertEquals("https://www.disneyplus.com/play/f7af321b-5762-4028-9c53-adb387c8eb70", beef.options.first().url)
+        assertFalse(beef.pendingLink)
+        assertEquals("S14 E1 in Disney+", beef.appNote)
+        // Not on the page we have: as before.
+        assertEquals(null, list.first { it.key == "S11E2" }.appNote)
     }
 
     @Test fun alsoWhenOnlyHuluIsListed() {

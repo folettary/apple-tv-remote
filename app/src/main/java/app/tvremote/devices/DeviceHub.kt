@@ -13,6 +13,7 @@ import app.tvremote.core.atv.AtvMediaCommand
 import app.tvremote.core.atv.SearchPick
 import app.tvremote.core.search.AirTimes
 import app.tvremote.core.search.DisneyLinks
+import app.tvremote.core.search.HuluPage
 import app.tvremote.core.search.MyApps
 import app.tvremote.core.search.PrimeChannel
 import app.tvremote.core.search.Ranking
@@ -2236,6 +2237,33 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         } catch (e: IOException) { null }
         if (found != null) return huluInDisney(found, id)
         return if (option.serviceId == "disney") huluInDisney(option.copy(viaHulu = true), id).takeIf { it.url.isNotBlank() } ?: option else option
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class HuluList(val at: Long, val episodes: List<app.tvremote.core.search.HuluEpisode>)
+    private val huluJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    private val huluHttp by lazy { okhttp3.OkHttpClient.Builder().callTimeout(5, java.util.concurrent.TimeUnit.SECONDS).build() }
+
+    /**
+     * A Hulu show's episodes from its own page ([HuluPage]; free, no quota), kept on the phone for a
+     * day, or half an hour when a new episode's link is wanted ([soon]). Background checks only use
+     * what's kept. The last good list stands when the page can't be read.
+     */
+    internal suspend fun huluEpisodes(seriesId: String, soon: Boolean = false): List<app.tvremote.core.search.HuluEpisode> {
+        val later = inBackground()
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val f = java.io.File(java.io.File(app.filesDir, "hulu").apply { mkdirs() }, "$seriesId.json")
+            val kept = runCatching { huluJson.decodeFromString<HuluList>(f.readText()) }.getOrNull()
+            val now = System.currentTimeMillis()
+            if (later || (kept != null && now - kept.at < if (soon) 30 * 60_000L else 24 * 3600_000L)) return@withContext kept?.episodes.orEmpty()
+            val got = runCatching {
+                val req = okhttp3.Request.Builder().url(HuluPage.url(seriesId)).header("Accept-Language", "en-US").build()
+                huluHttp.newCall(req).execute().use { r -> if (r.isSuccessful) HuluPage.parse(r.body!!.string(), seriesId) else emptyList() }
+            }.getOrDefault(emptyList())
+            if (got.isEmpty()) return@withContext kept?.episodes.orEmpty()
+            runCatching { f.writeText(huluJson.encodeToString(HuluList.serializer(), HuluList(now, got))) }
+            got
+        }
     }
 
     private suspend fun disneyPage(showId: String): String? {
