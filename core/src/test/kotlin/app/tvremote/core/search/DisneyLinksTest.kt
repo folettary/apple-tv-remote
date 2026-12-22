@@ -28,6 +28,14 @@ class DisneyLinksTest {
         assertNull(DisneyLinks.fromHulu(""))
     }
 
+    @Test fun aHuluEpisodeNamesTheDisneyEpisode() {
+        // The catalog's own pair for Futurama's "Hell Is Other Robots".
+        assertEquals("https://www.disneyplus.com/play/e67dd49e-76cd-4840-a5c1-9f39a2d39352",
+            DisneyLinks.episodeFromHulu("https://www.hulu.com/watch/e67dd49e-76cd-4840-a5c1-9f39a2d39352"))
+        assertNull(DisneyLinks.episodeFromHulu("https://www.hulu.com/series/futurama-85bf4cc1-cd8b-4469-ad87-7289217a0b74"))
+        assertNull(DisneyLinks.episodeFromHulu(""))
+    }
+
     /** Once it's a Disney+ title, every kind of player takes its link (Apple TV: AppleTvRoutesTest). */
     @Test fun everyPlayerTakesIt() {
         val hulu = WatchOption("disney", "Disney+", null, "https://www.hulu.com/watch/x", "subscription", null, true, viaHulu = true, throughHulu = true)

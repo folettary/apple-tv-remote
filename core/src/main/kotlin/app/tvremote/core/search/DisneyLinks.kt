@@ -3,7 +3,7 @@ package app.tvremote.core.search
 /**
  * A Hulu title's own page in Disney+, which every kind of player opens like any other Disney+ title.
  * Hulu and Disney+ share title ids: hulu.com/series/futurama-<id> is disneyplus.com/browse/entity-<id>,
- * and the same goes for movies. Disney+ also uses that id in every country, so a title whose US
+ * and the same goes for movies and episodes (hulu.com/watch/<id> is disneyplus.com/play/<id>). Disney+ also uses that id in every country, so a title whose US
  * listing helps with neither is found through another country's.
  */
 object DisneyLinks {
@@ -17,6 +17,12 @@ object DisneyLinks {
     fun isDisney(url: String): Boolean = onSite(url, "disneyplus.com")
 
     private fun page(id: String) = "https://www.disneyplus.com/browse/entity-${id.lowercase()}"
+
+    private val huluVideo = Regex("""/watch/($UUID)(?=[/?#]|$)""")
+
+    /** The Disney+ link that plays a Hulu episode's link. Null for anything else. */
+    fun episodeFromHulu(url: String): String? =
+        if (onSite(url, "hulu.com")) huluVideo.find(url.trim())?.groupValues?.get(1)?.let { "https://www.disneyplus.com/play/${it.lowercase()}" } else null
 
     /** The Disney+ page for a Hulu show or movie link. Null for anything else: an episode's link (/watch/) has its own id. */
     fun fromHulu(url: String): String? =

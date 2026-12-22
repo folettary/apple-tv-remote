@@ -1675,10 +1675,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         title?.let { library.touchByTitle(it) }
         val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
         // Episode options don't carry the title's id; a Hulu one needs it to find its Disney+ page.
-        val titleId = showId ?: picked.showId ?: if (picked.viaHulu) savedIdFor(title, series) else null
-        launches.noteSent(id, if (picked.viaHulu) picked.copy(showId = titleId) else picked, series, ep)
+        val needsId = picked.viaHulu || picked.url.isBlank()
+        val titleId = showId ?: picked.showId ?: if (needsId) savedIdFor(title, series) else null
+        launches.noteSent(id, if (needsId) picked.copy(showId = titleId) else picked, series, ep)
+        val asked = picked
         act {
             runCatching {
+                val picked = readyToPlay(asked, titleId, ep)
                 when {
                     // A YouTube TV recording, or YouTube TV's own on-demand: there's no link to
                     // either, so YouTube TV opens and you pick it from your Library.
@@ -2131,6 +2134,26 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val link = option.url.takeIf(DisneyLinks::isDisney) ?: DisneyLinks.fromHulu(option.url)
             ?: showId?.let { id -> runCatching { disneyPage(id) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull() }
         return if (link == null) option else DisneyLinks.asDisney(option, link)
+    }
+
+    /**
+     * The link for one episode ([ep]) before any device plays it. An episode the catalog has no link
+     * for yet (Futurama's newest season) comes with none, and without the title's id to look one up:
+     * it opens the title's own page in the app. A Hulu episode's link becomes its Disney+ one.
+     * Anything else is as it was.
+     */
+    internal suspend fun readyToPlay(option: WatchOption, titleId: String?, ep: Pair<Int, Int>?): WatchOption {
+        if (ep == null || option.serviceId == "youtubetv") return option
+        if (option.url.isNotBlank()) {
+            return if (option.viaHulu) DisneyLinks.episodeFromHulu(option.url)?.let { DisneyLinks.asDisney(option, it) } ?: option else option
+        }
+        val id = titleId?.takeIf { app.tvremote.core.search.TvMazeIds.of(it) == null } ?: return option
+        val found = try {
+            // The page, never the title's video link: that one starts some other episode.
+            resolve(option.copy(showId = id)).let { it.copy(url = it.page ?: it.url) }
+        } catch (e: IOException) { null }
+        if (found != null) return huluInDisney(found, id)
+        return if (option.serviceId == "disney") huluInDisney(option.copy(viaHulu = true), id).takeIf { it.url.isNotBlank() } ?: option else option
     }
 
     private suspend fun disneyPage(showId: String): String? {
