@@ -29,8 +29,8 @@ import androidx.compose.ui.unit.dp
  * page marks itself with [frostSource] (its drawing is kept in a layer as it draws), and the bar
  * paints that layer behind itself, blurred and tinted, with [frosted].
  *
- * Real blur needs Android 12; older phones (and the JVM tests) get the same bar nearly solid, and
- * pages don't run under the tab bar there (see [Frost.on]).
+ * Real blur needs Android 12; older phones (and the JVM tests) get the same bar without it:
+ * the bar is nearly solid there.
  */
 class Frost internal constructor(internal val content: GraphicsLayer?, internal val blurred: GraphicsLayer?) {
     /** True when blur works here: the page may run under the bar. */
@@ -86,7 +86,7 @@ fun Modifier.frosted(frost: Frost, tint: Color = Palette.Background, blur: Dp = 
 }
 
 /**
- * How much of the page's foot sits under the frosted tab bar: lists add it to their bottom
- * padding so their last row can still scroll clear of the bar. 0 where the page stops above it.
+ * How much of the page's foot sits under the floating bar (OtherHalf.kt): lists add it to their bottom
+ * padding so their last row can still scroll clear of the bar.
  */
 val LocalUnderBar = staticCompositionLocalOf { 0.dp }

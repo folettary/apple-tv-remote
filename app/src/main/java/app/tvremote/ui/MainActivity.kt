@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import app.tvremote.TvRemoteApp
 import app.tvremote.service.RemoteService
@@ -150,6 +152,22 @@ class MainActivity : ComponentActivity() {
                 }
                 // Where Play was pressed, so Back on the Remote tab goes back there.
                 var returnTo by remember { mutableStateOf<Pair<Int, List<Page>>?>(null) }
+                // The page Settings was opened from, so its Back goes there.
+                var settingsFrom by remember { mutableStateOf<Pair<Int, List<Page>>?>(null) }
+                fun leaveSettings() {
+                    val (t, p) = settingsFrom ?: (0 to emptyList())
+                    settingsFrom = null
+                    tab = t; pages = p
+                }
+                val askedSettings = OpenSettings.request.value
+                LaunchedEffect(askedSettings) {
+                    if (!askedSettings) return@LaunchedEffect
+                    OpenSettings.request.value = false
+                    if (tab != 3) settingsFrom = tab to pages
+                    tab = 3; pages = emptyList()
+                }
+                // Each open page keeps its scroll place while another sits on top of it.
+                val pageStates = rememberSaveableStateHolder()
                 // Changing tabs or opening/closing a title puts the keyboard away.
                 val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
                 val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -180,9 +198,9 @@ class MainActivity : ComponentActivity() {
                 } else if (over == 1) {
                     lastAdding[0]?.let { req -> key(req) { AddDeviceFlow(hub, req) { AddTv.close(); tab = 0 } } }
                 } else {
-                // Back on any tab but Remote goes to Remote; back on Remote leaves the app as usual.
+                // Back on My List or Discover goes to the Remote, and from Settings to where you were; back on Remote leaves the app as usual.
                 // (A show page and anything open inside a tab handle back first.)
-                BackHandler(enabled = detail == null && tab != 0) { tab = 0 }
+                BackHandler(enabled = detail == null && tab != 0) { if (tab == 3) leaveSettings() else tab = 0 }
                 BackHandler(enabled = detail == null && tab == 0 && returnTo != null) {
                     returnTo?.let { (t, d) -> tab = t; pages = d }
                     returnTo = null
@@ -209,44 +227,40 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 CrashReportDialog()
-                // The tab bar is frosted glass: Discover, My List and title pages scroll on under it.
-                val tabFrost = rememberFrost()
-                Scaffold(
-                    containerColor = Palette.Background,
-                    bottomBar = {
-                        TabBar(
-                            listOf(
-                                TabItem("Remote", AppIcons.SettingsRemote, 0),
-                                TabItem("Discover", AppIcons.Movie, 1),
-                                TabItem("My List", AppIcons.VideoLibrary, 4),
-                                TabItem("Settings", AppIcons.Settings, 3),
-                            ),
-                            selected = tab,
-                            frost = tabFrost,
-                        ) { index ->
-                            // Discover tapped while you're on it: back to the top, cursor in the search bar.
-                            if (index == tab && index == 1 && pages.isEmpty()) DiscoverTab.reselect.intValue++
-                            tab = index; pages = emptyList(); returnTo = null
-                        }
-                    },
-                ) { padding ->
-                    // With blur, the page runs on under the tab bar (lists pad their foot by
-                    // LocalUnderBar); the Remote and Settings tabs still stop above it.
-                    val under = if (tabFrost.on) padding.calculateBottomPadding() else 0.dp
-                    val stopAbove = Modifier.padding(bottom = under)
+                // The app's two halves, the remote and what to watch, and how far it is between them (OtherHalf.kt).
+                val halves = remember { Halves(tab != 0) }
+                LaunchedEffect(tab != 0) { halves.settle(tab != 0) }
+                // What the browsing half shows: it stays put as it sinks away behind the remote.
+                var browse by remember { mutableIntStateOf(MY_LIST_TAB) }
+                if (tab != 0) browse = tab
+                val padPort = rememberPadPort(halves)
+                val frost = rememberFrost()
+                Scaffold(containerColor = Palette.Background) { padding ->
+                    val foot = padding.calculateBottomPadding()
+                    // Pages run on under the floating bar, and pad their foot by LocalUnderBar.
+                    val under = foot + BarRoom
+                    val away by remember(halves) { derivedStateOf { halves.at.value > 0f } }
+                    val arrived by remember(halves) { derivedStateOf { halves.at.value >= 1f } }
+                    Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
                     Box(
-                        Modifier.padding(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() - under)
-                            .frostSource(tabFrost).pointerInput(Unit) {
+                        Modifier.fillMaxSize().frostSource(frost).pointerInput(Unit) {
                             // A tap on empty space (not on a button or field) closes the keyboard.
                             detectTapGestures(onTap = { focusManager.clearFocus(); keyboard?.hide() })
                         },
                     ) {
+                        // Under the other half as it rises, over it as it sinks back.
+                        if (tab == 0 || !arrived || halves.pullingBar) Box(
+                            Modifier.fillMaxSize().zIndex(if (halves.rising) 0f else 2f).remoteHalf(halves).padding(bottom = foot + PeekHeight),
+                        ) { tabStates.SaveableStateProvider(0) { RemotePager(hub, padPort) } }
+                        if (tab != 0 || away || halves.pullingPosters) Box(
+                            Modifier.fillMaxSize().zIndex(1f).browseHalf(halves, foot).background(Palette.Background),
+                        ) {
                         // The tab stays underneath a show page, so going back lands exactly where you were
                         // (same search results, same scroll position).
-                        // The new tab slides in a little from the side you're heading to (its place in the
-                        // tab bar), while the old one drifts the other way and fades.
+                        // The new page slides in a little from the side you're heading to, while the old one
+                        // drifts the other way and fades.
                         androidx.compose.animation.AnimatedContent(
-                            tab,
+                            browse,
                             transitionSpec = {
                                 val dir = if (tabOrder(targetState) >= tabOrder(initialState)) 1 else -1
                                 val glide = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(320, easing = Motion.Glide)
@@ -260,10 +274,9 @@ class MainActivity : ComponentActivity() {
                             tabStates.SaveableStateProvider(t) {
                                 androidx.compose.runtime.CompositionLocalProvider(LocalUnderBar provides under) {
                                     when (t) {
-                                        0 -> Box(stopAbove) { RemotePager(hub) }
-                                        1 -> WatchScreen(hub, onPerson = { openActor(it) }) { openTitle(it) }
-                                        4 -> LibraryScreen(hub, onDiscover = { tab = 1 }) { openTitle(it) }
-                                        else -> Box(stopAbove) { SettingsScreen(hub) }
+                                        1 -> WatchScreen(hub, onPerson = { if (tab != 0) openActor(it) }) { if (tab != 0) openTitle(it) }
+                                        4 -> LibraryScreen(hub, onDiscover = { tab = 1 }) { if (tab != 0) openTitle(it) }
+                                        else -> SettingsScreen(hub, onClose = { leaveSettings() })
                                     }
                                 }
                             }
@@ -271,8 +284,6 @@ class MainActivity : ComponentActivity() {
                         // A title page grows up out of the list (and shrinks back on Back) instead of cutting in.
                         var shownPages by remember { mutableStateOf(pages) }
                         if (pages.isNotEmpty()) shownPages = pages
-                        // Each open page keeps its scroll place while another sits on top of it.
-                        val pageStates = rememberSaveableStateHolder()
                         androidx.compose.animation.AnimatedVisibility(
                             visible = detail != null,
                             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
@@ -317,6 +328,16 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        }
+                    }
+                        OtherHalf(
+                            hub, halves, padPort, frost, foot, tab, browse,
+                            // The posters are My List's, whatever you last browsed.
+                            onReach = { if (tab == 0) browse = MY_LIST_TAB },
+                            onBrowse = { tab = MY_LIST_TAB; pages = emptyList(); returnTo = null },
+                            onRemote = { tab = 0; pages = emptyList(); returnTo = null; settingsFrom = null },
+                            onTab = { tab = it; pages = emptyList(); returnTo = null; settingsFrom = null },
+                        )
                         VolumeHud(hub, Modifier.align(Alignment.TopCenter))
                         NoticeHost(hub, Modifier.align(Alignment.TopCenter))
                         GuardDialog(hub)
@@ -325,7 +346,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 } } }
-                // A poster added to My List flies down into its tab, over everything.
+                // A poster added to My List flies down into its button, over everything.
                 FlightLayer()
             }
         }
@@ -386,7 +407,7 @@ private fun CrashReportDialog() {
         title = { Text("The app closed unexpectedly") },
         text = {
             androidx.compose.foundation.layout.Column {
-                Text("Copy this and send it to Claude so the cause can be fixed. It's also kept under Settings.")
+                Text("Copy this and send it to Claude so the cause can be fixed. It's also kept in Settings.")
                 androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 10.dp))
                 Text(
                     text.take(4000),
@@ -403,7 +424,7 @@ private fun CrashReportDialog() {
     }
 }
 
-/** A tab's place in the tab bar, left to right (Remote, Discover, My List, Settings). */
+/** Which way a page slides in when it takes another's place (Discover, My List, Settings). */
 internal fun tabOrder(tab: Int): Int = when (tab) {
     0 -> 0
     1 -> 1

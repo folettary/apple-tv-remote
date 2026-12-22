@@ -39,7 +39,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi", application = StartingPadApp::class)
 class PadArtTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule(order = 0) val uiThread = UiThreadRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
 
     private fun png(w: Int, h: Int): ByteArray {
         val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)

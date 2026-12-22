@@ -91,7 +91,7 @@ fun GoogleTvWizard(hub: DeviceHub, roomId: String, onFinished: (added: Boolean) 
                         Spacer(Modifier.height(24.dp))
                         AllSet("${hub.roomName(roomId)}'s Google TV is ready")
                         Numbered(
-                            "The Remote tab controls it: buttons, volume, inputs and power.",
+                            "The remote controls it: buttons, volume, inputs and power.",
                             "Apps opens your streaming apps on it.",
                             "Play in Discover and My List sends the show to it when this room is picked.",
                         )

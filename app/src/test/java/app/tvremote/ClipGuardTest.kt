@@ -1,8 +1,12 @@
 package app.tvremote
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -13,10 +17,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.core.search.Show
+import app.tvremote.ui.Halves
 import app.tvremote.ui.LibraryScreen
 import app.tvremote.ui.MayShorten
+import app.tvremote.ui.OtherHalf
 import app.tvremote.ui.PersonPage
 import app.tvremote.ui.RemoteScreen
 import app.tvremote.ui.SettingsScreen
@@ -25,6 +32,8 @@ import app.tvremote.ui.TitleRef
 import app.tvremote.ui.TvRemoteTheme
 import app.tvremote.ui.WatchScreen
 import app.tvremote.ui.breaksWord
+import app.tvremote.ui.rememberFrost
+import app.tvremote.ui.rememberPadPort
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,7 +52,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w360dp-h6000dp-xhdpi", application = ClipGuardApp::class)
 class ClipGuardTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule(order = 0) val uiThread = UiThreadRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
     private val app get() = ApplicationProvider.getApplicationContext<TvRemoteApp>()
 
     @Test fun normalText() = runAll(1.0f)
@@ -67,6 +77,15 @@ class ClipGuardTest {
             Triple("discover", null, @Composable { WatchScreen(hub) {} }),
             Triple("remote", null, @Composable { RemoteScreen(hub) }),
             Triple("settings", null, @Composable { SettingsScreen(hub) }),
+            // The posters under the Remote, and the bar with the round button.
+            Triple("peek", null, @Composable {
+                val halves = remember { Halves(false) }
+                Box(Modifier.fillMaxSize()) { OtherHalf(hub, halves, rememberPadPort(halves), rememberFrost(), 0.dp, 0, 4, onReach = {}, onBrowse = {}, onRemote = {}) {} }
+            }),
+            Triple("bar", null, @Composable {
+                val halves = remember { Halves(true) }
+                Box(Modifier.fillMaxSize()) { OtherHalf(hub, halves, rememberPadPort(halves), rememberFrost(), 0.dp, 4, 4, onReach = {}, onBrowse = {}, onRemote = {}) {} }
+            }),
             Triple("westwing", "Season", @Composable { ShowDetail(hub, TitleRef("tv/688", "The West Wing", null, null, true, 1999)) {} }),
             Triple("svu", "Season", @Composable { ShowDetail(hub, TitleRef("tv/2734", "Law & Order: Special Victims Unit", null, null, true, 1999)) {} }),
             Triple("from", "Season", @Composable { ShowDetail(hub, TitleRef("tv/124364", "From", null, null, true, 2022)) {} }),

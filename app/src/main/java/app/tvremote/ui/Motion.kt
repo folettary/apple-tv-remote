@@ -53,17 +53,17 @@ fun rememberMotionOn(): Boolean {
 
 /**
  * Adding to My List: a small copy of the poster flies in an arc from where you added it down to
- * the My List tab, which bumps when it lands. [FlightLayer] draws it over everything.
+ * the round My List button, which bumps when it lands. [FlightLayer] draws it over everything.
  */
 object MyListFlight {
     class Flight(val id: Long, val from: androidx.compose.ui.geometry.Rect, val art: String?)
 
     val current = androidx.compose.runtime.mutableStateOf<Flight?>(null)
 
-    /** The My List tab icon, in window coordinates (set by the tab bar). */
+    /** The round My List button, in window coordinates (null while it shows Discover). */
     var target: androidx.compose.ui.geometry.Rect? = null
 
-    /** Counts landings; the My List tab bumps on each. */
+    /** Counts landings; the My List button bumps on each. */
     val landed = androidx.compose.runtime.mutableIntStateOf(0)
 
     fun launch(from: androidx.compose.ui.geometry.Rect, art: String?) {

@@ -24,7 +24,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h8000dp", application = BigListApp::class)
 class MyListScaleTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val uiThread = UiThreadRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
     /**
      * Some My List sections are rows you swipe sideways, so a title can be off to the right (not
@@ -32,7 +33,7 @@ class MyListScaleTest {
      */
     @Test fun bigListStillOpensTitlesPromptly() {
         org.robolectric.shadows.ShadowLog.stream = System.out
-        val myList = hasText("My List") and hasClickAction()
+        val myList = hasContentDescription("My List") and hasClickAction()
         compose.waitUntil(30_000) { compose.onAllNodes(myList).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(myList)[0].performClick()
         for (title in listOf("Yellowjackets", "The Simpsons", "Futurama")) {

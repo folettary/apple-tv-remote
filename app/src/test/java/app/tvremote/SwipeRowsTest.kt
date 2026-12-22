@@ -40,7 +40,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h860dp-xhdpi")
 class SwipeRowsTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule(order = 0) val uiThread = UiThreadRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
     private lateinit var pager: PagerState
     private lateinit var row: LazyListState
 

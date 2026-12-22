@@ -99,7 +99,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Search everything, see where it streams (your services first), tap to play on the TV. */
-/** Tapping the Discover tab while you're on it: back to the top, and the cursor in the search bar. */
+/** Tapping the Discover title while you're on it: back to the top, and the cursor in the search bar. */
 object DiscoverTab {
     val reselect = androidx.compose.runtime.mutableIntStateOf(0)
 }
@@ -229,7 +229,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
     LaunchedEffect(pinBar) {
         if (pinBar && barHide.floatValue > 0f) androidx.compose.animation.core.animate(barHide.floatValue, 0f) { v, _ -> barHide.floatValue = v }
     }
-    // Discover tapped again in the tab bar: the bar comes back and the cursor goes in it.
+    // The Discover title tapped while you're on it: the bar comes back and the cursor goes in it.
     val reselect = DiscoverTab.reselect.intValue
     val firstReselect = remember { reselect }
     LaunchedEffect(reselect) {
@@ -281,7 +281,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                         "Search", style = MaterialTheme.typography.headlineMedium, fontSize = 28.sp, color = Palette.Text, maxLines = 1,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).testTag("search-title"),
                     )
-                    else PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.fillMaxWidth().pageSwipes(swipes).padding(top = 8.dp, bottom = 4.dp))
+                    else PageTabs(listOf("Discover", "Coming soon"), pager, Modifier.fillMaxWidth().pageSwipes(swipes).padding(top = 8.dp, bottom = 4.dp)) { if (it == 0) DiscoverTab.reselect.intValue++ }
                 }
                 // Where Play goes: a round TV button, green dot when that room's TV is on.
                 PlayTargetButton(hub)
@@ -595,7 +595,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
     LaunchedEffect(listState) {
         androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { if (it) onScroll() }
     }
-    // Discover tapped again in the tab bar: back to the top.
+    // The Discover title tapped while you're on it: back to the top.
     val reselect = DiscoverTab.reselect.intValue
     val firstReselect = remember { reselect }
     LaunchedEffect(reselect) { if (reselect != firstReselect) listState.animateScrollToItem(0) }

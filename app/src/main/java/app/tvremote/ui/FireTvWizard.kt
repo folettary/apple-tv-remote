@@ -112,7 +112,7 @@ fun FireTvWizard(hub: DeviceHub, roomId: String, startAt: String? = null, onFini
                         Spacer(Modifier.height(24.dp))
                         AllSet("${hub.roomName(roomId)}'s Fire TV is ready")
                         Numbered(
-                            "The Remote tab controls it: arrows, select, back, home, play/pause and skipping.",
+                            "The remote controls it: arrows, select, back, home, play/pause and skipping.",
                             "Apps opens your streaming apps on it. Typing goes into its search boxes.",
                             "Play in Discover and My List sends shows and movies to it when this room is picked.",
                             "Power wakes it, and the TV comes on with it." +

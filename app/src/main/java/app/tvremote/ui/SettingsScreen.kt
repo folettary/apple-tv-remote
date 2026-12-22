@@ -78,7 +78,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SettingsScreen(hub: DeviceHub) {
+fun SettingsScreen(hub: DeviceHub, onClose: (() -> Unit)? = null) {
     // A room's own page opens over the list; back returns to the list.
     var openRoom by rememberSaveable { mutableStateOf<String?>(null) }
     var addingHouse by rememberSaveable { mutableStateOf(false) }
@@ -140,7 +140,7 @@ fun SettingsScreen(hub: DeviceHub) {
             "channels" -> YouTubeTvChannelsPage(hub, close)
             else -> SettingsMain(
                 hub, onRoom = { openRoom = it }, onHouse = { openHouse = it }, onAddHouse = { addingHouse = true },
-                onApps = { openApps = true }, onChannels = { openChannels = true },
+                onApps = { openApps = true }, onChannels = { openChannels = true }, onClose = onClose,
             )
         }
     }
@@ -150,6 +150,7 @@ fun SettingsScreen(hub: DeviceHub) {
 @Composable
 private fun SettingsMain(
     hub: DeviceHub, onRoom: (String) -> Unit, onHouse: (String) -> Unit, onAddHouse: () -> Unit, onApps: () -> Unit, onChannels: () -> Unit,
+    onClose: (() -> Unit)? = null,
 ) {
     val prefs = hub.prefs
     val changes by prefs.changes.collectAsState()
@@ -170,7 +171,10 @@ private fun SettingsMain(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Settings", style = PageTitle, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+            Row(Modifier.padding(top = if (onClose != null) 4.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (onClose != null) BackButton(Modifier.padding(end = 12.dp), onClick = onClose)
+                Text("Settings", style = PageTitle, modifier = Modifier.padding(top = if (onClose != null) 0.dp else 10.dp, bottom = 4.dp))
+            }
 
             if (hub.hasHouses) {
                 // Houses first; each opens its own page with its rooms, so this list stays short.
@@ -280,7 +284,7 @@ private fun SettingsMain(
                 style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
                 modifier = Modifier.fillMaxWidth().padding(top = 18.dp), textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(28.dp + LocalUnderBar.current))
         }
     }
 }
@@ -345,7 +349,7 @@ private fun HousePage(hub: DeviceHub, id: String, onOpenRoom: (String) -> Unit, 
                 style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(28.dp + LocalUnderBar.current))
     }
 
     Leaving(renaming) {
@@ -476,7 +480,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
                 }
             }
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(28.dp + LocalUnderBar.current))
     }
 
     Leaving(renamingRoom) {
@@ -1367,7 +1371,7 @@ private fun YouTubeTvChannelsPage(hub: DeviceHub, onBack: () -> Unit) {
                 }
             }
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(28.dp + LocalUnderBar.current))
     }
 }
 
@@ -1445,7 +1449,7 @@ private fun MyAppsPage(hub: DeviceHub, onOpen: (String) -> Unit, onBack: () -> U
                 }
             }
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(28.dp + LocalUnderBar.current))
     }
 }
 
@@ -1576,7 +1580,7 @@ private fun AppPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
                 saveApps(hub, prefs.myServices + id, ranked + id)
             }
         }
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(28.dp + LocalUnderBar.current))
     }
 }
 

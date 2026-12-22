@@ -26,10 +26,10 @@ import kotlin.math.abs
 /**
  * The big page titles at the top of Discover and My List. They follow your finger: as the
  * next page slides in, its title grows and brightens while the old one shrinks and dims.
- * Tapping a title slides to that page. A light tick marks each page change.
+ * Tapping a title slides to that page; tapping the one you're on calls [onReselect]. A light tick marks each page change.
  */
 @Composable
-fun PageTabs(labels: List<String>, pager: PagerState, modifier: Modifier = Modifier) {
+fun PageTabs(labels: List<String>, pager: PagerState, modifier: Modifier = Modifier, onReselect: ((Int) -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.drop(1).collect { Haptics.tick() } }
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
@@ -58,7 +58,7 @@ fun PageTabs(labels: List<String>, pager: PagerState, modifier: Modifier = Modif
                 color = lerp(Palette.TextDim, Palette.Text, on),
                 maxLines = 1, softWrap = false, overflow = TextOverflow.Visible,
                 modifier = Modifier.clip(Corners.Small)
-                    .clickable { scope.launch { pager.animateScrollToPage(i) } }
+                    .clickable { if (i == pager.currentPage && onReselect != null) onReselect(i) else scope.launch { pager.animateScrollToPage(i) } }
                     .padding(vertical = 2.dp),
             )
         }
