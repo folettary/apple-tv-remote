@@ -264,6 +264,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
 
     // The poster it opened with stays: a second copy of the same art arriving later used to
     // replace it with a flash.
+    val savedAtOpen = remember(ref.id) { savedTitle != null }
     val posterLatch = remember(ref.id) { mutableStateOf<String?>(null) }
     val posterCandidate = ref.poster ?: info?.poster ?: loaded?.poster
     val posterUrl = posterLatch.value ?: posterCandidate
@@ -471,11 +472,10 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             }
             // Movies track "watched" like episodes do: a ticket you tear (Ticket.kt). It unfolds when
             // the movie is saved while you're here.
-            item(key = "ticket") {
-                AnimatedVisibility(savedTitle != null, enter = UnfoldIn, exit = FoldOut) {
-                    val kept = remember { arrayOf(savedTitle) }
-                    if (savedTitle != null) kept[0] = savedTitle
-                    val t = kept[0] ?: return@AnimatedVisibility
+            if (savedTitle != null) item(key = "ticket") {
+                val shown = remember { androidx.compose.animation.core.MutableTransitionState(savedAtOpen) }.apply { targetState = true }
+                AnimatedVisibility(shown, enter = UnfoldIn, exit = FoldOut) {
+                    val t: SavedTitle = savedTitle
                     Revealed(reveal, order = 3, modifier = Modifier.testTag("section:ticket"), skeleton = {
                         Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(132.dp).skeleton(Corners.Card))
                     }) {

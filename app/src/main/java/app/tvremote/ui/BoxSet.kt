@@ -295,6 +295,8 @@ private fun ContentDrawScope.cover(p: BoxPose, width: Float) {
     val tl = at(-FrontW / 2, -BoxH / 2); val tr = at(FrontW / 2, -BoxH / 2)
     if (tr.x - tl.x < 1f) return
     onFace(size.width, size.height, tl, tr, at(FrontW / 2, BoxH / 2), at(-FrontW / 2, BoxH / 2)) {
+        // A box is solid from the start: its cover fades in on dark board, never on see-through glass.
+        drawRect(Color(0xFF1C1B21))
         this@cover.drawContent()
         // Light along the hinge, and it darkens as it turns away.
         drawRect(Brush.horizontalGradient(0f to Color.White.copy(alpha = 0.28f), 0.05f to Color.White.copy(alpha = 0.04f), 0.09f to Color.Black.copy(alpha = 0.18f), 0.13f to Color.Transparent))
