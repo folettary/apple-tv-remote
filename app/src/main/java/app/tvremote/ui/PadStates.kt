@@ -278,9 +278,16 @@ private fun settled(hub: DeviceHub, kind: PadKind, raw: PadState): PadState {
         problemHeld = false
         if (problem) { kotlinx.coroutines.delay(PROBLEM_HOLD_MS); problemHeld = true }
     }
+    // Come from another room: what was seen on this one from there stands in until it has answered itself.
+    val looks by hub.glances.rooms.collectAsState()
+    val entering = justEntered(room)
+    val seen = if (!entering || kind == PadKind.TV && !hub.isSmart) null else looks[room]
+        ?.takeIf { it.hasSomething && System.currentTimeMillis() - it.at < 10 * 60_000L }
+        ?.let { g -> g.playing?.let { PadState.Playing(it) } ?: padAppName(g.app)?.let { PadState.InApp(it) } }
     return when {
-        problem && !problemHeld -> kept[0] ?: if (waitedLong) PadState.Empty else PadState.Pending
-        raw is PadState.Pending -> kept[0] ?: if (waitedLong) PadState.Empty else PadState.Pending
+        problem && !problemHeld -> kept[0] ?: seen ?: if (waitedLong) PadState.Empty else PadState.Pending
+        raw is PadState.Pending -> kept[0] ?: seen ?: if (waitedLong) PadState.Empty else PadState.Pending
+        raw is PadState.Empty && seen != null -> seen
         else -> raw.also { if (it !is PadState.Start) kept[0] = it }
     }
 }

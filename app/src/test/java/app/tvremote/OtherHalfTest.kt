@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
 /**
  * Getting around by the app's two halves: the posters under the Remote pull up into My List, the
  * bar goes back, the round button flips My List and Discover, and Settings (in the TV button's
- * sheet) comes back to where it was opened from.
+ * sheet, and in front of the house on the Remote) comes back to where it was opened from.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h860dp", application = SeededApp::class)
@@ -98,7 +98,11 @@ class OtherHalfTest {
         onBrowse("Discover")
         back()
         onRemote()
-        openSettings()
+        // On the Remote it's out in front of the house, a tap on the round button away with one room.
+        compose.onNodeWithTag("porthole").performClick(); compose.waitForIdle()
+        assertTrue("the house shows", shows("house"))
+        compose.onNode(hasContentDescription("Settings") and hasClickAction()).performClick(); compose.waitForIdle()
+        assertFalse("the house is gone", shows("house"))
         compose.onNode(hasContentDescription("Back") and hasClickAction()).performClick(); compose.waitForIdle()
         onRemote()
     }

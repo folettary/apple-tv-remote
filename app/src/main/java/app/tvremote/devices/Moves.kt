@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -78,12 +79,44 @@ class RoomMove(private val hub: DeviceHub) {
         return hub.allTvs().filter { it.first != from && hub.houseOf(it.first) == house }
     }
 
+    /**
+     * [plan] for a show carried out of any room. Only the active room is connected, so carrying
+     * between two others first goes to the one it's leaving and waits for its answer; [seen] is
+     * what was on when you picked it up, for a device that takes too long. Null when there's
+     * nothing on there any more.
+     */
+    suspend fun prepare(from: String, to: String, seen: RoomGlance? = null): Plan? {
+        if (from == hub.activeTvId.value) return plan(to)
+        _busy.value = true
+        try {
+            withContext(Dispatchers.Main) { hub.switchTo(from) }
+            val np = withTimeoutOrNull(7000) {
+                var n: DeviceHub.NowPlaying? = null
+                while (n == null && hub.activeTvId.value == from) {
+                    n = runCatching { hub.playingNow() }.getOrNull()
+                    // A Google TV only ever says which app is open.
+                    if (n == null && hub.isGoogleTv && hub.googleTv.frontApp.value != null) break
+                    if (n == null) delay(400)
+                }
+                // The remote's own copy follows within a moment; pausing goes by that one.
+                if (n != null) withTimeoutOrNull(1500) { hub.nowPlaying.first { it != null && it.app == n.app } }
+                n
+            }
+            if (hub.activeTvId.value != from) return null
+            return plan(to, np ?: seen?.playing).takeIf { it.title != null || it.serviceId != null || it.guessed }
+        } finally {
+            _busy.value = false
+        }
+    }
+
     /** Works out what's on in the active room and how to play it in [to]. Turns nothing off. */
-    suspend fun plan(to: String): Plan {
+    suspend fun plan(to: String): Plan = plan(to, hub.nowPlaying.value ?: runCatching { hub.playingNow() }.getOrNull())
+
+    private suspend fun plan(to: String, np: DeviceHub.NowPlaying?): Plan {
         val from = hub.activeTvId.value
-        val np = hub.nowPlaying.value ?: runCatching { hub.playingNow() }.getOrNull()
         val named = np?.title?.takeIf { t -> t.isNotBlank() && !t.equals(np?.app, ignoreCase = true) && !t.equals("Playing", true) }
-        val sid = AppMatch.serviceId(np?.app)
+        // A Google TV has no Now Playing at all, but does say which app is open.
+        val sid = AppMatch.serviceId(np?.app ?: hub.googleTv.frontApp.value.takeIf { hub.isGoogleTv })
         val recent = hub.launches.recent?.takeIf {
             it.room == from && it.option != null && System.currentTimeMillis() - it.at < 6 * 3600_000L &&
                 (sid == null || AppMatch.serviceId(it.service) == sid || AppMatch.serviceId(it.option.serviceId) == sid || it.option.serviceId == sid)
@@ -110,12 +143,17 @@ class RoomMove(private val hub: DeviceHub) {
         return base.copy(choices = choices(appId))
     }
 
-    /** Runs [plan]: pause, turn off the old room, then play in the new one. */
+    /** What the last move did, kept for its Undo. */
+    private class Done(val plan: Plan, val turnedOff: Boolean, val targetWasOff: Boolean, val opening: Job?)
+
+    /** Runs [plan]: pause, turn off the old room, then play in the new one. Undo is offered for a few seconds. */
     fun run(plan: Plan, turnOff: Boolean = this.turnOff): Job = hub.scope.launch {
         if (hub.activeTvId.value != plan.from) return@launch
         _busy.value = true
         try {
             val fromName = hub.roomName(plan.from)
+            // Read before anything changes: Undo turns the new room off again only if it was off.
+            val targetWasOff = hub.glances.rooms.value[plan.to]?.on == false
             var position = plan.positionMs
             if (plan.playing) {
                 hub.say("Pausing in $fromName…")
@@ -127,21 +165,56 @@ class RoomMove(private val hub: DeviceHub) {
                 hub.say("Turning off $fromName…")
                 runCatching { hub.allOffNow() }.onFailure { hub.report(it) }
             }
+            hub.glances.on(plan.to)
             withContext(Dispatchers.Main) { hub.switchTo(plan.to) }
-            val opt = plan.option
-            val service = plan.serviceId?.let { Services.byApiId(it) }
-            when {
-                opt != null -> {
-                    hub.watch(opt, plan.title, plan.series, episode = plan.ep != null && opt.url.isNotBlank(), ep = plan.ep)
-                    if (plan.live) hub.say("YouTube TV is opening in ${hub.roomName(plan.to)}. Pick the channel there.")
-                    else if (position != null && hub.hasAppleTv) jumpBack(plan, position)
+            if (turnOff) hub.glances.off(plan.from)
+            val (opening, note) = open(plan.copy(positionMs = position))
+            val done = Done(plan.copy(positionMs = position), turnOff, targetWasOff, opening)
+            hub.offer(DeviceHub.Offer(note ?: if (turnOff) "$fromName is off" else "Now in ${hub.roomName(plan.to)}", "Undo") { undo(done) })
+        } finally {
+            _busy.value = false
+        }
+    }
+
+    /** Plays [plan] in its new room, which is active by now. What to tell you, if there's something left for you to do. */
+    private suspend fun open(plan: Plan): Pair<Job?, String?> {
+        val opt = plan.option
+        val service = plan.serviceId?.let { Services.byApiId(it) }
+        return when {
+            opt != null -> {
+                val job = hub.watch(opt, plan.title, plan.series, episode = plan.ep != null && opt.url.isNotBlank(), ep = plan.ep)
+                if (plan.live) job to "YouTube TV is opening in ${hub.roomName(plan.to)}. Pick the channel there."
+                else {
+                    if (plan.positionMs != null && hub.hasAppleTv) jumpBack(plan, plan.positionMs)
+                    job to null
                 }
-                service != null -> {
-                    hub.launchService(service)
-                    hub.say("Pick it from ${service.displayName}'s Continue Watching")
-                }
-                else -> hub.allOn()
             }
+            service != null -> {
+                hub.launchService(service)
+                null to "Pick it from ${service.displayName}'s Continue Watching"
+            }
+            else -> { hub.allOn(); null to null }
+        }
+    }
+
+    /** Puts a move back: the show opens again where it was, and the room it went to goes off if it was off. */
+    private fun undo(done: Done): Job = hub.scope.launch {
+        val plan = done.plan
+        // You've gone to another room since: this would take you away from it.
+        if (hub.activeTvId.value != plan.to) return@launch
+        _busy.value = true
+        try {
+            // Still turning on or opening there: stop that first, or it would carry on in the old room.
+            done.opening?.cancel()
+            hub.launches.dismiss()
+            hub.say("Back to ${hub.roomName(plan.from)}…")
+            if (done.targetWasOff) runCatching { hub.allOffNow() } else runCatching { hub.pauseNow() }
+            hub.glances.on(plan.from)
+            withContext(Dispatchers.Main) { hub.switchTo(plan.from) }
+            if (done.targetWasOff) hub.glances.off(plan.to)
+            // It was only paused there: play on. Turned off: open it again.
+            if (done.turnedOff) open(plan.copy(from = plan.to, to = plan.from))
+            else if (plan.playing) hub.playPause()
         } finally {
             _busy.value = false
         }

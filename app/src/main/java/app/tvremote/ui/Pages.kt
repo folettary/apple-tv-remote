@@ -36,11 +36,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -221,6 +227,8 @@ fun Modifier.unfolds(id: String): Modifier = composed {
 
 private class RoomSlideMemory(var room: String, var live: GraphicsLayer?, var spare: GraphicsLayer?) {
     var dir = 1
+    /** Through the round window instead, from there. */
+    var how: Entrance? = null
     var ghost: GraphicsLayer? = null
     var run by mutableStateOf<Animatable<Float, AnimationVector1D>?>(null)
 }
@@ -232,7 +240,7 @@ private class RoomSlideMemory(var room: String, var live: GraphicsLayer?, var sp
  * than Android 12 get the new room sliding in on its own.
  */
 @Composable
-fun RoomSlide(room: String, order: List<String>, content: @Composable () -> Unit) {
+fun RoomSlide(room: String, order: List<String>, house: HouseView? = null, content: @Composable () -> Unit) {
     val motionOn = rememberMotionOn()
     val a = if (frostWorks && motionOn) rememberGraphicsLayer() else null
     val b = if (frostWorks && motionOn) rememberGraphicsLayer() else null
@@ -240,7 +248,10 @@ fun RoomSlide(room: String, order: List<String>, content: @Composable () -> Unit
     if (m.room != room) {
         m.dir = if (order.indexOf(room) >= order.indexOf(m.room)) 1 else -1
         m.room = room
-        if (motionOn) {
+        m.how = house?.entrance()
+        // Under the house: the camera is what moves, so the remote is simply the new room's.
+        if (m.how?.cut == true) m.run = null
+        else if (motionOn) {
             val old = m.live
             m.live = m.spare; m.spare = old; m.ghost = old
             m.run = Animatable(0f)
@@ -249,13 +260,23 @@ fun RoomSlide(room: String, order: List<String>, content: @Composable () -> Unit
     val run = m.run
     LaunchedEffect(run) {
         run ?: return@LaunchedEffect
-        run.animateTo(1f, tween(420, easing = Motion.Glide))
+        if (m.how?.from != null) run.animateTo(1f, tween(620, easing = androidx.compose.animation.core.LinearEasing))
+        else run.animateTo(1f, tween(420, easing = Motion.Glide))
         m.ghost = null
     }
+    var corner by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     Box(
-        Modifier.fillMaxSize().drawWithContent {
+        Modifier.fillMaxSize().onGloballyPositioned { corner = it.positionInWindow() }.drawWithContent {
             val p = run?.value ?: 1f
             val live = m.live
+            val from = m.how?.from
+            if (from != null && p < 1f) {
+                live?.record { this@drawWithContent.drawContent() }
+                throughWindow(p, from - corner, m.how?.ring ?: Color.White, m.ghost?.let { g -> { drawLayer(g) } }) {
+                    if (live != null) drawLayer(live) else this@drawWithContent.drawContent()
+                }
+                return@drawWithContent
+            }
             if (live == null) {
                 if (p >= 1f) drawContent()
                 else clipRect { translate(left = m.dir * size.width * (1f - p) * 0.35f) { this@drawWithContent.drawContent() } }
@@ -270,6 +291,23 @@ fun RoomSlide(room: String, order: List<String>, content: @Composable () -> Unit
             }
         },
     ) { content() }
+}
+
+/**
+ * The other room seen through the round button: the window opens from [at] until it's the whole
+ * page, and the room comes up to meet you as the last one falls back a little.
+ */
+private fun DrawScope.throughWindow(p: Float, at: Offset, ring: Color, old: (DrawScope.() -> Unit)?, new: DrawScope.() -> Unit) {
+    val open = if (p < 0.5f) 4 * p * p * p else 1f - (-2 * p + 2).let { it * it * it } / 2
+    val far = listOf(Offset.Zero, Offset(size.width, 0f), Offset(0f, size.height), Offset(size.width, size.height)).maxOf { (it - at).getDistance() }
+    val r = lerp(20.dp.toPx(), far + 4.dp.toPx(), open)
+    old?.let { scale(lerp(1f, 0.93f, open)) { it() } }
+    val hole = Path().apply { addOval(Rect(at, r)) }
+    clipPath(hole) {
+        drawRect(Palette.Background)
+        scale(lerp(1.18f, 1f, open), pivot = at) { new() }
+    }
+    drawCircle(ring.copy(alpha = (1f - open) * 0.9f), r, at, style = Stroke(3.dp.toPx()))
 }
 
 // ------------------------------------------------------------------ one step after another

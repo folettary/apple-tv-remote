@@ -621,7 +621,7 @@ private fun houseState(hub: DeviceHub): Pair<String, Color>? {
  * titles or anything else.
  */
 @Composable
-private fun HouseUnder(hub: DeviceHub, onClick: () -> Unit, button: @Composable () -> Unit) {
+internal fun HouseUnder(hub: DeviceHub, onClick: () -> Unit, button: @Composable () -> Unit) {
     val house = houseState(hub)
     androidx.compose.ui.layout.Layout(
         content = {
@@ -647,6 +647,30 @@ private fun HouseUnder(hub: DeviceHub, onClick: () -> Unit, button: @Composable 
             b.place(left, 0)
             // Centered on the button, but never more than 16 dp past its right edge (the pages keep 20 dp there).
             t?.place(minOf(left + (b.width - t.width) / 2, slot + 16.dp.roundToPx() - t.width), b.height + gap)
+        }
+    }
+}
+
+/**
+ * On the TV button's corner: can the app reach any of your devices right now (on or off doesn't
+ * matter)? Green check: yes. Red cross: nothing answers. Nothing while the first check runs.
+ */
+@Composable
+internal fun androidx.compose.foundation.layout.BoxScope.ReachBadge(hub: DeviceHub) {
+    val ready by hub.playReady.collectAsState()
+    ready?.let { ok ->
+        Box(
+            Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp).size(18.dp).clip(CircleShape).background(Palette.Background).padding(2.dp)
+                .clip(CircleShape).background(animateColorAsState(if (ok) Palette.Green else Palette.Red, label = "reach").value),
+            contentAlignment = Alignment.Center,
+        ) {
+            PopSwap(ok) { yes ->
+                Icon(
+                    if (yes) AppIcons.Check else AppIcons.Close,
+                    if (yes) "Connected to your devices" else "Can't reach any of your devices",
+                    tint = Color.White, modifier = Modifier.size(10.dp),
+                )
+            }
         }
     }
 }
@@ -726,24 +750,7 @@ private fun TvSwitcher(
                 Modifier.tactile(CircleShape) { open = true }.size(40.dp).background(Palette.SurfaceHigh),
                 contentAlignment = Alignment.Center,
             ) { Icon(AppIcons.Tv, "Play in $name", tint = Palette.Text, modifier = Modifier.size(20.dp)) }
-            // At a glance: can the app reach any of your devices right now (on or off doesn't matter)?
-            // Green check: yes. Red cross: nothing answers. Nothing while the first check runs.
-            val ready by hub.playReady.collectAsState()
-            ready?.let { ok ->
-                Box(
-                    Modifier.align(Alignment.BottomEnd).offset(x = 3.dp, y = 3.dp).size(18.dp).clip(CircleShape).background(Palette.Background).padding(2.dp)
-                        .clip(CircleShape).background(animateColorAsState(if (ok) Palette.Green else Palette.Red, label = "reach").value),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PopSwap(ok) { yes ->
-                        Icon(
-                            if (yes) AppIcons.Check else AppIcons.Close,
-                            if (yes) "Connected to your devices" else "Can't reach any of your devices",
-                            tint = Color.White, modifier = Modifier.size(10.dp),
-                        )
-                    }
-                }
-            }
+            ReachBadge(hub)
             }
         } else Row(
             Modifier.clip(Corners.Control).clickable { Haptics.click(); open = true }
@@ -785,7 +792,7 @@ private fun TvSwitcher(
                 if (plan.guessed) asking = plan else hub.moves.run(plan)
             }
         }
-        Leaving(asking) { plan -> MoveChoicesDialog(hub, plan, onDismiss = { asking = null }) }
+        Leaving(asking) { plan -> MoveChoicesDialog(hub, plan, onDismiss = { asking = null }) { asking = null; hub.moves.run(it) } }
         Leaving(open) {
         AppSheet(if (playTarget) "Play in" else "Rooms", onDismiss = { open = false }) {
             val currentState = (if (hub.hasTv) (if (hub.smart != null) smartState(hub) else samsungState(hub)) else null) ?: appleTvState(hub)
@@ -845,7 +852,11 @@ object MoveSheet {
  * in the new room, to pick it from the app's own Continue Watching.
  */
 @Composable
-private fun MoveChoicesDialog(hub: DeviceHub, plan: app.tvremote.devices.RoomMove.Plan, onDismiss: () -> Unit) {
+internal fun MoveChoicesDialog(
+    hub: DeviceHub, plan: app.tvremote.devices.RoomMove.Plan, onDismiss: () -> Unit,
+    /** Picked: the plan to run. */
+    onPick: (app.tvremote.devices.RoomMove.Plan) -> Unit,
+) {
     val service = plan.serviceName ?: "the app"
     AppDialog(
         onDismissRequest = onDismiss,
@@ -861,11 +872,11 @@ private fun MoveChoicesDialog(hub: DeviceHub, plan: app.tvremote.devices.RoomMov
                                 c.poster?.let { FadeImage(it, null, Modifier.fillMaxSize()) {} }
                             }
                         },
-                    ) { onDismiss(); hub.moves.run(plan.with(c)) }
+                    ) { onPick(plan.with(c)) }
                 }
             }
         },
-        confirmButton = { AppButton("Something else", onClick = { onDismiss(); hub.moves.run(plan.appOnly()) }) },
+        confirmButton = { AppButton("Something else", onClick = { onPick(plan.appOnly()) }) },
         dismissButton = { AppButton("Cancel", onClick = onDismiss) },
     )
 }
@@ -1356,6 +1367,9 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
             }
         }
         TubeLight(state is PadState.Off, powerMotion)
+        // Something on it to carry: a handle at the top of the picture (RoomHouse.kt). The TV pad's Up arrow is there.
+        val house = LocalHouse.current
+        if (house != null && kind == PadKind.REMOTE && (state is PadState.Playing || state is PadState.InApp)) CarryHandle(house)
         // The hints fade with the states too, so nothing pops: the dots only on an empty pad, the
         // ring whenever the pad takes taps as OK (not while off or still waiting for the device).
         val pending = state is PadState.Pending

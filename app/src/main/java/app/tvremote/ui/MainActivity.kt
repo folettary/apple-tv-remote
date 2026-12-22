@@ -233,7 +233,8 @@ class MainActivity : ComponentActivity() {
                 // What the browsing half shows: it stays put as it sinks away behind the remote.
                 var browse by remember { mutableIntStateOf(MY_LIST_TAB) }
                 if (tab != 0) browse = tab
-                val padPort = rememberPadPort(halves)
+                val house = rememberHouseView(hub)
+                val padPort = rememberPadPort(halves, house)
                 val frost = rememberFrost()
                 Scaffold(containerColor = Palette.Background) { padding ->
                     val foot = padding.calculateBottomPadding()
@@ -241,7 +242,9 @@ class MainActivity : ComponentActivity() {
                     val under = foot + BarRoom
                     val away by remember(halves) { derivedStateOf { halves.at.value > 0f } }
                     val arrived by remember(halves) { derivedStateOf { halves.at.value >= 1f } }
-                    Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+                    val head = padding.calculateTopPadding()
+                    Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().padding(top = head)) {
                     Box(
                         Modifier.fillMaxSize().frostSource(frost).pointerInput(Unit) {
                             // A tap on empty space (not on a button or field) closes the keyboard.
@@ -251,7 +254,7 @@ class MainActivity : ComponentActivity() {
                         // Under the other half as it rises, over it as it sinks back.
                         if (tab == 0 || !arrived || halves.pullingBar) Box(
                             Modifier.fillMaxSize().zIndex(if (halves.rising) 0f else 2f).remoteHalf(halves).padding(bottom = foot + PeekHeight),
-                        ) { tabStates.SaveableStateProvider(0) { RemotePager(hub, padPort) } }
+                        ) { tabStates.SaveableStateProvider(0) { RemotePager(hub, padPort, house) } }
                         if (tab != 0 || away || halves.pullingPosters) Box(
                             Modifier.fillMaxSize().zIndex(1f).browseHalf(halves, foot).background(Palette.Background),
                         ) {
@@ -338,11 +341,16 @@ class MainActivity : ComponentActivity() {
                             onRemote = { tab = 0; pages = emptyList(); returnTo = null; settingsFrom = null },
                             onTab = { tab = it; pages = emptyList(); returnTo = null; settingsFrom = null },
                         )
+                    }
+                    // Every room at once, over the Remote (RoomHouse.kt).
+                    if (tab == 0 || house.visible) RoomHouse(house, padPort, head, foot, onSettings = { OpenSettings.request.value = true; house.leave() })
+                    Box(Modifier.fillMaxSize().padding(top = head)) {
                         VolumeHud(hub, Modifier.align(Alignment.TopCenter))
                         NoticeHost(hub, Modifier.align(Alignment.TopCenter))
                         GuardDialog(hub)
                         // On the Remote tab the Starting card shows the search steps instead.
                         if (tab != 0) SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter).padding(bottom = under))
+                    }
                     }
                 }
                 } } }
@@ -356,6 +364,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         hub.wake()
         hub.pickRoomOnOpen()
+        // The round button is a window into the last room: what's on there now, not last time.
+        hub.otherRoom()?.let { hub.glances.look(listOf(it)) }
         app.tvremote.service.HomeScreen.refresh(this)
     }
 
