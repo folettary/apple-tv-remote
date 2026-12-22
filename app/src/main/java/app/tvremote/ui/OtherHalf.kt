@@ -158,9 +158,9 @@ class PadPort internal constructor(internal val picture: GraphicsLayer?) {
 val LocalPadPort = staticCompositionLocalOf<PadPort?> { null }
 
 @Composable
-fun rememberPadPort(halves: Halves): PadPort {
+fun rememberPadPort(halves: Halves, house: HouseView? = null): PadPort {
     val picture = if (frostWorks) rememberGraphicsLayer() else null
-    return remember(picture, halves) { PadPort(picture).apply { away = { halves.at.value } } }
+    return remember(picture, halves, house) { PadPort(picture).apply { away = { maxOf(halves.at.value, house?.cam?.value ?: 0f) } } }
 }
 
 fun Modifier.padPort(port: PadPort?): Modifier = if (port == null) this else this

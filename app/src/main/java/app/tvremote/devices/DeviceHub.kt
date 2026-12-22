@@ -342,23 +342,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val freshFlags = flagsChangedAt > atvOffAt
         // The AirPlay session knows the title, app, artwork and position, and can seek.
         airplay.nowPlaying.value?.takeIf { freshFlags || maxOf(it.stateAtMs, it.elapsedAtMs) > atvOffAt }?.let { a ->
-            // A series reads "Show" over "S5 E3 · Episode title"; anything else shows its own title.
-            // Some apps (Peacock) send only the episode's title: find it among My List's shows.
-            val match = if (a.series == null && a.season == null && a.subtitle == null) a.title?.let { episodeInMyList(it) } else null
-            // An app that names only itself (no title at all): what Play last opened in it here, if recent.
-            val sent = if (a.title == null && a.series == null) launches.recent?.takeIf {
-                it.room == _activeTvId.value && System.currentTimeMillis() - it.at < 6 * 3600_000L &&
-                    a.app != null && it.service.equals(a.app, ignoreCase = true)
-            } else null
-            val series = a.series ?: match?.first?.title
-            val title = series ?: a.title ?: sent?.title
-            val episodeTitle = if (series != null) a.title?.takeIf { it != series } else a.subtitle?.takeIf { it != title }
-            val season = a.season ?: match?.second?.season
-            val episode = a.episode ?: match?.second?.number
-            val sub = listOfNotNull(
-                listOfNotNull(season?.let { "S$it" }, episode?.let { "E$it" }).joinToString(" ").ifBlank { null },
-                episodeTitle,
-            ).joinToString(" · ").ifBlank { null }
+            val names = atvNames(a, _activeTvId.value)
             val elapsedAt = a.elapsedAtMs
             // Two live sources for playing vs paused: AirPlay's state and Companion's flags.
             // When they disagree, the one that changed most recently wins.
@@ -394,12 +378,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 durationMs = a.durationS?.let { (it * 1000).toLong() },
                 // Playing per Companion but AirPlay still says paused: run on from when it resumed.
                 positionAtMs = if (playing && !a.playing) maxOf(elapsedAt, flagsChangedAt) else elapsedAt,
-                title = title,
-                subtitle = sub,
+                title = names.title,
+                subtitle = names.subtitle,
                 artwork = a.artwork,
-                artworkUrl = a.artworkUrl ?: if (a.artwork == null) (match?.first?.poster ?: sent?.poster ?: title?.let { posterForPlaying(it) }) else null,
+                artworkUrl = names.artworkUrl,
                 canSeek = a.durationS != null,
-                wideArtUrl = wideArtFor(match?.first?.title ?: title, season, episode),
+                wideArtUrl = names.wideArtUrl,
                 contentArt = a.artwork != null || a.artworkUrl != null,
             )
         }
@@ -412,6 +396,35 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             flags and 0x1L != 0L -> NowPlaying("Apple TV", paused = true, positionAtMs = 0)
             else -> null
         }
+    }
+
+    /** What an Apple TV's answer is called, and its pictures. */
+    internal class AtvNames(val title: String?, val subtitle: String?, val artworkUrl: String?, val wideArtUrl: String?)
+
+    /** [a] made readable: the show and episode, from what the app sent, My List and what Play opened in [room]. */
+    internal fun atvNames(a: app.tvremote.core.atv.AtvNowPlaying, room: String): AtvNames {
+        // A series reads "Show" over "S5 E3 · Episode title"; anything else shows its own title.
+        // Some apps (Peacock) send only the episode's title: find it among My List's shows.
+        val match = if (a.series == null && a.season == null && a.subtitle == null) a.title?.let { episodeInMyList(it) } else null
+        // An app that names only itself (no title at all): what Play last opened in it here, if recent.
+        val sent = if (a.title == null && a.series == null) launches.recent?.takeIf {
+            it.room == room && System.currentTimeMillis() - it.at < 6 * 3600_000L &&
+                a.app != null && it.service.equals(a.app, ignoreCase = true)
+        } else null
+        val series = a.series ?: match?.first?.title
+        val title = series ?: a.title ?: sent?.title
+        val episodeTitle = if (series != null) a.title?.takeIf { it != series } else a.subtitle?.takeIf { it != title }
+        val season = a.season ?: match?.second?.season
+        val episode = a.episode ?: match?.second?.number
+        val sub = listOfNotNull(
+            listOfNotNull(season?.let { "S$it" }, episode?.let { "E$it" }).joinToString(" ").ifBlank { null },
+            episodeTitle,
+        ).joinToString(" · ").ifBlank { null }
+        return AtvNames(
+            title, sub,
+            artworkUrl = a.artworkUrl ?: if (a.artwork == null) (match?.first?.poster ?: sent?.poster ?: title?.let { posterForPlaying(it) }) else null,
+            wideArtUrl = wideArtFor(match?.first?.title ?: title, season, episode),
+        )
     }
 
     /**
@@ -484,7 +497,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         prefs.setLastNamed(room, NowPlayingName.of(n).encode())
     }
 
-    private fun savedName(room: String): NowPlayingName? = prefs.lastNamed(room)?.let { NowPlayingName.decode(it) }
+    internal fun savedName(room: String): NowPlayingName? = prefs.lastNamed(room)?.let { NowPlayingName.decode(it) }
 
     /**
      * What last played in the active room, for the off pad's "Last watched here": saved in the
@@ -578,8 +591,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /** What Play last opened in this Roku app in this room, within 6 h, if no other app has played since. */
-    private fun rokuRecent(app: String?, appId: String?): Launches.Recent? = launches.recent?.takeIf {
-        it.room == _activeTvId.value && System.currentTimeMillis() - it.at < 6 * 3600_000L &&
+    internal fun rokuRecent(app: String?, appId: String?, room: String = _activeTvId.value): Launches.Recent? = launches.recent?.takeIf {
+        it.room == room && System.currentTimeMillis() - it.at < 6 * 3600_000L &&
             rokuRecentBrokenAt != it.at && sameRokuApp(it, app, appId)
     }
 
@@ -588,7 +601,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * the episode's or movie's name), play/pause and the position: never a length or a picture. So
      * the show, S/E, poster and running time come from My List, what Play opened, or TMDB.
      */
-    private fun fireTvNowPlaying(p: app.tvremote.core.firetv.FireTvPlaying): NowPlaying {
+    internal fun fireTvNowPlaying(p: app.tvremote.core.firetv.FireTvPlaying, room: String = _activeTvId.value): NowPlaying {
         val raw = p.title?.takeUnless { it.equals(p.app, ignoreCase = true) }
         val rawSub = p.subtitle?.takeUnless { it.equals(p.app, ignoreCase = true) || it.equals(raw, ignoreCase = true) }
         val saved = library.items.value
@@ -614,7 +627,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
         // Nothing named (or only the app): what Play last opened in this app here, if recent.
         val sent = launches.recent?.takeIf {
-            it.room == _activeTvId.value && System.currentTimeMillis() - it.at < 6 * 3600_000L && it.service.equals(p.app, ignoreCase = true)
+            it.room == room && System.currentTimeMillis() - it.at < 6 * 3600_000L && it.service.equals(p.app, ignoreCase = true)
         }
         val name = raw ?: sent?.title
         val known = savedNamed(name)
@@ -674,7 +687,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** A wide still of [title] from TMDB, or null until it's been looked up (asking starts the lookup). */
     fun wideArt(title: String): String? = wideArtFor(title)
 
-    private fun wideArtFor(title: String?, season: Int? = null, episode: Int? = null): String? {
+    internal fun wideArtFor(title: String?, season: Int? = null, episode: Int? = null): String? {
         val name = title?.trim()?.ifBlank { null } ?: return null
         val t = tmdb ?: return null
         val saved = library.items.value.firstOrNull { it.title.equals(name, ignoreCase = true) }
@@ -703,7 +716,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** TMDB's best match for a title Now Playing looked up a poster for. */
     private val playingHits = java.util.concurrent.ConcurrentHashMap<String, app.tvremote.core.search.Show>()
 
-    private fun posterForPlaying(title: String): String? {
+    internal fun posterForPlaying(title: String): String? {
         playingPosters[title]?.let { return it.ifBlank { null } }
         if (!hasFreeSearch) return null
         playingPosters[title] = ""
@@ -820,10 +833,26 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     fun switchTo(id: String, byHand: Boolean = true) {
         if (byHand) pickedByHandAt = System.currentTimeMillis()
+        val leaving = _activeTvId.value
+        if (id != leaving) {
+            // What the room you're leaving shows now is what the house and the round button say about it.
+            glances.leave(leaving, nowPlaying.value, activeOn.value)
+            prefs.lastTvId = leaving
+        }
         assistDismiss()
         prefs.activeTvId = id
         syncActiveTv()
         wake()
+    }
+
+    /**
+     * The room the round button goes to: the last one you were in, else the first other room at
+     * this house. Null with no other room here.
+     */
+    fun otherRoom(): String? {
+        val here = _activeTvId.value
+        val rooms = roomsIn(houseOf(here)).map { it.first }.filter { it != here }
+        return prefs.lastTvId?.takeIf { it in rooms } ?: rooms.firstOrNull()
     }
 
     /**
@@ -1256,6 +1285,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Moving what's playing to another room (see [RoomMove]). */
     val moves = RoomMove(this)
+    /** What's on in the other rooms, for the house and the round button (see [Glances]). */
+    val glances = Glances(this)
 
     fun skip(seconds: Int) {
         val np = nowPlaying.value
@@ -1670,7 +1701,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      *     Apple TV app). Apps that take links just open, with a note on what went wrong.
      */
     /** [ep]: the episode's season and number, when playing one episode of a show. [showId]: the title's id, when known (episode options don't carry it). */
-    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null, showId: String? = null) {
+    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null, showId: String? = null): kotlinx.coroutines.Job {
         val name = if (picked.viaHulu) "Disney+" else picked.serviceName
         // A saved show or movie you just played moves to the front of Continue watching.
         title?.let { library.touchByTitle(it) }
@@ -1680,7 +1711,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val titleId = showId ?: picked.showId ?: if (needsId) savedIdFor(title, series) else null
         launches.noteSent(id, if (needsId) picked.copy(showId = titleId) else picked, series, ep)
         val asked = picked
-        act {
+        return scope.launch {
             runCatching {
                 val picked = readyToPlay(asked, titleId, ep)
                 when {
@@ -3343,7 +3374,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 }
 
 /** A show paused this long, with nothing new from it, is treated as left over (see playingNow). */
-private const val STALE_PAUSE_MS = 20 * 60_000L
+internal const val STALE_PAUSE_MS = 20 * 60_000L
 
 /** How long AirPlay gets to confirm a resume Companion reported before its paused item is set aside. */
 private const val OTHER_APP_GRACE_MS = 3_000L

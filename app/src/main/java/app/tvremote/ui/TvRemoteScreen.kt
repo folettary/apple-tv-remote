@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -49,7 +50,7 @@ import kotlinx.coroutines.launch
  * The switch at the top shows which one you're on and can be tapped too.
  */
 @Composable
-fun RemotePager(hub: DeviceHub, port: PadPort? = null) {
+fun RemotePager(hub: DeviceHub, port: PadPort? = null, house: HouseView? = null) {
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     // The remotes in this room: one page per device.
@@ -60,24 +61,32 @@ fun RemotePager(hub: DeviceHub, port: PadPort? = null) {
     RoomPickerSheet(hub, pickRoom)
     val order = remember(changes) { hub.allTvs().map { it.first } }
     // Rooms sit side by side: the new one slides in from its side.
-    RoomSlide(activeId, order) {
+    RoomSlide(activeId, order, house) {
     // A fresh pager per room, so switching rooms starts on that room's first remote.
     key(activeId, pages) {
         val pager = rememberPagerState { pages.size.coerceAtLeast(1) } // saveable, so the tab comes back on the same page
         Column(Modifier.fillMaxSize()) {
             // Which room these remotes control, in small grey caps over the titles. Tap it to pick
             // another room (the same picker as the TV button).
-            if (pages.isNotEmpty()) Text(
-                hub.activeName.uppercase(), style = SectionLabel, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.mayShorten().padding(start = 16.dp, top = 6.dp, end = 80.dp)
-                    .clip(Corners.Small).clickable { Haptics.tick(); pickRoom.value = true }
+            // Pulling down anywhere up here steps back to the house (RoomHouse.kt).
+            Column(Modifier.testTag("remote-top").pullsBack(house)) {
+            if (pages.isNotEmpty()) Row(
+                Modifier.padding(start = 16.dp, top = 6.dp, end = 80.dp)
+                    .clip(Corners.Small).clickable { if (house != null) house.stepBack() else { Haptics.tick(); pickRoom.value = true } }
                     .padding(horizontal = 4.dp, vertical = 2.dp),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    hub.activeName.uppercase(), style = SectionLabel, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten().weight(1f, fill = false),
+                )
+                if (house != null) Icon(AppIcons.ExpandMore, "All rooms", tint = Palette.TextDim, modifier = Modifier.padding(start = 2.dp).size(14.dp))
+            }
             // Same big sliding titles as Discover and My List, and the same TV button (house under it) on the right.
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = if (pages.isNotEmpty()) 0.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PageTabs(labels.ifEmpty { listOf(hub.activeName) }, pager, Modifier.weight(1f))
-                RoomPicker(hub, pickRoom)
+                if (house != null) Porthole(house) else RoomPicker(hub, pickRoom)
+            }
             }
             androidx.compose.runtime.SideEffect { port?.none = pages.isEmpty() }
             if (pages.isEmpty()) {
@@ -88,7 +97,7 @@ fun RemotePager(hub: DeviceHub, port: PadPort? = null) {
             HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 1) { page ->
                 // A mostly up/down drag never slides to the other remote (see SwipeRows.kt).
                 // Only the remote in front lends its pad to the bar.
-                androidx.compose.runtime.CompositionLocalProvider(LocalPadPort provides port.takeIf { page == pager.currentPage }) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalPadPort provides port.takeIf { page == pager.currentPage }, LocalHouse provides house) {
                     DirectionLockedPage { if (pages[page] == "tv") TvRemoteScreen(hub) else RemoteScreen(hub) }
                 }
             }

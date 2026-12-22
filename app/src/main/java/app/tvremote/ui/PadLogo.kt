@@ -182,7 +182,7 @@ internal fun BoxScope.PadLitLogo(
         fun at(w: Dp, h: Dp) = Modifier.offset(centerX - w / 2, centerY - h / 2)
         when {
             logo != null -> {
-                val s = minOf(1f, zone / 107.dp, width / logo.w).coerceAtLeast(0.3f)
+                val s = minOf(1f, zone / 107.dp, width / logo.w).coerceAtLeast(0.15f)
                 val w = logo.w * s
                 val h = logo.h * s
                 val edge = GLOW_EDGE * s

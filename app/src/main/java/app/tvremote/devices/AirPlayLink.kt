@@ -10,7 +10,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 enum class AirPlayStatus { NOT_SET_UP, CONNECTING, CONNECTED, NEEDS_PAIRING, OFFLINE }
@@ -41,9 +44,43 @@ class AirPlayLink(
         // Never cut a backoff short: each attempt opens three connections on the Apple TV, and
         // hammering it with sessions is exactly what makes it stop answering.
         if (job?.isActive == true) return
+        peeking?.close()
         if (prefs.atvCredentials == null || prefs.atvHost == null) { _status.value = AirPlayStatus.NOT_SET_UP; return }
         if (_status.value == AirPlayStatus.NEEDS_PAIRING && prefs.airplayCredentials == null) return
         job = scope.launch { run() }
+    }
+
+    @Volatile private var peeking: AirPlayMrp? = null
+
+    /**
+     * What's playing, from one short session that closes again: for a room you're not in. Null when
+     * nothing is, or the Apple TV doesn't answer in time. It never retries, pairs or changes a
+     * pairing, and it makes way when the room's own session starts ([ensure]).
+     */
+    suspend fun peek(timeoutMs: Long = 4500): AtvNowPlaying? {
+        if (job?.isActive == true) return _nowPlaying.value
+        val host = prefs.atvHost ?: return null
+        val creds = prefs.airplayCredentials ?: prefs.atvCredentials ?: return null
+        val m = AirPlayMrp(host, AIRPLAY_PORT, prefs.identity, scope)
+        peeking = m
+        return try {
+            withTimeoutOrNull(timeoutMs) {
+                m.connect(HapCredentials.parse(creds))
+                delay(300)
+                runCatching { m.refresh() }
+                val first = m.nowPlaying.filterNotNull().first { it.title != null || it.app != null }
+                // The picture often comes in a second message.
+                if (first.artwork != null || first.artworkUrl != null) first
+                else withTimeoutOrNull(900) { m.nowPlaying.filterNotNull().first { it.artwork != null || it.artworkUrl != null } } ?: m.nowPlaying.value ?: first
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        } finally {
+            m.close()
+            if (peeking === m) peeking = null
+        }
     }
 
     private suspend fun run() {
