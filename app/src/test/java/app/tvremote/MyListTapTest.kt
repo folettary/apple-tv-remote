@@ -24,7 +24,8 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h8000dp", application = SeededApp::class)
 class MyListTapTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val uiThread = UiThreadRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
     private fun dump() = runCatching { println(compose.onRoot(useUnmergedTree = true).printToString(maxDepth = 40)) }
 

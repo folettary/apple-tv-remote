@@ -24,7 +24,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h8000dp", application = BigListApp::class)
 class MyListScaleTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val uiThread = UiThreadRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
     /**
      * Some My List sections are rows you swipe sideways, so a title can be off to the right (not

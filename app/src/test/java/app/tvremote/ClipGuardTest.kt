@@ -52,7 +52,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w360dp-h6000dp-xhdpi", application = ClipGuardApp::class)
 class ClipGuardTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule(order = 0) val uiThread = UiThreadRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
     private val app get() = ApplicationProvider.getApplicationContext<TvRemoteApp>()
 
     @Test fun normalText() = runAll(1.0f)
