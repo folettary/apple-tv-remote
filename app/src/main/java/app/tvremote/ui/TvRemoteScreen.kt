@@ -49,7 +49,7 @@ import kotlinx.coroutines.launch
  * The switch at the top shows which one you're on and can be tapped too.
  */
 @Composable
-fun RemotePager(hub: DeviceHub) {
+fun RemotePager(hub: DeviceHub, port: PadPort? = null) {
     val activeId by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     // The remotes in this room: one page per device.
@@ -79,6 +79,7 @@ fun RemotePager(hub: DeviceHub) {
                 PageTabs(labels.ifEmpty { listOf(hub.activeName) }, pager, Modifier.weight(1f))
                 RoomPicker(hub, pickRoom)
             }
+            androidx.compose.runtime.SideEffect { port?.none = pages.isEmpty() }
             if (pages.isEmpty()) {
                 EmptyRoom(hub)
                 return@Column
@@ -86,7 +87,10 @@ fun RemotePager(hub: DeviceHub) {
             // After Play, what's happening on the TV shows inside each remote's pad, so no remote shrinks for it.
             HorizontalPager(pager, Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 1) { page ->
                 // A mostly up/down drag never slides to the other remote (see SwipeRows.kt).
-                DirectionLockedPage { if (pages[page] == "tv") TvRemoteScreen(hub) else RemoteScreen(hub) }
+                // Only the remote in front lends its pad to the bar.
+                androidx.compose.runtime.CompositionLocalProvider(LocalPadPort provides port.takeIf { page == pager.currentPage }) {
+                    DirectionLockedPage { if (pages[page] == "tv") TvRemoteScreen(hub) else RemoteScreen(hub) }
+                }
             }
         }
     }

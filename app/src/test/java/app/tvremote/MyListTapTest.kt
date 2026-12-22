@@ -59,7 +59,7 @@ class MyListTapTest {
 
     @Test fun tapEveryTitleInMyList() {
         org.robolectric.shadows.ShadowLog.stream = System.out
-        val myList = (hasText("My List") and hasClickAction())
+        val myList = (hasContentDescription("My List") and hasClickAction())
         compose.waitUntil(30_000) { compose.onAllNodes(myList).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(myList)[0].performClick()
         compose.waitForIdle()

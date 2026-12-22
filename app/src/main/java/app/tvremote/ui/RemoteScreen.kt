@@ -160,7 +160,7 @@ internal fun shownNowPlaying(hub: DeviceHub): DeviceHub.NowPlaying? {
 
 /** Where the show is now: keeps moving between updates while it plays, so bars glide and times count. */
 @Composable
-private fun livePosition(n: DeviceHub.NowPlaying): Long? {
+internal fun livePosition(n: DeviceHub.NowPlaying): Long? {
     var tick by remember { mutableStateOf(0L) }
     LaunchedEffect(n) { while (!n.paused && n.positionMs != null) { delay(500); tick = System.currentTimeMillis() } }
     return n.positionNow(maxOf(tick, System.currentTimeMillis()))
@@ -168,7 +168,7 @@ private fun livePosition(n: DeviceHub.NowPlaying): Long? {
 
 /** The show's picture: a TV-sent image or an address (shimmer-free fade either way). */
 @Composable
-private fun NowArt(art: Any?, modifier: Modifier, alpha: Float = 1f) {
+internal fun NowArt(art: Any?, modifier: Modifier, alpha: Float = 1f) {
     when (art) {
         null -> Unit
         is String -> FadeImage(art, null, modifier, alpha = alpha) {}
@@ -827,6 +827,8 @@ private fun TvSwitcher(
                 Spacer(Modifier.width(8.dp))
                 Text("Add a room", color = Palette.Accent, fontWeight = FontWeight.SemiBold)
             }
+            // Settings lives here, one tap from every page (the quick remote's sheet doesn't have it).
+            if (iconOnly) SheetRow("Settings", "Rooms, devices, apps and alerts", icon = AppIcons.Settings) { open = false; OpenSettings.request.value = true }
         }
         }
     }
@@ -1124,6 +1126,8 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     drawCircle(Brush.radialGradient(listOf(c.copy(alpha = 0.30f * glowLevel), Color.Transparent), center = at, radius = r), radius = r, center = at)
                 }
             }
+            // Its picture goes along when the pad shrinks into the bar (OtherHalf.kt).
+            .padPort(LocalPadPort.current)
             .clip(shape)
             .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
             .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
