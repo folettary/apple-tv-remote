@@ -1,8 +1,6 @@
 package app.tvremote.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,12 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,13 +31,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.tvremote.devices.DeviceHub
 import kotlinx.coroutines.launch
 
@@ -133,7 +124,7 @@ fun TvRemoteScreen(hub: DeviceHub) {
     val away = controlsAway(hub, pad, PadKind.TV)
     val animate = powerMotion(hub, PadKind.TV)
     val gap = 18.dp
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
+    LitRemote(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
         // Status row: this TV's state and its own power (the TV only), sliding in with the page.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f)) {
@@ -183,8 +174,8 @@ fun TvRemoteScreen(hub: DeviceHub) {
                         Box(a[3]) {
                             RemoteButtonContent("Play/Pause", size, onClick = { hub.tvKey("KEY_PLAY") }, onLongClick = { hub.tvKey("KEY_PAUSE") }) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(AppIcons.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(22.dp))
-                                    Icon(AppIcons.Pause, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
+                                    ActingIcon(AppIcons.PlayArrow, null, size = 22.dp)
+                                    ActingIcon(AppIcons.Pause, null, size = 20.dp)
                                 }
                             }
                         }
@@ -193,25 +184,11 @@ fun TvRemoteScreen(hub: DeviceHub) {
                         Box(a[2]) { RemoteButton(AppIcons.Home, "Home", size = size) { hub.tvKey("KEY_HOME") } }
                         Box(a[4]) { RemoteButton(AppIcons.VolumeOff, "Mute", size = size) { hub.toggleMute() } }
                     }
-                    Box(a[5]) { Rocker("VOL", { hub.tvVolume(+1) }, { hub.tvVolume(-1) }, width = size, height = size * 2 + keyGap) }
+                    Box(a[5]) { Rocker("Volume", size, size * 2 + keyGap, { hub.tvVolume(+1) }, { hub.tvVolume(-1) }) { RockerLabel("VOL") } }
                     // A Fire TV has no channels (the keys do nothing there), so no channel rocker.
-                    if (!hub.tvIsFire) Box(a[6]) { Rocker("CH", { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") }, width = size, height = size * 2 + keyGap) }
+                    if (!hub.tvIsFire) Box(a[6]) { Rocker("Channel", size, size * 2 + keyGap, { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") }, feel = { Haptics.click() }) { RockerLabel("CH") } }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun Rocker(label: String, up: () -> Unit, down: () -> Unit, width: Dp = 60.dp, height: Dp = 132.dp) {
-    Column(
-        Modifier.width(width).height(height).clip(RoundedCornerShape(50))
-            .background(Brush.verticalGradient(listOf(Color(0xFF2A2A30), Color(0xFF202025))))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(50)),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        RepeatButton(AppIcons.Add, "$label up", Modifier.fillMaxWidth().weight(1f), action = up)
-        Text(label, color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        RepeatButton(AppIcons.Remove, "$label down", Modifier.fillMaxWidth().weight(1f), action = down)
     }
 }

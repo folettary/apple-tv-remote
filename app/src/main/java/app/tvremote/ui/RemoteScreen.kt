@@ -58,13 +58,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.tvremote.TvRemoteApp
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.devices.DeviceHub
 import kotlinx.coroutines.delay
@@ -85,7 +84,7 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
     val away = !compact && controlsAway(hub, pad, PadKind.REMOTE)
     val animate = powerMotion(hub, PadKind.REMOTE)
     val gap = if (compact) 14.dp else 18.dp
-    Column(
+    LitRemote(
         (if (compact) modifier.fillMaxWidth() else modifier.fillMaxSize())
             .padding(horizontal = 20.dp, vertical = if (compact) 16.dp else 12.dp),
     ) {
@@ -447,13 +446,13 @@ private fun NowPlayingSheet(hub: DeviceHub, n: DeviceHub.NowPlaying, onClose: ()
             horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (skips) RepeatButton(AppIcons.Replay10, "Back", Modifier.size(52.dp)) { hub.skip(-10) }
+            if (skips) SkipKey(AppIcons.Replay10, "Back") { hub.skip(-10) }
             AppIconButton(
                 if (n.paused) AppIcons.PlayArrow else AppIcons.Pause, if (n.paused) "Play" else "Pause",
                 size = 64.dp, iconSize = 26.dp, tint = Palette.Background, background = Palette.Text,
                 glyph = { PlayPauseGlyph(n.paused, 26.dp, Palette.Background) },
             ) { hub.playPause() }
-            if (skips) RepeatButton(AppIcons.Forward10, "Forward", Modifier.size(52.dp)) { hub.skip(10) }
+            if (skips) SkipKey(AppIcons.Forward10, "Forward") { hub.skip(10) }
         }
         val ap by hub.airplay.status.collectAsState()
         if (n.device == "Apple TV" && n.title == null && ap == app.tvremote.devices.AirPlayStatus.NEEDS_PAIRING) Text(
@@ -905,7 +904,7 @@ internal fun DeviceChip(device: String, color: Color, state: String) {
  * button; its spoken label says what it will do ("Turn on" / "Turn off").
  */
 internal fun PowerButton(on: Boolean, onClick: () -> Unit) {
-    AppIconButton(AppIcons.PowerSettingsNew, if (on) "Turn off" else "Turn on", iconSize = 19.dp) { if (on) Haptics.powerOff() else Haptics.powerOn(); onClick() }
+    RemoteButton(AppIcons.PowerSettingsNew, if (on) "Turn off" else "Turn on", size = 40.dp, iconSize = 19.dp, background = Palette.SurfaceHigh, glow = Palette.Green) { if (on) Haptics.powerOff() else Haptics.powerOn(); onClick() }
 }
 
 // ------------------------------------------------------------------------------ inputs
@@ -1066,9 +1065,26 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     var edgeKey by remember { mutableStateOf<String?>(null) }
     val ring = remember { androidx.compose.animation.core.Animatable(1f) }
     var ringAt by remember { mutableStateOf(Offset.Zero) }
+    // Tipping toward a side (or straight down for OK), and springing level again.
+    val board = LocalLightBoard.current
+    val leanX = remember { androidx.compose.animation.core.Animatable(0f) }
+    val leanY = remember { androidx.compose.animation.core.Animatable(0f) }
+    val leanDip = remember { androidx.compose.animation.core.Animatable(0f) }
+    fun lean(key: String, hold: Boolean = false) {
+        if (!motionOn) return
+        val (axis, to) = when (key) { "KEY_UP" -> leanY to -1f; "KEY_DOWN" -> leanY to 1f; "KEY_LEFT" -> leanX to -1f; "KEY_RIGHT" -> leanX to 1f; else -> leanDip to 1f }
+        scope.launch {
+            axis.animateTo(to, androidx.compose.animation.core.tween(110, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+            if (!hold) axis.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 300f))
+        }
+    }
+    fun level() {
+        if (motionOn) listOf(leanX, leanY, leanDip).forEach { scope.launch { it.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 300f)) } }
+    }
     fun flashEdge(key: String) {
         if (!motionOn) return
         edgeKey = key
+        lean(key)
         scope.launch { edge.snapTo(0f); edge.animateTo(1f, androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.LinearEasing)) }
     }
     fun sendRing(p: Offset) {
@@ -1087,6 +1103,14 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     )
     var shownGlow by remember { mutableStateOf<List<Color>?>(null) }
     if (glowColors != null) shownGlow = glowColors
+    // The keys are lit in the color of what's playing, or of the app that's open (Backlit.kt).
+    val light = when {
+        playing != null && glowColors != null -> glowColors[1]
+        playing != null -> padLogo(nowService(playing.n.app))?.glowColor
+        state is PadState.InApp -> padLogo(nowService(state.app))?.glowColor
+        else -> null
+    }
+    androidx.compose.runtime.SideEffect { board?.color = light?.let { asLight(it) } ?: RestingLight }
     fun off() = current is PadState.Off
     fun powerOn(landed: Boolean = false) {
         if (landed) Haptics.holdLanded() else Haptics.powerOn()
@@ -1129,87 +1153,6 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     Box(
         modifier
             .testTag("touchpad")
-            .drawBehind {
-                val g = shownGlow ?: return@drawBehind
-                if (glowLevel <= 0f) return@drawBehind
-                val r = size.maxDimension * 0.5f
-                listOf(g[0] to Offset(size.width * 0.18f, size.height * 0.22f), g[1] to Offset(size.width * 0.82f, size.height * 0.78f)).forEach { (c, at) ->
-                    drawCircle(Brush.radialGradient(listOf(c.copy(alpha = 0.30f * glowLevel), Color.Transparent), center = at, radius = r), radius = r, center = at)
-                }
-            }
-            // Its picture goes along when the pad shrinks into the bar (OtherHalf.kt).
-            .padPort(LocalPadPort.current)
-            .clip(shape)
-            .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
-            .drawWithContent {
-                drawContent()
-                // Over the content, so the light shows on the art too. The TV pad lights the side
-                // being pressed; the swipe pad follows the finger.
-                if (kind == PadKind.TV && litAlpha > 0f) {
-                    val c = Offset(size.width / 2f, size.height / 2f)
-                    val (a, b, glowAt) = when (litShown) {
-                        "KEY_UP" -> Triple(Offset(0f, 0f), Offset(size.width, 0f), Offset(size.width / 2f, 0f))
-                        "KEY_DOWN" -> Triple(Offset(0f, size.height), Offset(size.width, size.height), Offset(size.width / 2f, size.height))
-                        "KEY_LEFT" -> Triple(Offset(0f, 0f), Offset(0f, size.height), Offset(0f, size.height / 2f))
-                        else -> Triple(Offset(size.width, 0f), Offset(size.width, size.height), Offset(size.width, size.height / 2f))
-                    }
-                    val wedge = androidx.compose.ui.graphics.Path().apply { moveTo(c.x, c.y); lineTo(a.x, a.y); lineTo(b.x, b.y); close() }
-                    drawPath(
-                        wedge,
-                        Brush.radialGradient(listOf(Color.White.copy(alpha = 0.16f * litAlpha), Color.Transparent), center = glowAt, radius = maxOf(size.width, size.height) * 0.6f),
-                    )
-                } else if (kind == PadKind.REMOTE && glow > 0f) {
-                    drawCircle(
-                        Brush.radialGradient(
-                            listOf(Color.White.copy(alpha = 0.10f * glow), Color.Transparent),
-                            center = lastTouch, radius = 150.dp.toPx(),
-                        ),
-                        radius = 150.dp.toPx(), center = lastTouch,
-                    )
-                }
-                // The trail: newest dots biggest and brightest.
-                if (trail.isNotEmpty()) {
-                    val now = trailNow
-                    for ((p, t) in trail) {
-                        val fresh = 1f - ((now - t).toFloat() / TRAIL_MS).coerceIn(0f, 1f)
-                        drawCircle(TrailBlue.copy(alpha = 0.30f * fresh), radius = 3.dp.toPx() + 10.dp.toPx() * fresh, center = p)
-                    }
-                }
-                // The swiped-to edge: a blue glow and a chevron that flash and fade.
-                val ev = edge.value
-                val ek = edgeKey
-                if (ek != null && ev < 1f) {
-                    val k = if (ev < 0.22f) ev / 0.22f else (1f - ev) / 0.78f
-                    val (at, turn) = when (ek) {
-                        "KEY_UP" -> Offset(size.width / 2f, 0f) to -90f
-                        "KEY_DOWN" -> Offset(size.width / 2f, size.height) to 90f
-                        "KEY_LEFT" -> Offset(0f, size.height / 2f) to 180f
-                        else -> Offset(size.width, size.height / 2f) to 0f
-                    }
-                    val r = 150.dp.toPx()
-                    drawCircle(Brush.radialGradient(listOf(Palette.Accent.copy(alpha = 0.42f * k), Color.Transparent), center = at, radius = r), radius = r, center = at)
-                    rotate(turn, pivot = at) {
-                        val cx = at.x - 24.dp.toPx() + 6.dp.toPx() * k
-                        val s = 9.dp.toPx()
-                        val chevron = androidx.compose.ui.graphics.Path().apply { moveTo(cx - s / 2f, at.y - s); lineTo(cx + s / 2f, at.y); lineTo(cx - s / 2f, at.y + s) }
-                        drawPath(
-                            chevron, TrailBlue.copy(alpha = k),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = 2.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round,
-                            ),
-                        )
-                    }
-                }
-                // A tap: one ring spreading out from the finger.
-                val rv = ring.value
-                if (rv < 1f) {
-                    drawCircle(
-                        TrailBlue.copy(alpha = 0.75f * (1f - rv)), radius = 18.dp.toPx() + 70.dp.toPx() * rv, center = ringAt,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
-                    )
-                }
-            }
             // Watches the finger without consuming anything, just to place the light.
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -1288,12 +1231,14 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         if (kind != PadKind.TV) return@detectTapGestures
                         val key = keyAt(p, size.width.toFloat(), size.height.toFloat())
                         lit = key
+                        lean(key, hold = true)
                         val repeater = if (key == "KEY_ENTER") null else scope.launch {
                             delay(420)
                             while (true) { heldRepeat = true; hub.tvKey(key); tick(); delay(130) }
                         }
                         tryAwaitRelease()
                         repeater?.cancel()
+                        level()
                         lit = null
                     },
                     onTap = { p ->
@@ -1301,12 +1246,105 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         if (heldRepeat) return@detectTapGestures
                         Haptics.click()
                         arrow(keyAt(p, size.width.toFloat(), size.height.toFloat()))
-                        if (kind == PadKind.REMOTE) sendRing(p)
+                        if (kind == PadKind.REMOTE) { sendRing(p); lean(keyAt(p, size.width.toFloat(), size.height.toFloat())) }
                     },
                     onLongPress = if (kind == PadKind.REMOTE) ({ _: Offset ->
                         if (!off()) { Haptics.heavy(); hub.longPress(AtvButton.SELECT) }
                     }) else null,
                 )
+            }
+            // The whole pad tips toward the side you press, like a real d-pad. (After the touches,
+            // so a tipping pad never bends the finger's path.)
+            .graphicsLayer {
+                val dip = 1f - 0.03f * (leanDip.value + (board?.dip?.value ?: 0f))
+                rotationX = -6f * leanY.value
+                rotationY = 6f * leanX.value
+                scaleX = dip; scaleY = dip
+                cameraDistance = 12f * density
+            }
+            .onGloballyPositioned { board?.padAt = it }
+            .drawBehind {
+                val g = shownGlow ?: return@drawBehind
+                if (glowLevel <= 0f) return@drawBehind
+                val r = size.maxDimension * 0.5f
+                listOf(g[0] to Offset(size.width * 0.18f, size.height * 0.22f), g[1] to Offset(size.width * 0.82f, size.height * 0.78f)).forEach { (c, at) ->
+                    drawCircle(Brush.radialGradient(listOf(c.copy(alpha = 0.30f * glowLevel), Color.Transparent), center = at, radius = r), radius = r, center = at)
+                }
+            }
+            // Its picture goes along when the pad shrinks into the bar (OtherHalf.kt).
+            .padPort(LocalPadPort.current)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
+            .drawWithContent {
+                drawContent()
+                // Over the content, so the light shows on the art too. The TV pad lights the side
+                // being pressed; the swipe pad follows the finger.
+                if (kind == PadKind.TV && litAlpha > 0f) {
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    val (a, b, glowAt) = when (litShown) {
+                        "KEY_UP" -> Triple(Offset(0f, 0f), Offset(size.width, 0f), Offset(size.width / 2f, 0f))
+                        "KEY_DOWN" -> Triple(Offset(0f, size.height), Offset(size.width, size.height), Offset(size.width / 2f, size.height))
+                        "KEY_LEFT" -> Triple(Offset(0f, 0f), Offset(0f, size.height), Offset(0f, size.height / 2f))
+                        else -> Triple(Offset(size.width, 0f), Offset(size.width, size.height), Offset(size.width, size.height / 2f))
+                    }
+                    val wedge = androidx.compose.ui.graphics.Path().apply { moveTo(c.x, c.y); lineTo(a.x, a.y); lineTo(b.x, b.y); close() }
+                    drawPath(
+                        wedge,
+                        Brush.radialGradient(listOf(Color.White.copy(alpha = 0.16f * litAlpha), Color.Transparent), center = glowAt, radius = maxOf(size.width, size.height) * 0.6f),
+                    )
+                } else if (kind == PadKind.REMOTE && glow > 0f) {
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.10f * glow), Color.Transparent),
+                            center = lastTouch, radius = 150.dp.toPx(),
+                        ),
+                        radius = 150.dp.toPx(), center = lastTouch,
+                    )
+                }
+                // Light from the keys pools at the edge they're under.
+                if (board != null) keyPool(board)
+                // The trail: newest dots biggest and brightest.
+                if (trail.isNotEmpty()) {
+                    val now = trailNow
+                    for ((p, t) in trail) {
+                        val fresh = 1f - ((now - t).toFloat() / TRAIL_MS).coerceIn(0f, 1f)
+                        drawCircle(TrailBlue.copy(alpha = 0.30f * fresh), radius = 3.dp.toPx() + 10.dp.toPx() * fresh, center = p)
+                    }
+                }
+                // The swiped-to edge: a blue glow and a chevron that flash and fade.
+                val ev = edge.value
+                val ek = edgeKey
+                if (ek != null && ev < 1f) {
+                    val k = if (ev < 0.22f) ev / 0.22f else (1f - ev) / 0.78f
+                    val (at, turn) = when (ek) {
+                        "KEY_UP" -> Offset(size.width / 2f, 0f) to -90f
+                        "KEY_DOWN" -> Offset(size.width / 2f, size.height) to 90f
+                        "KEY_LEFT" -> Offset(0f, size.height / 2f) to 180f
+                        else -> Offset(size.width, size.height / 2f) to 0f
+                    }
+                    val r = 150.dp.toPx()
+                    drawCircle(Brush.radialGradient(listOf(Palette.Accent.copy(alpha = 0.42f * k), Color.Transparent), center = at, radius = r), radius = r, center = at)
+                    rotate(turn, pivot = at) {
+                        val cx = at.x - 24.dp.toPx() + 6.dp.toPx() * k
+                        val s = 9.dp.toPx()
+                        val chevron = androidx.compose.ui.graphics.Path().apply { moveTo(cx - s / 2f, at.y - s); lineTo(cx + s / 2f, at.y); lineTo(cx - s / 2f, at.y + s) }
+                        drawPath(
+                            chevron, TrailBlue.copy(alpha = k),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = 2.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                            ),
+                        )
+                    }
+                }
+                // A tap: one ring spreading out from the finger.
+                val rv = ring.value
+                if (rv < 1f) {
+                    drawCircle(
+                        TrailBlue.copy(alpha = 0.75f * (1f - rv)), radius = 18.dp.toPx() + 70.dp.toPx() * rv, center = ringAt,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
+                    )
+                }
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -1320,7 +1358,13 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         // change of kind crossfades.
         androidx.compose.animation.AnimatedContent(
             state.slot,
-            Modifier.matchParentSize(),
+            Modifier.matchParentSize().graphicsLayer {
+                // The picture shifts along with Back, Rewind and Fast forward (a touch bigger, so no edge shows).
+                val x = board?.slide?.value ?: 0f
+                translationX = x * 6.dp.toPx()
+                val s = 1f + abs(x) * 12.dp.toPx() / size.width.coerceAtLeast(1f)
+                scaleX = s; scaleY = s
+            },
             transitionSpec = {
                 val wasOff = powerMotion && latest[initialState] is PadState.Off
                 val goesOff = powerMotion && latest[targetState] is PadState.Off
@@ -1520,8 +1564,8 @@ private fun PlayPauseButton(size: Dp, hub: DeviceHub, onClick: () -> Unit) {
         PopSwap(paused != null) { known ->
             if (known) PlayPauseGlyph(paused ?: true, 25.dp, Palette.Text)
             else Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(AppIcons.PlayArrow, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
-                Icon(AppIcons.Pause, null, tint = Palette.Text, modifier = Modifier.size(18.dp))
+                ActingIcon(AppIcons.PlayArrow, null, size = 20.dp)
+                ActingIcon(AppIcons.Pause, null, size = 18.dp)
             }
         }
     }
@@ -1541,50 +1585,20 @@ private fun VolumeRocker(hub: DeviceHub, width: Dp, height: Dp) {
         VolumeGlass(known, width, height, onStep = { hub.volume(it) }, onLevel = { hub.volumeTo(it) })
         return
     }
-    Column(
-        Modifier.width(width).height(height).clip(RoundedCornerShape(50))
-            .background(Brush.verticalGradient(listOf(Color(0xFF2A2A30), Color(0xFF202025))))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(50)),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // Each step feels like a detent.
-        fun feel() = Haptics.volumeStep(null)
-        RepeatButton(AppIcons.Add, "Volume up", Modifier.fillMaxWidth().weight(1f), feel = { feel() }) { hub.volume(+1) }
-        Text("VOL", color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        RepeatButton(AppIcons.Remove, "Volume down", Modifier.fillMaxWidth().weight(1f), feel = { feel() }) { hub.volume(-1) }
-    }
+    // Each step feels like a detent.
+    Rocker("Volume", width, height, { hub.volume(+1) }, { hub.volume(-1) }) { RockerLabel("VOL") }
 }
 
+/** Back or forward 10 seconds in the Now Playing sheet: skips as you press, and keeps skipping while held. */
 @Composable
-internal fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, feel: (() -> Unit)? = null, action: () -> Unit) {
-    val view = LocalView.current
-    val haptics = TvRemoteApp.instance.prefs.haptics
-    val scope = rememberCoroutineScope()
-    var pressed by remember { mutableStateOf(false) }
-    val bg by animateColorAsState(if (pressed) Color.White.copy(alpha = 0.08f) else Color.Transparent, label = "rep")
-    Box(
-        modifier.background(bg).pointerInput(Unit) {
-            detectTapGestures(onPress = {
-                pressed = true
-                if (haptics) feel?.invoke() ?: Haptics.click()
-                action()
-                val repeater = scope.launch {
-                    delay(420)
-                    while (true) { action(); if (haptics) feel?.invoke() ?: Haptics.tick(); delay(130) }
-                }
-                tryAwaitRelease()
-                repeater.cancel()
-                pressed = false
-            })
-        },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, label, tint = Palette.Text)
+private fun SkipKey(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onSkip: () -> Unit) {
+    val k = rememberKeyLight(icon.name)
+    Box(Modifier.size(52.dp).keyUnder(k)) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalKeyLight provides k) {
+            RepeatHalf(k, 0, { Haptics.click() }, onSkip, Modifier.fillMaxSize().keyCap(k).keyGround().keyFace(k)) { ActingIcon(icon, label) }
+        }
     }
 }
-
-
-
 
 // ------------------------------------------------------------------------------- apps
 
@@ -1594,7 +1608,7 @@ internal fun RepeatButton(icon: androidx.compose.ui.graphics.vector.ImageVector,
 private fun AppsButton(hub: DeviceHub) {
     var open by remember { mutableStateOf(false) }
     // Just the icon: the status chips beside it need the room.
-    AppIconButton(AppIcons.Apps, "Apps", iconSize = 19.dp) { open = true }
+    RemoteButton(AppIcons.Apps, "Apps", size = 40.dp, iconSize = 19.dp, background = Palette.SurfaceHigh) { open = true }
     Leaving(open) { AppsSheet(hub) { open = false } }
 }
 

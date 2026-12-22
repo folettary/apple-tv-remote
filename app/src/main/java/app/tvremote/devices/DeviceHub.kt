@@ -1121,7 +1121,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     /** Fire-and-forget helper for button handlers; errors become a short message. */
     fun act(block: suspend DeviceHub.() -> Unit) {
-        scope.launch { block() }
+        // From a key on a remote: that key hears about it when the press doesn't get there.
+        val key = Presses.current
+        scope.launch(key ?: kotlin.coroutines.EmptyCoroutineContext) {
+            try {
+                block()
+            } catch (e: Throwable) {
+                if (e !is kotlinx.coroutines.CancellationException) key?.missed()
+                throw e
+            }
+        }
     }
 
     /** Called when the app or notification becomes visible. */
@@ -1205,7 +1214,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (p.isOn.value != false) return false
             p.refreshPower()
             if (p.isOn.value != false) return false
-            say("${activeName} is off. Press the power button to turn it on.")
+            Presses.missed(); say("${activeName} is off. Press the power button to turn it on.")
             return true
         }
         if (isSmart && st != null) {
@@ -1213,14 +1222,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             // Asking again also catches a Roku player that was woken since (it says PowerOn after asleep).
             runCatching { st.refreshPower() }
             if (st.isOn.value != false) return false
-            say("${activeName} is off. Press the power button to turn it on.")
+            Presses.missed(); say("${activeName} is off. Press the power button to turn it on.")
             return true
         }
         if (!hasAppleTv) return false
         if (appleTv.awake.value != false) return false
         runCatching { appleTv.refreshAwake() }
         if (appleTv.awake.value != false) return false
-        say("The Apple TV is asleep. Press the power button to turn it on.")
+        Presses.missed(); say("The Apple TV is asleep. Press the power button to turn it on.")
         return true
     }
 
@@ -1231,7 +1240,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (on != false) return false
         val again = runCatching { if (st != null && !(st === roku && roku.isPlayer)) st.refreshPower() else if (st == null) tv.refreshPower() else on }.getOrNull()
         if (again != false) return false
-        say("The TV is off. Press the power button to turn it on.")
+        Presses.missed(); say("The TV is off. Press the power button to turn it on.")
         return true
     }
 
