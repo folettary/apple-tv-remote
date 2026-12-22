@@ -14,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -58,7 +59,11 @@ internal fun glassLevel(from: Int, up: Float): Int = (from + up / GlassHeight.va
  * It moves by how far you drag, so taking hold never makes the sound jump.
  */
 @Composable
-internal fun VolumeGlass(level: Int, width: Dp, height: Dp, onStep: (Int) -> Unit, onLevel: (Int) -> Unit) {
+internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Unit, onLevel: (Int) -> Unit) {
+    // While you hold it, it shows what you asked for: a Sonos still on its way there would answer
+    // with where it has got to, and the glass would jump under your finger.
+    var asked by remember { mutableStateOf<Int?>(null) }
+    val level = asked ?: known
     val now by rememberUpdatedState(level)
     val step by rememberUpdatedState(onStep)
     val pour by rememberUpdatedState(onLevel)
@@ -83,6 +88,7 @@ internal fun VolumeGlass(level: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
                 val dir = if (down.position.y < size.height / 2f) 1 else -1
                 pressed = dir
                 Haptics.volumeStep((now + dir).coerceIn(0, 100))
+                asked = null
                 step(dir)
                 var y = down.position.y
                 // Let go: that was a tap. Held, or already sliding: take hold of it.
@@ -108,9 +114,11 @@ internal fun VolumeGlass(level: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
                     c.consume()
                     if (!c.pressed) break
                     val to = glassLevel(from, (y0 - c.position.y) / density)
-                    if (to != last) { last = to; Haptics.volumeStep(to); pour(to) }
+                    if (to != last) { last = to; asked = to; Haptics.volumeStep(to); pour(to) }
                 }
                 stand(false)
+                val left = last
+                scope.launch { delay(1_500); if (asked == left) asked = null }
             }
         },
     ) {
