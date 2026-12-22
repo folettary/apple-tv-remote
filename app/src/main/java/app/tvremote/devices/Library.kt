@@ -133,7 +133,27 @@ data class EpisodeItem(
     val streamAt: java.time.Instant? = null,
     /** The moment it's out the way [airDate] counts (TV for a recording, else streaming). */
     val outAt: java.time.Instant? = null,
+    /** Its number in Disney+ ("S14 E1"), when Disney+ numbers the show another way. */
+    val disneyCode: String? = null,
 ) {
+    /** "S14 E1 in Disney+", when that's where it plays and the number there is another one. */
+    val appNote: String? get() = disneyCode?.takeIf { options.firstOrNull()?.serviceId == "disney" }?.let { "$it in Disney+" }
+
+    /**
+     * This episode with what Hulu's own page says of it ([HuluPage]): its Disney+ link, in place of
+     * the catalog's (missing, or another episode's, when the numbers differ), and its number there.
+     * Only for a Hulu show, on the Disney+ option it already has; never adds an app.
+     */
+    fun withHulu(h: app.tvremote.core.search.HuluEpisode?): EpisodeItem {
+        if (h == null || options.none { it.inDisney }) return this
+        val opts = options.map { if (it.inDisney) app.tvremote.core.search.DisneyLinks.asDisney(it, h.link).copy(throughHulu = true) else it }
+        return copy(
+            options = opts, pendingLink = pendingLink && opts.first().url.isBlank(),
+            disneyCode = if (h.season == season && h.number == number) null else "S${h.season} E${h.number}",
+        )
+    }
+    private val WatchOption.inDisney: Boolean get() = serviceId == "disney" && included && channel == null
+
     val key: String get() = key(season, number)
     val playable: Boolean get() = options.isNotEmpty()
     /** Out now: from [outAt] when known (not from midnight of its day), else by day. */
@@ -884,6 +904,11 @@ class Library(context: Context, private val hub: DeviceHub) {
                 else hub.cachedDetails(linksId)
             }
             val seriesAsync = async { tid?.let { hub.tmdbSeries(it) } }
+            // A Hulu show's episodes as Disney+ numbers them, with each one's own link.
+            val huluAsync = async {
+                details.await()?.let { app.tvremote.core.search.HuluPage.seriesId(it.streamingOptions) }
+                    ?.let { hub.huluEpisodes(it, soon = linkMaxAgeMs <= 6 * 3600_000L) }.orEmpty()
+            }
             // Streaming days, for a show that streams before (or instead of) its TV broadcast.
             // TVmaze, for a show on TV: its streaming days and its TV listing times. Its slowest
             // step, so started as soon as TMDB's list is in, not after the streaming links.
@@ -1073,7 +1098,8 @@ class Library(context: Context, private val hub: DeviceHub) {
                         e.copy(options = opts, pendingLink = e.pendingLink || (opts.firstOrNull()?.url?.isBlank() == true && e.options.firstOrNull()?.url?.isNotBlank() == true))
                     }
                 }
-            val all = withRecordings(plain, channel, byId(showId), today)
+            val onHulu = huluAsync.await().takeIf { it.isNotEmpty() }?.let { app.tvremote.core.search.HuluPage.place(it, tmEps) }.orEmpty()
+            val all = withRecordings(if (onHulu.isEmpty()) plain else plain.map { it.withHulu(onHulu[it.key]) }, channel, byId(showId), today)
             val poster = posterAsync.await() ?: series?.poster ?: show.poster
             val data = SeriesData(
                 show, all,
@@ -1380,6 +1406,7 @@ private data class SnapEpisode(
     val tvAt: Long? = null,
     val streamAt: Long? = null,
     val outAt: Long? = null,
+    val disneyCode: String? = null,
 )
 
 @Serializable
@@ -1406,7 +1433,7 @@ private data class SeriesSnap(
                     it.season, it.number, it.title, date(it.airDate), it.options.map(SnapOption::toOption), it.pendingLink, it.summary, it.still,
                     tvDate = date(it.tvDate), tvChannel = it.tvChannel, streamDate = date(it.streamDate), streamGuess = it.streamGuess,
                     tvAt = it.tvAt?.let(java.time.Instant::ofEpochSecond), streamAt = it.streamAt?.let(java.time.Instant::ofEpochSecond),
-                    outAt = it.outAt?.let(java.time.Instant::ofEpochSecond),
+                    outAt = it.outAt?.let(java.time.Instant::ofEpochSecond), disneyCode = it.disneyCode,
                 )
             },
             tvStatus, date(premiere), poster, outlet, recordChannel, streamApp, notOnYourApps = notOnYourApps, paidOnly = paidOnly,
@@ -1420,7 +1447,7 @@ private data class SeriesSnap(
                 SnapEpisode(
                     e.season, e.number, e.title, e.airDate?.toString(), e.options.map(SnapOption::of), e.pendingLink, e.summary, e.still,
                     e.tvDate?.toString(), e.tvChannel, e.streamDate?.toString(), e.streamGuess,
-                    e.tvAt?.epochSecond, e.streamAt?.epochSecond, e.outAt?.epochSecond,
+                    e.tvAt?.epochSecond, e.streamAt?.epochSecond, e.outAt?.epochSecond, e.disneyCode,
                 )
             },
             d.tvStatus, d.premiere?.toString(), d.poster, d.outlet, d.recordChannel, d.streamApp, d.notOnYourApps, d.paidOnly,

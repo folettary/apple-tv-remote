@@ -695,6 +695,8 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
             },
             label = "heroTitle",
         ) { WordText(it, style = MaterialTheme.typography.titleMedium) }
+        // Disney+ numbers it another way: what to look for there.
+        ep.appNote?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall) }
         if (progress != null && progress.airedCount > 0) {
             // How far behind: a bar and "3 of 15 watched · newest out is S2 E5". The bar glides when it changes.
             val done by androidx.compose.animation.core.animateFloatAsState(
@@ -1111,7 +1113,7 @@ private fun EpisodeRow(
                     smallMeridiem(buildString {
                         append(ep.airDate?.let { if (ep.aired) friendlyDate(it) else "Airs ${friendlyWhen(it, ep.outAt)}" } ?: "")
                         // A channel says so: "Prime Video · MGM+", not just "Prime Video".
-                        if (best != null) { if (isNotEmpty()) append(" · "); append(best.serviceName); if (!best.included) append(" · ${best.label}") else best.channel?.let { append(" · $it") } }
+                        if (best != null) { if (isNotEmpty()) append(" · "); append(ep.appNote ?: best.serviceName); if (!best.included) append(" · ${best.label}") else best.channel?.let { append(" · $it") } }
                     }),
                     color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
                 )
