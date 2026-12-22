@@ -48,10 +48,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -170,8 +172,8 @@ fun Modifier.padPort(port: PadPort?): Modifier = if (port == null) this else thi
 
 // ------------------------------------------------------------------ the layers
 
-/** The remote's half: fades out early as the other half takes over. */
-fun Modifier.remoteHalf(h: Halves): Modifier = graphicsLayer { alpha = (1f - h.at.value * 1.6f).coerceIn(0f, 1f) }
+/** The remote's half: fades as the other half rises over it; coming back, it waits until that one is nearly gone. */
+fun Modifier.remoteHalf(h: Halves): Modifier = graphicsLayer { alpha = (1f - h.at.value * if (h.rising) 1.6f else 2.2f).coerceIn(0f, 1f) }
 
 /** The other half: rises from the bottom edge with rounded corners, or sinks back and fades. */
 fun Modifier.browseHalf(h: Halves, foot: Dp): Modifier = graphicsLayer {
@@ -179,14 +181,26 @@ fun Modifier.browseHalf(h: Halves, foot: Dp): Modifier = graphicsLayer {
     if (p >= 1f) return@graphicsLayer
     if (h.rising) {
         translationY = (size.height - foot.toPx()) * (1f - p)
-        alpha = (p * 5f).coerceIn(0f, 1f)
+        // Solid almost at once, so the remote's words never show through it.
+        alpha = (p * 16f).coerceIn(0f, 1f)
     } else {
         val s = lerp(0.9f, 1f, p)
         scaleX = s; scaleY = s
-        alpha = (p * 1.4f - 0.2f).coerceIn(0f, 1f)
+        alpha = ((p - 0.45f) * 2.2f).coerceIn(0f, 1f)
     }
     shape = RoundedCornerShape((34f * (1f - p)).coerceAtLeast(0f).dp)
     clip = true
+}.drawWithContent {
+    drawContent()
+    // A fine light edge, so it reads as a sheet lying over the remote (both are black).
+    val p = h.at.value
+    if (p > 0f && p < 1f && h.rising) {
+        val r = 34.dp.toPx() * (1f - p)
+        drawRoundRect(
+            Brush.verticalGradient(0f to Color.White.copy(alpha = 0.22f * (1f - p)), 0.25f to Color.Transparent),
+            cornerRadius = CornerRadius(r, r), style = Stroke(1.5.dp.toPx()),
+        )
+    }
 }
 
 /** Darkens the page's foot, so the bar and the phone's buttons read over any poster. */
@@ -349,7 +363,8 @@ private fun upNext(hub: DeviceHub): List<SavedTitle> {
             (lib.cachedMovie(t.id) as? DeviceHub.Availability.Streaming)?.options?.any { it.included } == true -> 1
             else -> 3
         }
-        val data = lib.cached(t.id) ?: return 3
+        // Not looked up yet: one you've started is still the likelier pick.
+        val data = lib.cached(t.id) ?: return if (t.watched.isEmpty()) 3 else 1
         if (lib.status(t, data).phase != Phase.READY) return if (t.watched.isEmpty()) 3 else 2
         return if (t.watched.isEmpty()) 1 else 0
     }
