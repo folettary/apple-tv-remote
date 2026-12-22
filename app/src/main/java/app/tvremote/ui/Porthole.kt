@@ -1,6 +1,8 @@
 package app.tvremote.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -89,10 +91,13 @@ internal fun Modifier.pullsBack(house: HouseView?): Modifier = if (house == null
     )
 }
 
+/** How long a finger rests on the handle before the picture comes off the pad: sooner than a held OK (the system's long press). */
+private const val HANDLE_HOLD_MS = 350L
+
 /**
- * The handle on the touchpad's picture: drag it and the picture comes off the pad while the
- * camera steps back, so you can set it down in another room without letting go. A tap shows the
- * house. Only this small spot is the handle; the rest of the pad is the TV's.
+ * The handle on the touchpad's picture: rest a finger on it and the picture comes off the pad
+ * while the camera steps back, so you can set it down in another room without letting go. It sits
+ * where you press Up, so until it's held it takes nothing: taps and swipes there are the TV's.
  */
 @Composable
 internal fun BoxScope.CarryHandle(house: HouseView) {
@@ -102,6 +107,9 @@ internal fun BoxScope.CarryHandle(house: HouseView) {
     val some = remember(active, changes) { hub.roomsIn(hub.houseOf(active)).size > 1 }
     if (!some) return
     var spot by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    // It stretches while you hold, so you can see it's about to give.
+    var held by remember { mutableStateOf(false) }
+    val wide by animateDpAsState(if (held) 84.dp else 34.dp, tween(if (held) HANDLE_HOLD_MS.toInt() else 160), label = "handle")
     Box(
         Modifier.align(Alignment.TopCenter).size(width = 92.dp, height = 30.dp).testTag("carry-handle")
             .onGloballyPositioned { spot = it }
@@ -110,29 +118,43 @@ internal fun BoxScope.CarryHandle(house: HouseView) {
                 val slop = 9.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    down.consume()
                     // On the stage's own ground: the pad doesn't move under the finger.
                     fun onStage(p: Offset) = (spot?.wholeInWindow()?.topLeft ?: Offset.Zero) + p - house.origin
+                    var at = down.position
+                    held = true
+                    try {
+                        // Lifted, moved or joined by another finger before the hold is up: the pad's, untouched.
+                        val left = withTimeoutOrNull(HANDLE_HOLD_MS) {
+                            while (true) {
+                                val e = awaitPointerEvent()
+                                val c = e.changes.firstOrNull { it.id == down.id }
+                                if (c == null || !c.pressed || e.changes.size > 1 || (c.position - down.position).getDistance() > slop) break
+                                at = c.position
+                            }
+                        }
+                        if (left != null) return@awaitEachGesture
+                    } finally { held = false }
+                    // Nothing to pick up: it stays the pad's, so a longer hold is still a held OK.
+                    if (house.open || house.carrying != null || !house.lift(hub.activeTvId.value, onStage(at), whole = true)) return@awaitEachGesture
                     var far = 0f
                     var ended = false
                     try {
                         while (true) {
                             val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            far = maxOf(far, (c.position - down.position).getDistance())
+                            far = maxOf(far, (c.position - at).getDistance())
                             if (!c.pressed) { ended = !c.isConsumed; c.consume(); break }
                             c.consume()
-                            if (far > slop && house.carrying == null && !house.open) house.lift(hub.activeTvId.value, onStage(c.position), whole = true)
                             house.follow(onStage(c.position))
                         }
                     } finally {
-                        if (house.carrying != null) house.letDown(cancelled = !ended, home = true)
-                        else if (ended && far <= slop) house.stepBack()
+                        // Let go without going anywhere: back on the pad, whatever room it happened to be over.
+                        house.letDown(cancelled = !ended || far <= slop, home = true)
                     }
                 }
             },
         contentAlignment = Alignment.TopCenter,
     ) {
-        Box(Modifier.padding(top = 9.dp).size(width = 34.dp, height = 4.dp).clip(Corners.Pill).background(Color.White.copy(alpha = 0.5f)))
+        Box(Modifier.padding(top = 9.dp).size(width = wide, height = 4.dp).clip(Corners.Pill).background(Color.White.copy(alpha = 0.5f)))
     }
 }
 

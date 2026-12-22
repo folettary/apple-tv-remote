@@ -1147,6 +1147,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
             else -> "KEY_LEFT"
         }
     }
+    val house = LocalHouse.current
     // A held side repeats on the TV pad; its release mustn't add one more press.
     var heldRepeat by remember { mutableStateOf(false) }
 
@@ -1193,7 +1194,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     },
                 )
             }
-            .pointerInput(kind) {
+            .pointerInput(kind, house) {
                 detectTapGestures(
                     onPress = { p ->
                         heldRepeat = false
@@ -1249,7 +1250,8 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         if (kind == PadKind.REMOTE) { sendRing(p); lean(keyAt(p, size.width.toFloat(), size.height.toFloat())) }
                     },
                     onLongPress = if (kind == PadKind.REMOTE) ({ _: Offset ->
-                        if (!off()) { Haptics.heavy(); hub.longPress(AtvButton.SELECT) }
+                        // A finger that just picked the picture up (CarryHandle) isn't holding OK.
+                        if (!off() && house?.carrying == null) { Haptics.heavy(); hub.longPress(AtvButton.SELECT) }
                     }) else null,
                 )
             }
@@ -1412,7 +1414,6 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         }
         TubeLight(state is PadState.Off, powerMotion)
         // Something on it to carry: a handle at the top of the picture (RoomHouse.kt). The TV pad's Up arrow is there.
-        val house = LocalHouse.current
         if (house != null && kind == PadKind.REMOTE && (state is PadState.Playing || state is PadState.InApp)) CarryHandle(house)
         // The hints fade with the states too, so nothing pops: the dots only on an empty pad, the
         // ring whenever the pad takes taps as OK (not while off or still waiting for the device).
