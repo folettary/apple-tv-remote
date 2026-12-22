@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.withLock
 import app.tvremote.core.search.Services
 import app.tvremote.core.search.StreamingDates
 import app.tvremote.core.search.TvAirings
+import app.tvremote.core.search.TvMazeIds
 import app.tvremote.core.search.StreamingSearch
 import app.tvremote.core.search.StreamingService
 import app.tvremote.core.search.WatchOption
@@ -2147,7 +2148,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (option.url.isNotBlank()) {
             return if (option.viaHulu) DisneyLinks.episodeFromHulu(option.url)?.let { DisneyLinks.asDisney(option, it) } ?: option else option
         }
-        val id = titleId?.takeIf { app.tvremote.core.search.TvMazeIds.of(it) == null } ?: return option
+        val id = titleId?.takeIf { TvMazeIds.of(it) == null } ?: return option
         val found = try {
             // The page, never the title's video link: that one starts some other episode.
             resolve(option.copy(showId = id)).let { it.copy(url = it.page ?: it.url) }
