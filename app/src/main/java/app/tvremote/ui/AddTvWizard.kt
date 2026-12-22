@@ -250,7 +250,9 @@ private fun AddDeviceSteps(
                         val more = "Add another device to ${roomId?.let { hub.roomName(it) } ?: "this room"}, or start using its remote."
                         // A Roku, Google TV or Fire TV already had its moment at the end of its own setup.
                         if (added.isBlank()) Title("Nothing added yet", more)
-                        else AllSet("$added added", more, celebrate = "Roku" !in added && added != "Google TV" && added != "Fire TV")
+                        else AllSet("$added added", more, celebrate = "Roku" !in added && added != "Google TV" && added != "Fire TV",
+                            // A speaker doesn't make a room; a TV or a box does.
+                            house = roomId?.takeIf { added != "Sonos" }?.let { id -> { MoveIn(hub, id, news = "Roku" !in added && added != "Google TV" && added != "Fire TV") } })
                         Primary("Add another device") { onStep(AddDeviceStep.KIND) }
                         Secondary("Done", onClick = onFinished)
                     }
@@ -336,7 +338,7 @@ fun AddTvWizard(hub: DeviceHub, roomId: String? = null, testsOnly: Boolean = fal
                     AddStep.VOLUME -> hub.roku.entry?.id?.let { id ->
                         RokuVolumeStep(hub, id) { if (testsOnly) onFinished(true) else step = AddStep.DONE }
                     }
-                    AddStep.DONE -> AddDone(savedName.ifBlank { hub.activeName }) { onFinished(true) }
+                    AddStep.DONE -> AddDone(hub, savedName.ifBlank { hub.activeName }) { onFinished(true) }
                 }
             }
         } }
@@ -642,9 +644,9 @@ private fun RokuVolumeStep(hub: DeviceHub, roomId: String, onDone: () -> Unit) {
 }
 
 @Composable
-private fun AddDone(name: String, onFinished: () -> Unit) {
+private fun AddDone(hub: DeviceHub, name: String, onFinished: () -> Unit) {
     Spacer(Modifier.height(24.dp))
-    AllSet("$name is ready")
+    AllSet("$name is ready") { MoveIn(hub, hub.activeTvId.value) }
     Numbered(
         "The remote now controls $name.",
         "To switch TVs, tap the TV button at the top right.",

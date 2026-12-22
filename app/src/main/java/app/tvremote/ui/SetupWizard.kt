@@ -175,10 +175,13 @@ internal fun SetupStep(content: @Composable () -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(LocalStepStart provides at, content = content)
 }
 
-/** The end of a setup: the drawn seal with its burst (when it's news), then what's ready. */
+/**
+ * The end of a setup: the drawn seal with its burst (when it's news), then what's ready. A TV that
+ * just joined a room shows [house] instead of the seal: that room being built into it (MoveIn.kt).
+ */
 @Composable
-internal fun AllSet(text: String, sub: String? = null, celebrate: Boolean = true) {
-    Box(Modifier.arrives()) { CaughtUpSeal(celebrate) }
+internal fun AllSet(text: String, sub: String? = null, celebrate: Boolean = true, house: (@Composable () -> Unit)? = null) {
+    Box(Modifier.arrives()) { if (house != null) house() else CaughtUpSeal(celebrate) }
     Column(Modifier.arrives(3), verticalArrangement = Arrangement.spacedBy(12.dp)) { Title(text, sub) }
 }
 
@@ -602,7 +605,9 @@ private fun SearchStep(hub: DeviceHub, onDone: () -> Unit) {
 private fun Done(hub: DeviceHub, onFinished: () -> Unit) {
     val prefs = hub.prefs
     Spacer(Modifier.height(32.dp))
-    AllSet("You're all set")
+    // The room's own TV, or the box that plays on it: with neither set up there's no room to build.
+    if (hub.devicesIn(app.tvremote.data.LIVING_ROOM).isEmpty()) AllSet("You're all set")
+    else AllSet("You're all set") { MoveIn(hub, app.tvremote.data.LIVING_ROOM) }
     listOf(
         "Apple TV" to (prefs.atvCredentials != null),
         "Samsung TV" to (prefs.tvIp != null),

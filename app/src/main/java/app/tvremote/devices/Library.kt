@@ -81,6 +81,8 @@ data class SavedTitle(
     val theatersSince: String? = null,
     /** When [theatersSince] was last checked (epoch ms); checked at most once a day. */
     val theatersCheckedAt: Long? = null,
+    /** A movie: when you marked it watched (epoch ms), the date stamped on its ticket. Null for one marked before build 519. */
+    val seenAt: Long? = null,
 ) {
     /** Since when you record it; before this field existed, the day YouTube TV support shipped. */
     val recordingSince: LocalDate get() = recordedSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: RECORDING_SHIPPED
@@ -247,6 +249,8 @@ data class SeriesData(
      * them at once, with no fetching. Not saved in snapshots (null there: use [episodes]).
      */
     val unrecorded: List<EpisodeItem>? = null,
+    /** Each season's own cover art, by season number (the box set on its page). */
+    val seasonPosters: Map<Int, String> = emptyMap(),
 )
 
 /** How the next season (or a new show) is scheduled to come out. */
@@ -558,6 +562,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 if (it.id != id) it else it.copy(
                     watched = if (watched) it.watched + keys else it.watched - keys.toSet(),
                     lastWatchedAt = if (watched) now else it.lastWatchedAt,
+                    seenAt = if (MOVIE_KEY !in keys) it.seenAt else if (watched) now else null,
                 )
             }
         }
@@ -1083,6 +1088,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                     (avail is DeviceHub.Availability.Streaming && avail.options.none { it.included }),
                 paidOnly = avail is DeviceHub.Availability.Streaming && avail.options.isNotEmpty() && avail.options.none { it.included },
                 unrecorded = plain,
+                seasonPosters = series?.seasonPosters.orEmpty(),
             )
             updatePoster(showId, poster)
             cache[showId] = Cached(System.currentTimeMillis(), data)
@@ -1389,6 +1395,7 @@ private data class SeriesSnap(
     val streamApp: String? = null,
     val notOnYourApps: Boolean = false,
     val paidOnly: Boolean = false,
+    val seasonPosters: Map<Int, String> = emptyMap(),
 ) {
     fun toData(): SeriesData {
         fun date(s: String?) = s?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -1403,6 +1410,7 @@ private data class SeriesSnap(
                 )
             },
             tvStatus, date(premiere), poster, outlet, recordChannel, streamApp, notOnYourApps = notOnYourApps, paidOnly = paidOnly,
+            seasonPosters = seasonPosters,
         )
     }
     companion object {
@@ -1416,6 +1424,7 @@ private data class SeriesSnap(
                 )
             },
             d.tvStatus, d.premiere?.toString(), d.poster, d.outlet, d.recordChannel, d.streamApp, d.notOnYourApps, d.paidOnly,
+            d.seasonPosters,
         )
     }
 }

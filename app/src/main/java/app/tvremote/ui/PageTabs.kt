@@ -40,12 +40,14 @@ fun PageTabs(labels: List<String>, pager: PagerState, modifier: Modifier = Modif
     androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
     val k = androidx.compose.runtime.remember(labels, constraints.maxWidth, style, density) {
         if (!constraints.hasBoundedWidth) return@remember 1f
+        // Android scales big text less than small, so half the size isn't half as wide: measured at each try.
         fun w(t: String, size: Float) = measurer.measure(t, style.copy(fontSize = size.sp), softWrap = false, maxLines = 1).size.width.toFloat()
-        val small = labels.map { w(it, 21f) }
-        val big = labels.map { w(it, 28f) }
         val gaps = with(density) { 18.dp.toPx() } * (labels.size - 1)
-        val worst = labels.indices.maxOf { i -> small.sum() - small[i] + big[i] }
-        ((constraints.maxWidth - gaps) / worst).coerceIn(0.4f, 1f)
+        fun fits(k: Float): Boolean {
+            val small = labels.map { w(it, 21f * k) }
+            return labels.indices.maxOf { i -> small.sum() - small[i] + w(labels[i], 28f * k) } <= constraints.maxWidth - gaps
+        }
+        generateSequence(1f) { it - 0.04f }.takeWhile { it > 0.36f }.firstOrNull(::fits) ?: 0.36f
     }
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         labels.forEachIndexed { i, label ->

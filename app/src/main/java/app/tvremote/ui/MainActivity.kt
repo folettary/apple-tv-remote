@@ -323,7 +323,7 @@ class MainActivity : ComponentActivity() {
                                     pageStates.SaveableStateProvider("$n:${p.key}") {
                                         androidx.compose.runtime.CompositionLocalProvider(LocalUnderBar provides under) {
                                             when (p) {
-                                                is Page.Title -> ShowDetail(hub, p.ref, onPerson = { push(Page.Actor(it)) }, onClose = pop)
+                                                is Page.Title -> ShowDetail(hub, p.ref, onPerson = { push(Page.Actor(it)) }, onTitle = { push(Page.Title(it)) }, onClose = pop)
                                                 is Page.Actor -> PersonPage(hub, p.person, onOpen = { push(Page.Title(it)) }, onClose = pop)
                                             }
                                         }
@@ -354,6 +354,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 } } }
+                // The dice in My List: the wheel, over the whole app (SpinTonight.kt).
+                TonightLayer()
                 // A poster added to My List flies down into its button, over everything.
                 FlightLayer()
             }

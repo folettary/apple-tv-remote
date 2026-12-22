@@ -89,7 +89,7 @@ fun GoogleTvWizard(hub: DeviceHub, roomId: String, onFinished: (added: Boolean) 
                     GtvStep.POWER -> GoogleTvPowerStep(hub) { step = GtvStep.DONE }
                     GtvStep.DONE -> {
                         Spacer(Modifier.height(24.dp))
-                        AllSet("${hub.roomName(roomId)}'s Google TV is ready")
+                        AllSet("${hub.roomName(roomId)}'s Google TV is ready") { MoveIn(hub, roomId) }
                         Numbered(
                             "The remote controls it: buttons, volume, inputs and power.",
                             "Apps opens your streaming apps on it.",

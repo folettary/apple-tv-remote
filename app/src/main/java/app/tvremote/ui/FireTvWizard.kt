@@ -110,7 +110,7 @@ fun FireTvWizard(hub: DeviceHub, roomId: String, startAt: String? = null, onFini
                     FtvStep.DONE -> {
                         val e = hub.prefs.extraTvs.firstOrNull { it.id == roomId }
                         Spacer(Modifier.height(24.dp))
-                        AllSet("${hub.roomName(roomId)}'s Fire TV is ready")
+                        AllSet("${hub.roomName(roomId)}'s Fire TV is ready") { MoveIn(hub, roomId) }
                         Numbered(
                             "The remote controls it: arrows, select, back, home, play/pause and skipping.",
                             "Apps opens your streaming apps on it. Typing goes into its search boxes.",

@@ -102,6 +102,12 @@ class SonosLink(
         }
     }
 
+    /** Shows [level] while it's being reached another way (volume presses over HDMI). */
+    fun show(level: Int) {
+        userChangedAt = System.currentTimeMillis()
+        _volume.value = level
+    }
+
     suspend fun setMuted(mute: Boolean) {
         _muted.value = mute
         call { it.setMuted(mute) }
