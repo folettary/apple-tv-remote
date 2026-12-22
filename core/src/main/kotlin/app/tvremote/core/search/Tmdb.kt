@@ -198,6 +198,7 @@ internal data class TmdbRuntime(val runtime: Int? = null)
 internal data class TmdbSeasonRef(
     @SerialName("season_number") val number: Int = 0,
     @SerialName("air_date") val airDate: String? = null,
+    @SerialName("poster_path") val posterPath: String? = null,
 )
 
 @Serializable
@@ -231,6 +232,8 @@ data class TmdbSeries(
     val networks: List<String>,
     val imdbId: String?,
     val episodes: List<TmdbEpisode>,
+    /** Each season's own cover, by season number; seasons without one are left out. */
+    val seasonPosters: Map<Int, String> = emptyMap(),
 ) {
     val ended: Boolean get() = status == "Ended" || status == "Canceled"
     val poster: String? get() = posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w342$it" }
@@ -630,6 +633,7 @@ class Tmdb(
             posterPath = base.posterPath, overview = base.overview, networks = base.networks.mapNotNull { it.name },
             imdbId = base.externalIds?.imdbId?.takeIf { it.startsWith("tt") },
             episodes = episodes.values.sortedWith(compareBy({ it.season }, { it.number })),
+            seasonPosters = seasons.mapNotNull { s -> s.posterPath?.takeIf { it.isNotBlank() }?.let { s.number to "https://image.tmdb.org/t/p/w342$it" } }.toMap(),
         )
     }
 

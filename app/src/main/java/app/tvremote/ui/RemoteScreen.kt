@@ -1529,27 +1529,29 @@ private fun PlayPauseButton(size: Dp, hub: DeviceHub, onClick: () -> Unit) {
 
 // ----------------------------------------------------------------------------- volume
 
-/** Tall +/− pill like the Siri Remote's. Hold to keep changing; shows the Sonos level if there is one. */
+/** Tall +/− pill like the Siri Remote's. Hold to keep changing, or, with a Sonos, to slide to a level. */
 @Composable
 private fun VolumeRocker(hub: DeviceHub, width: Dp, height: Dp) {
     val volume by hub.sonos.volume.collectAsState()
     val activeId by hub.activeTvId.collectAsState()
     val hasSonos = hub.dp.sonosIp != null && activeId.isNotEmpty()
+    // The exact level is known: hold it and it's a slider (VolumeGlass.kt).
+    val known = volume
+    if (hasSonos && known != null) {
+        VolumeGlass(known, width, height, onStep = { hub.volume(it) }, onLevel = { hub.volumeTo(it) })
+        return
+    }
     Column(
         Modifier.width(width).height(height).clip(RoundedCornerShape(50))
             .background(Brush.verticalGradient(listOf(Color(0xFF2A2A30), Color(0xFF202025))))
             .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(50)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Each step feels like a detent: firmer every 5, a soft wall at 0 and the top (Sonos level known).
-        fun feel(dir: Int) = Haptics.volumeStep(if (hasSonos) hub.sonos.volume.value?.let { (it + dir).coerceIn(0, 100) } else null)
-        RepeatButton(AppIcons.Add, "Volume up", Modifier.fillMaxWidth().weight(1f), feel = { feel(+1) }) { hub.volume(+1) }
-        // The Sonos level rolls to each new number like a dial; no level known: "VOL".
-        val level = volume
-        if (hasSonos && level != null) RollingCount(level) {
-            Text("$it", color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        } else Text("VOL", color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-        RepeatButton(AppIcons.Remove, "Volume down", Modifier.fillMaxWidth().weight(1f), feel = { feel(-1) }) { hub.volume(-1) }
+        // Each step feels like a detent.
+        fun feel() = Haptics.volumeStep(null)
+        RepeatButton(AppIcons.Add, "Volume up", Modifier.fillMaxWidth().weight(1f), feel = { feel() }) { hub.volume(+1) }
+        Text("VOL", color = Palette.TextDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        RepeatButton(AppIcons.Remove, "Volume down", Modifier.fillMaxWidth().weight(1f), feel = { feel() }) { hub.volume(-1) }
     }
 }
 

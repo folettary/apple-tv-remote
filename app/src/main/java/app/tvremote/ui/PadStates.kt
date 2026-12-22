@@ -660,24 +660,6 @@ internal fun BoxScope.PadApp(s: PadState.InApp, touch: Float, compact: Boolean, 
     PadWords(kicker = "ON THE TV", title = s.app, line = null, touch = touch, reserveTop = reserveTop, compact = compact)
 }
 
-/** Typing into the TV's search box from the phone: one field and Send. */
-@Composable
-internal fun TypeDialog(title: String, hint: String, onSend: (String) -> Unit, onClose: () -> Unit) {
-    var text by remember { mutableStateOf("") }
-    AppDialog(
-        onDismissRequest = onClose,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(hint, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-                AppTextField(text, { text = it }, placeholder = "Search", autoFocus = true, onDone = { if (text.isNotBlank()) { onSend(text); onClose() } })
-            }
-        },
-        confirmButton = { AppButton(style = ButtonStyle.Primary, enabled = text.isNotBlank(), onClick = { onSend(text); onClose() }) { Text("Send") } },
-        dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = onClose) { Text("Cancel") } },
-    )
-}
-
 /**
  * The TV pad's arrows when nothing covers it: a clear arrow button on each edge, faint lines
  * splitting the pad into its four sides, and OK in the middle ring. They're only a picture: the

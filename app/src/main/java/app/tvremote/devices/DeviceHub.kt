@@ -1348,6 +1348,47 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
+    /** Where the slider is, and the presses on their way there (see [volumeTo]). */
+    @Volatile private var slideTo = 0
+    private var sliding: kotlinx.coroutines.Job? = null
+
+    /**
+     * The volume slider (rooms with a Sonos): goes to [level] as you drag. It takes the same route
+     * as the volume buttons (see [sonosViaHdmi]): straight to the Sonos, or while you watch the
+     * Apple TV as presses over HDMI, so the TV's own idea of the volume moves along and the next
+     * press on a remote doesn't jump back.
+     */
+    fun volumeTo(level: Int) {
+        val l = activeLinks.value
+        val to = level.coerceIn(0, 100)
+        if (!sonosViaHdmi()) {
+            l.sonos.set(to)
+            // Like the buttons: turning it up unmutes.
+            if (to > 0 && l.sonos.muted.value) act { l.sonos.setMuted(false) }
+            return
+        }
+        slideTo = to
+        val from = l.sonos.volume.value ?: to
+        l.sonos.show(to)
+        if (sliding?.isActive == true) return
+        sliding = scope.launch {
+            var at = from
+            val sent = runCatching {
+                while (true) {
+                    val gap = slideTo - at
+                    if (gap == 0) { delay(500); if (slideTo == at) break else continue }
+                    val n = gap.coerceIn(-4, 4)
+                    l.appleTv.withClient { atv -> repeat(kotlin.math.abs(n)) { atv.press(if (n > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) } }
+                    at += n
+                }
+                // Where it really ended up, and the last bit if presses count for more or less than one.
+                val now = l.sonos.levelNow()
+                if (now != null && kotlin.math.abs(now - slideTo) > 1) stepSonosOverHdmi(l, slideTo) { }
+            }
+            if (sent.isFailure) l.sonos.set(slideTo)
+        }
+    }
+
     private suspend fun appleTvVolume(steps: Int) = appleTv.withClient { atv ->
         repeat(kotlin.math.abs(steps)) { atv.press(if (steps > 0) AtvButton.VOLUME_UP else AtvButton.VOLUME_DOWN) }
     }

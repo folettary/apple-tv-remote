@@ -292,6 +292,22 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
         androidx.compose.animation.AnimatedVisibility(seeAll == null, enter = UnfoldIn, exit = FoldOut) {
             Row(Modifier.pageSwipes(swipes).padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PageTabs(listOf("All", "Shows", "Movies"), pager, Modifier.weight(1f))
+                // What to watch tonight: only what plays now, from the page you're on.
+                val shows = ready.mapNotNull { t ->
+                    val ep = st(t)?.nextUp ?: return@mapNotNull null
+                    val opt = ep.options.firstOrNull() ?: return@mapNotNull null
+                    TonightPick(t.id, t.title, "${ep.code} · ${appName(opt)}", t.poster, open = { onOpen(t.toRef()) }) {
+                        Guard.play(hub, "Play ${t.title}") { hub.library.play(t.id, t.title, ep, opt) }
+                    }
+                }
+                val films = moviesReady.mapNotNull { t ->
+                    val opt = playable(t) ?: return@mapNotNull null
+                    val length = t.runtime?.takeIf { it > 0 }?.let(::runLength)
+                    TonightPick(t.id, t.title, listOfNotNull("Movie", length, appName(opt)).joinToString(" · "), t.poster, open = { onOpen(t.toRef()) }) {
+                        Guard.play(hub, "Play ${t.title}") { hub.watch(opt, t.title) }
+                    }
+                }
+                TonightButton(when (filters[pager.currentPage]) { "tv" -> shows; "movie" -> films; else -> shows + films })
                 // Where Play goes: a round TV button, green dot when that room's TV is on.
                 PlayTargetButton(hub, Modifier.padding(end = 12.dp))
             }

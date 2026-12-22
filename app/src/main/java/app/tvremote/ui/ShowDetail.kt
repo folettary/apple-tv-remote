@@ -136,18 +136,19 @@ fun friendlyWhen(d: LocalDate, at: java.time.Instant?): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ShowDetail(hub: DeviceHub, ref: TitleRef, onPerson: (app.tvremote.core.search.Person) -> Unit = {}, onClose: () -> Unit) {
+fun ShowDetail(hub: DeviceHub, ref: TitleRef, onPerson: (app.tvremote.core.search.Person) -> Unit = {}, onTitle: ((TitleRef) -> Unit)? = null, onClose: () -> Unit) {
     val saved by hub.library.items.collectAsState()
     // A title opened from search may be saved under another catalog's id: use the saved entry's
     // id so the page shows it as saved, with the same watched episodes as My List.
     val match = remember(saved, ref) { hub.library.find(ref.id, ref.imdbId, ref.title, ref.isSeries, ref.year) }
     val page = if (match != null && match.id != ref.id) ref.copy(id = match.id, imdbId = match.imdbId ?: ref.imdbId, poster = ref.poster ?: match.poster) else ref
-    ShowDetailPage(hub, page, match, onPerson, onClose)
+    ShowDetailPage(hub, page, match, onPerson, onTitle, onClose)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle?, onPerson: (app.tvremote.core.search.Person) -> Unit, onClose: () -> Unit) {
+private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle?, onPerson: (app.tvremote.core.search.Person) -> Unit, onTitle: ((TitleRef) -> Unit)?, onClose: () -> Unit) {
+    val all by hub.library.items.collectAsState()
     BackHandler(onBack = onClose)
     // What My List already has for this show (loaded this session, or saved from last time), so the
     // page draws at once; a fresher answer replaces it when there is one.
@@ -393,20 +394,6 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             !hub.library.wasRemoved(ref.id, ref.imdbId, ref.title, ref.isSeries, ref.year)) askCaughtUp = true
                         else hub.library.add(asShow(ref, show))
                     } }
-                    // Movies track "watched" like episodes do.
-                    if (!ref.isSeries && savedTitle != null) {
-                        val seen = MOVIE_KEY in savedTitle.watched
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh).clickable { Haptics.tick(); hub.library.setWatched(ref.id, listOf(MOVIE_KEY), !seen) }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(if (seen) AppIcons.CheckCircle else AppIcons.RadioButtonUnchecked, null, tint = if (seen) Palette.Green else Palette.TextDim, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (seen) "Watched" else "Mark as watched", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
                 }
             }
         }
@@ -482,6 +469,23 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     }
                 }
             }
+            // Movies track "watched" like episodes do: a ticket you tear (Ticket.kt). It unfolds when
+            // the movie is saved while you're here.
+            item(key = "ticket") {
+                AnimatedVisibility(savedTitle != null, enter = UnfoldIn, exit = FoldOut) {
+                    val kept = remember { arrayOf(savedTitle) }
+                    if (savedTitle != null) kept[0] = savedTitle
+                    val t = kept[0] ?: return@AnimatedVisibility
+                    Revealed(reveal, order = 3, modifier = Modifier.testTag("section:ticket"), skeleton = {
+                        Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(132.dp).skeleton(Corners.Card))
+                    }) {
+                        MovieTicket(
+                            ref.title, posterUrl, seen = MOVIE_KEY in t.watched, day = seenDay(t), stubs = remember(all, ref.id) { stubsOf(all, ref.id) },
+                            modifier = Modifier.padding(horizontal = 20.dp), onOpen = onTitle?.let { open -> { open(it.toRef()) } },
+                        ) { on -> hub.library.setWatched(ref.id, listOf(MOVIE_KEY), on) }
+                    }
+                }
+            }
             youTubeTvItem()
             castItem()
         } else if (open && err != null) {
@@ -496,9 +500,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             }
             castItem()
             item(key = "seasons") {
-                Row(Modifier.padding(horizontal = 20.dp).testTag("section:seasons"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    repeat(3) { Box(Modifier.width(92.dp).height(lineHeightOf(MaterialTheme.typography.labelLarge) + 16.dp).skeleton(RoundedCornerShape(50))) }
-                }
+                BoxSetSkeleton(Modifier.testTag("section:seasons"))
             }
             items(4, key = { "row-$it" }) { i -> EpisodeRowSkeleton(if (i == 0) Modifier.testTag("section:episodes") else Modifier) }
         } else {
@@ -530,16 +532,15 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 }
                 youTubeTvItem()
                 castItem()
-                val seasons = eps.map { it.season }.distinct()
+                // The seasons stand on a shelf, their spines as full as you've watched.
+                val seenKeys = savedTitle?.watched
+                val boxes = eps.groupBy { it.season }.map { (s, list) ->
+                    val out = list.filter { it.aired }.map { it.key }.distinct()
+                    SeasonBox(s, loaded.seasonPosters[s], out.size, seenKeys?.let { w -> out.count { it in w } })
+                }
                 item(key = "seasons") {
                     Revealed(reveal, order = 5, modifier = Modifier.testTag("section:seasons")) {
-                        GlideRow(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp)) {
-                            seasons.forEach { s ->
-                                val active = s == shownSeason
-                                val out = eps.any { it.season == s && it.aired }
-                                AppChip(if (out) "Season $s" else "Season $s · Soon", active) { if (s != season) { slide.go(from = season, to = s); season = s } }
-                            }
-                        }
+                        BoxSet(boxes, shownSeason, posterUrl, ref.title) { s -> if (s != season) { slide.go(from = season, to = s); season = s } }
                     }
                 }
                 val inSeason = eps.filter { it.season == rowsSeason && it.aired }.map { it.key }
