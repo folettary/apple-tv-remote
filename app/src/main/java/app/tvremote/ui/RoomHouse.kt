@@ -90,8 +90,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /*
  * Switching rooms. Pull down from the top of the Remote and the camera steps back out of the
- * touchpad, which turns out to be a TV in a house at night: every room is there, lit by what's
- * on in it.
+ * touchpad, which turns out to be a TV in a house: every room is there, lit by what's on in it.
+ * Outside it's whatever time and season it is (see [HouseMoment]).
  *  - Tap a room to fly into its TV.
  *  - Pick a picture up off any TV and set it down in another room, and the show plays there.
  *  - The handle on the touchpad's picture does the same in one drag, straight from the Remote.
@@ -155,6 +155,9 @@ class HouseView internal constructor(internal val hub: DeviceHub, private val sc
     // Set by the stage as it's laid out.
     internal var plan: HousePlan? = null
     internal var origin = Offset.Zero
+    /** Other houses stand down the street, and where the first one's words begin. */
+    internal var neighbors by mutableStateOf(false)
+    internal var lawnEnd by androidx.compose.runtime.mutableFloatStateOf(0f)
     internal var stage = Size.Zero
     internal var dp = 1f
     internal var glances by mutableStateOf<Map<String, RoomGlance>>(emptyMap())
@@ -471,6 +474,7 @@ internal fun BoxScope.RoomHouse(house: HouseView, port: PadPort, head: Dp, foot:
         if (away) return@LaunchedEffect
         while (true) { hub.glances.look(rooms.map { it.first }); delay(8_000) }
     }
+    val moment = rememberHouseMoment(hub.prefs.birthday.takeIf { changes >= 0 }, HouseLook.byId(hub.prefs.houseLook))
     BackHandler(house.open) { if (house.moving == null) house.stepIn(house.focus) }
 
     Box(
@@ -479,8 +483,8 @@ internal fun BoxScope.RoomHouse(house: HouseView, port: PadPort, head: Dp, foot:
             .background(Night)
             .houseTouches(house),
     ) {
-        Box(Modifier.matchParentSize().graphicsLayer { alpha = house.street.value }) { World(house, plan, away) }
-        Street(house, plan, shown, foot, onSettings)
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = house.street.value }) { World(house, plan, moment, away) }
+        Street(house, plan, moment, shown, foot, onSettings)
         HouseTitle(house, plan, shown, away, head)
     }
     Screen(house, plan, port)
@@ -526,9 +530,38 @@ private fun Modifier.houseTouches(house: HouseView): Modifier = pointerInput(hou
     }
 }
 
+/** The clock the house keeps; a test (or a picture) can set it. */
+internal object HouseClock { var now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now() } }
+
+/** The house as it is right now, kept up as you look at it. [held]: a look picked to stay, whatever the date. */
+@Composable
+internal fun rememberHouseMoment(birthday: java.time.MonthDay?, held: HouseLook?): HouseMoment {
+    var now by remember { mutableStateOf(HouseClock.now()) }
+    LaunchedEffect(Unit) { while (true) { delay(20_000); now = HouseClock.now() } }
+    return remember(now, birthday, held) { HouseMoment(now, held ?: houseLook(now.toLocalDate(), birthday)) }
+}
+
+/** Seconds going by, for what moves around the house; standing still when the phone's animations are off. */
+@Composable
+internal fun rememberHouseTime(): androidx.compose.runtime.FloatState {
+    val time = remember { androidx.compose.runtime.mutableFloatStateOf(8f) }
+    val moving = rememberMotionOn()
+    LaunchedEffect(moving) {
+        if (!moving) return@LaunchedEffect
+        var first = 0L
+        // No faster than 60 a second, on any screen: nothing here is that quick.
+        while (true) androidx.compose.animation.core.withInfiniteAnimationFrameNanos { t ->
+            if (first == 0L) first = t - 8_000_000_000L
+            val s = (t - first) / 1e9f
+            if (s - time.floatValue > 0.015f) time.floatValue = s
+        }
+    }
+    return time
+}
+
 /** What's drawn at the house's own size, and brought closer or farther by the camera. */
 @Composable
-private fun World(house: HouseView, plan: HousePlan, away: Boolean) {
+private fun World(house: HouseView, plan: HousePlan, moment: HouseMoment, away: Boolean) {
     val hub = house.hub
     // Small print in a picture: it grows with the phone's text size only as far as it fits.
     val d = LocalDensity.current
@@ -556,7 +589,15 @@ private fun World(house: HouseView, plan: HousePlan, away: Boolean) {
             translationY = c.center.y - c.tv.center.y * c.scale
         },
     ) {
-        Box(Modifier.fillMaxSize().drawBehind { drawHouse(plan, states.map { (r, c, l) -> RoomLight(r, c(), l()) }) })
+        // Each its own layer: the house itself is drawn again only when its lights change.
+        val time = rememberHouseTime()
+        Box(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawSurroundings(plan, moment, time.floatValue) })
+        Box(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawHouse(plan, states.map { (r, c, l) -> RoomLight(r, c(), l()) }, moment) })
+        Box(Modifier.fillMaxSize().graphicsLayer().drawBehind {
+            // Between the buttons and the next house, or on to the edge when there's none.
+            val to = if (house.neighbors) house.lawnEnd / density - 6 else size.width / density - 14
+            drawDecorations(plan, moment, time.floatValue, Lawn(132f, to))
+        })
         CompositionLocalProvider(LocalDensity provides small) {
             for (r in plan.rooms) {
                 val g = if (away) null else house.glance(r.id)
@@ -572,7 +613,7 @@ private fun World(house: HouseView, plan: HousePlan, away: Boolean) {
                     horizontalAlignment = if (r.attic) Alignment.CenterHorizontally else Alignment.Start,
                 ) {
                     Text(r.name, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
-                    if (words.isNotEmpty()) Text(words, fontSize = 10.sp, lineHeight = 13.sp, color = Palette.Text.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+                    if (words.isNotEmpty()) Text(words, fontSize = 10.sp, lineHeight = 13.sp, color = Palette.Text.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
                 }
                 // The room under your finger, or that the picture would land in. Also what a screen reader finds.
                 val others = plan.rooms.filter { it.id != r.id }
@@ -711,20 +752,24 @@ private fun BoxScope.HouseTitle(house: HouseView, plan: HousePlan, shown: String
     ) {
         val d = LocalDensity.current
         CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale.coerceAtMost(1.3f))) {
-            FitText(title, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, textAlign = TextAlign.Center), color = Palette.Text)
-            Text(line, style = MaterialTheme.typography.bodyMedium, color = Palette.Text.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.mayShorten())
+            // Over a sky that can be bright.
+            val soft = androidx.compose.ui.graphics.Shadow(Color(0x59081028), Offset.Zero, 6f * d.density)
+            FitText(title, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, shadow = soft), color = Palette.Text)
+            Text(line, style = MaterialTheme.typography.bodyMedium.copy(shadow = soft), color = Palette.Text.copy(alpha = 0.88f), maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.mayShorten())
         }
     }
 }
 
 /** Out front: Settings and Add a room, and your other houses down the street. */
 @Composable
-private fun BoxScope.Street(house: HouseView, plan: HousePlan, shown: String, foot: Dp, onSettings: () -> Unit) {
+private fun BoxScope.Street(house: HouseView, plan: HousePlan, moment: HouseMoment, shown: String, foot: Dp, onSettings: () -> Unit) {
     val hub = house.hub
     val changes by hub.prefs.changes.collectAsState()
     val here by hub.hereHouse.collectAsState()
     val others = remember(changes, shown) { hub.prefs.houses.filter { it.id != shown } }
+    androidx.compose.runtime.SideEffect { house.neighbors = others.isNotEmpty() }
     if (house.carrying != null || house.moving != null) return
+    val ink = if (moment.darkWords) Color(0xFF18223F) else Palette.Text
     Row(
         Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = foot + 26.dp)
             .graphicsLayer { alpha = (house.cam.value * 3f - 1.8f).coerceIn(0f, 1f) },
@@ -740,17 +785,17 @@ private fun BoxScope.Street(house: HouseView, plan: HousePlan, shown: String, fo
         ) {
             val d = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale.coerceAtMost(1.15f))) {
-                others.forEach { h ->
+                others.forEachIndexed { i, h ->
                     Row(
-                        Modifier.tactile(Corners.Card) { house.visit(h.id) }.padding(4.dp),
+                        (if (i == 0) Modifier.onGloballyPositioned { house.lawnEnd = it.wholeInWindow().left - house.origin.x } else Modifier).tactile(Corners.Card) { house.visit(h.id) }.padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(h.name, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten().widthIn(max = 110.dp))
-                            Text(if (here == h.id) "You're here" else if (here != null) "Not on this Wi-Fi" else "Go there", fontSize = 10.sp, lineHeight = 13.sp, color = Palette.Text.copy(alpha = 0.72f), maxLines = 1)
+                            Text(h.name, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten().widthIn(max = 110.dp))
+                            Text(if (here == h.id) "You're here" else if (here != null) "Not on this Wi-Fi" else "Go there", fontSize = 10.sp, lineHeight = 13.sp, color = ink.copy(alpha = 0.8f), maxLines = 1)
                         }
                         Box(Modifier.width(8.dp))
-                        Box(Modifier.size(width = 46.dp, height = 44.dp).drawBehind { drawLittleHouse(lit = here == h.id) })
+                        Box(Modifier.size(width = 46.dp, height = 44.dp).drawBehind { drawLittleHouse(lit = here == h.id, moment) })
                     }
                 }
             }

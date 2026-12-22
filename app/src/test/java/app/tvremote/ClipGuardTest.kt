@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.core.search.Show
 import app.tvremote.ui.Halves
+import app.tvremote.ui.HouseLookPage
 import app.tvremote.ui.LibraryScreen
 import app.tvremote.ui.MayShorten
 import app.tvremote.ui.OtherHalf
@@ -77,6 +78,7 @@ class ClipGuardTest {
             Triple("discover", null, @Composable { WatchScreen(hub) {} }),
             Triple("remote", null, @Composable { RemoteScreen(hub) }),
             Triple("settings", null, @Composable { SettingsScreen(hub) }),
+            Triple("houselook", null, @Composable { HouseLookPage(hub) {} }),
             // The posters under the Remote, and the bar with the round button.
             Triple("peek", null, @Composable {
                 val halves = remember { Halves(false) }

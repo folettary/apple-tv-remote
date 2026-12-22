@@ -106,6 +106,7 @@ fun SettingsScreen(hub: DeviceHub, onClose: (() -> Unit)? = null) {
     var openApps by rememberSaveable { mutableStateOf(false) }
     var openApp by rememberSaveable { mutableStateOf<String?>(null) }
     var openChannels by rememberSaveable { mutableStateOf(false) }
+    var openLook by rememberSaveable { mutableStateOf(false) }
     // The page on top, as "kind:id". Each opens by growing out of the row that was tapped.
     val page = when {
         openRoom != null -> "room:$openRoom"
@@ -113,6 +114,7 @@ fun SettingsScreen(hub: DeviceHub, onClose: (() -> Unit)? = null) {
         openApp != null -> "app:$openApp"
         openApps -> "apps"
         openChannels -> "channels"
+        openLook -> "look"
         else -> "main"
     }
     fun back() {
@@ -122,12 +124,13 @@ fun SettingsScreen(hub: DeviceHub, onClose: (() -> Unit)? = null) {
             "app" -> openApp = null
             "apps" -> openApps = false
             "channels" -> openChannels = false
+            "look" -> openLook = false
         }
     }
     androidx.activity.compose.BackHandler(enabled = page != "main") { back() }
     GrowPages(
         page,
-        depth = { when (it.substringBefore(':')) { "main" -> 0; "house", "apps", "channels" -> 1; else -> 2 } },
+        depth = { when (it.substringBefore(':')) { "main" -> 0; "house", "apps", "channels", "look" -> 1; else -> 2 } },
     ) { shown ->
         val id = shown.substringAfter(':')
         // A page on its way out can't close the one under it.
@@ -138,9 +141,10 @@ fun SettingsScreen(hub: DeviceHub, onClose: (() -> Unit)? = null) {
             "app" -> AppPage(hub, id, close)
             "apps" -> MyAppsPage(hub, onOpen = { openApp = it }, onBack = close)
             "channels" -> YouTubeTvChannelsPage(hub, close)
+            "look" -> HouseLookPage(hub, close)
             else -> SettingsMain(
                 hub, onRoom = { openRoom = it }, onHouse = { openHouse = it }, onAddHouse = { addingHouse = true },
-                onApps = { openApps = true }, onChannels = { openChannels = true }, onClose = onClose,
+                onApps = { openApps = true }, onChannels = { openChannels = true }, onLook = { openLook = true }, onClose = onClose,
             )
         }
     }
@@ -149,7 +153,7 @@ fun SettingsScreen(hub: DeviceHub, onClose: (() -> Unit)? = null) {
 /** The main Settings page; every page it opens grows out of its row (see [GrowPages]). */
 @Composable
 private fun SettingsMain(
-    hub: DeviceHub, onRoom: (String) -> Unit, onHouse: (String) -> Unit, onAddHouse: () -> Unit, onApps: () -> Unit, onChannels: () -> Unit,
+    hub: DeviceHub, onRoom: (String) -> Unit, onHouse: (String) -> Unit, onAddHouse: () -> Unit, onApps: () -> Unit, onChannels: () -> Unit, onLook: () -> Unit,
     onClose: (() -> Unit)? = null,
 ) {
     val prefs = hub.prefs
@@ -250,6 +254,11 @@ private fun SettingsMain(
                 Toggle(
                     "Show the remote after pressing Play", prefs.remoteAfterPlay, "See what's starting on the TV",
                 ) { prefs.remoteAfterPlay = it }
+            }
+
+            Label("HOUSE VIEW")
+            Group {
+                NavRow("Seasons and holidays", HouseLook.byId(prefs.houseLook)?.let { "Always ${it.label}" } ?: "Follows the calendar") { onLook() }
             }
 
             Label("NOTIFICATIONS")
@@ -1181,7 +1190,7 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 
 /** Small grey section label, the same as My List's, with an optional (i). */
 @Composable
-private fun Label(text: String, info: String? = null) {
+internal fun Label(text: String, info: String? = null) {
     Row(Modifier.padding(start = 4.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = SectionLabel)
         if (info != null) InfoButton(text.lowercase().replaceFirstChar { it.uppercase() }, info, Modifier.offset(y = (-1).dp))
@@ -1210,7 +1219,7 @@ internal fun InfoButton(title: String, text: String, modifier: Modifier = Modifi
 
 /** A rounded card holding rows (or, padded, free content). */
 @Composable
-private fun Group(padded: Boolean = false, content: @Composable () -> Unit) {
+internal fun Group(padded: Boolean = false, content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
             .then(if (padded) Modifier.padding(16.dp) else Modifier.padding(vertical = 4.dp)),
