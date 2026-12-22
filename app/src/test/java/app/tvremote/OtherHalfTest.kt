@@ -1,6 +1,7 @@
 package app.tvremote
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import app.tvremote.ui.MainActivity
 import app.tvremote.ui.pullLands
@@ -102,7 +104,8 @@ class OtherHalfTest {
 
     private fun openSettings() {
         compose.onNode(hasContentDescription("Play in", substring = true) and hasClickAction()).performClick(); compose.waitForIdle()
-        compose.onNode(hasText("Settings") and hasClickAction()).performClick(); compose.waitForIdle()
+        // Touches don't reach a sheet's own window in these tests, so the row is pressed by its action.
+        compose.onNode(hasText("Settings") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick); compose.waitForIdle()
     }
 
     @Test fun aPullLandsFarEnoughOrFastEnough() {

@@ -80,6 +80,7 @@ import app.tvremote.devices.Phase
 import app.tvremote.devices.SavedTitle
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -327,7 +328,8 @@ private fun BoxScope.PeekPosters(hub: DeviceHub, halves: Halves, foot: Dp) {
 private fun rememberUpNext(hub: DeviceHub): List<SavedTitle> {
     val lib = hub.library
     val next by produceState(LastUpNext.titles, lib) {
-        merge(lib.items.map { }, lib.snapshotReady.map { }, lib.rebuilt.map { }, lib.reloaded).collect {
+        // Conflated: a slow reader here must never fill the library's queue and cost My List its updates.
+        merge(lib.items.map { }, lib.snapshotReady.map { }, lib.rebuilt.map { }, lib.reloaded).conflate().collect {
             value = withContext(Dispatchers.Default) { runCatching { upNext(hub) }.getOrDefault(value) }
             LastUpNext.titles = value
         }
