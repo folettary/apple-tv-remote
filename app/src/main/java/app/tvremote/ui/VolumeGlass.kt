@@ -9,11 +9,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import app.tvremote.devices.Presses
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -70,7 +69,7 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
     val scope = rememberCoroutineScope()
     val motionOn = rememberMotionOn()
     val grown = remember { Animatable(0f) }
-    var pressed by remember { mutableIntStateOf(0) }
+    val k = rememberKeyLight()
     // Liquid: it runs a little past the level and rocks back.
     val full by animateFloatAsState(level / 100f, spring(dampingRatio = 0.5f, stiffness = 240f), label = "glass")
     fun stand(up: Boolean) {
@@ -86,10 +85,10 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
                 val down = awaitFirstDown()
                 down.consume()
                 val dir = if (down.position.y < size.height / 2f) 1 else -1
-                pressed = dir
+                k.press(Offset((down.position.x / size.width * 2f - 1f).coerceIn(-1f, 1f), 0f), dir)
                 Haptics.volumeStep((now + dir).coerceIn(0, 100))
                 asked = null
-                step(dir)
+                Presses.during(k::miss) { step(dir) }
                 var y = down.position.y
                 // Let go: that was a tap. Held, or already sliding: take hold of it.
                 var up = false
@@ -102,7 +101,7 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
                         if (abs(y - down.position.y) > 14.dp.toPx()) break
                     }
                 }
-                pressed = 0
+                k.release()
                 if (up) return@awaitEachGesture
                 val from = now
                 val y0 = y
@@ -120,10 +119,11 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
                 val left = last
                 scope.launch { delay(1_500); if (asked == left) asked = null }
             }
-        },
+        }.keyUnder(k),
     ) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalKeyLight provides k) {
         Box(
-            Modifier.testTag("volume-glass").layout { m, _ ->
+            Modifier.keyCap(k).testTag("volume-glass").layout { m, _ ->
                 val g = grown.value
                 val w = (width.toPx() * (1f + 0.16f * g)).roundToInt()
                 val h = lerp(height.toPx(), maxOf(GlassHeight, height).toPx(), g).roundToInt()
@@ -136,7 +136,6 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
                     val body = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(size.width / 2))) }
                     drawPath(body, Brush.verticalGradient(listOf(lerp(Color(0xFF2A2A30), Color(0xFF26262E), g), lerp(Color(0xFF202025), Color(0xFF17171C), g))))
                     clipPath(body) {
-                        if (pressed != 0) drawRect(Color.White.copy(alpha = 0.08f), Offset(0f, if (pressed > 0) 0f else size.height / 2), Size(size.width, size.height / 2))
                         if (g > 0.01f) {
                             val top = size.height * (1f - full.coerceIn(0f, 1f))
                             // The surface leans while the level is on the move.
@@ -153,17 +152,18 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
                         }
                     }
                     drawPath(body, Color.White.copy(alpha = 0.06f + 0.16f * g), style = Stroke(1.dp.toPx()))
-                },
+                }.keyFace(k),
         ) {
             val away = Modifier.graphicsLayer { alpha = (1f - grown.value * 1.6f).coerceIn(0f, 1f) }
-            Icon(AppIcons.Add, "Volume up", tint = Palette.Text, modifier = Modifier.align(Alignment.TopCenter).then(away).padding(top = height * 0.15f))
-            Icon(AppIcons.Remove, "Volume down", tint = Palette.Text, modifier = Modifier.align(Alignment.BottomCenter).then(away).padding(bottom = height * 0.15f))
+            ActingIcon(AppIcons.Add, "Volume up", moves = k.end < 0, modifier = Modifier.align(Alignment.TopCenter).then(away).padding(top = height * 0.15f))
+            ActingIcon(AppIcons.Remove, "Volume down", moves = k.end > 0, modifier = Modifier.align(Alignment.BottomCenter).then(away).padding(bottom = height * 0.15f))
             // The number stays in the middle, and grows with the glass.
             Box(Modifier.align(Alignment.Center).graphicsLayer { val s = 1f + 1.5f * grown.value; scaleX = s; scaleY = s }) {
                 val number: @Composable (Int) -> Unit = { Text("$it", color = lerp(Palette.TextDim, Color.White, grown.value.coerceIn(0f, 1f)), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                 // It rolls for a tap; under your finger it changes too fast to.
                 if (grown.value > 0.02f) number(level) else RollingCount(level) { number(it) }
             }
+        }
         }
     }
 }
