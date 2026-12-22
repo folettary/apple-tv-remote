@@ -130,6 +130,14 @@ class Prefs(context: Context) {
     var hidePaidWhenMine: Boolean
         get() = sp.getBoolean("hide_paid_when_mine", true)
         set(v) = edit { putBoolean("hide_paid_when_mine", v) }
+    /** Your birthday, for the house view: it's decorated that day. */
+    var birthday: java.time.MonthDay?
+        get() = str("birthday")?.let { runCatching { java.time.MonthDay.parse(it) }.getOrNull() }
+        set(v) = edit { putString("birthday", v?.toString()) }
+    /** A look the house view keeps whatever the date (a HouseLook id); null follows the calendar. */
+    var houseLook: String?
+        get() = str("house_look")
+        set(v) = edit { putString("house_look", v) }
     /** YouTube TV is one of your apps, so its channel list counts. */
     val hasYttv: Boolean get() = "youtubetv" in myServices
 

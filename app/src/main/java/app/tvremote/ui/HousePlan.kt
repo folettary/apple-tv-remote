@@ -23,6 +23,8 @@ internal class HousePlan(
     /** The attic's own triangle: its top, and its floor's two ends. */
     val atticTop: Offset, val atticLeft: Offset, val atticRight: Offset,
     val ground: Float,
+    /** The bottom of the status bar; the title hangs under it. */
+    val head: Float,
 ) {
     fun room(id: String?) = rooms.firstOrNull { it.id == id }
 
@@ -124,7 +126,7 @@ internal fun housePlan(rooms: List<Pair<String, String>>, width: Float, height: 
             Rect(width / 2 - lw / 2, lTop, width / 2 + lw / 2, lTop + 34 * dp), furnitureFor(attic.second),
         )
     }
-    return HousePlan(out, Rect(16 * dp, wallTop - gap, width - 16 * dp, ground), ridge, aTop, Offset(width / 2 - half, floor), Offset(width / 2 + half, floor), ground)
+    return HousePlan(out, Rect(16 * dp, wallTop - gap, width - 16 * dp, ground), ridge, aTop, Offset(width / 2 - half, floor), Offset(width / 2 + half, floor), ground, head)
 }
 
 private fun furnitureFor(name: String): Furniture {
