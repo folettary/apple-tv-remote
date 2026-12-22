@@ -4,6 +4,7 @@ import android.os.Looper
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -153,5 +154,56 @@ class RoomHouseTest {
         compose.onNode(hasText("Undo") and hasClickAction()).performClick()
         wait("it's back in the Office") { active == "off" && tvs.office.told.any { it.startsWith("/launch/12") && "80057281" in it } }
         assertFalse("and Upstairs is off again, as it was", tvs.up.on)
+    }
+
+    /** Something plays in the Bedroom, so the pad has a picture and its handle; Upstairs answers as off. */
+    private fun playingHere() {
+        tvs.bed.app = "12" to "Netflix"
+        compose.waitForIdle()
+        wait("the handle is on the pad") { shows("carry-handle") }
+        compose.waitForIdle(); tvs.bed.told.clear()
+    }
+
+    @Test fun upOnTheHandleIsTheTvs() {
+        playingHere()
+        compose.onNodeWithTag("carry-handle").performTouchInput { click() }
+        wait("a tap there is Up") { tvs.bed.told.contains("/keypress/Up") }
+        assertFalse("and the house stays shut", shows("house"))
+
+        tvs.bed.told.clear()
+        compose.onNodeWithTag("carry-handle").performTouchInput { down(center); repeat(8) { moveBy(Offset(0f, -8.dp.toPx())) }; up() }
+        wait("a swipe up from there is Up") { tvs.bed.told.contains("/keypress/Up") }
+        assertFalse("and nothing is picked up", shows("house") || shows("carried"))
+
+        // Even one that ends slowly: once it's a swipe, resting doesn't turn it into a hold.
+        tvs.bed.told.clear()
+        compose.onNodeWithTag("carry-handle").performTouchInput { down(center); repeat(8) { moveBy(Offset(0f, 8.dp.toPx())) }; advanceEventTime(900); move(); up() }
+        wait("a swipe down from there is Down") { tvs.bed.told.contains("/keypress/Down") }
+        assertFalse(shows("house") || shows("carried"))
+        assertEquals("bed", active)
+    }
+
+    @Test fun holdingTheHandlePicksTheShowUp() {
+        playingHere()
+        // Held and let go on the spot: picked up, put back, and the TV isn't told a thing.
+        compose.onNodeWithTag("carry-handle").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1500); compose.waitForIdle()
+        assertTrue("the picture is in your hand", shows("carried"))
+        compose.onNodeWithTag("touchpad").performTouchInput { up() }
+        wait("back on the pad") { !shows("house") && !shows("carried") }
+        assertEquals("bed", active)
+        assertEquals("no Up, and no held OK", emptyList<String>(), tvs.bed.told.toList())
+        assertEquals(emptyList<String>(), tvs.up.told + tvs.office.told)
+
+        // Held, then taken upstairs without letting go.
+        compose.onNodeWithTag("carry-handle").performTouchInput { down(center) }
+        compose.mainClock.advanceTimeBy(1500); compose.waitForIdle()
+        assertTrue("the house opens around it", shows("house") && shows("carried"))
+        val to = over("up") - compose.onNodeWithTag("touchpad").fetchSemanticsNode().boundsInRoot.topLeft
+        compose.onNodeWithTag("touchpad").performTouchInput { moveTo(to); up() }
+        compose.waitForIdle()
+        // A Roku names no show, so the app may ask which; either way it's the move, not a button press.
+        wait("the move starts") { active == "up" || tvs.up.told.isNotEmpty() || compose.onAllNodes(hasText("Something else", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        assertFalse("OK wasn't held on the way", tvs.bed.told.any { "Select" in it })
     }
 }
