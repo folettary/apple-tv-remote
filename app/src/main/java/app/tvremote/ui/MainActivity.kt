@@ -353,6 +353,8 @@ class MainActivity : ComponentActivity() {
                     }
                     }
                 }
+                // The Apps button's wall of neon signs, over the remote (NeonApps.kt).
+                NeonAppsLayer(hub, padPort)
                 } } }
                 // The dice in My List: the wheel, over the whole app (SpinTonight.kt).
                 TonightLayer()
