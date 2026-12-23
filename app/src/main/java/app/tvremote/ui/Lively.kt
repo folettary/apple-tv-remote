@@ -80,7 +80,7 @@ val LocalLeaving = staticCompositionLocalOf<LeavingState?> { null }
 
 /**
  * Shows a sheet or pop-up while [value] isn't null, and keeps it a moment longer once it is: it
- * was answered, so it slides or fades away (AppSheet, AppDialog and ActionSheet do that by
+ * was answered, so it slides or fades away (AppSheet and AppDialog do that by
  * themselves in here) instead of blinking out. The answer itself runs at once.
  */
 @Composable

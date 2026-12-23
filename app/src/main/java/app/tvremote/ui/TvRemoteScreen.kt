@@ -138,7 +138,7 @@ fun TvRemoteScreen(hub: DeviceHub) {
             }
             if (music == null) MusicButton(hub)
             AwayPower(away, animate) {
-                PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn the TV off") { hub.tvPower(false) } else hub.tvPower(true) }
+                PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn the TV off", Guard.Kind.OFF) { hub.tvPower(false) } else hub.tvPower(true) }
             }
         }
 

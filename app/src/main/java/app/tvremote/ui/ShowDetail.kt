@@ -528,7 +528,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                                 progress = if (behind) st else null,
                                 note = if (notStarted) startNote(hero, st.latest) else null,
                                 shuffle = shuffle,
-                            ) { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
+                            ) { opt -> Guard.play(hub, "Play ${ref.title}", posterUrl) { hub.library.play(ref.id, ref.title, hero, opt) } }
                         }
                     }
                 }
@@ -571,7 +571,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                                 }.distinctBy { it.key }
                                 markEarlier = if (on && before.isNotEmpty()) ep.key to before else null
                             },
-                            onPlay = { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, ep, opt) } },
+                            onPlay = { opt -> Guard.play(hub, "Play ${ref.title}", posterUrl) { hub.library.play(ref.id, ref.title, ep, opt) } },
                             hub = hub,
                             title = ref.title,
                             // A still that failed to load isn't offered (no empty box, no row that shrinks).
@@ -977,7 +977,7 @@ fun WatchOptions(
     val included = shown.filter { it.included }
     val paid = shown.filterNot { it.included }
     fun pick(opt: WatchOption) {
-        if (onPick != null) onPick(opt) else Guard.play(hub, "Play $title") { hub.watch(opt, title); onPlayed(opt) }
+        if (onPick != null) onPick(opt) else Guard.play(hub, "Play $title", hub.launchPoster(title)) { hub.watch(opt, title); onPlayed(opt) }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (options.isEmpty()) Text("Not available to stream right now", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
@@ -1293,7 +1293,7 @@ private fun NextEpisodeCard(
                 when {
                     recorded && aired -> AppButton("Play", Modifier.playDim(), small = true, icon = AppIcons.PlayArrow) {
                         val yttv = hub.library.yttvOption()
-                        Guard.play(hub, "Play ${ref.title}") {
+                        Guard.play(hub, "Play ${ref.title}", ref.poster) {
                             if (next != null) hub.library.play(ref.id, ref.title, next, yttv) else hub.watch(yttv, ref.title, series = ref.isSeries)
                         }
                     }

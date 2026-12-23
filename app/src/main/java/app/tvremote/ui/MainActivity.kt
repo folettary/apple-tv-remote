@@ -347,7 +347,6 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().padding(top = head)) {
                         VolumeHud(hub, Modifier.align(Alignment.TopCenter))
                         NoticeHost(hub, Modifier.align(Alignment.TopCenter))
-                        GuardDialog(hub)
                         // On the Remote tab the Starting card shows the search steps instead.
                         if (tab != 0) SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter).padding(bottom = under))
                     }
@@ -355,6 +354,8 @@ class MainActivity : ComponentActivity() {
                 }
                 // The Apps button's wall of neon signs, over the remote (NeonApps.kt).
                 NeonAppsLayer(hub, padPort)
+                // "TV is off", "something's playing": asked by the house, over the page that asked (HouseDrawer.kt).
+                HouseDrawerLayer(hub, padPort) { tab == 0 && pages.isEmpty() && !house.visible }
                 } } }
                 // The dice in My List: the wheel, over the whole app (SpinTonight.kt).
                 TonightLayer()

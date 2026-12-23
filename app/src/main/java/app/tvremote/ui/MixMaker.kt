@@ -202,7 +202,7 @@ internal fun MixPage(hub: DeviceHub, from: Mix?) {
                 hub.shuffle.save(m)
                 if (on) hub.shuffle.adopt(m)
                 MixMaker.close()
-                if (!on) Guard.play(hub, "Shuffle ${m.name}") { hub.shuffle.start(m) }
+                if (!on) Guard.play(hub, "Shuffle ${m.name}", m.shows.map { it.poster }) { hub.shuffle.start(m) }
             }
         }
     }
@@ -271,7 +271,7 @@ internal fun MixRow(hub: DeviceHub) {
             Modifier.requiredWidth(maxWidth + 40.dp).pageRow(row).testTag("strip:shuffles"), state = row, userScrollEnabled = false,
             contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(mixes, key = { it.id }) { m -> Box(Modifier.animateItem()) { MixTile(m, busy = finding == m.id, onEdit = { MixMaker.open(m) }) { Guard.play(hub, "Shuffle ${m.name}") { hub.shuffle.start(m) } } } }
+            items(mixes, key = { it.id }) { m -> Box(Modifier.animateItem()) { MixTile(m, busy = finding == m.id, onEdit = { MixMaker.open(m) }) { Guard.play(hub, "Shuffle ${m.name}", m.shows.map { it.poster }) { hub.shuffle.start(m) } } } }
             item(key = "new") {
                 Row(
                     Modifier.animateItem().tactile(Corners.Large) { MixMaker.open() }.testTag("mix-new").width(if (mixes.isEmpty()) 240.dp else 132.dp).heightIn(min = TileHeight)
