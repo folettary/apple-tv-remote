@@ -519,7 +519,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     Revealed(reveal, order = 2, modifier = Modifier.testTag("section:play")) {
                         val shuffle = shuffleButton(hub, ref.id, ref.imdbId, ref.title, ref.poster, eps)
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            if (!st.released) NotOutCard(st, ref.options.firstOrNull { it.included })
+                            if (!st.released) NotOutCard(st, ref.options.firstOrNull { it.included } ?: st.comingOn.firstOrNull())
                             if (caughtUp) CaughtUpCard(st.latest!!, watched = st.latest.key in savedTitle!!.watched, celebrate = wasBehind.value, shuffle = shuffle)
                             else if (hero != null) HeroEpisode(
                                 label = if (notStarted) "START WATCHING" else if (behind) "CONTINUE WATCHING" else "LATEST EPISODE",

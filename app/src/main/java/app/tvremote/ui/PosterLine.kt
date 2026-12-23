@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -49,13 +50,18 @@ private val MarkSize = 16.dp
 private val MarkGap = 4.dp
 private val Mark = MarkSize + MarkGap
 
+/** Always free at the end of the line, on top of the space between the cards. */
+private val EndRoom = 6.dp
+
 /** Past this text size the words and the marks stack instead of sitting side by side. */
 private const val STACK_AT = 1.2f
 
 /**
  * The one line under a poster, so nothing ever covers the art: what it is or where you are
- * ([words]), a quieter second part ([more], "14 left"), and at the far end the check when it's in
- * My List, the $ for rent or buy ([paid]) and its apps. The words come first: they step down in
+ * ([words]), a quieter second part ([more], "14 left"), and right after them the check when it's in
+ * My List, its apps and the $ for rent or buy ([paid]; last, so one that's looked up moves nothing).
+ * It's all kept together and ends a little before the poster does, so the room that's left is
+ * between this line and the next card's, never inside it. The words come first: they step down in
  * size when a long pair needs it, then shorten, and a second app only shows when there's room.
  * With large text the parts go under each other; [pair] keeps [more]'s line even for a card without
  * one, so a row's cards are the same height.
@@ -80,31 +86,30 @@ internal fun PosterLine(
         // Both parts at one size, beside at least one app.
         val (line, size) = remember(words, short, more, moreShort, options.size, taken, maxWidth, density) {
             val room = maxWidth - taken - (if (options.isEmpty()) 0.dp else Mark)
-            fun fits(l: Pair<String, String?>, s: Float) = wide(l.first, s) + (l.second?.let { wide(it, s) + MarkGap } ?: 0.dp) <= room
+            fun fits(l: Pair<String, String?>, s: Float, end: Dp) = wide(l.first, s) + (l.second?.let { wide(it, s) + MarkGap } ?: 0.dp) + end <= room
             val forms = listOfNotNull(words to more, moreShort?.let { words to it }, (short to (moreShort ?: more)).takeIf { short != words })
             fun sizes(least: Float) = generateSequence(base) { it - 0.5f }.takeWhile { it >= least }
-            fun pick(least: Float) = forms.firstNotNullOfOrNull { l -> sizes(least).firstOrNull { fits(l, it) }?.let { l to it } }
-            // The short form beats tiny words.
-            pick(10.5f) ?: pick(10f) ?: pick(7f) ?: (forms.last() to 7f)
+            fun pick(least: Float, end: Dp) = forms.firstNotNullOfOrNull { l -> sizes(least).firstOrNull { fits(l, it, end) }?.let { l to it } }
+            pick(10f, EndRoom) ?: pick(7f, 0.dp) ?: (forms.last() to 7f)
         }
         val used = if (stacked) 0.dp else wide(line.first, size) + (line.second?.let { wide(it, size) + MarkGap } ?: 0.dp)
-        val shown = options.take(((maxWidth - used - taken) / Mark).toInt().coerceIn(1, 3))
+        val shown = options.take(((maxWidth - EndRoom - used - taken) / Mark).toInt().coerceIn(1, 3))
         val marks: @Composable () -> Unit = {
             if (inList) InListCheck(MarkSize)
-            paid?.invoke()
             shown.forEach { ServiceBadge(it, MarkSize.value.toInt()) }
+            paid?.invoke()
         }
         if (stacked) Column {
-            FitText(words, style = PosterWords, color = Palette.Text, shorter = short)
-            if (pair) FitText(more ?: " ", says, style = PosterWords, color = Palette.TextDim, shorter = moreShort)
+            FitText(words, Modifier.padding(end = EndRoom), style = PosterWords, color = Palette.Text, shorter = short)
+            if (pair) FitText(more ?: " ", Modifier.padding(end = EndRoom).then(says), style = PosterWords, color = Palette.TextDim, shorter = moreShort)
             Spacer(Modifier.height(3.dp))
             Row(Modifier.height(MarkSize), horizontalArrangement = Arrangement.spacedBy(MarkGap)) { marks() }
         } else Row(Modifier.heightIn(min = maxOf(MarkSize, lineHeightOf(PosterWords))), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MarkGap)) {
-            // FitText gives way when a looked-up $ joins the line; it only goes a little under its size, though.
-            if (more == null && size >= 11f) FitText(words, Modifier.weight(1f), style = PosterWords, color = Palette.Text, shorter = short)
+            // FitText gives way when a looked-up $ joins the line.
+            if (more == null) FitText(line.first, Modifier.weight(1f, fill = false), style = PosterWords, fontSize = size.sp, color = Palette.Text, shorter = short)
             else {
                 Text(line.first, style = PosterWords, fontSize = size.sp, color = Palette.Text, maxLines = 1, softWrap = false)
-                Text(line.second.orEmpty(), Modifier.weight(1f).then(says), style = PosterWords, fontSize = size.sp, color = Palette.TextDim, maxLines = 1, softWrap = false)
+                Text(line.second.orEmpty(), Modifier.weight(1f, fill = false).then(says), style = PosterWords, fontSize = size.sp, color = Palette.TextDim, maxLines = 1, softWrap = false)
             }
             marks()
         }
