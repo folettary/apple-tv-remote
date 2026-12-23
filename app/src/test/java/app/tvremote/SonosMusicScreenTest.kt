@@ -162,7 +162,8 @@ class SonosMusicScreenTest {
     @Test fun theHouseAndTheRoundButtonKnow() {
         home.officeTv.on = false
         wait("the song is on the pad") { shows("pad-music") }
-        wait("the round window has the Office's music") { hub.glances.rooms.value["off"]?.music == true }
+        // Netflix was on there as the app opened, and the window looked: it's asked again, as on coming back to the app.
+        wait("the round window has the Office's music") { hub.glances.look(listOf("off")); hub.glances.rooms.value["off"]?.music == true }
         settle(); shot("music-porthole")
         assertTrue(shows("music-face"))
         compose.onNodeWithTag("remote-top").performTouchInput { down(center); repeat(10) { moveBy(Offset(0f, 22.dp.toPx())) }; up() }

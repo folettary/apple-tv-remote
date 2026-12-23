@@ -183,7 +183,7 @@ internal fun askPlan(rooms: List<Pair<String, String>>, w: Float, window: Float,
 }
 
 /** The drawer's edge: rounded at [top], opening up to the whole window as the camera goes in. */
-private class StageShape(val top: Float, val radius: Float) : Shape {
+internal class StageShape(val top: Float, val radius: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val r = CornerRadius(radius)
         return Outline.Rounded(RoundRect(0f, top.coerceIn(0f, size.height), size.width, size.height, r, r))
@@ -195,7 +195,7 @@ private class Spot(val x: Float, val y: Float, val w: Float)
 
 private fun mix(a: Spot, b: Spot, t: Float) = Spot(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.w, b.w, t))
 
-private const val DROP_MS = 280
+internal const val DROP_MS = 280
 /** How long the lit TV waits for the remote to be behind it; a mix may still be finding an episode. */
 private const val PAD_WAIT_MS = 1_800L
 
@@ -400,7 +400,7 @@ private fun HouseDrawer(hub: DeviceHub, p: Guard.Pending, port: PadPort?, onRemo
                     transformOrigin = TransformOrigin(0f, 0f)
                     scaleX = k; scaleY = k; translationX = x; translationY = y
                 },
-            ) { Rooms(hub, p, house, glances, ready, picked, moment, time, posters.firstOrNull(), glow, { power.value }, { cam.value }) }
+            ) { HouseRooms(p.kind, house, glances, ready, picked, moment, time, posters.firstOrNull(), glow, { power.value }, { cam.value }) }
         }
 
         // Going in: the TV's own shape gives way to the touchpad's.
@@ -438,7 +438,7 @@ private fun HouseDrawer(hub: DeviceHub, p: Guard.Pending, port: PadPort?, onRemo
             if (play) for (r in house.rooms) RoomNode(r, glanceWords(glances[r.id], r.id in ready), r.id == picked, r.id in ready) { pick(r.id) }
             Box(Modifier.align(Alignment.TopCenter).padding(top = 11.dp).size(36.dp, 4.dp).clip(Corners.Pill).background(Color.White.copy(alpha = 0.28f)))
             // Grows for longer words, but doesn't shrink back: the house would jump as you look from room to room.
-            Words(words, Modifier.align(Alignment.TopCenter).onSizeChanged { if (it.height > wordsH) wordsH = it.height })
+            DrawerWords(words, Modifier.align(Alignment.TopCenter).onSizeChanged { if (it.height > wordsH) wordsH = it.height })
             AppIconButton(AppIcons.Close, "Close", Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 14.dp), size = 40.dp, iconSize = 20.dp, background = Color(0x59081028)) { close() }
             Buttons(words, Modifier.align(Alignment.BottomCenter).onSizeChanged { if (it.height > footH) footH = it.height }, onNo = { if (live) close() }) { confirm() }
         }
@@ -470,12 +470,12 @@ private fun HouseDrawer(hub: DeviceHub, p: Guard.Pending, port: PadPort?, onRemo
 
 /** The house at its own size: the scene outside, each room in its TV's light, and what's on the TVs. */
 @Composable
-private fun BoxScope.Rooms(
-    hub: DeviceHub, p: Guard.Pending, plan: HousePlan, glances: Map<String, RoomGlance>, ready: Set<String>, picked: String, moment: HouseMoment,
+internal fun BoxScope.HouseRooms(
+    kind: Guard.Kind, plan: HousePlan, glances: Map<String, RoomGlance>, ready: Set<String>, picked: String, moment: HouseMoment,
     time: androidx.compose.runtime.FloatState, art: String?, glow: Color?, power: () -> Float, cam: () -> Float,
 ) {
-    val play = p.kind == Guard.Kind.PLAY
-    val off = p.kind == Guard.Kind.OFF
+    val play = kind == Guard.Kind.PLAY
+    val off = kind == Guard.Kind.OFF
     val lights = plan.rooms.map { r ->
         val g = glances[r.id]
         val color by animateColorAsState(glanceLight(g), tween(350), label = "light")
@@ -534,7 +534,7 @@ private fun BoxScope.Showing(art: String?) {
 
 /** What a screen reader finds where a room is drawn; a finger's tap goes to the house under it. */
 @Composable
-private fun RoomNode(r: PlacedRoom, words: String, picked: Boolean, ready: Boolean, onPick: () -> Unit) {
+internal fun RoomNode(r: PlacedRoom, words: String, picked: Boolean, ready: Boolean, onPick: () -> Unit) {
     Box(
         Modifier.at(r.room).testTag("ask-room-${r.id}").clearAndSetSemantics {
             contentDescription = listOf(r.name, words).filter { it.isNotBlank() }.joinToString(", ")
@@ -546,7 +546,7 @@ private fun RoomNode(r: PlacedRoom, words: String, picked: Boolean, ready: Boole
 }
 
 @Composable
-private fun Words(words: AskWords, modifier: Modifier) {
+internal fun DrawerWords(words: AskWords, modifier: Modifier) {
     val d = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale.coerceAtMost(1.3f))) {
         Column(modifier.fillMaxWidth().padding(top = 26.dp, start = 24.dp, end = 24.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {

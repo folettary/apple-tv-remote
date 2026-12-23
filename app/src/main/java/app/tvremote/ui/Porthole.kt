@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,42 +42,82 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.tvremote.devices.DeviceHub
+import kotlinx.coroutines.delay
+
+/** How long the room's name stands under the button after a tap, before the house's is back. */
+private const val ROOM_NAME_MS = 1_900L
 
 /**
- * The Remote's round button: a window into the last room you were in, showing what's on there.
- * Tap it and the window opens until you're in that room; tap again to come back. Hold it (or tap
- * the house's name under it) for every room. With only one room here it opens the house.
+ * The Remote's round button: tap it and the window opens until you're in the next room, hold it
+ * (or tap the house's name under it) and the camera steps back to the house.
  */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun Porthole(house: HouseView) {
     val hub = house.hub
+    RoomButton(
+        hub, "porthole", says = { next -> if (next != null) "Switch to ${hub.roomName(next)}" else "Rooms" },
+        onAll = { house.stepBack() }, onNext = { id, at, ring -> house.swap(id, at, ring) },
+    )
+}
+
+/**
+ * The same button on every other page, where it says which room Play goes to: tap for the next
+ * room, whose name shows under it for a moment, hold for them all ([RoomDrawer]). The page stays.
+ */
+@Composable
+internal fun PlayTargetButton(hub: DeviceHub, modifier: Modifier = Modifier) {
+    val active by hub.activeTvId.collectAsState()
+    var went by remember { mutableStateOf<String?>(null) }
+    var taps by remember { mutableIntStateOf(0) }
+    LaunchedEffect(taps) { if (went != null) { delay(ROOM_NAME_MS); went = null } }
+    Box(modifier) {
+        RoomButton(
+            hub, "room-button", says = { playIn(hub.roomName(active)) }, instead = went,
+            onAll = { Haptics.click(); RoomDrawer.open.value = true },
+            onNext = { id, _, _ -> Haptics.click(); hub.switchTo(id); went = hub.roomName(id); taps++ },
+        )
+    }
+}
+
+/**
+ * The round button at the top right of every page: a window into the next room at this house,
+ * showing what's on there. Tap on to go around every room here; hold it, or tap the house's name
+ * under it, to see them all. With only one room here a tap does that too.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun RoomButton(
+    hub: DeviceHub, tag: String, says: (next: String?) -> String, instead: String? = null,
+    /** To the next room, from the button's middle, in the color of its light. */
+    onAll: () -> Unit, onNext: (id: String, at: Offset, ring: Color) -> Unit,
+) {
     val active by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     val rooms by hub.glances.rooms.collectAsState()
-    val other = remember(active, changes) { hub.otherRoom() }
-    // What's on there, asked once as the remote opens and as you change rooms.
-    LaunchedEffect(other) { if (other != null) hub.glances.look(listOf(other)) }
-    val g = other?.let { rooms[it] }
+    val next = remember(active, changes) { hub.nextRoom() }
+    // What's on there, asked once as the page opens and as you change rooms.
+    LaunchedEffect(next) { if (next != null) hub.glances.look(listOf(next)) }
+    val g = next?.let { rooms[it] }
     val lit = g?.hasSomething == true || g?.music == true
     val light = glanceLight(g)
     val ring by animateColorAsState(if (lit) light else Color.White.copy(alpha = 0.16f), label = "window")
     var center by remember { mutableStateOf(Offset.Zero) }
-    HouseUnder(hub, onClick = { house.stepBack() }) {
+    HouseUnder(hub, onClick = onAll, instead = instead) {
         Box(Modifier.size(40.dp).onGloballyPositioned { center = it.wholeInWindow().center }) {
             val p = rememberPress()
             Box(
-                Modifier.press(p).size(40.dp).clip(CircleShape).background(Palette.SurfaceHigh).testTag("porthole")
+                Modifier.press(p).size(40.dp).clip(CircleShape).background(Palette.SurfaceHigh).testTag(tag)
                     .combinedClickable(
                         p.source, indication = null, role = Role.Button,
-                        onLongClickLabel = "All rooms", onLongClick = { house.stepBack() },
-                    ) { if (other != null) house.swap(other, center, if (lit) light else Palette.TextDim) else house.stepBack() }
-                    .semantics { contentDescription = if (other != null) "Switch to ${hub.roomName(other)}" else "Rooms" },
+                        onClickLabel = next?.let { "Switch to ${hub.roomName(it)}" }, onLongClickLabel = "All rooms", onLongClick = onAll,
+                    ) { if (next != null) onNext(next, center, if (lit) light else Palette.TextDim) else onAll() }
+                    .semantics { contentDescription = says(next) },
                 contentAlignment = Alignment.Center,
             ) {
                 if (lit) Box(Modifier.fillMaxSize().padding(2.dp).clip(CircleShape)) { TvFace(g) }
                 else Icon(AppIcons.Tv, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
-                if (other != null) Box(Modifier.fillMaxSize().border(2.dp, ring, CircleShape))
+                if (next != null) Box(Modifier.fillMaxSize().border(2.dp, ring, CircleShape))
             }
             ReachBadge(hub)
         }

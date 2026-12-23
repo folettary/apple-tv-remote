@@ -864,7 +864,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (id != leaving) {
             // What the room you're leaving shows now is what the house and the round button say about it.
             glances.leave(leaving, nowPlaying.value, activeOn.value)
-            prefs.lastTvId = leaving
         }
         assistDismiss()
         prefs.activeTvId = id
@@ -873,13 +872,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /**
-     * The room the round button goes to: the last one you were in, else the first other room at
-     * this house. Null with no other room here.
+     * The room the round button goes to: the next one at this house, in the order of the room list
+     * and around to the first again, so tapping on reaches every remote here. A room with nothing
+     * set up has no remote and is passed over. Null with no other room to go to.
      */
-    fun otherRoom(): String? {
+    fun nextRoom(): String? {
         val here = _activeTvId.value
-        val rooms = roomsIn(houseOf(here)).map { it.first }.filter { it != here }
-        return prefs.lastTvId?.takeIf { it in rooms } ?: rooms.firstOrNull()
+        val rooms = roomsIn(houseOf(here)).map { it.first }
+        val at = rooms.indexOf(here)
+        return (rooms.drop(at + 1) + rooms.take(at)).firstOrNull { devicesIn(it).isNotEmpty() }
     }
 
     /**

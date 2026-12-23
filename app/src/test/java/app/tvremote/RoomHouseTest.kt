@@ -111,13 +111,18 @@ class RoomHouseTest {
         assertFalse("in the room, the house is behind you", shows("house"))
     }
 
-    @Test fun theRoundButtonGoesThereAndBack() {
+    @Test fun theRoundButtonGoesAroundEveryRoomHere() {
+        // A room at another house isn't on the way, and neither is the Living Room with nothing in it.
+        val dads = hub.addHouse("Dad's")
+        hub.prefs.extraTvs = hub.prefs.extraTvs + TvEntry("dad", "roku", "Den", "127.0.0.14", isTv = true, house = dads)
         compose.waitForIdle()
+        val visited = List(6) { compose.onNodeWithTag("porthole").performClick(); compose.waitForIdle(); active }
+        assertEquals(listOf("off", "up", "bed", "off", "up", "bed"), visited)
+        // However you got to a room, the way on from it is the same.
+        hub.switchTo("up"); hub.switchTo("off"); compose.waitForIdle()
+        compose.onNodeWithTag("porthole").performClick(); compose.waitForIdle()
+        assertEquals("up", active)
         hub.switchTo("off"); compose.waitForIdle()
-        compose.onNodeWithTag("porthole").performClick(); compose.waitForIdle()
-        assertEquals("bed", active)
-        compose.onNodeWithTag("porthole").performClick(); compose.waitForIdle()
-        assertEquals("off", active)
         compose.onNodeWithTag("porthole").performTouchInput { longClick() }; compose.waitForIdle()
         assertTrue("held: every room", shows("house"))
         assertEquals("off", active)

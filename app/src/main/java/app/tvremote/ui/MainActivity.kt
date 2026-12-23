@@ -353,6 +353,8 @@ class MainActivity : ComponentActivity() {
                 }
                 // The Apps button's wall of neon signs, over the remote (NeonApps.kt).
                 NeonAppsLayer(hub, padPort)
+                // Every room, from the round button on the browsing pages (RoomDrawer.kt).
+                RoomDrawerLayer(hub)
                 // "TV is off", "something's playing": asked by the house, over the page that asked (HouseDrawer.kt).
                 HouseDrawerLayer(hub, padPort) { tab == 0 && pages.isEmpty() && !house.visible }
                 } } }
@@ -372,8 +374,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         hub.wake()
         hub.pickRoomOnOpen()
-        // The round button is a window into the last room: what's on there now, not last time.
-        hub.otherRoom()?.let { hub.glances.look(listOf(it)) }
+        // The round button is a window into the next room: what's on there now, not last time.
+        hub.nextRoom()?.let { hub.glances.look(listOf(it)) }
         app.tvremote.service.HomeScreen.refresh(this)
     }
 

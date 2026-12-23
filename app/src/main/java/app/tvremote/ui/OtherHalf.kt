@@ -561,7 +561,7 @@ private fun BoxScope.RoundTab(to: Int, halves: Halves, frost: Frost, foot: Dp, o
     }
 }
 
-/** Asks for Settings, from the TV button's sheet on any page. */
+/** Asks for Settings, from the round button's rooms on any page. */
 object OpenSettings {
     val request = mutableStateOf(false)
 }

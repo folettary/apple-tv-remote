@@ -628,24 +628,37 @@ private fun houseState(hub: DeviceHub): Pair<String, Color>? {
  * "Dad's House", or a dim "No house". In the row it takes the button's width plus a little on
  * its left, so the button stays where it always was; the name is centered under the button and
  * may use a little of the space either side before it ends in "…". It never pushes the page
- * titles or anything else.
+ * titles or anything else. [instead] takes the house's place for a moment: the room you just went to.
  */
 @Composable
-internal fun HouseUnder(hub: DeviceHub, onClick: () -> Unit, button: @Composable () -> Unit) {
+internal fun HouseUnder(hub: DeviceHub, onClick: () -> Unit, instead: String? = null, button: @Composable () -> Unit) {
     val house = houseState(hub)
+    val motionOn = rememberMotionOn()
     androidx.compose.ui.layout.Layout(
         content = {
             button()
-            if (house != null) Text(
-                house.first,
-                style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                color = if (house.second == Palette.Green) Palette.Text else Palette.TextDim,
-                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.mayShorten().clickable(
+            if (house != null) androidx.compose.animation.AnimatedContent(
+                instead?.let { it to Palette.Text } ?: (house.first to if (house.second == Palette.Green) Palette.Text else Palette.TextDim),
+                transitionSpec = {
+                    // One name rolls up as the next comes in under it.
+                    val roll = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntOffset>(if (motionOn) 260 else 0, easing = Motion.Glide)
+                    val fade = androidx.compose.animation.core.tween<Float>(if (motionOn) 200 else 0)
+                    (androidx.compose.animation.slideInVertically(roll) { it } + androidx.compose.animation.fadeIn(fade)) togetherWith
+                        (androidx.compose.animation.slideOutVertically(roll) { -it } + androidx.compose.animation.fadeOut(fade))
+                },
+                contentAlignment = Alignment.Center, label = "houseUnder",
+                modifier = Modifier.clickable(
                     interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                     indication = null,
                 ) { Haptics.click(); onClick() },
-            )
+            ) { (text, color) ->
+                Text(
+                    text,
+                    style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                    color = color, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.mayShorten(),
+                )
+            }
         },
     ) { parts, _ ->
         val b = parts[0].measure(androidx.compose.ui.unit.Constraints())
@@ -685,22 +698,6 @@ internal fun androidx.compose.foundation.layout.BoxScope.ReachBadge(hub: DeviceH
     }
 }
 
-/**
- * Where Play will go: "▶ Living Room · Apple TV", tap to play somewhere else. Shown on Discover,
- * My List and title pages. It's the same room switch as the Remote tab's.
- */
-@Composable
-internal fun PlayTarget(hub: DeviceHub, modifier: Modifier = Modifier, roomOnly: Boolean = false, bare: Boolean = false) =
-    TvSwitcher(hub, compact = roomOnly, modifier = if (roomOnly) modifier.widthIn(max = 130.dp) else modifier, small = true, playTarget = true, bare = bare)
-
-/**
- * Where Play goes, as a round TV button for the top bar of Discover and My List: a green dot
- * when that room's TV is on. Tap for the rooms, each with the device it plays on.
- */
-@Composable
-internal fun PlayTargetButton(hub: DeviceHub, modifier: Modifier = Modifier) =
-    TvSwitcher(hub, compact = true, modifier = modifier, small = true, playTarget = true, iconOnly = true)
-
 /** The device in the active room that Play goes to: the Apple TV if there is one, else the smart TV. */
 internal fun playerName(hub: DeviceHub): String? = when {
     hub.hasAppleTv -> "Apple TV"
@@ -728,7 +725,7 @@ internal fun roomPlayerName(hub: DeviceHub, roomId: String): String? {
  */
 @Composable
 private fun TvSwitcher(
-    hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, playTarget: Boolean = false, bare: Boolean = false, iconOnly: Boolean = false,
+    hub: DeviceHub, compact: Boolean, modifier: Modifier, small: Boolean = false, iconOnly: Boolean = false,
     /** Whether the sheet is open, kept by the caller (the Remote tab, whose room line opens it too). */
     shared: androidx.compose.runtime.MutableState<Boolean>? = null,
     /** Only the button, or only its sheet, when the two live in different places. */
@@ -747,9 +744,7 @@ private fun TvSwitcher(
         else hub.housesWithRooms().filter { it.second.isNotEmpty() }
             .map { (h, rooms) -> h.name to rooms.map { it to (here != null && h.id != here) } }
     }
-    val name = remember(changes, activeId) {
-        if (!playTarget || compact) hub.activeName else listOfNotNull(hub.activeName, playerName(hub) ?: "not set up").joinToString(" · ")
-    }
+    val name = remember(changes, activeId) { hub.activeName }
     val on by hub.activeOn.collectAsState()
     Box(modifier) {
         // The same corner on every page: the TV button, with the house you're at under it.
@@ -764,14 +759,9 @@ private fun TvSwitcher(
             }
         } else Row(
             Modifier.clip(Corners.Control).clickable { Haptics.click(); open = true }
-                .then(if (playTarget && !bare) Modifier.background(Palette.SurfaceHigh).padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp) else Modifier)
                 .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (playTarget) {
-                Icon(AppIcons.PlayArrow, null, tint = Palette.Accent, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-            }
             Text(
                 name,
                 style = when { small -> MaterialTheme.typography.labelLarge; compact -> MaterialTheme.typography.titleLarge; else -> MaterialTheme.typography.headlineSmall },
@@ -781,7 +771,7 @@ private fun TvSwitcher(
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false).mayShorten(),
             )
-            Icon(AppIcons.ExpandMore, if (playTarget) "Play on another TV" else "Switch TV", tint = Palette.TextDim, modifier = if (small) Modifier.size(18.dp) else Modifier)
+            Icon(AppIcons.ExpandMore, "Switch TV", tint = Palette.TextDim, modifier = if (small) Modifier.size(18.dp) else Modifier)
         }
         if (!sheet) return@Box
         // The rooms as an app-style sheet: each room a card with the device it plays on, the
@@ -789,7 +779,7 @@ private fun TvSwitcher(
         // While something plays here: Move here on the other rooms of this house (and the switch
         // for whether this room turns off). From the notification's Move, the sheet opens by itself.
         val moveAsked by MoveSheet.request
-        if (iconOnly && !playTarget) LaunchedEffect(moveAsked) { if (moveAsked) { open = true; MoveSheet.request.value = false } }
+        if (iconOnly) LaunchedEffect(moveAsked) { if (moveAsked) { open = true; MoveSheet.request.value = false } }
         val now by hub.nowPlaying.collectAsState()
         val moving by hub.moves.busy.collectAsState()
         val moveTo = remember(changes, activeId, here, now != null) { if (now != null) hub.moves.targets().map { it.first }.toSet() else emptySet() }
@@ -804,7 +794,7 @@ private fun TvSwitcher(
         }
         Leaving(asking) { plan -> MoveChoicesDialog(hub, plan, onDismiss = { asking = null }) { asking = null; hub.moves.run(it) } }
         Leaving(open) {
-        AppSheet(if (playTarget) "Play in" else "Rooms", onDismiss = { open = false }) {
+        AppSheet("Rooms", onDismiss = { open = false }) {
             val currentState = (if (hub.hasTv) (if (hub.smart != null) smartState(hub) else samsungState(hub)) else null) ?: appleTvState(hub)
             // Music on a room's Sonos while its TV is off is what's on there.
             val music by hub.frontMusic.collectAsState()
