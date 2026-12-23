@@ -135,6 +135,8 @@ data class EpisodeItem(
     val outAt: java.time.Instant? = null,
     /** Its number in Disney+ ("S14 E1"), when Disney+ numbers the show another way. */
     val disneyCode: String? = null,
+    /** How long it runs, in minutes (TMDB), if known. */
+    val minutes: Int? = null,
 ) {
     /** "S14 E1 in Disney+", when that's where it plays and the number there is another one. */
     val appNote: String? get() = disneyCode?.takeIf { options.firstOrNull()?.serviceId == "disney" }?.let { "$it in Disney+" }
@@ -1040,6 +1042,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                     options = sa?.let { hub.watchOptions(it.streamingOptions) }.orEmpty(),
                     summary = e.overview?.takeIf { it.isNotBlank() } ?: sa?.overview?.takeIf { it.isNotBlank() },
                     still = e.still,
+                    minutes = e.minutes,
                     tvDate = tv,
                     tvChannel = channel?.takeIf { ways.onYouTubeTv },
                     streamDate = stream?.takeIf { streamApps.isNotEmpty() },
@@ -1418,6 +1421,7 @@ private data class SnapEpisode(
     val streamAt: Long? = null,
     val outAt: Long? = null,
     val disneyCode: String? = null,
+    val minutes: Int? = null,
 )
 
 @Serializable
@@ -1445,7 +1449,7 @@ private data class SeriesSnap(
                     it.season, it.number, it.title, date(it.airDate), it.options.map(SnapOption::toOption), it.pendingLink, it.summary, it.still,
                     tvDate = date(it.tvDate), tvChannel = it.tvChannel, streamDate = date(it.streamDate), streamGuess = it.streamGuess,
                     tvAt = it.tvAt?.let(java.time.Instant::ofEpochSecond), streamAt = it.streamAt?.let(java.time.Instant::ofEpochSecond),
-                    outAt = it.outAt?.let(java.time.Instant::ofEpochSecond), disneyCode = it.disneyCode,
+                    outAt = it.outAt?.let(java.time.Instant::ofEpochSecond), disneyCode = it.disneyCode, minutes = it.minutes,
                 )
             },
             tvStatus, date(premiere), poster, outlet, recordChannel, streamApp, notOnYourApps = notOnYourApps, paidOnly = paidOnly,
@@ -1459,7 +1463,7 @@ private data class SeriesSnap(
                 SnapEpisode(
                     e.season, e.number, e.title, e.airDate?.toString(), e.options.map(SnapOption::of), e.pendingLink, e.summary, e.still,
                     e.tvDate?.toString(), e.tvChannel, e.streamDate?.toString(), e.streamGuess,
-                    e.tvAt?.epochSecond, e.streamAt?.epochSecond, e.outAt?.epochSecond, e.disneyCode,
+                    e.tvAt?.epochSecond, e.streamAt?.epochSecond, e.outAt?.epochSecond, e.disneyCode, e.minutes,
                 )
             },
             d.tvStatus, d.premiere?.toString(), d.poster, d.outlet, d.recordChannel, d.streamApp, d.notOnYourApps, d.paidOnly,
