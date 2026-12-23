@@ -1869,7 +1869,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         launches.sent(id, Launches.Landing.APP, target)
     }
 
-    private fun launchPoster(title: String): String? =
+    internal fun launchPoster(title: String): String? =
         library.items.value.firstOrNull { it.title.equals(title, ignoreCase = true) }?.poster ?: posterForPlaying(title)
 
     private suspend fun watchOnAppleTv(picked: WatchOption, title: String?, id: Long, showId: String? = null) {

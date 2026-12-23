@@ -579,7 +579,7 @@ private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false, anim
             // While the room is off the pad is the power button, so this one steps aside.
             AwayPower(away, animate) {
                 Spacer(Modifier.width(8.dp))
-                PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
+                PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off", Guard.Kind.OFF) { hub.allOff() } else hub.allOn() }
             }
         }
         return
@@ -588,7 +588,7 @@ private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false, anim
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TvSwitcher(hub, compact, Modifier.weight(1f))
             if (!compact) { AppsButton(hub); Spacer(Modifier.width(8.dp)) }
-            PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off") { hub.allOff() } else hub.allOn() }
+            PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn off", Guard.Kind.OFF) { hub.allOff() } else hub.allOn() }
         }
         Spacer(Modifier.height(8.dp))
         val chipScroll = rememberScrollState()

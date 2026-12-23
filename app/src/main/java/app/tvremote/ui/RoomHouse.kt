@@ -100,7 +100,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 
 /** The night, the walls, and the light of a TV that's on with nothing to show for it. */
-private val Night = Color(0xFF0B0F24)
+internal val Night = Color(0xFF0B0F24)
 private val PlainLight = Color(0xFF8794C8)
 
 /** How far a pull goes to step all the way back, and how much of it is enough. */
@@ -350,7 +350,7 @@ internal fun justEntered(room: String): Boolean {
 
 /** Every room's glance: the live one for the room you're in, the last look for the rest. */
 @Composable
-private fun allGlances(hub: DeviceHub): Map<String, RoomGlance> {
+internal fun allGlances(hub: DeviceHub): Map<String, RoomGlance> {
     val rooms by hub.glances.rooms.collectAsState()
     val active by hub.activeTvId.collectAsState()
     val here = hereGlance(hub)
@@ -392,14 +392,14 @@ internal fun glanceLight(g: RoomGlance?): Color {
     }
 }
 
-private fun RoomGlance?.lit(): Boolean = this != null && reachable && (on == true || playing != null)
+internal fun RoomGlance?.lit(): Boolean = this != null && reachable && (on == true || playing != null)
 
 /**
  * The picture on a TV. The same one, at the same size, whether it's across the room, in your hand
  * or filling the screen, so it's there from the first frame each time; only a new one fades in.
  */
 @Composable
-private fun BoxScope.FaceArt(art: Any, alpha: Float) {
+internal fun BoxScope.FaceArt(art: Any, alpha: Float) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val request = remember(art) {
         coil.request.ImageRequest.Builder(context).data(art).size(900)
@@ -613,14 +613,8 @@ private fun World(house: HouseView, plan: HousePlan, moment: HouseMoment, away: 
                 Box(Modifier.at(r.tv).clip(RoundedCornerShape(3.dp)).background(Color(0xFF05060B)).padding(1.dp).clip(RoundedCornerShape(2.dp))) {
                     TvFace(if (away || lifted == r.id) RoomGlance(on = false) else g)
                 }
-                Column(
-                    // Close up, the TV fills the view; its words come in as the room does.
-                    Modifier.at(r.label).graphicsLayer { alpha = (house.cam.value * 2.6f - 1.4f).coerceIn(0f, 1f) }.clearAndSetSemantics { },
-                    horizontalAlignment = if (r.attic) Alignment.CenterHorizontally else Alignment.Start,
-                ) {
-                    Text(r.name, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
-                    if (words.isNotEmpty()) Text(words, fontSize = 10.sp, lineHeight = 13.sp, color = Palette.Text.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
-                }
+                // Close up, the TV fills the view; its words come in as the room does.
+                RoomLabel(r, words, Modifier.at(r.label).graphicsLayer { alpha = (house.cam.value * 2.6f - 1.4f).coerceIn(0f, 1f) })
                 // The room under your finger, or that the picture would land in. Also what a screen reader finds.
                 val others = plan.rooms.filter { it.id != r.id }
                 val canMove = g?.hasSomething == true && !away
@@ -639,8 +633,17 @@ private fun World(house: HouseView, plan: HousePlan, moment: HouseMoment, away: 
     }
 }
 
+/** A room's name on its wall, and what's on in it. */
+@Composable
+internal fun RoomLabel(r: PlacedRoom, words: String, modifier: Modifier) {
+    Column(modifier.clearAndSetSemantics { }, horizontalAlignment = if (r.attic) Alignment.CenterHorizontally else Alignment.Start) {
+        Text(r.name, fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+        if (words.isNotEmpty()) Text(words, fontSize = 10.sp, lineHeight = 13.sp, color = Palette.Text.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+    }
+}
+
 /** Placed by a rectangle on the stage. */
-private fun Modifier.at(r: Rect): Modifier = this
+internal fun Modifier.at(r: Rect): Modifier = this
     .offset { IntOffset(r.left.roundToInt(), r.top.roundToInt()) }
     .layout { m, _ ->
         val p = m.measure(Constraints.fixed(r.width.roundToInt().coerceAtLeast(1), r.height.roundToInt().coerceAtLeast(1)))

@@ -95,7 +95,7 @@ internal fun shuffleButton(hub: DeviceHub, showId: String, imdbId: String?, titl
         val finding by hub.shuffle.finding.collectAsState()
         val busy = finding == "show:$showId"
         AppIconButton(AppIcons.Shuffle, "Shuffle $title", Modifier.playDim().testTag("shuffle-start"), size = 52.dp, iconSize = 22.dp, background = Palette.SurfaceHighest, glyph = if (busy) ({ BusyDot(8.dp) }) else null) {
-            Guard.play(hub, "Shuffle $title") { hub.shuffle.start(showId, imdbId, title, poster) }
+            Guard.play(hub, "Shuffle $title", poster) { hub.shuffle.start(showId, imdbId, title, poster) }
         }
     }
 }

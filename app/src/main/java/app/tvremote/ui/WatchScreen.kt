@@ -936,7 +936,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
         fun playNext(opt: app.tvremote.core.search.WatchOption) {
             val t = savedEntry ?: return
             val ep = next ?: return
-            Guard.play(hub, "Play ${show.title}") { hub.library.play(t.id, show.title, ep, opt) }
+            Guard.play(hub, "Play ${show.title}", show.poster) { hub.library.play(t.id, show.title, ep, opt) }
         }
         Leaving(next.takeIf { choosing }) { ep -> PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; playNext(it) } }
         when {
@@ -948,9 +948,9 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
             }
             show.isSeries -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallAction("Episodes", Modifier.weight(1f)) { onOpen(ref) }
-                if (best != null) SmallAction("Play on ${best.serviceName}", Modifier.weight(1f).playDim(), filled = true) { Guard.play(hub, "Play ${show.title}") { hub.watch(best, show.title, series = true) } }
+                if (best != null) SmallAction("Play on ${best.serviceName}", Modifier.weight(1f).playDim(), filled = true) { Guard.play(hub, "Play ${show.title}", show.poster) { hub.watch(best, show.title, series = true) } }
             }
-            best != null -> PlayPill(best) { Guard.play(hub, "Play ${show.title}") { hub.watch(best, show.title, series = show.isSeries) } }
+            best != null -> PlayPill(best) { Guard.play(hub, "Play ${show.title}", show.poster) { hub.watch(best, show.title, series = show.isSeries) } }
             cheapest != null -> SmallAction("${cheapest.label} on ${cheapest.serviceName}", Modifier.fillMaxWidth()) { onOpen(ref) }
         }
     }
@@ -1114,7 +1114,7 @@ private fun ResultRow(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Unit
         if (best != null) {
             Spacer(Modifier.width(8.dp))
             AppIconButton(AppIcons.PlayArrow, "Play on ${best.serviceName}", Modifier.playDim(), size = 34.dp, iconSize = 17.dp, tint = Palette.Background, background = Palette.Text) {
-                Guard.play(hub, "Play ${show.title}") { hub.watch(best, show.title, series = show.isSeries) }
+                Guard.play(hub, "Play ${show.title}", show.poster) { hub.watch(best, show.title, series = show.isSeries) }
             }
         }
     }
@@ -1171,7 +1171,7 @@ private fun MyListMatchRow(hub: DeviceHub, t: app.tvremote.devices.SavedTitle, o
         else hub.library.cached(t.id)?.let { d -> hub.library.status(t, d).let { it.nextUp ?: it.latest } }?.takeIf { it.aired && it.options.isNotEmpty() }
     }
     var choosing by remember(t.id) { mutableStateOf(false) }
-    fun playNext(opt: WatchOption) { val ep = next ?: return; Guard.play(hub, "Play ${t.title}") { hub.library.play(t.id, t.title, ep, opt) } }
+    fun playNext(opt: WatchOption) { val ep = next ?: return; Guard.play(hub, "Play ${t.title}", t.poster) { hub.library.play(t.id, t.title, ep, opt) } }
     Leaving(next.takeIf { choosing }) { ep -> PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; playNext(it) } }
     Row(
         Modifier.fillMaxWidth().tactile(Corners.Card) { onOpen() }.padding(vertical = 6.dp).testTag("mylist-match"),
@@ -1205,7 +1205,7 @@ private fun QuickActions(hub: DeviceHub, hit: SearchHit, onOpen: () -> Unit, onD
         if (entry != null) SheetRow("Remove from My List", icon = AppIcons.Check) { hub.library.removeWithUndo(entry.id); onDismiss() }
         else SheetRow("Add to My List", if (hit.releaseDate != null) "You'll see it in Coming up" else null, icon = AppIcons.Add) { hub.library.add(show); onDismiss() }
         if (best != null) SheetRow("Play on ${best.serviceName}", icon = AppIcons.PlayArrow) {
-            onDismiss(); Guard.play(hub, "Play ${show.title}") { hub.watch(best, show.title, series = show.isSeries) }
+            onDismiss(); Guard.play(hub, "Play ${show.title}", show.poster) { hub.watch(best, show.title, series = show.isSeries) }
         }
         SheetRow(if (show.isSeries) "Episodes and details" else "Details", icon = AppIcons.Info) { onOpen() }
     }
