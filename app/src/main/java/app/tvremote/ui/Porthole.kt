@@ -43,9 +43,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /**
- * The Remote's round button: a window into the last room you were in, showing what's on there.
- * Tap it and the window opens until you're in that room; tap again to come back. Hold it (or tap
- * the house's name under it) for every room. With only one room here it opens the house.
+ * The Remote's round button: a window into the next room at this house, showing what's on there.
+ * Tap it and the window opens until you're in that room; tap on to go around every room here. Hold
+ * it (or tap the house's name under it) to see them all. With only one room here it opens the house.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -54,10 +54,10 @@ internal fun Porthole(house: HouseView) {
     val active by hub.activeTvId.collectAsState()
     val changes by hub.prefs.changes.collectAsState()
     val rooms by hub.glances.rooms.collectAsState()
-    val other = remember(active, changes) { hub.otherRoom() }
+    val next = remember(active, changes) { hub.nextRoom() }
     // What's on there, asked once as the remote opens and as you change rooms.
-    LaunchedEffect(other) { if (other != null) hub.glances.look(listOf(other)) }
-    val g = other?.let { rooms[it] }
+    LaunchedEffect(next) { if (next != null) hub.glances.look(listOf(next)) }
+    val g = next?.let { rooms[it] }
     val lit = g?.hasSomething == true || g?.music == true
     val light = glanceLight(g)
     val ring by animateColorAsState(if (lit) light else Color.White.copy(alpha = 0.16f), label = "window")
@@ -70,13 +70,13 @@ internal fun Porthole(house: HouseView) {
                     .combinedClickable(
                         p.source, indication = null, role = Role.Button,
                         onLongClickLabel = "All rooms", onLongClick = { house.stepBack() },
-                    ) { if (other != null) house.swap(other, center, if (lit) light else Palette.TextDim) else house.stepBack() }
-                    .semantics { contentDescription = if (other != null) "Switch to ${hub.roomName(other)}" else "Rooms" },
+                    ) { if (next != null) house.swap(next, center, if (lit) light else Palette.TextDim) else house.stepBack() }
+                    .semantics { contentDescription = if (next != null) "Switch to ${hub.roomName(next)}" else "Rooms" },
                 contentAlignment = Alignment.Center,
             ) {
                 if (lit) Box(Modifier.fillMaxSize().padding(2.dp).clip(CircleShape)) { TvFace(g) }
                 else Icon(AppIcons.Tv, null, tint = Palette.Text, modifier = Modifier.size(20.dp))
-                if (other != null) Box(Modifier.fillMaxSize().border(2.dp, ring, CircleShape))
+                if (next != null) Box(Modifier.fillMaxSize().border(2.dp, ring, CircleShape))
             }
             ReachBadge(hub)
         }

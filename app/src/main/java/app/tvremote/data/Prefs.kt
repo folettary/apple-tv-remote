@@ -177,11 +177,6 @@ class Prefs(context: Context) {
         get() = str("active_tv")?.takeIf { id -> id == LIVING_ROOM || extraTvs.any { it.id == id } } ?: LIVING_ROOM
         set(v) = edit { putString("active_tv", v) }
 
-    /** The room you were in before this one, for the round button's quick switch. */
-    var lastTvId: String?
-        get() = str("last_tv")
-        set(v) = edit { putString("last_tv", v) }
-
     /** The Living Room's name in the TV switcher. */
     var livingRoomName: String
         get() = str("living_name") ?: atvName ?: "Living Room"
