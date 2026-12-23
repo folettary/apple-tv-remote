@@ -182,12 +182,7 @@ private fun SoonTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLongC
     val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
     WarmWhenShown(hit.show.id, hit.show.isSeries)
     Column(modifier.combinedClickable(onLongClick = onLongClick, onLongClickLabel = "More", onClick = onClick)) {
-        // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh).testTag("art")) {
-            PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
-        }
-        Spacer(Modifier.height(PosterLineGap))
-        HitLine(hub, hit, inList)
+        PosterCard(hit.show.poster, hit.show.title) { HitLine(hub, hit, inList) }
     }
 }
 
@@ -217,9 +212,7 @@ internal fun SoonRowSkeleton(modifier: Modifier = Modifier) {
             Column(Modifier.weight(1f)) {
                 SkeletonLines(DayWords, width = 0.5f)
                 Spacer(Modifier.height(DayBottom))
-                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
-                Spacer(Modifier.height(PosterLineGap))
-                PosterLineSkeleton()
+                PosterCardSkeleton()
             }
         }
     }

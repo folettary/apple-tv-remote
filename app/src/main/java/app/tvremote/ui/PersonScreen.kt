@@ -260,17 +260,15 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
             is app.tvremote.devices.DeviceHub.Availability.Coming -> listOfNotNull(a.option)
             else -> emptyList()
         }
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Corners.Control).background(Palette.SurfaceHigh)) { PosterArt(show.poster, show.title, Modifier.fillMaxSize()) }
-        Spacer(Modifier.height(PosterLineGap))
         // The same line as under Discover's posters: the years, the In My List check, the $ and your apps that have it.
         // A series' end year comes a moment later: it cross-fades in ("2017–" to "2017–2022").
         val paid = avail?.let(app.tvremote.devices.DeviceHub::isPaid) ?: false
-        androidx.compose.animation.Crossfade(
+        PosterCard(show.poster, show.title) { androidx.compose.animation.Crossfade(
             (if (show.isSeries) runYears ?: show.year?.let { "$it–" } else show.year?.toString()) ?: "Coming",
             animationSpec = androidx.compose.animation.core.tween(220), label = "years",
         ) { years ->
             PosterLine(years, short = years.replace(EndYear, "–"), apps = apps, inList = inList, paidKnown = paid, paid = { PaidStampFor(hub, show.id, show.imdbId, known = paid, inFoot = true) })
-        }
+        } }
         Spacer(Modifier.height(3.dp))
         // Title and part each wrap in full; the row's tiles stay top-aligned.
         WordText(show.title, style = MaterialTheme.typography.labelMedium)
@@ -287,9 +285,7 @@ private val EndYear = Regex("–\\d\\d(?=\\d\\d)")
 @Composable
 private fun CreditTileSkeleton(modifier: Modifier) {
     Column(modifier) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
-        Spacer(Modifier.height(PosterLineGap))
-        PosterLineSkeleton()
+        PosterCardSkeleton()
         Spacer(Modifier.height(3.dp))
         SkeletonLines(MaterialTheme.typography.labelMedium, width = 0.9f)
         SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.65f)

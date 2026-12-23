@@ -30,12 +30,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,7 +53,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,9 +70,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
@@ -132,27 +129,18 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
     val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     // Live search only with the free catalog; otherwise search when you press Search, to spare the paid quota.
     val live = hub.hasFreeSearch
-    // Sort order (Trending, Popular, Newest); Coming soon is always soonest first.
-    var sort by rememberSaveable { mutableStateOf("trending") }
     // Two pages you swipe between: Discover (what's out) and Coming soon.
     val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 2 })
     // Decides up/down or sideways for every touch, so page swipes land and scrolls stay scrolls (PageSwipes.kt).
     val swipes = rememberPageSwipes(pager)
     val soonOnly = pager.currentPage == 1
-    var showFilters by remember { mutableStateOf(false) }
-    var trendType by rememberSaveable { mutableStateOf("all") }
-    // Coming soon's own chips: everything, brand-new shows, new seasons, movies.
-    var soonKind by rememberSaveable { mutableStateOf("all") }
-    var genreLabel by rememberSaveable { mutableStateOf<String?>(null) }
-    // Filters beyond type and sort: only some of your apps, hide what's saved, rent or buy too.
-    var appsPicked by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var hideSaved by rememberSaveable { mutableStateOf(false) }
-    var includePaid by rememberSaveable { mutableStateOf(false) }
-    val apps = appsPicked.toSet()
-    val genre = app.tvremote.core.search.Tmdb.genres.firstOrNull { it.label == genreLabel }
-    LaunchedEffect(trendType) {
-        val g = genre ?: return@LaunchedEffect
-        if (trendType != "all" && (if (trendType == "tv") g.tv else g.movie).isEmpty()) genreLabel = null
+    // What narrows the two pages, said as one sentence under the search bar (FilterLine.kt).
+    var picks by rememberSaveable(stateSaver = FilterPicks.Saver) { mutableStateOf(FilterPicks()) }
+    val tray = remember { FilterTray() }
+    // Your apps that have a catalog to browse (YouTube TV recordings aren't one).
+    val catalog = remember(hub.prefs.myServices) {
+        hub.prefs.myServices.filter { it in app.tvremote.core.search.Tmdb.networkIds || it == "hulu" }
+            .mapNotNull { id -> Services.byApiId(id)?.let { id to it } }.sortedBy { hub.myApps.rank(it.first) }
     }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -210,14 +198,10 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
     BackHandler(enabled = query.isNotEmpty()) { query = ""; results = null; error = null; focus.clearFocus() }
 
     val hideKeyboard = { focus.clearFocus(); keyboard?.hide(); Unit }
-    Leaving(showFilters) { FiltersSheet(
-        hub = hub, trendType = if (soonOnly) "all" else trendType, soonOnly = soonOnly, genreLabel = genreLabel, apps = apps,
-        hideSaved = hideSaved, includePaid = includePaid,
-        onGenre = { genreLabel = it }, onApps = { appsPicked = it.toList() }, onHideSaved = { hideSaved = it }, onIncludePaid = { includePaid = it },
-        // Clear keeps you on the page you're on.
-        onClear = { genreLabel = null; appsPicked = emptyList(); hideSaved = false; includePaid = false }, onClose = { showFilters = false },
-    ) }
-    // The search bar and filter row scroll away with the posters, pixel for pixel under your finger
+    // Another page, or a search: the choices fold away. Back does it too, before leaving the tab.
+    LaunchedEffect(soonOnly, focused, query.isNotEmpty()) { tray.close() }
+    BackHandler(enabled = tray.open != null) { tray.close() }
+    // The search bar and filter line scroll away with the posters, pixel for pixel under your finger
     // (fading as they go), and slide back the moment you scroll up. The posters move up by exactly
     // what the bar gives up, so nothing jumps. A half-hidden bar settles to the nearer side when
     // you let go. While you're searching it stays put.
@@ -238,17 +222,31 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
         runCatching { fieldFocus.requestFocus() }
         keyboard?.show()
     }
+    // What the top of the page takes of a scroll by [dy]: open filter choices fold away first, then
+    // the bar hides (or comes back).
+    fun takeScroll(dy: Float): Float {
+        if (pinned.value || dy == 0f) return 0f
+        if (dy < 0f) tray.fold(-dy).let { if (it > 0f) return -it }
+        val before = barHide.floatValue
+        val after = (before - dy).coerceIn(0f, barFull.floatValue)
+        barHide.floatValue = after
+        return before - after
+    }
+    val finger = remember { FingerScroll() }
     val tuck = remember {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (pinned.value || available.y == 0f) return androidx.compose.ui.geometry.Offset.Zero
-                val before = barHide.floatValue
-                val after = (before - available.y).coerceIn(0f, barFull.floatValue)
-                barHide.floatValue = after
-                // The part the bar took is used up; the rest scrolls the posters.
-                return androidx.compose.ui.geometry.Offset(0f, before - after)
+                if (available.y == 0f) return androidx.compose.ui.geometry.Offset.Zero
+                val byFinger = source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput
+                // The top of the page already moved with the finger: only what it left scrolls the posters.
+                val left = finger.left
+                if (byFinger && left != null) { finger.left = null; return androidx.compose.ui.geometry.Offset(0f, available.y - left) }
+                if (byFinger) finger.scrolling = true
+                // The part the top took is used up; the rest scrolls the posters.
+                return androidx.compose.ui.geometry.Offset(0f, takeScroll(available.y))
             }
             override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                tray.release()
                 val h = barHide.floatValue
                 val full = barFull.floatValue
                 if (!pinned.value && h > 0f && h < full) {
@@ -271,7 +269,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
         if (typed.isEmpty()) recents
         else recents.filter { it.startsWith(typed, ignoreCase = true) && !it.equals(typed, ignoreCase = true) }.take(2)
     }
-    Column(Modifier.fillMaxSize().nestedScroll(tuck)) {
+    Column(Modifier.fillMaxSize().followFinger(finger) { takeScroll(it) }) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             // The page titles double as the switch, and follow your finger as you swipe. While you
             // search, the results cover both pages, so the title just says Search.
@@ -288,7 +286,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
             }
             Column(
                 Modifier
-                    .clipToBounds()
+                    .clip(GlowSides)
                     .layout { measurable, constraints ->
                         // Measured whole, laid out shorter by what's scrolled away, and drawn shifted up.
                         val p = measurable.measure(constraints)
@@ -322,51 +320,11 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                             Chip(label, searchType == k, compact = true) { hideKeyboard(); searchType = k }
                         }
                     }
-                    // One compact row so the posters get the screen: type, any filters that are on
-                    // (blue, tap to take off), sort, and Filters for the rest. Sort and Filters always
-                    // stay whole at the right: on a narrow phone or with large text the sort shows just
-                    // its icon, and the chips scroll.
-                    else if (hub.hasFreeSearch) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val types = if (soonOnly) listOf("all" to "All", "new" to "New shows", "seasons" to "New seasons", "movie" to "Movies")
-                        else listOf("all" to "All", "tv" to "Shows", "movie" to "Movies")
-                        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-                        val chipStyle = MaterialTheme.typography.labelLarge
-                        val sortLabel = if (soonOnly) "Soonest" else sortLabels.first { it.first == sort }.second
-                        val wide = with(LocalDensity.current) {
-                            fun w(t: String) = measurer.measure(t, chipStyle, softWrap = false, maxLines = 1).size.width.toDp()
-                            val chips = types.sumOf { (w(it.second) + 24.dp).value.toDouble() }.dp + 6.dp * types.size
-                            chips + 12.dp + w(sortLabel) + 16.dp + 8.dp + 6.dp + 32.dp <= maxWidth
-                        }
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                                GlideRow(gap = 6.dp) {
-                                    types.forEach { (k, label) ->
-                                        val picked = if (soonOnly) soonKind == k else trendType == k
-                                        Chip(label, picked, compact = true) { hideKeyboard(); if (soonOnly) soonKind = k else trendType = k }
-                                    }
-                                }
-                                // The filters that are on pop in, and shrink away when they're taken off.
-                                val active = apps.sortedBy { hub.myApps.rank(it) }.map { ActiveFilter.App(it) } + listOfNotNull(
-                                    genreLabel?.let { ActiveFilter.Genre(it) },
-                                    ActiveFilter.HideSaved.takeIf { hideSaved }, ActiveFilter.Paid.takeIf { includePaid && soonOnly },
-                                )
-                                Popping(active) { f ->
-                                    Box(Modifier.padding(start = 6.dp)) {
-                                        when (f) {
-                                            is ActiveFilter.App -> Services.byApiId(f.id).let { s ->
-                                                ActiveFilterChip(s?.displayName ?: f.id, s) { hideKeyboard(); appsPicked = appsPicked - f.id }
-                                            }
-                                            is ActiveFilter.Genre -> ActiveFilterChip(f.label, null) { hideKeyboard(); genreLabel = null }
-                                            ActiveFilter.HideSaved -> ActiveFilterChip("Not in My List", null) { hideKeyboard(); hideSaved = false }
-                                            ActiveFilter.Paid -> ActiveFilterChip("Rent or buy", null) { hideKeyboard(); includePaid = false }
-                                        }
-                                    }
-                                }
-                            }
-                            // Coming soon is always soonest first, so it needs no sort button.
-                            if (!soonOnly) SortMenu(sort, soonOnly, iconOnly = !wide || apps.isNotEmpty() || genreLabel != null, onOpen = hideKeyboard) { sort = it }
-                            val active = (if (genreLabel != null) 1 else 0) + apps.size + (if (hideSaved) 1 else 0) + (if (includePaid) 1 else 0)
-                            FilterButton(active) { hideKeyboard(); showFilters = true }
+                    // What you're looking at, in one sentence; each underlined part opens its choices below it.
+                    else if (hub.hasFreeSearch) AnimatedContent(soonOnly, transitionSpec = { liftMotion() }, label = "filterLine") { soon ->
+                        Column {
+                            FilterLine(soon, picks, catalog, tray) { hideKeyboard(); picks = picks.clearedOn(soon) }
+                            FilterChoices(soon, picks, catalog, tray) { picks = it }
                         }
                     } }
                 }
@@ -385,7 +343,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
         val kept = remember { arrayOf(nowShown) }
         if (searchUp) kept[0] = nowShown
         val places = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-        AnimatedContent(searchUp, Modifier.fillMaxSize(), transitionSpec = { searchMotion() }, label = "search") { up -> places.SaveableStateProvider(up) {
+        AnimatedContent(searchUp, Modifier.fillMaxSize().nestedScroll(tuck).tapCloses(tray), transitionSpec = { searchMotion() }, label = "search") { up -> places.SaveableStateProvider(up) {
         if (up) {
             val (recentMatches, showRecents, mine, searching, loading, hits, error, answered, people, peopleFirst) = kept[0]
             // Searching: results take over the page, across both Discover and Coming soon.
@@ -459,15 +417,46 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                 pager, Modifier.fillMaxSize().pageSwipes(swipes).then(swipes.edge), beyondViewportPageCount = 1, key = { it }, userScrollEnabled = false,
             ) { page ->
                 Box(propagateMinConstraints = true) {
+                    val soon = page == 1
                     val filters = BrowseFilters(
-                        type = if (page == 1) (when (soonKind) { "movie" -> "movie"; "new", "seasons" -> "tv"; else -> "all" }) else trendType,
-                        genreLabel = genreLabel, apps = apps, hideSaved = hideSaved, includePaid = includePaid, soonKind = if (page == 1) soonKind else "all",
+                        type = picks.typeOn(soon), genreLabel = picks.genreOn(soon), apps = picks.apps.toSet(),
+                        hideSaved = picks.hideSaved, includePaid = picks.includePaid, soonKind = if (soon) picks.soonKind else "all",
                     )
-                    BrowsePage(hub, if (page == 1) "soon" else sort, filters, onOpen, onScroll = hideKeyboard)
+                    BrowsePage(
+                        hub, if (soon) "soon" else picks.sort, filters, onOpen,
+                        onShowAll = if (picks.changedOn(soon)) ({ picks = picks.clearedOn(soon) }) else null, onScroll = hideKeyboard,
+                    )
                 }
             }
         }
         } }
+    }
+}
+
+/**
+ * The finger on the page, measured from the screen. The posters can't tell how far it went while the
+ * top of the page gives way: they slide along under it, so to them it hardly moves, and the bar went
+ * away at half the finger's speed.
+ */
+private class FingerScroll {
+    /** The posters are being scrolled up or down by this touch. */
+    var scrolling = false
+    /** What the top of the page didn't take, for the posters; null when it's not following. */
+    var left: Float? = null
+}
+
+private fun Modifier.followFinger(finger: FingerScroll, take: (Float) -> Float): Modifier = composed {
+    val now = androidx.compose.runtime.rememberUpdatedState(take)
+    pointerInput(finger) {
+        awaitPointerEventScope {
+            while (true) {
+                val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                val c = e.changes.singleOrNull()
+                if (c == null || !c.pressed || !c.previousPressed) { finger.scrolling = false; finger.left = null; continue }
+                val dy = c.position.y - c.previousPosition.y
+                if (finger.scrolling && dy != 0f) finger.left = (finger.left ?: 0f) + dy - now.value(dy)
+            }
+        }
     }
 }
 
@@ -476,14 +465,6 @@ private data class SearchShown(
     val recentMatches: List<String>, val showRecents: Boolean, val mine: List<app.tvremote.devices.SavedTitle>, val searching: Boolean, val loading: Boolean,
     val hits: List<SearchHit>?, val error: String?, val answered: String, val people: List<app.tvremote.core.search.Person>, val peopleFirst: Boolean,
 )
-
-/** One filter that's on, in the filter row. */
-private sealed interface ActiveFilter {
-    data class App(val id: String) : ActiveFilter
-    data class Genre(val label: String) : ActiveFilter
-    data object HideSaved : ActiveFilter
-    data object Paid : ActiveFilter
-}
 
 /** Search (true) rises out of the page as the page settles back a little; closing it is the reverse. */
 private fun AnimatedContentTransitionScope<Boolean>.searchMotion(): ContentTransform {
@@ -518,7 +499,7 @@ private data class BrowseFilters(
 /** One page of posters (Discover or Coming soon), with its own scroll position and endless loading. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onOpen: (TitleRef) -> Unit, onScroll: () -> Unit) {
+private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onOpen: (TitleRef) -> Unit, onShowAll: (() -> Unit)?, onScroll: () -> Unit) {
     val trendType = filters.type
     val genreLabel = filters.genreLabel
     val apps = filters.apps
@@ -595,6 +576,9 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
     LaunchedEffect(listState) {
         androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }.collect { if (it) onScroll() }
     }
+    // Another filter: its list starts from the top.
+    val topFor = remember { arrayOf(filters to mode) }
+    LaunchedEffect(filters, mode) { if (topFor[0] != filters to mode) { topFor[0] = filters to mode; listState.scrollToItem(0) } }
     // The Discover title tapped while you're on it: back to the top.
     val reselect = DiscoverTab.reselect.intValue
     val firstReselect = remember { reselect }
@@ -628,8 +612,9 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
                 }
             }
         } else if (list.isEmpty() && !(loadingMore || (live && hub.browseHasMore(mode, trendType, genre, apps) && browse.orEmpty().isNotEmpty()))) item {
-            if (mode == "soon") EmptyState("Nothing coming up here yet", "Try another genre or app in Filters, or All.", icon = AppIcons.Schedule)
-            else EmptyState("Nothing here on your apps right now", "Try another genre or app in Filters, or All.", icon = AppIcons.Movie)
+            val hint = if (onShowAll != null) "Change a word in the line above, or start over." else "Pull down to check again."
+            if (mode == "soon") EmptyState("Nothing coming up here yet", hint, icon = AppIcons.Schedule, action = onShowAll?.let { "Show everything" }, onAction = onShowAll)
+            else EmptyState("Nothing here on your apps right now", hint, icon = AppIcons.Movie, action = onShowAll?.let { "Show everything" }, onAction = onShowAll)
         } else {
             // Coming soon in date groups: This week, Next week, then each month.
             val groups: List<Pair<SoonGroup?, List<SearchHit>>> =
@@ -698,22 +683,6 @@ internal fun soonGroup(date: String?, today: java.time.LocalDate = java.time.Loc
     }
 }
 
-/** A filter that's on, in the filter row: blue, with its app's logo when it's an app, ✕ takes it off. */
-@Composable
-private fun ActiveFilterChip(label: String, service: app.tvremote.core.search.StreamingService?, onRemove: () -> Unit) {
-    Row(
-        Modifier.tactile(Corners.Pill) { Haptics.tick(); onRemove() }.background(Palette.Accent)
-            .padding(start = if (service != null) 5.dp else 12.dp, end = 9.dp, top = 5.dp, bottom = 5.dp)
-            .semantics { contentDescription = "Remove filter $label" },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (service != null) { AppIconImage(service, Corners.Tag, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)) }
-        Text(label, style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1, softWrap = false)
-        Spacer(Modifier.width(4.dp))
-        Icon(AppIcons.Close, null, tint = Color.White, modifier = Modifier.size(14.dp))
-    }
-}
-
 /** A recent search: tap to search it again, ✕ to forget it. */
 @Composable
 private fun RecentRow(text: String, onPick: () -> Unit, onRemove: () -> Unit) {
@@ -766,23 +735,14 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLon
     val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
     WarmWhenShown(hit.show.id, hit.show.isSeries)
     Column(modifier.combinedClickable(onLongClick = onLongClick, onLongClickLabel = "More", onClick = onClick)) {
-        // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh).testTag("art")) {
-            PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
-        }
-        Spacer(Modifier.height(PosterLineGap))
-        HitLine(hub, hit, inList)
+        PosterCard(hit.show.poster, hit.show.title) { HitLine(hub, hit, inList) }
     }
 }
 
 /** [PosterTile]'s skeleton: the poster and its line. */
 @Composable
 private fun PosterTileSkeleton(modifier: Modifier) {
-    Column(modifier) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
-        Spacer(Modifier.height(PosterLineGap))
-        PosterLineSkeleton()
-    }
+    PosterCardSkeleton(modifier)
 }
 
 @Composable
@@ -947,104 +907,6 @@ private fun SmallAction(text: String, modifier: Modifier, filled: Boolean = fals
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = if (filled) Palette.Background else Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
-    }
-}
-
-/** Sort for the Watch list: a small text button that opens a menu. Coming soon is always soonest first. */
-@Composable
-private fun SortMenu(sort: String, soonOnly: Boolean, iconOnly: Boolean = false, onOpen: () -> Unit = {}, onSort: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val labels = sortLabels
-    Box {
-        // A chip like All · Shows · Movies beside it, with a ▾ that says it opens a list.
-        Row(
-            Modifier.tactile(Corners.Pill, enabled = !soonOnly) { Haptics.tick(); onOpen(); open = true }.background(Palette.SurfaceHigh)
-                .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val label = if (soonOnly) "Soonest" else labels.first { it.first == sort }.second
-            if (iconOnly) Icon(AppIcons.Sort, "Sort: $label", tint = Palette.Text, modifier = Modifier.size(18.dp).padding(end = 2.dp))
-            else Text(label, style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1, softWrap = false)
-            Icon(AppIcons.ExpandMore, null, tint = Palette.TextDim, modifier = Modifier.size(16.dp))
-        }
-        Leaving(open) {
-            AppSheet("Sort", onDismiss = { open = false }) {
-                labels.forEach { (k, label) ->
-                    SheetRow(label, sortHints[k], selected = k == sort) { onSort(k); open = false }
-                }
-            }
-        }
-    }
-}
-
-private val sortLabels = listOf("trending" to "Trending", "popular" to "Popular", "new" to "Newest")
-
-private val sortHints = mapOf(
-    "trending" to "What people are watching this week",
-    "popular" to "Most popular overall",
-    "newest" to "Latest releases first",
-    "new" to "Latest releases first",
-)
-
-@Composable
-private fun FilterButton(active: Int, onClick: () -> Unit) {
-    // The app's round icon button, as tall as the chips beside it; filled white while a filter is on.
-    AppIconButton(
-        AppIcons.Tune, "Filters", size = 32.dp, iconSize = 17.dp,
-        tint = if (active > 0) Palette.Background else Palette.Text, background = if (active > 0) Palette.Text else Palette.SurfaceHigh,
-    ) { Haptics.tick(); onClick() }
-}
-
-/** Everything beyond type and sort: genre, which of your apps, hide what's saved, and rent or buy on Coming soon. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun FiltersSheet(
-    hub: DeviceHub, trendType: String, soonOnly: Boolean, genreLabel: String?, apps: Set<String>, hideSaved: Boolean, includePaid: Boolean,
-    onGenre: (String?) -> Unit, onApps: (Set<String>) -> Unit, onHideSaved: (Boolean) -> Unit, onIncludePaid: (Boolean) -> Unit,
-    onClear: () -> Unit, onClose: () -> Unit,
-) {
-    AppSheet(
-        "Filters", onDismiss = onClose,
-        action = { if (genreLabel != null || apps.isNotEmpty() || hideSaved || includePaid) AppButton("Clear", style = ButtonStyle.Secondary, small = true, onClick = onClear) },
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            // Your apps that have a catalog to browse (YouTube TV recordings aren't one).
-            val yours = hub.prefs.myServices.filter { it in app.tvremote.core.search.Tmdb.networkIds || it == "hulu" }
-                .mapNotNull { id -> app.tvremote.core.search.Services.byApiId(id)?.let { id to it } }
-                .sortedBy { hub.myApps.rank(it.first) }
-            if (yours.size > 1) {
-                SheetLabel("Apps")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    yours.forEach { (id, svc) ->
-                        val on = id in apps
-                        Row(
-                            Modifier.tactile(Corners.Control) { Haptics.tick(); onApps(if (on) apps - id else apps + id) }
-                                .background(if (on) Palette.SurfaceHighest else Palette.SurfaceHigh)
-                                .border(1.5.dp, if (on) Palette.Text else Color.Transparent, Corners.Control)
-                                .padding(start = 6.dp, end = 11.dp, top = 6.dp, bottom = 6.dp)
-                                .semantics { contentDescription = svc.displayName + if (on) ", on" else "" },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AppIconImage(svc, Corners.Tag, Modifier.size(26.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text(svc.displayName, style = MaterialTheme.typography.labelLarge, color = Palette.Text, maxLines = 1)
-                        }
-                    }
-                }
-            }
-            SheetLabel("Genre")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("Any", genreLabel == null) { onGenre(null) }
-                app.tvremote.core.search.Tmdb.genres
-                    .filter { g -> trendType == "all" || (if (trendType == "tv") g.tv else g.movie).isNotEmpty() }
-                    .forEach { g -> Chip(g.label, genreLabel == g.label) { onGenre(g.label) } }
-            }
-            Column(Modifier.clip(Corners.Card).background(Palette.SurfaceHigh)) {
-                Toggle("Hide what's in My List", hideSaved, subtitle = "Only titles you haven't saved", onChange = onHideSaved)
-                Toggle("Include rent or buy", includePaid, subtitle = "Coming soon: titles none of your apps will have", onChange = onIncludePaid)
-            }
-            AppButton("Show results", Modifier.fillMaxWidth(), onClick = onClose)
-        }
     }
 }
 

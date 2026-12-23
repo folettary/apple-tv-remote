@@ -79,12 +79,12 @@ import kotlinx.coroutines.delay
  * My List's lights. Every section keeps its plain posters and adds one small light that says what
  * the section is about, in the poster's own color:
  *
- *  - Continue watching: a ring around the poster that fills as you watch and fades out at both
+ *  - Continue watching: a ring around the card that fills as you watch and fades out at both
  *    ends, with the next episode's date in a break at its bottom when there's one on the way.
  *  - This week: a line of light over the day you're looking at (WeekRow.kt).
  *  - Start watching: still in its wrap, which catches the light as the page moves.
  *  - Shuffles: a light that can't sit still between a mix's shows (MixMaker.kt).
- *  - Coming up: sunrise. Light climbs from behind the poster, and is all around it on the day.
+ *  - Coming up: sunrise. Light climbs from behind the card, and is all around it on the day.
  *  - Caught up & watched: lights off.
  *  - In theaters: in the projector's beam.
  *
@@ -117,8 +117,8 @@ internal fun daysLeft(days: Long): String = when {
 }
 
 /**
- * A poster in one of My List's sections: the art with the section's [light], and one line under it
- * ([PosterLine]): [left], [right] in a quieter color, the $ and its apps. A section whose cards have
+ * A poster in one of My List's sections: the card with the section's [light], and on its strip
+ * ([PosterCard]) one line: [left], [right] in a quieter color, the $ and its apps. A section whose cards have
  * a second part passes [pair], so every card in it is the same height.
  */
 @Composable
@@ -142,20 +142,27 @@ internal fun LitCard(
             is ListLight.Sunrise -> Modifier.sunrise(light.near) { color }
             else -> Modifier
         }
-        // The ring's bottom runs through the middle of a line of words, so the date can sit in it, off the art.
-        // Every card has that line, so the posters and captions of a row stay level.
+        // The ring's bottom runs through the middle of a line of words, so the date can sit in it, off the card.
+        // Every card has that line, so a row's cards stay level.
         val dateLine = if (light is ListLight.Progress) lineHeightOf(NextWords) else 0.dp
         var broken by remember(next) { mutableStateOf(0) }
         Box(if (light is ListLight.Progress) Modifier.fillMaxWidth().progressRing(light.at, dateLine / 2, if (next != null) broken else 0) { color }.padding(RingRoom, RingRoom, RingRoom, dateLine) else Modifier.fillMaxWidth().then(lit)) {
-            // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
-            Box(
-                Modifier.fillMaxWidth().aspectRatio(2f / 3f).pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh)
-                    .then(when (light) {
-                        ListLight.Wrap -> Modifier.wrapSheen()
-                        is ListLight.Sunrise -> Modifier.beforeDawn(light.near)
-                        else -> Modifier
-                    }).testTag("art"),
-            ) { PosterArt(poster, title, Modifier.fillMaxSize().then(if (light is ListLight.Day) Modifier.dayWash({ color }, light.amount) else Modifier)) }
+            PosterCard(
+                poster, title,
+                onArt = when (light) {
+                    ListLight.Wrap -> Modifier.wrapSheen()
+                    is ListLight.Sunrise -> Modifier.beforeDawn(light.near)
+                    else -> Modifier
+                },
+                edge = if (light == ListLight.Wrap) Modifier.wrapEdge() else Modifier,
+                artModifier = if (light is ListLight.Day) Modifier.dayWash({ color }, light.amount) else Modifier,
+                inRing = light is ListLight.Progress,
+            ) {
+                PosterLine(
+                    left, short = leftShort, more = right, moreShort = rightShort, pair = pair, moreSays = rightSays,
+                    apps = apps, paidKnown = paid, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null,
+                )
+            }
             if (light is ListLight.Progress && next != null) BoxWithConstraints(Modifier.align(Alignment.BottomCenter).offset(y = dateLine)) {
                 FitText(
                     next, Modifier.widthIn(max = maxWidth * 0.8f).onSizeChanged { broken = it.width }.semantics { contentDescription = "Next episode $next" },
@@ -163,11 +170,6 @@ internal fun LitCard(
                 )
             }
         }
-        Spacer(Modifier.height(if (light is ListLight.Progress) RingBottomGap else PosterLineGap))
-        PosterLine(
-            left, short = leftShort, more = right, moreShort = rightShort, pair = pair, moreSays = rightSays,
-            apps = apps, paidKnown = paid, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null,
-        )
     }
 }
 
@@ -182,9 +184,8 @@ internal fun ringDateHeight() = lineHeightOf(NextWords)
 /** How thick every line of light is. */
 internal val LineHeight = 4.dp
 
-/** Room for the ring between the card's edge and its poster. */
+/** Room for the ring between the ring and the card in it. */
 internal val RingRoom = 5.dp
-internal val RingBottomGap = 4.dp
 
 /** The lit part of a line, in a poster's [color]. */
 internal fun litLine(color: Color) = lerp(color, Color.White, 0.22f)
@@ -231,7 +232,7 @@ internal fun ringLight(at: Float, f: Float): Float {
 }
 
 /**
- * The ring around a poster as a track, lit clockwise from the top center for [at] of the way, its
+ * The ring around a card as a track, lit clockwise from the top center for [at] of the way, its
  * bottom [low] above this box's bottom edge, with a break [gap] pixels wide there for the date.
  */
 private fun Modifier.progressRing(at: Float, low: Dp, gap: Int, color: () -> Color) = drawWithCache {
@@ -327,8 +328,13 @@ private fun Modifier.wrapSheen(): Modifier = composed {
                 blendMode = BlendMode.Screen,
             )
         }
-        drawRoundRect(Color.White.copy(alpha = 0.18f), cornerRadius = CornerRadius(12.dp.toPx()), style = Stroke(1.dp.toPx()))
     }
+}
+
+/** The wrap's thin edge, around the poster and its strip together. */
+private fun Modifier.wrapEdge() = drawWithContent {
+    drawContent()
+    drawRoundRect(Color.White.copy(alpha = 0.18f), cornerRadius = CornerRadius(12.dp.toPx()), style = Stroke(1.dp.toPx()))
 }
 
 /** Lights off: a poster you're done with sits in the dark, and lights up under your finger. */
