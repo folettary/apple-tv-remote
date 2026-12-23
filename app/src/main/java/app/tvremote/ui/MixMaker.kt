@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -247,7 +248,7 @@ private fun ShowTile(s: MixShow, on: Boolean, count: Int?, onClick: () -> Unit) 
         Text(
             when { !on -> ""; count == null -> "Looking…"; count < 0 -> "Couldn't check"; count == 0 -> "Not on this TV"; else -> "$count episodes" },
             color = if (none) Palette.Amber else Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.mayShorten().padding(top = 4.dp),
         )
     }
 }
@@ -271,7 +272,7 @@ internal fun MixRow(hub: DeviceHub) {
             items(mixes, key = { it.id }) { m -> Box(Modifier.animateItem()) { MixTile(m, busy = finding == m.id, onEdit = { MixMaker.open(m) }) { Guard.play(hub, "Shuffle ${m.name}") { hub.shuffle.start(m) } } } }
             item(key = "new") {
                 Row(
-                    Modifier.animateItem().tactile(Corners.Large) { MixMaker.open() }.testTag("mix-new").width(if (mixes.isEmpty()) 240.dp else 132.dp).height(TileHeight)
+                    Modifier.animateItem().tactile(Corners.Large) { MixMaker.open() }.testTag("mix-new").width(if (mixes.isEmpty()) 240.dp else 132.dp).heightIn(min = TileHeight)
                         .background(Palette.Surface).border(1.dp, Palette.Outline, Corners.Large).padding(16.dp).semantics { role = Role.Button },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -290,22 +291,24 @@ internal fun MixRow(hub: DeviceHub) {
 @Composable
 private fun MixTile(m: Mix, busy: Boolean, onEdit: () -> Unit, onPlay: () -> Unit) {
     val p = rememberPress()
-    Box(
-        Modifier.press(p).size(width = TileWidth, height = TileHeight).clip(Corners.Large).background(Palette.Surface).border(1.dp, Palette.Outline, Corners.Large)
+    Column(
+        // Taller with large text, never cut.
+        Modifier.press(p).width(TileWidth).heightIn(min = TileHeight).clip(Corners.Large).background(Palette.Surface).border(1.dp, Palette.Outline, Corners.Large)
             .combinedClickable(p.source, null, onLongClick = { Haptics.heavy(); onEdit() }, onClick = onPlay)
             .testTag("mix-${m.id}").semantics { contentDescription = "Shuffle ${m.name}"; role = Role.Button },
     ) {
-        // The posters in it, one behind the other.
-        val few = m.shows.take(4)
-        few.forEachIndexed { i, s ->
-            Box(Modifier.zIndex((4 - i).toFloat()).padding(start = 12.dp + 22.dp * i, top = 10.dp + 3.dp * i).size(width = 38.dp - 2.dp * i, height = 57.dp - 3.dp * i).clip(Corners.Tag).border(1.dp, Color.Black.copy(alpha = 0.5f), Corners.Tag)) {
-                PosterArt(s.poster, s.title, Modifier.fillMaxSize(), alpha = 1f - 0.14f * i, track = false)
+        Box(Modifier.fillMaxWidth()) {
+            // The posters in it, one behind the other.
+            m.shows.take(4).forEachIndexed { i, s ->
+                Box(Modifier.zIndex((4 - i).toFloat()).padding(start = 12.dp + 22.dp * i, top = 10.dp + 3.dp * i).size(width = 38.dp - 2.dp * i, height = 57.dp - 3.dp * i).clip(Corners.Tag).border(1.dp, Color.Black.copy(alpha = 0.5f), Corners.Tag)) {
+                    PosterArt(s.poster, s.title, Modifier.fillMaxSize(), alpha = 1f - 0.14f * i, track = false)
+                }
+            }
+            Box(Modifier.playDim().align(Alignment.TopEnd).padding(10.dp).size(38.dp).clip(CircleShape).background(Palette.Text), contentAlignment = Alignment.Center) {
+                if (busy) BusyDot(8.dp) else Icon(AppIcons.Shuffle, null, Modifier.size(18.dp), tint = Palette.Background)
             }
         }
-        Box(Modifier.playDim().align(Alignment.TopEnd).padding(10.dp).size(38.dp).clip(CircleShape).background(Palette.Text), contentAlignment = Alignment.Center) {
-            if (busy) BusyDot(8.dp) else Icon(AppIcons.Shuffle, null, Modifier.size(18.dp), tint = Palette.Background)
-        }
-        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 12.dp, end = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(m.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).mayShorten())
             Spacer(Modifier.width(4.dp))
             AppIconButton(AppIcons.Edit, "Change ${m.name}", size = 28.dp, iconSize = 13.dp, tint = Palette.TextDim, onClick = onEdit)

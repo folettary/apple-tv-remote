@@ -120,16 +120,20 @@ class ShuffleUiTest {
         compose.onNodeWithText("Opening in Disney+", substring = true, useUnmergedTree = true).assertExists()
     }
 
-    @Test fun theMixPageAndTheRow() {
+    @Test fun theMixPageAndTheRow() = mixPage(1f)
+    @Test fun theMixPageWithTheLargestText() = mixPage(2f)
+
+    private fun mixPage(scale: Float) {
         val hub = ApplicationProvider.getApplicationContext<TvRemoteApp>().hub
         mix.shows.forEachIndexed { i, s -> hub.library.pretendEpisodes(s.id, s.title, (1..(if (i == 3) 0 else 120 * (i + 1))).map { n -> ep.copy(season = 1 + n / 20, number = n % 20 + 1, airDate = java.time.LocalDate.of(2020, 1, 1), options = listOf(option.copy(viaHulu = false, url = "https://www.disneyplus.com/play/$n", serviceId = "disney"))) }) }
         hub.shuffle.save(mix)
-        compose.setContent { TvRemoteTheme { Column(Modifier.background(Palette.Background)) { Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) { MixRow(hub) }; MixPage(hub, mix) } } }
-        compose.waitUntil(10_000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); compose.onAllNodesWithText("Not on this TV").fetchSemanticsNodes().isNotEmpty() }
+        compose.setContent { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(3f, scale)) { TvRemoteTheme { Column(Modifier.background(Palette.Background)) { Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) { MixRow(hub) }; MixPage(hub, mix) } } } }
+        compose.waitUntil(10_000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); compose.onAllNodesWithText("Shuffle 720 episodes").fetchSemanticsNodes().isNotEmpty() }
         compose.waitForIdle()
-        shot("mix")
-        compose.onNodeWithText("Shuffle 720 episodes").assertExists()
+        shot("mix-$scale")
+        if (scale == 1f) compose.onNodeWithText("Not on this TV").assertExists()
         compose.onNodeWithTag("mix-new").assertExists()
+        if (scale > 1f) hub.shuffle.delete(mix.id).also { compose.waitForIdle(); shot("mix-none"); compose.onNodeWithText("Random episodes of the shows you pick").assertExists() }
     }
 
     @Test fun besidePlayAndTheSheet() {
