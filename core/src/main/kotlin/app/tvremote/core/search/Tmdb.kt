@@ -474,6 +474,33 @@ class Tmdb(
         json.decodeFromString<TmdbPage>(get("discover/movie", params)).results.map { it.copy(mediaType = "movie") }
     }
 
+    /**
+     * Movies opening in theaters all over the country in the next four months, best known first.
+     * Two pages of them is all there is: after that come tiny releases nobody is waiting for.
+     */
+    suspend fun discoverTheatersSoon(genreIds: List<Int>, page: Int = 1): List<TmdbItem> = if (page > 2) emptyList() else withContext(Dispatchers.IO) {
+        val today = java.time.LocalDate.now()
+        val params = buildMap {
+            put("language", "en-US")
+            put("page", "$page")
+            put("include_adult", "false")
+            put("region", country.uppercase())
+            put("with_release_type", "3")
+            put("with_original_language", "en")
+            put("release_date.gte", today.plusDays(1).toString())
+            put("release_date.lte", today.plusMonths(4).toString())
+            put("sort_by", "popularity.desc")
+            if (genreIds.isNotEmpty()) put("with_genres", genreIds.joinToString("|"))
+        }
+        json.decodeFromString<TmdbPage>(get("discover/movie", params)).results.map { it.copy(mediaType = "movie") }
+    }
+
+    /** See [theatricalOpening]: the day a movie that isn't out anywhere yet opens in theaters here. */
+    suspend fun opensInTheaters(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): java.time.LocalDate? = withContext(Dispatchers.IO) {
+        val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
+        Tmdb.theatricalOpening(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
+    }
+
     /** The movie's next digital release in the country (after today), or null if none is listed. */
     suspend fun digitalRelease(movieId: Int): DigitalRelease? = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
@@ -803,6 +830,19 @@ class Tmdb(
             if (dates.any { it.type == 4 && day(it)?.isAfter(today) == false }) return null
             return dates.filter { it.type == 2 || it.type == 3 }.mapNotNull(::day)
                 .filter { !it.isAfter(today) && !it.isBefore(today.minusDays(days)) }.minOrNull()
+        }
+
+        /**
+         * The day after [today] a new movie opens in theaters: everywhere (type 3), or in a few (type 2)
+         * when that's all that's listed. A few theaters having it early doesn't count as open. Null when
+         * it's already open everywhere, out any other way, or old: a movie back in theaters isn't new.
+         */
+        internal fun theatricalOpening(dates: List<TmdbReleaseDate>, today: java.time.LocalDate): java.time.LocalDate? {
+            fun days(vararg types: Int) = dates.filter { it.type in types }.mapNotNull { d -> d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() } }
+            if (days(3, 4, 5, 6).any { !it.isAfter(today) }) return null
+            val few = days(2)
+            if (few.any { it.isBefore(today.minusDays(90)) }) return null
+            return days(3).minOrNull() ?: few.minOrNull()?.takeIf { it.isAfter(today) }
         }
 
         /** The latest digital (type 4) release on or before [today], within [days] days. */

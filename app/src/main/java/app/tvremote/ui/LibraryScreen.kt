@@ -390,7 +390,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     LitCard(
                         t.poster, t.title, light, modifier = m,
                         // The apps and the $ are marks beside it, so the words say what it is.
-                        left = c?.tvChannel ?: "Movie", right = day, pair = day != null,
+                        left = if (c?.theaters == true) "Theaters" else c?.tvChannel ?: "Movie", theaters = c?.theaters == true, right = day, pair = day != null,
                         paid = paidOnly(t), apps = withYttv(listOfNotNull(c?.option), c?.tvChannel, yttv),
                         onClick = { onOpen(t.toRef()) },
                     )
@@ -436,11 +436,14 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 val date = if (t.isSeries) s?.nextDate else c?.date
                 val left = date?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) }
                 val brandNew = t.isSeries && s?.released == false
+                // Opens in theaters that day: not one you can watch at home, so it looks different.
+                val theaters = c?.theaters == true
+                val near = left?.let(::sunAt) ?: 0f
                 LitCard(
-                    t.poster, t.title, ListLight.Sunrise(left?.let(::sunAt) ?: 0f), modifier = m,
+                    t.poster, t.title, if (theaters) ListLight.Projector(near) else ListLight.Sunrise(near), modifier = m, theaters = theaters,
                     left = date?.let(::shortDate) ?: "Date TBA", pair = true,
                     // The light already shows how close it is, so a brand new show says that instead of the days.
-                    right = if (brandNew) "New show" else left?.let(::daysLeft), rightShort = if (brandNew) "New" else null,
+                    right = if (theaters) "Theaters" else if (brandNew) "New show" else left?.let(::daysLeft), rightShort = if (brandNew) "New" else null,
                     apps = if (t.isSeries) (if (s != null) withYttv(showApps(s, s.upcoming), s.upcoming?.tvChannel, yttv) else emptyList())
                         else withYttv(listOfNotNull(c?.option), c?.tvChannel, yttv),
                     paid = !t.isSeries && paidOnly(t),

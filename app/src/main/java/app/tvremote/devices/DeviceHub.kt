@@ -2663,7 +2663,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * The one answer to "can I watch this, and if not, when and where?" used by Soon, search
      * results, title pages and My Shows, so they can't disagree. Free (TMDB only).
      *  - [Streaming]: watchable now on at least one app the remote can open (links are fetched on play).
-     *  - [Coming]: not watchable anywhere yet, with a known release date (and app, when TMDB names it).
+     *  - [Coming]: not watchable anywhere yet, with a known release date (and app, when TMDB names it),
+     *    or only the date it opens in theaters ([Coming.theaters]).
      *  - [Unavailable]: neither (only on apps the remote can't open, or not out with no date).
      */
     sealed interface Availability {
@@ -2676,6 +2677,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             val paidNow: List<WatchOption> = emptyList(),
             /** A movie coming out to rent or buy (after theaters), not to any app. */
             val paidOnly: Boolean = false,
+            /** [date] is the day it opens in theaters. No date to watch it at home is known yet. */
+            val theaters: Boolean = false,
         ) : Availability
         data object Unavailable : Availability
     }
@@ -2766,7 +2769,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             // Nothing the remote can open. Coming only if it's watchable nowhere at all and has a date.
             val rel = tmdbCall { listOfNotNull(t.upcoming(TmdbItem(id = num, mediaType = type))) } ?: return null
             val r = rel.firstOrNull()
-            if (r == null) {
+            // No date at home yet, but one in theaters.
+            val opening = if (r == null && type == "movie") (tmdbCall { listOfNotNull(t.opensInTheaters(num)) } ?: return null).firstOrNull() else null
+            if (opening != null) Availability.Coming(opening, null, theaters = true)
+            else if (r == null) {
                 // Release day: TMDB's where-to-watch can lag a day or two behind a movie's release.
                 // If it just came out on one of your apps, it's playable now (the link is found on
                 // play, falling back to the Apple TV app or the app's search like any other title).
@@ -2793,6 +2799,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
         val final = when {
             type != "movie" || !prefs.hasYttv -> a
+            // On TV at home beats a day in theaters.
+            a is Availability.Coming && a.theaters -> withTvPremiere(t, num, showId, Availability.Unavailable).takeIf { it != Availability.Unavailable } ?: a
             a !is Availability.Streaming -> withTvPremiere(t, num, showId, a)
             // Streaming and recorded too: YouTube TV is one more way to watch it (you pick), but
             // only when it aired on one of your channels since you started recording it.
@@ -3073,7 +3081,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             browseLists[browseKey("soon", type, null)] = BrowseList(System.currentTimeMillis()).apply { this.hits += hits; hits.forEach { seen += it.show.id }; done = true }
         (shows + movies).forEach { h ->
             val rent = h.included.firstOrNull()?.copy(kind = "rent", included = false).takeIf { h.show.id in toRentToo }
-            availabilityCache[h.show.id] = System.currentTimeMillis() to if (rent != null) Availability.Streaming(listOf(rent)) else Availability.Coming(java.time.LocalDate.parse(h.releaseDate!!), h.included.firstOrNull())
+            availabilityCache[h.show.id] = System.currentTimeMillis() to if (rent != null) Availability.Streaming(listOf(rent)) else Availability.Coming(java.time.LocalDate.parse(h.releaseDate!!), h.included.firstOrNull(), theaters = h.theaters)
         }
     }
 
@@ -3129,7 +3137,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     // Discover and Coming soon as they last looked, kept on the phone, so the pages draw at once
     // (even right after the app starts) while a fresh list loads behind them.
     @kotlinx.serialization.Serializable
-    private data class BrowseSnapHit(val show: app.tvremote.core.search.Show, val options: List<SnapOption> = emptyList(), val releaseDate: String? = null, val season: Int? = null, val pay: PayWay? = null)
+    private data class BrowseSnapHit(val show: app.tvremote.core.search.Show, val options: List<SnapOption> = emptyList(), val releaseDate: String? = null, val season: Int? = null, val pay: PayWay? = null, val theaters: Boolean = false)
     private val browseJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
     private val browseDir by lazy { java.io.File(app.cacheDir, "browse") }
     private fun browseKey(mode: String, type: String, genre: app.tvremote.core.search.Genre?, apps: Set<String> = emptySet()) =
@@ -3149,7 +3157,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return runCatching {
             browseJson.decodeFromString<List<BrowseSnapHit>>(f.readText())
                 .filter { mode != "soon" || (it.releaseDate ?: "") >= today }
-                .map { SearchHit(posterNow(it.show), it.options.map(SnapOption::toOption), it.releaseDate, it.season, it.pay) }
+                .map { SearchHit(posterNow(it.show), it.options.map(SnapOption::toOption), it.releaseDate, it.season, it.pay, it.theaters) }
         }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 
@@ -3158,7 +3166,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             browseDir.mkdirs()
             val tmp = java.io.File(browseDir, browseFile(key).name + ".tmp")
             tmp.writeText(browseJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(BrowseSnapHit.serializer()),
-                hits.take(60).map { BrowseSnapHit(it.show.copy(seasons = null), it.options.map(SnapOption::of), it.releaseDate, it.season, it.pay) }))
+                hits.take(60).map { BrowseSnapHit(it.show.copy(seasons = null), it.options.map(SnapOption::of), it.releaseDate, it.season, it.pay, it.theaters) }))
             tmp.renameTo(browseFile(key))
         }
     }
@@ -3255,8 +3263,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val soonMovies = if (soon && "movie" in types && !(genre != null && genre.movie.isEmpty())) {
             tmdbCall { t.discoverDigitalSoon(genre?.movie.orEmpty(), page) }.orEmpty()
         } else emptyList()
+        // And the ones opening in theaters (not one of your apps, so not when only some are picked).
+        val theaterMovies = if (soon && "movie" in types && apps.isEmpty() && !(genre != null && genre.movie.isEmpty())) {
+            tmdbCall { t.discoverTheatersSoon(genre?.movie.orEmpty(), page) }.orEmpty()
+        } else emptyList()
         val movieHits = coroutineScope {
-            soonMovies.filter { it.posterPath != null }.map { item ->
+            (soonMovies + theaterMovies).distinctBy { it.id }.filter { it.posterPath != null }.map { item ->
                 async {
                     val show = posterSeen(item.toShow())
                     // Same check as series: anything watchable anywhere is out, not soon. If TMDB
@@ -3265,11 +3277,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     val opts = listOfNotNull(coming.option?.takeIf { it.included })
                     // Only some apps chosen: a movie headed elsewhere (or to rent) isn't one of theirs.
                     if (apps.isNotEmpty() && opts.none { wanted(it) }) return@async null
-                    SearchHit(show, opts, coming.date.toString(), pay = payWay(coming))
+                    SearchHit(show, opts, coming.date.toString(), pay = payWay(coming), theaters = coming.theaters)
                 }
             }.awaitAll().filterNotNull()
         }
-        val raw = found.sumOf { it.second.size } + soonMovies.size
+        val raw = found.sumOf { it.second.size } + soonMovies.size + theaterMovies.size
         val merged = LinkedHashMap<String, Pair<app.tvremote.core.search.TmdbItem, MutableList<WatchOption>>>()
         for ((sid, items) in found) for (item in items) {
             if (item.posterPath == null) continue

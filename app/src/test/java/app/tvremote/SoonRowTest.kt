@@ -105,6 +105,28 @@ class SoonRowTest {
         assertTrue("rent $rent, arrow $arrow, app $app", rent.right <= arrow.left && arrow.right <= app.left)
     }
 
+    /** A movie opening in theaters says so, with a projector and no app, and can be left out. */
+    @Test fun theaterMoviesSaySoAndCanBeLeftOut() {
+        open(tall = true)
+        fun marks() = compose.onAllNodesWithContentDescription("In theaters", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 }
+        fun words() = compose.onAllNodesWithText("Theaters", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 }
+        assertEquals(3, marks().size)
+        assertEquals(3, words().size)
+        val app = compose.onAllNodesWithTag("app", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        for (m in marks()) {
+            val card = boxes("caption").first { it.contains(m.center) }
+            assertTrue("no app on it", app.none { card.contains(it.center) })
+        }
+        compose.onAllNodesWithContentDescription("Theaters: theaters").onFirst().performClick()
+        compose.waitForIdle()
+        shot("soon-theaters-choices")
+        compose.onAllNodesWithText("Include theaters").onFirst().performClick()
+        compose.waitForIdle()
+        assertTrue("gone from the page", marks().isEmpty() && boxes("soon:${day(30)}").isEmpty())
+        assertTrue("and from the sentence", compose.onAllNodesWithContentDescription("Theaters: theaters").fetchSemanticsNodes().isEmpty())
+        assertTrue("the rest stays", boxes("soon:${day(22)}").isNotEmpty())
+    }
+
     @Test fun nothingCoversThePosters() {
         open()
         val art = boxes("art")
@@ -204,9 +226,9 @@ class SoonApp : TvRemoteApp() {
         val shows = mutableListOf<SearchHit>()
         val movies = mutableListOf<SearchHit>()
         val saved = mutableListOf<String>()
-        fun add(k: String, title: String, inDays: Long, apps: String, season: Int?, movie: Boolean = false, save: Boolean = false, kind: String? = null) {
+        fun add(k: String, title: String, inDays: Long, apps: String, season: Int?, movie: Boolean = false, theaters: Boolean = false, save: Boolean = false, kind: String? = null) {
             val id = (if (movie) "movie/" else "tv/") + k
-            (if (movie) movies else shows) += SearchHit(Show(id = id, title = title, showType = if (movie) "movie" else "series", imageSet = art(k) ?: ImageSet(VerticalImage(w360 = "file:///none/$k.jpg")), kind = kind), apps.split(" ").map(::on), day(inDays).toString(), season)
+            (if (movie) movies else shows) += SearchHit(Show(id = id, title = title, showType = if (movie) "movie" else "series", imageSet = art(k) ?: ImageSet(VerticalImage(w360 = "file:///none/$k.jpg")), kind = kind), apps.split(" ").filter { it.isNotEmpty() }.map(::on), day(inDays).toString(), season, theaters = theaters)
             if (save) saved += """{"id":"$id","title":"$title","isSeries":${!movie},"numbering":1,"addedAt":${1765000000000L - saved.size}}"""
         }
         add("emily", "Emily in Paris", 1, "netflix", 6)
@@ -214,6 +236,7 @@ class SoonApp : TvRemoteApp() {
         add("oppen", "Oppenheimer", 2, "peacock", null, movie = true, save = true, kind = "History")
         add("fluffy", "Gabriel Iglesias: Lone Star Fluffy", 3, "netflix", null, movie = true, kind = "Comedy")
         add("manager", "The Night Manager", 4, "prime", 3)
+        add("jum", "Jumanji: Open World", 5, "", null, movie = true, theaters = true, kind = "Adventure")
         add("percy", "Percy Jackson", 7, "disney", 3)
         add("landman", "Landman", 12, "paramount", 12, save = true)
         add("pitt", "The Pitt", 15, "hbo", 3, save = true)
@@ -224,6 +247,8 @@ class SoonApp : TvRemoteApp() {
         add("neuro", "Neuromancer", 28, "apple", null)
         add("ginny", "Ginny & Georgia", 29, "netflix", 4)
         add("paradise", "Paradise", 29, "disney", 3)
+        add("beek", "The Beekeeper 2", 30, "", null, movie = true, theaters = true, save = true, kind = "Action")
+        add("bone", "Children of Blood and Bone", 30, "", null, movie = true, theaters = true, kind = "Fantasy")
         add("shrinking", "Shrinking", 35, "apple", 4)
         add("interstellar", "Interstellar", 40, "paramount hbo", null, movie = true, kind = "Sci-Fi")
         add("severance", "Severance", 51, "apple", 3, save = true)

@@ -125,12 +125,28 @@ class ListLightsTest {
         assertTrue("the fourth peeks in", width - row("startNow")[2].right > 18 * dp)
     }
 
+    /** Movies on their way to theaters wait in Coming up by date, not under Not on your apps, and never look like they're coming to an app. */
+    @Test fun theaterMoviesWaitInComingUp() {
+        open()
+        fun inRow(section: String, m: SemanticsMatcher) = compose.onAllNodes(m and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("strip:$section")), useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 }
+        val marks = inRow("comingAll", androidx.compose.ui.test.hasContentDescription("In theaters"))
+        assertTrue("both are marked: $marks", marks.size >= 2)
+        val words = inRow("comingAll", androidx.compose.ui.test.hasText("Theaters"))
+        assertEquals(marks.size, words.size)
+        // After Landman (in 14 days), before the one in 32.
+        val order = inRow("comingAll", androidx.compose.ui.test.hasTestTag("art")).sortedBy { it.left }
+        assertTrue("second and third in the row", marks.minOf { it.left } > order[0].right && marks.minOf { it.left } < order[1].right)
+        shot("theaters")
+    }
+
     @Test fun appLogosNeverCoverThePosters() {
         open()
         fun boxes(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 && it.height > 0 }
         val logos = boxes("app")
         val art = boxes("art")
-        assertTrue("logos are still there (${logos.size})", logos.size >= 10)
+        // Movies coming to theaters have a projector instead.
+        assertTrue("logos are still there (${logos.size})", logos.size >= 9)
         assertTrue("so are posters (${art.size})", art.size >= 10)
         for (l in logos) assertTrue("logo at $l is on a poster", art.none { it.overlaps(l) })
     }
@@ -261,6 +277,7 @@ class ListLightsApp : TvRemoteApp() {
         show("shrinking", "Shrinking", "apple", 4, 0, 8, next = 4)
         show("tlou", "The Last of Us", "hbo", 3, 1, 7, seen = 1, next = 4)
         movie("insideout", "Inside Out 2", Availability.Coming(today.plusDays(4), on("disney")))
+        movie("jum", "Jumanji: Open World", Availability.Coming(today.plusDays(2), null, theaters = true))
         show("abbott", "Abbott Elementary", "disney", 6, 7, 20, seen = 7, next = 6)
         movie("dune", "Dune: Part Two", Availability.Streaming(listOf(on("hbo"))), ",\"runtime\":167,\"year\":2024")
         show("andor", "Andor", "disney", 1, 12)
@@ -268,6 +285,8 @@ class ListLightsApp : TvRemoteApp() {
         show("frm", "From", "netflix", 1, 10, 12, next = 5)
         movie("matrix", "The Matrix", Availability.Streaming(listOf(on("hbo"))), ",\"runtime\":136,\"year\":1999")
         show("landman", "Landman", "paramount", 3, 0, 10, next = 14)
+        movie("beek", "The Beekeeper 2", Availability.Coming(today.plusDays(23), null, theaters = true))
+        movie("bone", "Children of Blood and Bone", Availability.Coming(today.plusDays(23), null, theaters = true))
         show("snl", "The Tonight Show Starring Jimmy Fallon", "peacock", 52, 0, 10, next = 32)
         show("boys", "The Boys", "prime", 5, 0, 8, next = 70)
         movie("avatar", "Avatar", Availability.Coming(today.plusDays(400), on("disney")))
