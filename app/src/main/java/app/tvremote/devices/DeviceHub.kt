@@ -3470,6 +3470,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return tmdbCall { t.cast(showId) }?.also { castCache[showId] = System.currentTimeMillis() to it; saveTitlesSoon() }.orEmpty()
     }
 
+    /** A show's sharp, word-free wide pictures from TMDB, for its season spines. null: couldn't ask. */
+    suspend fun widePictures(showId: String): List<String>? {
+        if (!showId.startsWith("tv/")) return emptyList()
+        val t = tmdb ?: return emptyList()
+        return tmdbCall { t.widePictures(showId) }
+    }
+
     /** A recent result for this query, if there is one (kept 30 minutes). */
     fun cachedSearch(query: String): List<SearchHit>? = synchronized(searchCache) {
         searchCache[query.lowercase()]?.takeIf { System.currentTimeMillis() - it.first < 30 * 60_000L }?.second

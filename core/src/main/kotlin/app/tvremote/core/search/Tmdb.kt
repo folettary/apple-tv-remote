@@ -601,6 +601,11 @@ class Tmdb(
         pickWide(backdrops)?.let { "https://image.tmdb.org/t/p/w1280${it.path}" }
     }
 
+    /** A show's sharp wide pictures with no words on them ([pickClear]): the ends of their TMDB addresses. */
+    suspend fun widePictures(showId: String): List<String> = withContext(Dispatchers.IO) {
+        pickClear(json.decodeFromString<TmdbImages>(get("$showId/images", mapOf("include_image_language" to "null"))).backdrops).map { it.path }
+    }
+
     /** [TitleFacts] for a title id like "tv/1399", in one request. */
     suspend fun titleFacts(showId: String): TitleFacts = withContext(Dispatchers.IO) {
         parseFacts(get(showId, mapOf("append_to_response" to "images", "include_image_language" to "null")), showId.startsWith("tv/"))
@@ -681,6 +686,11 @@ class Tmdb(
                     .thenByDescending { it.width == 0 || it.width >= 1000 }
                     .thenByDescending { it.votes },
             ).firstOrNull()
+
+        /** The wide pictures with no words on them that are at least full HD, best rated first, at most ten. */
+        fun pickClear(images: List<TmdbImage>): List<TmdbImage> = images
+            .filter { it.path.isNotBlank() && it.lang == null && it.width >= 1920 && it.height >= 1080 && it.width >= it.height * 1.6f }
+            .sortedByDescending { it.votes }.take(10)
 
         fun primeChannelsOf(all: List<TmdbProvider>): List<PrimeChannel> {
             val own = all.filter { MyApps.primeChannelName(it.name) == null && !it.logoPath.isNullOrBlank() }
