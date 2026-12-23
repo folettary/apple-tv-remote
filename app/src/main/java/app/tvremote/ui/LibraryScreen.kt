@@ -415,9 +415,11 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 val s = st(t) ?: return@startCard
                 val ep = s.nextUp ?: return@startCard
                 val date = s.nextDate?.takeIf { stillAiring(s) }
+                val size = showSize(s) ?: ep.code
                 LitCard(
                     t.poster, t.title, ListLight.Wrap, modifier = m,
-                    left = showSize(s) ?: ep.code, leftShort = (showSize(s) ?: ep.code).replace("episode", "ep"),
+                    // "10 eps" leaves the next episode's day its room.
+                    left = if (date != null) size.replace("episode", "ep") else size, leftShort = size.replace("episode", "ep"),
                     right = date?.let(::newOn), rightShort = date?.let(::dayNameShort), rightSays = date?.let { "Next episode ${newOn(it)}" }, pair = true,
                     apps = showApps(s, ep),
                     onClick = { onOpen(t.toRef()) },

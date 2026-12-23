@@ -44,13 +44,15 @@ class PosterLineTest {
         Services.all.firstOrNull { it.apiId == id }?.let { WatchOption(id, it.displayName, it, "", "subscription", null, included = true) }
     }
 
-    private class Case(val words: String, val short: String = words, val more: String? = null, val moreShort: String? = null, val inList: Boolean = false, val paid: Boolean = false, val apps: Int = 1)
+    private class Case(val words: String, val short: String = words, val more: String? = null, val moreShort: String? = null, val inList: Boolean = false, val paid: Boolean = false, val apps: Int = 1,
+        /** Too much for the narrowest poster to also keep room free at the end. */
+        val tight: Boolean = false)
 
     private val cases = listOf(
         Case("S22 E10", more = "111 left", moreShort = "111"), Case("S6 E5", more = "1 left", moreShort = "1"),
-        Case("Jan 24", more = "32 days"), Case("Date TBA", more = "New show", moreShort = "New"),
+        Case("Jan 24", more = "32 days", tight = true), Case("Date TBA", more = "New show", moreShort = "New"),
         Case("10 episodes", "10 eps", "Tomorrow", "Thu"), Case("S12 premiere"), Case("Season 12", "S12", inList = true, apps = 3),
-        Case("New show", "New", inList = true), Case("Movie", inList = true, paid = true, apps = 3), Case("2017–2022", "2017–22", inList = true, paid = true), Case("Movie", paid = true, apps = 0),
+        Case("New show", "New", inList = true), Case("Movie", inList = true, paid = true, apps = 3), Case("2017–2022", "2017–22", inList = true, paid = true, tight = true), Case("Movie", paid = true, apps = 0),
     )
 
     private fun render(scale: Float) {
@@ -84,7 +86,7 @@ class PosterLineTest {
         cases.forEachIndexed { i, c ->
             val line = compose.onNodeWithTag("line-$i", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val mine = (logos + checks + coins).filter { it.top >= line.top - 1 && it.bottom <= line.bottom + 1 }
-            for (m in mine) assertTrue("a mark is outside line $i at $scale: $m vs $line", m.left >= line.left && m.right <= line.right + 1)
+            for (m in mine) assertTrue("a mark is outside line $i at $scale: $m vs $line", m.left >= line.left && m.right <= line.right - (if (c.tight) 0f else 5 * dp))
             if (c.apps > 0) assertTrue("no app on line $i at $scale", logos.any { it.top >= line.top - 1 && it.bottom <= line.bottom + 1 })
             if (scale == 1f) assertEquals("line $i is one line", 16f, line.height / dp, 0.6f)
         }
