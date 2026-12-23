@@ -32,6 +32,9 @@ data class TmdbItem(
     @SerialName("last_air_date") val lastAirDate: String? = null,
     /** Where a series was made ("US", "GB"); tells same-named titles apart. */
     @SerialName("origin_country") val originCountry: List<String> = emptyList(),
+    @SerialName("backdrop_path") val backdropPath: String? = null,
+    /** Movie details only: how long it runs, in minutes. */
+    val runtime: Int? = null,
 ) {
     fun isSeries(fallbackType: String? = null) = (mediaType ?: fallbackType) == "tv"
 
@@ -69,6 +72,8 @@ data class TmdbItem(
             country = originCountry.firstOrNull(),
             kind = if (series) null else Tmdb.movieKind(genreIds, title ?: name ?: ""),
             premiered = if (series) firstAirDate?.takeIf { it.isNotBlank() } else null,
+            wide = backdropPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w1280$it" },
+            minutes = runtime?.takeIf { it > 0 },
         )
     }
 }

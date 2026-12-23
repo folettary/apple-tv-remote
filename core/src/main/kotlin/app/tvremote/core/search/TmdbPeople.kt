@@ -106,6 +106,14 @@ object People {
             c.contains("archive footage") || c == "host" || c.startsWith("host ")
     }
 
+    /** Playing themselves, and not one of the show's own players ("Self - Various Characters" is how SNL's cast is listed). */
+    private fun onlyThemselves(character: String) = playsSelf(character) && !inTheCompany(character)
+    private fun inTheCompany(character: String) = character.contains("Various Characters", ignoreCase = true)
+
+    /** The part as it's said on a cast card: the first of several, without "(uncredited)"; none for a sketch show's players. */
+    internal fun shortPart(character: String): String =
+        if (inTheCompany(character)) "" else character.substringBefore(" / ").replace(Regex("""\s*\(uncredited\)""", RegexOption.IGNORE_CASE), "").trim()
+
     /**
      * How well [query] names a person: as [Ranking.match], but a whole surname ("pacino" for Al
      * Pacino) counts as much as the start of a name (Pacino Khan), so the famous one comes first.
@@ -147,7 +155,7 @@ object People {
         cast.asSequence()
             .filter { it.mediaType == "tv" || it.mediaType == "movie" }
             .filter { c -> c.genreIds.none { it in notActing } }
-            .filter { !playsSelf(it.character.orEmpty()) }
+            .filter { c -> c.character.orEmpty().let { !playsSelf(it) || (inTheCompany(it) && c.episodeCount >= 10) } }
             .filter { !(it.name ?: it.title).isNullOrBlank() }
             .groupBy { "${it.mediaType}/${it.id}" }
             .map { (_, same) ->
@@ -165,7 +173,7 @@ object People {
     internal fun cast(members: List<TmdbCastMember>, series: Boolean, max: Int = 10): List<Person> =
         members.asSequence()
             .filter { !it.name.isNullOrBlank() }
-            .filter { m -> !playsSelf(m.character ?: m.roles.firstOrNull()?.character.orEmpty()) }
+            .filter { m -> !onlyThemselves(m.character ?: m.roles.maxByOrNull { it.episodeCount }?.character.orEmpty()) }
             .let { s -> if (series) s.sortedWith(compareByDescending<TmdbCastMember> { it.totalEpisodes }.thenBy { it.order }) else s.sortedBy { it.order } }
             .distinctBy { it.id }
             .take(max)
@@ -173,7 +181,7 @@ object People {
                 val part = m.character?.takeIf { it.isNotBlank() }
                     ?: m.roles.sortedByDescending { it.episodeCount }.mapNotNull { it.character?.takeIf { c -> c.isNotBlank() } }.firstOrNull()
                     ?: ""
-                Person(m.id, m.name!!, photo(m.profilePath), character = part)
+                Person(m.id, m.name!!, photo(m.profilePath), character = shortPart(part))
             }
             .toList()
 }

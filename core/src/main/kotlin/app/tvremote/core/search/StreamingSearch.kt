@@ -131,6 +131,10 @@ data class Show(
     val kind: String? = null,
     /** The day a series first aired ("2026-11-04"), from TMDB. */
     val premiered: String? = null,
+    /** Its wide picture, from TMDB. */
+    val wide: String? = null,
+    /** How long a movie runs, in minutes, from TMDB. */
+    val minutes: Int? = null,
 ) {
     val year: Int? get() = releaseYear ?: firstAirYear
     val poster: String? get() = imageSet?.verticalPoster?.let { it.w360 ?: it.w480 ?: it.w240 ?: it.w600 ?: it.w720 }

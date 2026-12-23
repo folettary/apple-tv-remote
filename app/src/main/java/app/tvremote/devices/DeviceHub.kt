@@ -3613,7 +3613,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     @kotlinx.serialization.Serializable
     private data class CastSnap(val id: Int, val name: String, val photo: String? = null, val character: String = "")
     @kotlinx.serialization.Serializable
-    private data class TitleSnap(val info: app.tvremote.core.search.Show? = null, val infoAt: Long = 0, val cast: List<CastSnap>? = null, val castAt: Long = 0)
+    private data class TitleSnap(val info: app.tvremote.core.search.Show? = null, val infoAt: Long = 0, val cast: List<CastSnap>? = null, val castAt: Long = 0, val v: Int = 0)
+    /** Goes up when a title's record or cast is read another way (2: wide pictures, and SNL's cast), so old ones are asked for again. */
+    private val titleSnapV = 2
     private val titleAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val titlesFile by lazy { java.io.File(app.cacheDir, "titles.json") }
     private val titlesSaving = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -3626,6 +3628,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             browseJson.decodeFromString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), TitleSnap.serializer()), f.readText())
         }.getOrNull() ?: return
         for ((id, s) in got) {
+            if (s.v != titleSnapV) continue
             if (s.info != null && now - s.infoAt < TitleKeepMs) { titleCache.putIfAbsent(id, s.info); titleAt.putIfAbsent(id, s.infoAt) }
             if (s.cast != null && now - s.castAt < TitleKeepMs) castCache.putIfAbsent(id, s.castAt to s.cast.map { CastPerson(it.id, it.name, it.photo, it.character) })
         }
@@ -3645,7 +3648,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     val c = castCache[id]?.takeIf { now - it.first < TitleKeepMs }
                     if (info == null && c == null) null
                     else id to TitleSnap(info?.copy(seasons = null, streamingOptions = emptyMap()), titleAt[id] ?: now,
-                        c?.second?.map { CastSnap(it.id, it.name, it.photo, it.character) }, c?.first ?: 0)
+                        c?.second?.map { CastSnap(it.id, it.name, it.photo, it.character) }, c?.first ?: 0, titleSnapV)
                 }.sortedByDescending { maxOf(it.second.infoAt, it.second.castAt) }.take(600).toMap()
                 val tmp = java.io.File(app.cacheDir, "titles.json.tmp")
                 tmp.writeText(browseJson.encodeToString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), TitleSnap.serializer()), all))

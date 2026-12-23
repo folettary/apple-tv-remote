@@ -313,8 +313,8 @@ class Library(context: Context, private val hub: DeviceHub) {
     private data class Cached(val at: Long, val data: SeriesData)
     private val cache = ConcurrentHashMap<String, Cached>()
     /** Tests only: this show has these episodes, without asking anybody. */
-    internal fun pretendEpisodes(id: String, title: String, eps: List<EpisodeItem>, comingOn: List<WatchOption> = emptyList()) {
-        cache[id] = Cached(System.currentTimeMillis(), SeriesData(Show(id = id, title = title, showType = "series"), eps, tvStatus = null, premiere = null, comingOn = comingOn))
+    internal fun pretendEpisodes(id: String, title: String, eps: List<EpisodeItem>, comingOn: List<WatchOption> = emptyList(), recordChannel: String? = null, streamApp: String? = null, outlet: String? = null) {
+        cache[id] = Cached(System.currentTimeMillis(), SeriesData(Show(id = id, title = title, showType = "series"), eps, tvStatus = null, premiere = null, comingOn = comingOn, recordChannel = recordChannel, streamApp = streamApp, outlet = outlet, unrecorded = eps))
     }
     /** Tests only: this movie can be watched like this, without asking anybody. */
     internal fun pretendMovie(id: String, a: DeviceHub.Availability) { movieSnaps[id] = a }
