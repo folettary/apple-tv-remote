@@ -35,6 +35,18 @@ class SearchBarScrollTest {
     private fun barHeight() = (node("search-bar")?.boundsInRoot?.height ?: 0f) / compose.density.density
     private fun gridTop() = (node("section:grid")?.boundsInRoot?.top ?: Float.NaN) / compose.density.density
 
+    /**
+     * Waits for the screen to be laid out after a drag that has to change the bar's height from [before].
+     * waitForIdle alone can return just too early: a picture finishing on a background thread can be the
+     * one to pass on "something changed", and the new layout then reaches the screen's thread a moment
+     * later. Animations have run to their end by then, so a bar that lags or pops still measures wrong.
+     */
+    private fun laidOut(before: Float) {
+        compose.waitForIdle()
+        val end = System.nanoTime() + 1_000_000_000
+        while (barHeight() == before && System.nanoTime() < end) { Thread.sleep(5); compose.waitForIdle() }
+    }
+
     @Test fun barScrollsAwayWithTheFinger() {
         compose.setContent { CompositionLocalProvider(LocalRevealCapMs provides 120_000L) { TvRemoteTheme { WatchScreen(app.hub) {} } } }
         compose.waitUntil(120_000) { compose.onAllNodesWithTag("reveal:open", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
@@ -54,11 +66,11 @@ class SearchBarScrollTest {
             // Past touch slop first, so every step after this one scrolls.
             moveBy(Offset(0f, -24f * px))
         }
-        compose.waitForIdle()
+        laidOut(full)
         repeat(12) {
             val bar0 = barHeight(); val grid0 = gridTop()
             compose.onRoot().performTouchInput { moveBy(Offset(0f, -step * px)) }
-            compose.waitForIdle()
+            laidOut(bar0)
             val bar1 = barHeight(); val grid1 = gridTop()
             heights += bar1
             println("BAR up: bar ${"%.1f".format(bar1)}dp, grid moved ${"%.1f".format(grid0 - grid1)}dp")
@@ -75,7 +87,7 @@ class SearchBarScrollTest {
         repeat(6) {
             val bar0 = barHeight()
             compose.onRoot().performTouchInput { moveBy(Offset(0f, step * px)) }
-            compose.waitForIdle()
+            laidOut(bar0)
             val bar1 = barHeight()
             heights += bar1
             println("BAR down: bar ${"%.1f".format(bar1)}dp")

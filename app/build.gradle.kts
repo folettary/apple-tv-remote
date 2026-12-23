@@ -54,7 +54,12 @@ android {
         buildConfig = true
     }
 
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // All the screen tests share one process. At Gradle's 512 MB they ran nearly out of memory by
+        // the end, and build 585 failed on a test that times the screen's thread while it was stuck cleaning up.
+        unitTests.all { it.maxHeapSize = "2g" }
+    }
 
     packaging {
         resources.excludes += setOf("META-INF/versions/9/OSGI-INF/MANIFEST.MF", "META-INF/DEPENDENCIES")
