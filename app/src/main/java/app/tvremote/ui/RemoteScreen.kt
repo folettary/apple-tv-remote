@@ -1441,6 +1441,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
             Box(Modifier.fillMaxSize()) {
                 when (val m = latest[slot]) {
                     is PadState.Start -> PadStarting(hub, m.s, glow, compact = compact, reserveTop = reserve)
+                    is PadState.Deal -> PadDeal(m, glow, compact, shuffleRoom)
                     is PadState.Problem -> PadProblem(hub, m, glow, compact, reserve)
                     is PadState.Off -> PadOff(hub, m, glow, compact, hold = hold.value)
                     is PadState.Keyboard -> PadKeyboard(hub, m, glow, compact)
@@ -1455,7 +1456,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         // Something on it to carry: a handle at the top of the picture (RoomHouse.kt). The TV pad's Up arrow is there.
         if (house != null && kind == PadKind.REMOTE && (state is PadState.Playing || (state is PadState.InApp && !state.opening))) CarryHandle(house)
         // Random episodes on: the next one, a press away (ShuffleUi.kt).
-        if (shuffleRun != null && (state is PadState.Playing || (state is PadState.InApp && !state.opening) || state is PadState.Empty)) PadShuffle(hub, shuffleRun)
+        if (shuffleRun != null && (state is PadState.Playing || state is PadState.Deal || (state is PadState.InApp && !state.opening) || state is PadState.Empty)) PadShuffle(hub, shuffleRun)
         // The hints fade with the states too, so nothing pops: the dots only on an empty pad, the
         // ring whenever the pad takes taps as OK (not while off or still waiting for the device).
         val pending = state is PadState.Pending

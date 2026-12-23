@@ -517,7 +517,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 if (behind) wasBehind.value = true
                 if (!st.released || caughtUp || hero != null) item(key = "play") {
                     Revealed(reveal, order = 2, modifier = Modifier.testTag("section:play")) {
-                        val shuffle = shuffleButton(hub, ref.id, ref.imdbId, ref.title, eps)
+                        val shuffle = shuffleButton(hub, ref.id, ref.imdbId, ref.title, ref.poster, eps)
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             if (!st.released) NotOutCard(st, ref.options.firstOrNull { it.included })
                             if (caughtUp) CaughtUpCard(st.latest!!, watched = st.latest.key in savedTitle!!.watched, celebrate = wasBehind.value, shuffle = shuffle)

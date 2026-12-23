@@ -110,6 +110,58 @@ class ShuffleTest {
         assertFalse("the press wasn't also OK on the TV: ${tv.bed.told}", tv.bed.told.any { it.startsWith("/keypress") })
     }
 
+    private val mix = Shuffle.Mix("mix:1", "Cartoons", listOf(Shuffle.MixShow("tv/66732", null, "Stranger Things"), Shuffle.MixShow("tv/2", null, "Made-up Show")))
+
+    /** The other show's episodes have their own links, so what the TV was told says which show it was. */
+    private fun twoShows() = hub.library.pretendEpisodes("tv/2", "Made-up Show", eps.map { e -> e.copy(title = "Other ${e.number}", options = e.options.map { it.copy(url = it.url.replace("8000000", "9000000")) }) })
+
+    @Test fun aMixGoesAcrossShowsAndYouCanChangeWhatsNext() {
+        twoShows()
+        compose.waitForIdle()
+        hub.shuffle.save(mix)
+        hub.shuffle.start(mix)
+        wait("the first one plays") { run?.doing == Doing.PLAYING }
+        assertEquals("the ones flipped past aren't the one you get", 0, run!!.flipped.count { it.show == run!!.show && it.episode.key == run!!.episode.key })
+        tv.nearEnd(24_000)
+        wait("it says what's next") { run?.doing == Doing.ENDING && run?.next != null && compose.onAllNodes(hasTestTag("up-next")).fetchSemanticsNodes().isNotEmpty() }
+        val next = run!!.next!!
+        compose.onNodeWithTag("another").performClick()
+        wait("another one is next") { run?.next != null && run?.next != next }
+        val chosen = run!!.next!!
+        wait("it's sent") { launches.size == 2 }
+        assertEquals("what it said is what comes on", chosen.show to chosen.episode.key, run!!.show to run!!.episode.key)
+        assertTrue("from the right show: ${launches[1]}", (if (chosen.show.id == "tv/2") "9000000" else "8000000") in launches[1])
+        assertEquals(listOf(mix), hub.shuffle.mixes.value)
+    }
+
+    @Test fun keepingWhatsOnLeavesItAlone() {
+        startAndPlay()
+        tv.nearEnd(20_000)
+        wait("there's a choice") { compose.onAllNodes(hasTestTag("keep")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("keep").performClick()
+        wait("it's kept") { run?.doing == Doing.KEPT }
+        // The app goes on to the next one in order.
+        Thread.sleep(16_000); tv.began = System.currentTimeMillis(); Thread.sleep(8_000)
+        assertEquals("nothing more is sent", 1, launches.size)
+        compose.onNodeWithTag("next-random").performClick()
+        wait("back to random") { launches.size == 2 }
+        assertFalse("no OK on the TV: ${tv.bed.told}", tv.bed.told.any { it.startsWith("/keypress") })
+    }
+
+    @Test fun aMixIsMadeAndSaved() {
+        twoShows()
+        compose.waitForIdle()
+        app.tvremote.ui.MixMaker.open(Shuffle.Mix("show:tv/2", "Made-up Show", listOf(mix.shows[1])))
+        wait("the page opens") { compose.onAllNodes(hasTestTag("mix-show-tv/66732")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("mix-show-tv/66732").performClick()
+        compose.onNodeWithTag("mix-save").performClick()
+        val m = hub.shuffle.mixes.value.single()
+        assertEquals("Made-up Show & Stranger Things", m.name)
+        assertEquals(listOf("tv/2", "tv/66732"), m.shows.map { it.id })
+        assertEquals("kept for next time", listOf(m), Shuffle(hub, ApplicationProvider.getApplicationContext()).mixes.value)
+        assertTrue("nothing sent to the TV by saving", launches.isEmpty())
+    }
+
     @Test fun aTvTurnedOffStaysOff() {
         startAndPlay()
         tv.bed.on = false

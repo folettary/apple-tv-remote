@@ -56,6 +56,8 @@ internal enum class PadKind { REMOTE, TV }
 internal sealed interface PadState {
     /** After Play (PR 112). */
     data class Start(val s: Starting) : PadState
+    /** The shuffle is opening an episode: the pad flips channels (StaticDeal.kt). */
+    data class Deal(val run: app.tvremote.devices.Shuffle.Run, val status: String) : PadState
     /** Something to fix: [tint] amber when it may come back by itself, red when you must act. */
     data class Problem(val name: String, val title: String, val line: String?, val tint: Color, val blocked: Boolean) : PadState
     /**
@@ -92,7 +94,7 @@ internal data class RoomOff(
 /** A small number per kind of state, so the pad crossfades between kinds but not on every update. */
 internal val PadState.slot: Int get() = when (this) {
     is PadState.Start -> 1; is PadState.Problem -> 2; is PadState.Off -> 3
-    is PadState.Keyboard -> 4; is PadState.Playing -> 5; is PadState.InApp -> 6; is PadState.Music -> 7; PadState.Empty -> 0; PadState.Pending -> -1
+    is PadState.Keyboard -> 4; is PadState.Playing -> 5; is PadState.InApp -> 6; is PadState.Music -> 7; is PadState.Deal -> 8; PadState.Empty -> 0; PadState.Pending -> -1
 }
 
 /** How long a problem must last before the pad shows it, and how long the pad waits, blank, for a first answer. */
@@ -105,6 +107,7 @@ private fun the(name: String) = "the $name"
 @Composable
 internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
     val starting = startingNow(hub)
+    val deal = if (kind == PadKind.REMOTE && starting != null) dealing(hub, starting) else null
     val now = shownNowPlaying(hub)
     val rokuControl by hub.roku.controlAllowed.collectAsState()
     val keyboard by hub.appleTv.keyboardOpen.collectAsState()
@@ -119,7 +122,7 @@ internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
     val fromSmart = smart != null && (kind == PadKind.TV || hub.isSmart)
     val blocked = hub.tvIsRoku && !rokuControl && (kind == PadKind.TV || hub.isSmart)
     val raw = when {
-        starting != null -> PadState.Start(starting)
+        starting != null -> deal ?: PadState.Start(starting)
         blocked -> PadState.Problem(
             "Roku", "The Roku is blocking buttons",
             "On the Roku, open Settings > System > Advanced system settings > Control by mobile apps > Network access, and choose Enabled.",

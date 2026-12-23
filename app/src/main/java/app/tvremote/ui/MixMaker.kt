@@ -1,0 +1,314 @@
+package app.tvremote.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import app.tvremote.devices.DeviceHub
+import app.tvremote.devices.Shuffle
+import app.tvremote.devices.Shuffle.Mix
+import app.tvremote.devices.Shuffle.MixShow
+import kotlinx.coroutines.delay
+
+/** Making a mix, or changing one: a page over the whole app, from My List or from the touchpad. */
+internal object MixMaker {
+    /** [mix]: what to start from; null for a new, empty one. */
+    data class Ask(val mix: Mix?)
+    val ask = mutableStateOf<Ask?>(null)
+    fun open(mix: Mix? = null) { ask.value = Ask(mix) }
+    fun close() { ask.value = null }
+}
+
+/** A name for a mix you didn't name: what's in it, short enough to read on a tile. */
+internal fun mixName(shows: List<MixShow>): String = when (shows.size) {
+    0 -> "New mix"
+    1 -> shows[0].title
+    2 -> "${shows[0].title} & ${shows[1].title}"
+    else -> "${shows[0].title} & ${shows.size - 1} more"
+}
+
+@Composable
+internal fun MixMakerLayer(hub: DeviceHub) {
+    val ask = MixMaker.ask.value
+    var last by remember { mutableStateOf(ask) }
+    if (ask != null) last = ask
+    AnimatedVisibility(
+        ask != null,
+        enter = fadeIn(tween(200)) + slideInVertically(tween(320, easing = Motion.Glide)) { it / 10 },
+        exit = fadeOut(tween(160)) + slideOutVertically(tween(220)) { it / 14 },
+    ) {
+        last?.let { a -> key(a) { MixPage(hub, a.mix) } }
+    }
+}
+
+@Composable
+internal fun MixPage(hub: DeviceHub, from: Mix?) {
+    BackHandler { MixMaker.close() }
+    val mixes by hub.shuffle.mixes.collectAsState()
+    val run by hub.shuffle.run.collectAsState()
+    val library by hub.library.items.collectAsState()
+    val room by hub.activeTvId.collectAsState()
+    val saved = from != null && mixes.any { it.id == from.id }
+    // The shuffle that's on: your changes count from its next episode.
+    val on = from != null && run?.mix?.id == from.id
+
+    var picked by remember { mutableStateOf(from?.shows.orEmpty()) }
+    var name by remember { mutableStateOf(if (saved) from!!.name else "") }
+    var checkAfter by remember { mutableIntStateOf(from?.checkAfter ?: Shuffle.CHECK_AFTER) }
+    var asked by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<MixShow>?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    // How many episodes of each can come on in this room; -1 when it couldn't be looked up.
+    val counts = remember(room) { mutableStateMapOf<String, Int>() }
+
+    LaunchedEffect(asked) {
+        val q = asked.trim()
+        if (q.length < 2) { found = null; searching = false; return@LaunchedEffect }
+        searching = true
+        delay(350)
+        found = runCatching { hub.search(q) }.getOrDefault(emptyList()).filter { it.show.showType == "series" }
+            .map { MixShow(it.show.id, it.show.imdbId, it.show.title, it.show.poster) }.distinctBy { it.id }
+        searching = false
+    }
+    for (s in picked) key(s.id, room) {
+        LaunchedEffect(Unit) { if (s.id !in counts) counts[s.id] = runCatching { hub.shuffle.count(s) }.getOrDefault(-1) }
+    }
+    // Yours, with the ones already picked first; or what you searched for.
+    val shows = remember(library, found) {
+        found ?: (from?.shows.orEmpty() + picked + library.filter { it.isSeries }.sortedByDescending { it.lastWatchedAt ?: it.addedAt }.map { MixShow(it.id, it.imdbId, it.title, it.poster) }).distinctBy { it.id }
+    }
+    fun result() = Mix(
+        id = from?.id?.takeIf { saved } ?: "mix:${System.currentTimeMillis()}",
+        name = name.trim().ifBlank { mixName(picked) }, shows = picked, checkAfter = checkAfter,
+    )
+    fun flip(s: MixShow) {
+        Haptics.tick()
+        picked = if (picked.any { it.id == s.id }) picked.filterNot { it.id == s.id } else picked + s
+    }
+
+    Column(
+        Modifier.fillMaxSize().background(Palette.Background).pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+            .statusBarsPadding().imePadding().testTag("mix-page"),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (saved) "Change the mix" else if (on) "Make it a mix" else "New mix", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            AppIconButton(AppIcons.Close, "Close") { MixMaker.close() }
+        }
+        LazyVerticalGrid(
+            GridCells.Fixed(3), Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) { Fan(picked) }
+            item(span = { GridItemSpan(maxLineSpan) }) { AppTextField(name, { name = it }, label = "Name", placeholder = mixName(picked)) }
+            item(span = { GridItemSpan(maxLineSpan) }) { AppTextField(asked, { asked = it }, Modifier.testTag("mix-search"), label = "Add any show", placeholder = "Family Guy, South Park…") }
+            if (searching && found == null || found?.isEmpty() == true || shows.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    when { searching -> "Searching…"; found?.isEmpty() == true -> "No shows found for \"${asked.trim()}\"."; else -> "Search for the shows you want in it." },
+                    color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            items(shows, key = { it.id }) { s -> ShowTile(s, picked.any { it.id == s.id }, counts[s.id]) { flip(s) } }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Ask if I'm still watching after", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(2 to "2 episodes", 4 to "4 episodes", 0 to "Never").forEach { (n, l) -> AppChip(l, checkAfter == n) { checkAfter = n } }
+                    }
+                    Text(if (checkAfter == 0) "It keeps going until you stop it." else "If nobody answers, the TV turns off 10 minutes later.", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
+                    if (saved) AppButton("Delete this mix", Modifier.padding(top = 8.dp), style = ButtonStyle.Danger, small = true, icon = AppIcons.Delete) { deleting = true }
+                }
+            }
+        }
+        val total = picked.sumOf { (counts[it.id] ?: 0).coerceAtLeast(0) }
+        val counting = picked.any { it.id !in counts }
+        val shownTotal by androidx.compose.animation.core.animateIntAsState(total, tween(if (rememberMotionOn()) 450 else 0), label = "episodes")
+        val many = if (total > 0) " ${"%,d".format(shownTotal)} episodes" else ""
+        Row(Modifier.fillMaxWidth().background(Palette.Surface).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!on) AppButton("Save", Modifier.testTag("mix-save"), style = ButtonStyle.Secondary, enabled = picked.isNotEmpty()) { hub.shuffle.save(result()); MixMaker.close() }
+            AppButton(
+                when { picked.isEmpty() -> "Pick some shows"; on -> "Done"; !counting && total == 0 -> "Nothing to shuffle here"; else -> "Shuffle$many" },
+                Modifier.weight(1f).testTag("mix-go"), icon = if (on || picked.isEmpty()) null else AppIcons.Shuffle,
+                enabled = picked.isNotEmpty() && (on || counting || total > 0),
+            ) {
+                val m = result()
+                hub.shuffle.save(m)
+                if (on) hub.shuffle.adopt(m)
+                MixMaker.close()
+                if (!on) Guard.play(hub, "Shuffle ${m.name}") { hub.shuffle.start(m) }
+            }
+        }
+    }
+    Leaving(deleting) {
+        AppDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text("Delete ${from?.name}?") },
+            text = { Text("The shows stay in My List.", color = Palette.TextDim) },
+            confirmButton = { AppButton("Delete", style = ButtonStyle.Danger) { deleting = false; from?.let { hub.shuffle.delete(it.id) }; MixMaker.close() } },
+            dismissButton = { AppButton("Cancel", style = ButtonStyle.Quiet) { deleting = false } },
+        )
+    }
+}
+
+/** What's in the mix, held like a hand of cards. */
+@Composable
+private fun Fan(shows: List<MixShow>) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(104.dp), contentAlignment = Alignment.Center) {
+        if (shows.isEmpty()) Text("Tap the shows you want. They can be on different apps.", color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
+        val step = minOf(44.dp, (maxWidth - 70.dp) / maxOf(1, shows.size - 1))
+        shows.forEachIndexed { i, s ->
+            key(s.id) {
+                val o = i - (shows.size - 1) / 2f
+                val x by animateDpAsState(step * o, Motion.pop(), label = "fanX")
+                val turn by animateFloatAsState((o * 5f).coerceIn(-18f, 18f), label = "fanTurn")
+                Box(Modifier.zIndex(i.toFloat()).offset(x = x).rotate(turn).size(width = 58.dp, height = 87.dp).clip(Corners.Small).border(1.dp, Color.White.copy(alpha = 0.14f), Corners.Small)) {
+                    PosterArt(s.poster, s.title, Modifier.fillMaxSize(), track = false)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShowTile(s: MixShow, on: Boolean, count: Int?, onClick: () -> Unit) {
+    val none = on && count == 0
+    Column(Modifier.tactile(Corners.Control, onClick = onClick).testTag("mix-show-${s.id}").semantics { contentDescription = s.title; selected = on; role = Role.Checkbox }) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Corners.Control).then(if (on) Modifier.border(2.5.dp, LocalAccent.current, Corners.Control) else Modifier)) {
+            PosterArt(s.poster, s.title, Modifier.fillMaxSize().alpha(if (none) 0.4f else 1f), track = false)
+            androidx.compose.animation.AnimatedVisibility(on, Modifier.align(Alignment.TopEnd).padding(7.dp), enter = fadeIn() + androidx.compose.animation.scaleIn(Motion.pop()), exit = fadeOut(tween(120))) {
+                Box(Modifier.size(26.dp).clip(CircleShape).background(LocalAccent.current), contentAlignment = Alignment.Center) { Icon(AppIcons.Check, null, Modifier.size(16.dp), tint = Color.White) }
+            }
+        }
+        // One line kept for every tile, so picking one never moves the rest.
+        Text(
+            when { !on -> ""; count == null -> "Looking…"; count < 0 -> "Couldn't check"; count == 0 -> "Not on this TV"; else -> "$count episodes" },
+            color = if (none) Palette.Amber else Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+    }
+}
+
+// ------------------------------------------------------------------------- My List's row
+
+private val TileWidth = 204.dp
+private val TileHeight = 112.dp
+
+/** My List's Shuffles: one tap and something is on. The pencil (or a long press) changes a mix. */
+@Composable
+internal fun MixRow(hub: DeviceHub) {
+    val mixes by hub.shuffle.mixes.collectAsState()
+    val finding by hub.shuffle.finding.collectAsState()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val row = rememberLazyListState()
+        LazyRow(
+            Modifier.requiredWidth(maxWidth + 40.dp).pageRow(row).testTag("strip:shuffles"), state = row, userScrollEnabled = false,
+            contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(mixes, key = { it.id }) { m -> Box(Modifier.animateItem()) { MixTile(m, busy = finding == m.id, onEdit = { MixMaker.open(m) }) { Guard.play(hub, "Shuffle ${m.name}") { hub.shuffle.start(m) } } } }
+            item(key = "new") {
+                Row(
+                    Modifier.animateItem().tactile(Corners.Large) { MixMaker.open() }.testTag("mix-new").width(if (mixes.isEmpty()) 240.dp else 132.dp).height(TileHeight)
+                        .background(Palette.Surface).border(1.dp, Palette.Outline, Corners.Large).padding(16.dp).semantics { role = Role.Button },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(AppIcons.Add, null, Modifier.size(22.dp), tint = Palette.Text)
+                    Column {
+                        Text("New mix", style = MaterialTheme.typography.titleSmall)
+                        if (mixes.isEmpty()) Text("Random episodes of the shows you pick", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun MixTile(m: Mix, busy: Boolean, onEdit: () -> Unit, onPlay: () -> Unit) {
+    val p = rememberPress()
+    Box(
+        Modifier.press(p).size(width = TileWidth, height = TileHeight).clip(Corners.Large).background(Palette.Surface).border(1.dp, Palette.Outline, Corners.Large)
+            .combinedClickable(p.source, null, onLongClick = { Haptics.heavy(); onEdit() }, onClick = onPlay)
+            .testTag("mix-${m.id}").semantics { contentDescription = "Shuffle ${m.name}"; role = Role.Button },
+    ) {
+        // The posters in it, one behind the other.
+        val few = m.shows.take(4)
+        few.forEachIndexed { i, s ->
+            Box(Modifier.zIndex((4 - i).toFloat()).padding(start = 12.dp + 22.dp * i, top = 10.dp + 3.dp * i).size(width = 38.dp - 2.dp * i, height = 57.dp - 3.dp * i).clip(Corners.Tag).border(1.dp, Color.Black.copy(alpha = 0.5f), Corners.Tag)) {
+                PosterArt(s.poster, s.title, Modifier.fillMaxSize(), alpha = 1f - 0.14f * i, track = false)
+            }
+        }
+        Box(Modifier.playDim().align(Alignment.TopEnd).padding(10.dp).size(38.dp).clip(CircleShape).background(Palette.Text), contentAlignment = Alignment.Center) {
+            if (busy) BusyDot(8.dp) else Icon(AppIcons.Shuffle, null, Modifier.size(18.dp), tint = Palette.Background)
+        }
+        Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 12.dp, end = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(m.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).mayShorten())
+            Spacer(Modifier.width(4.dp))
+            AppIconButton(AppIcons.Edit, "Change ${m.name}", size = 28.dp, iconSize = 13.dp, tint = Palette.TextDim, onClick = onEdit)
+        }
+    }
+}
