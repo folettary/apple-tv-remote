@@ -41,6 +41,8 @@ class ShuffleTest {
         /** When the episode that's on began, on this clock. */
         @Volatile var began = System.currentTimeMillis()
         override fun before() {
+            // The show's art drifts across the pad for as long as it plays, so with motion on the page never goes idle.
+            android.provider.Settings.Global.putFloat(ApplicationProvider.getApplicationContext<TvRemoteApp>().contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
             bed = FakeRoku("127.0.0.11", on = true)
             bed.at = { (System.currentTimeMillis() - began).coerceIn(0, LENGTH) to LENGTH }
             bed.onLaunch = { began = System.currentTimeMillis() }

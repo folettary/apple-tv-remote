@@ -138,7 +138,8 @@ class EpisodeWatch(
 
     private fun isAd(look: Look, listedMs: Long?): Boolean {
         val d = look.durationMs?.takeIf { it > 0 } ?: return false
-        return d < (if (listedMs != null) listedMs / 2 else AD_MS)
+        // The listing can be far off (a double episode), so only something plainly too short is an ad.
+        return d < maxOf(AD_MS, minOf((listedMs ?: 0) / 3, LONGEST_AD_MS))
     }
 
     private fun nearEnd(length: Long?): Boolean {
@@ -163,6 +164,7 @@ class EpisodeWatch(
         private const val BLIND_WAIT_MS = 8_000L
         private const val NEW_START_MS = 150_000L
         private const val AD_MS = 150_000L
+        private const val LONGEST_AD_MS = 6 * 60_000L
         private const val UNKNOWN_LONG_ENOUGH_MS = 15 * 60_000L
     }
 }

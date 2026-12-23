@@ -79,6 +79,14 @@ class EpisodeWatchTest {
         assertEquals(Why.REACHED_END, n.why); assertEquals(22 * 60 + 30 - 6, s)
     }
 
+    /** The TV's own length wins, however far off the listing is (a double episode, or the wrong one). */
+    @Test fun aWrongListedLengthChangesNothing() {
+        for (listed in listOf(10 * min, 50 * min, 90 * min)) {
+            val (s, n) = EpisodeWatch(0).run(1, 2000, listed) { t -> Look(t, "Netflix", null, t, 22 * min) }!!
+            assertEquals(Why.REACHED_END, n.why, "listed $listed"); assertEquals(22 * 60 - 6, s)
+        }
+    }
+
     @Test fun rewindingToTheStartEndsNothing() {
         val w = EpisodeWatch(0)
         assertNull(w.run(1, 900) { t -> Look(t, "Disney+", "X", if (t < 8 * min) t else t - 8 * min, 22 * min) })
