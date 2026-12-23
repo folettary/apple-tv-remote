@@ -119,8 +119,8 @@ class ListLightsTest {
         for (l in logos) assertTrue("logo at $l is on a poster", art.none { it.overlaps(l) })
     }
 
-    /** A Continue watching card: the poster in its ring, with the next date in the ring's bottom, then one line with the words and the app. */
-    @Test fun continueWatchingFitsUnderThePosterInTwoShortLines() {
+    /** A Continue watching card: the poster and its strip in the ring, the words and the app on the strip, and the next date in the ring's bottom. */
+    @Test fun continueWatchingFitsOnTheStripInsideTheRing() {
         open()
         // Every card, as a grid.
         compose.onAllNodesWithTag("section:CONTINUE WATCHING").onFirst().performClick()
@@ -133,10 +133,11 @@ class ListLightsTest {
         val next = box(SemanticsMatcher("next") { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Next episode") } == true })
         val art = compose.onAllNodesWithTag("art", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.left <= words.left + 6 * dp && it.right > words.left && it.bottom < words.top }.maxBy { it.bottom }
         assertTrue("the count is beside the episode", left.left > words.right && kotlin.math.abs(left.center.y - words.center.y) < 2)
-        assertTrue("the next date is between the poster and the words: $next in ${art.bottom}..${words.top}", next.top >= art.bottom && next.bottom <= words.top + 1)
+        assertTrue("the next date is under the strip: $next under $words", next.top >= words.bottom - 1)
         val app = compose.onAllNodesWithTag("app", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.first { it.left > left.left && it.right <= art.right + 6 * dp && it.top >= art.bottom && it.bottom <= words.bottom + 8 }
         assertTrue("the app is on the same line", kotlin.math.abs(app.center.y - words.center.y) < 2)
         assertTrue("no more than 40dp under the poster: ${(app.bottom - art.bottom) / dp}", app.bottom - art.bottom < 40 * dp)
+        assertTrue("the whole card, ring and all, is as short as before: ${(next.bottom - art.bottom) / dp}", next.bottom - art.bottom < 42 * dp)
     }
 
     @Test fun seeAllSaysEachDay() {
@@ -179,6 +180,10 @@ class ListLightsTest {
         open(scale)
         shot("text-$scale")
         assertEquals("", compose.cutText("mylist@$scale").joinToString("\n"))
+        // Cards side by side end level, whatever they say.
+        val strips = compose.onAllNodesWithTag("strip", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 }
+        assertTrue("strips on screen", strips.size >= 8)
+        for ((top, row) in strips.groupBy { it.top.toInt() }) assertTrue("uneven strips at $top, text $scale: ${row.map { it.height }}", row.maxOf { it.height } - row.minOf { it.height } < 2)
     }
 
     /** Only with LIST_SHOTS=dir in the environment: pictures to look at. */
