@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.text.BasicText
@@ -72,13 +71,6 @@ internal fun soonDay(d: LocalDate, today: LocalDate = LocalDate.now()): String =
 internal fun soonDayShort(d: LocalDate, today: LocalDate = LocalDate.now()): String =
     d.format(if (ChronoUnit.DAYS.between(today, d) in 0..13) soonWeekday else soonDate)
 
-/** What's coming, in full and as short as it gets: a new season, a new show or a movie. */
-internal fun soonKind(hit: SearchHit): Pair<String, String> = when {
-    hit.season != null -> "Season ${hit.season}" to "S${hit.season}"
-    hit.show.isSeries -> "New show" to "New"
-    else -> "Movie" to "Movie"
-}
-
 /** A row's posters by date, in order: neighbors out on the same day share one name and one line. */
 internal fun soonDays(row: List<SearchHit>): List<List<SearchHit>> =
     row.fold(mutableListOf<MutableList<SearchHit>>()) { days, hit ->
@@ -113,22 +105,22 @@ internal fun LazyListState.soonLit(key: Any, reach: Float): Float {
     return soonLit(row.offset.toFloat(), row.size.toFloat(), view, above, below, reach)
 }
 
-/** Up to three posters under their dates. [lit] is how lit the row is; [tile] adds each poster's own motion. */
+/** Up to three posters under their dates. [goesOn]: the first date is also the last one of the row above, so it isn't named again. [lit] is how lit the row is; [tile] adds each poster's own motion. */
 @Composable
 internal fun SoonRow(
-    hub: DeviceHub, row: List<SearchHit>, lit: () -> Float, tile: @Composable (Int, SearchHit) -> Modifier,
+    hub: DeviceHub, row: List<SearchHit>, goesOn: Boolean, lit: () -> Float, tile: @Composable (Int, SearchHit) -> Modifier,
     onLongClick: (SearchHit) -> Unit, onOpen: (SearchHit) -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = RowGap)) {
         val card = (maxWidth - StripGap * 2) / 3
         var at = 0
         Row(horizontalArrangement = Arrangement.spacedBy(StripGap)) {
-            soonDays(row).forEach { day ->
+            soonDays(row).forEachIndexed { n, day ->
                 val from = at
                 at += day.size
                 val width = card * day.size + StripGap * (day.size - 1)
                 Column(Modifier.width(width).testTag("soon:${day[0].releaseDate}")) {
-                    DayHead(day, card, width, lit)
+                    DayHead(day, card, width, named = n > 0 || !goesOn, lit)
                     Row(horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                         day.forEachIndexed { i, hit -> key(hit.show.id) {
                             SoonTile(hub, hit, Modifier.width(card).then(tile(from + i, hit)), onLongClick = { onLongClick(hit) }) { onOpen(hit) }
@@ -140,9 +132,9 @@ internal fun SoonRow(
     }
 }
 
-/** The date and its light on one line, the light painted so each part has the color of the poster under it. */
+/** The date (unless it carries on from the row above, not [named]) and its light on one line, the light painted so each part has the color of the poster under it. */
 @Composable
-private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, lit: () -> Float) {
+private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, named: Boolean, lit: () -> Float) {
     val colors = day.map { litLine(rememberPosterLight(it.show.poster)) }
     val date = day[0].releaseDate?.let { d -> runCatching { LocalDate.parse(d.take(10)) }.getOrNull() }
     val name = date?.let { soonDay(it) } ?: "Later"
@@ -157,7 +149,7 @@ private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, lit: () -> Float)
         Triple(t, s, wide(t, s))
     }
     Box(Modifier.fillMaxWidth().height(lineHeightOf(DayWords)).drawBehind {
-        val from = end + DayGap.toPx()
+        val from = if (named) end + DayGap.toPx() else 0f
         val h = LineHeight.toPx()
         val at = Offset(from, (this.size.height - h) / 2)
         val track = Size(this.size.width - from, h)
@@ -174,7 +166,7 @@ private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, lit: () -> Float)
         drawRoundRect(paint, at, track, CornerRadius(h / 2), alpha = 0.45f * (1f - k))
         glowLine(paint, from, this.size.width, this.size.height / 2, k)
     }, contentAlignment = Alignment.CenterStart) {
-        BasicText(
+        if (named) BasicText(
             words, maxLines = 1, softWrap = false, style = DayWords.copy(fontSize = size.sp), color = { lerp(DayDim, Color.White, lit()) },
             modifier = Modifier.semantics { heading() },
         )
@@ -182,7 +174,7 @@ private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, lit: () -> Float)
     Spacer(Modifier.height(DayBottom))
 }
 
-/** One title: the whole poster, and under it what it is, the check when it's in My List, the $ and its apps. */
+/** One title: the whole poster, and under it the line with what it is and where it's coming. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SoonTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLongClick: () -> Unit, onClick: () -> Unit) {
@@ -195,13 +187,7 @@ private fun SoonTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLongC
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
         }
         Spacer(Modifier.height(PosterLineGap))
-        val (kind, short) = soonKind(hit)
-        // Only to rent or buy, or headed to your app but out to rent now: known here, or looked up.
-        val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else null
-        PosterLine(
-            kind, short = short, apps = hit.included, inList = inList, paidKnown = paidKnown == true,
-            paid = { PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) },
-        )
+        HitLine(hub, hit, inList)
     }
 }
 
@@ -209,8 +195,6 @@ private fun SoonTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLongC
 @Composable
 internal fun SoonHeader(title: String, note: String, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().padding(bottom = 2.dp).heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 4.dp, height = 18.dp).clip(Corners.Pill).background(Palette.Accent))
-        Spacer(Modifier.width(10.dp))
         Text(title, style = SoonGroupTitle, color = Palette.Text)
         Spacer(Modifier.width(8.dp))
         Text(note, style = CaptionText, color = Palette.TextDim)
@@ -221,8 +205,6 @@ internal fun SoonHeader(title: String, note: String, modifier: Modifier = Modifi
 @Composable
 internal fun SoonHeaderSkeleton(modifier: Modifier = Modifier) {
     Row(modifier.padding(bottom = 2.dp).heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(width = 4.dp, height = 18.dp).skeleton(Corners.Pill))
-        Spacer(Modifier.width(10.dp))
         SkeletonLines(SoonGroupTitle, Modifier.width(110.dp))
     }
 }

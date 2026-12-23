@@ -30,6 +30,7 @@ object AppIcons {
     val Add: ImageVector by lazy { icon("Add", false, "M5 12h14", "M12 5v14") }
     val Apps: ImageVector by lazy { icon("Apps", false, "M4 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1Z", "M15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1Z", "M15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1Z", "M4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1Z") }
     val ArrowBack: ImageVector by lazy { icon("ArrowBack", false, "m12 19-7-7 7-7", "M19 12H5") }
+    val ArrowForward: ImageVector by lazy { icon("ArrowForward", false, "m12 5 7 7-7 7", "M5 12h14") }
     val ArrowBackIos: ImageVector by lazy { icon("ArrowBackIos", false, "m15 18-6-6 6-6") }
     val BookmarkAdd: ImageVector by lazy { icon("BookmarkAdd", false, "M12 7v6", "M15 10H9", "M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z") }
     val BookmarkAdded: ImageVector by lazy { icon("BookmarkAdded", false, "M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z", "m9 10 2 2 4-4") }
