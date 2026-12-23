@@ -250,8 +250,8 @@ internal fun DrawScope.glowLine(paint: Brush, from: Float, to: Float, y: Float) 
 
 private fun Modifier.progressTube(at: Float, color: () -> Color) = drawBehind {
     drawRoundRect(Color.White.copy(alpha = 0.12f), cornerRadius = CornerRadius(size.height / 2))
-    // The first episode of a season has nothing behind it yet: only the dark tube.
-    if (at > 0f) glowLine(SolidColor(litLine(color())), 0f, size.width * at.coerceIn(0.06f, 1f), size.height / 2)
+    // You've started it and there's some left, so it's never quite empty and never quite full.
+    glowLine(SolidColor(litLine(color())), 0f, size.width * at.coerceIn(0.06f, 0.94f), size.height / 2)
 }
 
 /** A soft pool of the poster's color under it. */
