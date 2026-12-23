@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -67,9 +68,13 @@ class SonosLink(
     suspend fun change(steps: Int) {
         userChangedAt = System.currentTimeMillis()
         val delta = steps * prefs.volumeStep
-        _volume.value = ((_volume.value ?: 20) + delta).coerceIn(0, 100)
+        // Shown at once, when there's a level to go from; never a guess.
+        _volume.update { v -> v?.let { (it + delta).coerceIn(0, 100) } }
         sendLock.withLock {
-            val newLevel = call { it.changeVolume(delta) }
+            val newLevel = try { call { it.changeVolume(delta) } } catch (e: IOException) {
+                _volume.update { v -> v?.let { (it - delta).coerceIn(0, 100) } }
+                throw e
+            }
             _volume.value = newLevel
         }
         // Like a real remote, turning it up unmutes. Ask the Sonos itself: the cached flag can be

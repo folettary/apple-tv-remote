@@ -38,6 +38,9 @@ class LgLink(private val dpNow: () -> DevicePrefs, private val discovery: Discov
     private val _status = MutableStateFlow(LinkStatus.OFFLINE)
     override val status: StateFlow<LinkStatus> = _status
 
+    private val _volume = MutableStateFlow<RoomVolume?>(null)
+    override val volume: StateFlow<RoomVolume?> = _volume
+
     override val brand = "LG"
     override val wakeHelp = "The LG isn't answering, so it's fully off. To let the app turn it on, turn on Turn on via Wi-Fi " +
         "(Settings > General > Devices > External Devices, or Connection > Mobile TV On on older TVs) and Quick Start+ (Settings > General > Additional Settings)."
@@ -52,7 +55,7 @@ class LgLink(private val dpNow: () -> DevicePrefs, private val discovery: Discov
     override fun reset() {
         generation++
         client?.close(); client = null
-        _isOn.value = null
+        _isOn.value = null; _volume.value = null
         _status.value = if (dpNow().lgKey == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
     }
 
@@ -70,6 +73,8 @@ class LgLink(private val dpNow: () -> DevicePrefs, private val discovery: Discov
         client = c
         _status.value = LinkStatus.CONNECTED
         runCatching { c.watchPower(::onPower) }
+        // On its own: a TV that never answers this mustn't hold up the press that's waiting.
+        scope.launch { runCatching { c.watchVolume { v -> if (gen == generation) _volume.value = v?.let { RoomVolume(it.level, it.muted, it.max) } } } }
         // Learn its MAC addresses once, so the app can wake it from off.
         if (dp.lgMacs.isEmpty()) runCatching { c.macAddresses() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { dp.lgMacs = it }
         scope.launch {
@@ -141,6 +146,7 @@ class LgLink(private val dpNow: () -> DevicePrefs, private val discovery: Discov
 
     override suspend fun volumeStep(up: Boolean) = call { it.volumeStep(up) }
     override suspend fun mute() = call { it.muteToggle() }
+    override suspend fun setVolume(level: Int): Boolean { call { it.setVolume(level) }; return true }
 
     override suspend fun refreshPower(): Boolean? {
         val dp = dpNow()

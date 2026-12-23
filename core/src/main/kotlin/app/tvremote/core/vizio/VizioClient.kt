@@ -134,6 +134,9 @@ class VizioClient(
     /** The TV's volume, 0-100, or null when it won't say. */
     suspend fun volume(): Int? = parseItemValue(call("menu_native/dynamic/tv_settings/audio/volume"), "volume")
 
+    /** Whether it's muted, or null when it won't say. */
+    suspend fun isMuted(): Boolean? = parseMuted(call("menu_native/dynamic/tv_settings/audio/mute"))
+
     /** Name and model. Needs no pairing, so it also tells a Vizio from anything else on port 7345. */
     suspend fun deviceInfo(): VizioInfo = parseDeviceInfo(call("state/device/deviceinfo"))
 
@@ -156,6 +159,12 @@ class VizioClient(
             val item = all.firstOrNull { (it.field("CNAME") as? JsonPrimitive)?.contentOrNull.equals(cname, true) } ?: all.firstOrNull()
             val v = item?.field("VALUE") as? JsonPrimitive
             return v?.intOrNull ?: v?.contentOrNull?.toIntOrNull()
+        }
+
+        /** The audio menu's Mute: "On" or "Off". */
+        fun parseMuted(obj: JsonObject): Boolean? {
+            val item = items(obj).firstOrNull { (it.field("CNAME") as? JsonPrimitive)?.contentOrNull.equals("mute", true) }
+            return when ((item?.field("VALUE") as? JsonPrimitive)?.contentOrNull?.lowercase()) { "on", "true", "1" -> true; "off", "false", "0" -> false; else -> null }
         }
 
         fun parseDeviceInfo(obj: JsonObject): VizioInfo {

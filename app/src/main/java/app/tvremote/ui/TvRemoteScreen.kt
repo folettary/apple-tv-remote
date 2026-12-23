@@ -189,7 +189,7 @@ fun TvRemoteScreen(hub: DeviceHub) {
                         Box(a[2]) { RemoteButton(AppIcons.Home, "Home", size = size) { hub.tvKey("KEY_HOME") } }
                         Box(a[4]) { RemoteButton(AppIcons.VolumeOff, "Mute", size = size) { hub.toggleMute() } }
                     }
-                    Box(a[5]) { Rocker("Volume", size, size * 2 + keyGap, { hub.tvVolume(+1) }, { hub.tvVolume(-1) }) { RockerLabel("VOL") } }
+                    Box(a[5]) { VolumeRocker(hub, size, size * 2 + keyGap) { hub.tvVolume(it) } }
                     // A Fire TV has no channels (the keys do nothing there), so no channel rocker.
                     if (!hub.tvIsFire) Box(a[6]) { Rocker("Channel", size, size * 2 + keyGap, { hub.tvKey("KEY_CHUP") }, { hub.tvKey("KEY_CHDOWN") }, feel = { Haptics.click() }) { RockerLabel("CH") } }
                 }

@@ -47,9 +47,9 @@ class QuickRemoteActivity : ComponentActivity() {
                     ) {
                         RemoteScreen(hub, compact = true)
                         NoticeHost(hub, Modifier.align(Alignment.TopCenter))
-                        VolumeHud(hub, Modifier.align(Alignment.TopCenter))
                     }
                     HouseDrawerLayer(hub, port = null)
+                    EdgeLight(hub)
                 }
             }
         }

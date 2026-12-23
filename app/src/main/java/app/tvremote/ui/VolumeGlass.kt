@@ -46,24 +46,25 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** How tall the glass stands once you've got hold of it; its whole height is 0 to 100. */
+/** How tall the glass stands once you've got hold of it; its whole height is 0 to the top. */
 private val GlassHeight = 320.dp
 
 /** The level a finger that has moved [up] dp from where it took hold is asking for. */
-internal fun glassLevel(from: Int, up: Float): Int = (from + up / GlassHeight.value * 100f).roundToInt().coerceIn(0, 100)
+internal fun glassLevel(from: Int, up: Float, max: Int = 100): Int = (from + up / GlassHeight.value * max).roundToInt().coerceIn(0, max)
 
 /**
- * The volume button where the exact level is known (a Sonos): tap + or − as ever, or hold it and it
+ * The volume button where the exact level is known (a Sonos, or a TV that says): tap + or − as ever, or hold it and it
  * stretches into a tall glass, filled to the level. Drag to pour; let go and it's the button again.
  * It moves by how far you drag, so taking hold never makes the sound jump.
  */
 @Composable
-internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Unit, onLevel: (Int) -> Unit) {
+internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Unit, max: Int = 100, muted: Boolean = false, onLevel: (Int) -> Unit) {
     // While you hold it, it shows what you asked for: a Sonos still on its way there would answer
     // with where it has got to, and the glass would jump under your finger.
     var asked by remember { mutableStateOf<Int?>(null) }
     val level = asked ?: known
     val now by rememberUpdatedState(level)
+    val most by rememberUpdatedState(max)
     val step by rememberUpdatedState(onStep)
     val pour by rememberUpdatedState(onLevel)
     val scope = rememberCoroutineScope()
@@ -71,7 +72,7 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
     val grown = remember { Animatable(0f) }
     val k = rememberKeyLight()
     // Liquid: it runs a little past the level and rocks back.
-    val full by animateFloatAsState(level / 100f, spring(dampingRatio = 0.5f, stiffness = 240f), label = "glass")
+    val full by animateFloatAsState(level / max.toFloat(), spring(dampingRatio = 0.5f, stiffness = 240f), label = "glass")
     fun stand(up: Boolean) {
         scope.launch {
             if (!up) delay(260)
@@ -86,7 +87,7 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
                 down.consume()
                 val dir = if (down.position.y < size.height / 2f) 1 else -1
                 k.press(Offset((down.position.x / size.width * 2f - 1f).coerceIn(-1f, 1f), 0f), dir)
-                Haptics.volumeStep((now + dir).coerceIn(0, 100))
+                Haptics.volumeStep((now + dir).coerceIn(0, most), most)
                 asked = null
                 Presses.during(k::miss) { step(dir) }
                 var y = down.position.y
@@ -112,8 +113,8 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
                     val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                     c.consume()
                     if (!c.pressed) break
-                    val to = glassLevel(from, (y0 - c.position.y) / density)
-                    if (to != last) { last = to; asked = to; Haptics.volumeStep(to); pour(to) }
+                    val to = glassLevel(from, (y0 - c.position.y) / density, most)
+                    if (to != last) { last = to; asked = to; Haptics.volumeStep(to, most); pour(to) }
                 }
                 stand(false)
                 val left = last
@@ -139,7 +140,7 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
                         if (g > 0.01f) {
                             val top = size.height * (1f - full.coerceIn(0f, 1f))
                             // The surface leans while the level is on the move.
-                            val lean = ((level / 100f - full) * size.height * 0.9f).coerceIn(-16.dp.toPx(), 16.dp.toPx())
+                            val lean = ((level / max.toFloat() - full) * size.height * 0.9f).coerceIn(-16.dp.toPx(), 16.dp.toPx())
                             val pool = Path().apply {
                                 moveTo(0f, top + lean * 0.5f)
                                 cubicTo(size.width * 0.35f, top - lean, size.width * 0.65f, top + lean, size.width, top - lean * 0.5f)
@@ -161,7 +162,7 @@ internal fun VolumeGlass(known: Int, width: Dp, height: Dp, onStep: (Int) -> Uni
             Box(Modifier.align(Alignment.Center).graphicsLayer { val s = 1f + 1.5f * grown.value; scaleX = s; scaleY = s }) {
                 val number: @Composable (Int) -> Unit = { Text("$it", color = lerp(Palette.TextDim, Color.White, grown.value.coerceIn(0f, 1f)), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                 // It rolls for a tap; under your finger it changes too fast to.
-                if (grown.value > 0.02f) number(level) else RollingCount(level) { number(it) }
+                if (grown.value > 0.02f) number(level) else if (muted) RockerLabel("MUTE") else RollingCount(level) { number(it) }
             }
         }
         }
