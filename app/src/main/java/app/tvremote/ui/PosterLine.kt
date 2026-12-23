@@ -85,7 +85,7 @@ internal fun PosterLine(
             fun sizes(least: Float) = generateSequence(base) { it - 0.5f }.takeWhile { it >= least }
             fun pick(least: Float) = forms.firstNotNullOfOrNull { l -> sizes(least).firstOrNull { fits(l, it) }?.let { l to it } }
             // The short form beats tiny words.
-            pick(11f) ?: pick(10f) ?: pick(7f) ?: (forms.last() to 7f)
+            pick(10.5f) ?: pick(10f) ?: pick(7f) ?: (forms.last() to 7f)
         }
         val used = if (stacked) 0.dp else wide(line.first, size) + (line.second?.let { wide(it, size) + MarkGap } ?: 0.dp)
         val shown = options.take(((maxWidth - used - taken) / Mark).toInt().coerceIn(1, 3))

@@ -79,6 +79,7 @@ class ListLightsTest {
             sections(),
         )
         shot("all-0")
+        assertTrue("a long count keeps its word on a 411dp phone", compose.onAllNodesWithText("111 left", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         compose.onAllNodesWithText("Shows").onFirst().performClick()
         compose.waitForIdle()
         assertEquals(listOf("CONTINUE WATCHING", "THIS WEEK", "START WATCHING", "SHUFFLES", "COMING UP", "CAUGHT UP"), sections())
