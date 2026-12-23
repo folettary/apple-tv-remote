@@ -52,7 +52,7 @@ internal class PadLogo(
 )
 
 /** The blurred logo's picture reaches this far past the logo on every side. */
-private val GLOW_EDGE = 48.dp
+internal val GLOW_EDGE = 48.dp
 
 private val PAD_LOGOS = mapOf(
     "netflix" to PadLogo(R.drawable.pad_logo_netflix, R.drawable.pad_glow_netflix, 196.dp, 53.dp, Color(0xFFE50914)),
@@ -66,6 +66,14 @@ private val PAD_LOGOS = mapOf(
     "youtube" to PadLogo(R.drawable.pad_logo_youtube, R.drawable.pad_glow_youtube, 176.dp, 40.dp, Color(0xFFFF0000)),
     "hulu" to PadLogo(R.drawable.pad_logo_hulu, R.drawable.pad_glow_hulu, 138.dp, 46.dp, Color(0xFF1CE783)),
 )
+
+/** Where [PadLitLogo] puts a logo on a whole pad [w] by [h] dp (no TV arrows, nothing in the corner), in dp. */
+internal fun padLogoSpot(logo: PadLogo, w: Float, h: Float): androidx.compose.ui.geometry.Rect {
+    val zone = h / 2 - 38f
+    val s = minOf(1f, zone / 107f, (w - 32f) / logo.w.value).coerceAtLeast(0.15f)
+    val size = androidx.compose.ui.geometry.Size(logo.w.value * s, logo.h.value * s)
+    return androidx.compose.ui.geometry.Rect(Offset(w / 2 - size.width / 2, zone / 2 + 4f - size.height / 2), size)
+}
 
 internal fun padLogo(svc: StreamingService?): PadLogo? = svc?.let { PAD_LOGOS[it.apiId] }
 
