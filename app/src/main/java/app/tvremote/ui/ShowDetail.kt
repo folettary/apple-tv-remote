@@ -1021,9 +1021,9 @@ fun WatchOptions(
 fun ServiceBadge(opt: WatchOption, sizeDp: Int) {
     val svc = opt.service
     if (svc != null) {
-        AppIconImage(svc, RoundedCornerShape((sizeDp / 4).dp), Modifier.size(sizeDp.dp), fallbackText = (sizeDp / 4).sp)
+        AppIconImage(svc, RoundedCornerShape((sizeDp / 4).dp), Modifier.testTag("app").size(sizeDp.dp), fallbackText = (sizeDp / 4).sp)
     } else {
-        Box(Modifier.size(sizeDp.dp).clip(RoundedCornerShape((sizeDp / 4).dp)).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
+        Box(Modifier.testTag("app").size(sizeDp.dp).clip(RoundedCornerShape((sizeDp / 4).dp)).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
             Text(opt.serviceName.take(1), color = Palette.Text, fontWeight = FontWeight.Bold)
         }
     }

@@ -116,7 +116,7 @@ internal fun daysLeft(days: Long): String = when {
 private const val STACK_AT = 1.2f
 
 /**
- * A poster in one of My List's lit sections: the art with its app on it, the section's [light],
+ * A poster in one of My List's lit sections: the art with its apps in the foot under it, the section's [light],
  * and one line under it ([left], and [right] at the far end). A section whose cards have a right
  * side passes [pair], so every card in it is the same height.
  */
@@ -140,18 +140,20 @@ internal fun LitCard(
             is ListLight.Ring -> Modifier.closingRing(light.closed) { color }.padding(RingRoom)
             else -> Modifier
         }
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).then(lit)) {
-            val over = when (light) {
-                is ListLight.Day -> Modifier.dayWash({ color }, light.amount)
-                ListLight.Wrap -> Modifier.wrapSheen()
-                else -> Modifier
-            }
+        // The apps sit in the foot attached under the art (PosterFoot, as on Discover), so nothing covers
+        // the poster's title. Every card has the foot, with or without an app, so a row stays even.
+        Box(Modifier.fillMaxWidth().then(lit)) {
             // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
-            Box(Modifier.fillMaxSize().pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh)) {
-                PosterArt(poster, title, Modifier.fillMaxSize().then(over))
-                if (flag != null) PosterFlag(flag.uppercase(), Modifier.align(Alignment.TopStart).padding(6.dp))
-                if (corner != null) CornerRibbon(corner)
-                AppsOnArt(apps, paid)
+            Column(
+                Modifier.fillMaxWidth().pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh)
+                    .then(if (light == ListLight.Wrap) Modifier.wrapSheen() else Modifier),
+            ) {
+                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).testTag("art")) {
+                    PosterArt(poster, title, Modifier.fillMaxSize().then(if (light is ListLight.Day) Modifier.dayWash({ color }, light.amount) else Modifier))
+                    if (flag != null) PosterFlag(flag.uppercase(), Modifier.align(Alignment.TopStart).padding(6.dp))
+                    if (corner != null) CornerRibbon(corner)
+                }
+                PosterFoot(poster, options = apps, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null)
             }
         }
         if (light is ListLight.Progress) {
@@ -160,17 +162,6 @@ internal fun LitCard(
         }
         Spacer(Modifier.height(7.dp))
         Captions(left, right, pair)
-    }
-}
-
-/** The apps it's on (two at most) and the $ for rent or buy, on the poster's bottom right. */
-@Composable
-private fun BoxScope.AppsOnArt(apps: List<WatchOption>, paid: Boolean) {
-    val shown = apps.distinctBy { it.serviceName }.take(2)
-    if (shown.isEmpty() && !paid) return
-    Row(Modifier.align(Alignment.BottomEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (paid) PaidStamp()
-        shown.forEach { ServiceBadge(it, 22) }
     }
 }
 
