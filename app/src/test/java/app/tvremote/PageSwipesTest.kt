@@ -225,4 +225,61 @@ class PageSwipesTest {
         compose.waitForIdle()
         assertEquals("a tap on a still row was lost", 1, taps)
     }
+
+    /** A touch that moves through [points] (dp from where it landed), [ms] apart, then lifts. */
+    private fun trace(vararg points: Pair<Float, Float>, tag: String = "pages", ms: Long = 16) {
+        val px = compose.density.density
+        compose.onNodeWithTag(tag).performTouchInput {
+            val at = Offset(width / 2f, height * 0.6f)
+            down(at)
+            points.forEach { (x, y) -> moveTo(at + Offset(x * px, y * px), ms) }
+            up()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test fun smudgedTapStaysOnThePage() {
+        show()
+        trace(-5f to 1f, -11f to 2f, -16f to 2f)
+        settledOn(1, "a tap that slid a little turned the page")
+    }
+
+    @Test fun shortSidewaysTwitchStaysOnThePage() {
+        show()
+        trace(-12f to 2f, -24f to 4f, -34f to 5f)
+        settledOn(1, "a twitch turned the page")
+    }
+
+    @Test fun scrollThatStartsSidewaysScrollsThePage() {
+        show()
+        // A thumb pivots: the first bit of an upward scroll goes mostly sideways.
+        trace(-9f to -4f, -15f to -13f, -21f to -34f, -26f to -70f, -29f to -110f, -31f to -150f)
+        settledOn(1, "a curved scroll turned the page")
+        assertTrue("a curved scroll didn't scroll", listAt() > 0)
+    }
+
+    @Test fun leaningScrollScrollsThePage() {
+        show()
+        trace(-12f to -11f, -30f to -27f, -55f to -50f, -85f to -80f)
+        settledOn(1, "a leaning scroll turned the page")
+        assertTrue("a leaning scroll didn't scroll", listAt() > 0)
+    }
+
+    @Test fun swipeThatEndsUpAsAScrollStaysOnThePage() {
+        show()
+        trace(-14f to -2f, -30f to -5f, -42f to -30f, -50f to -80f, -55f to -140f)
+        settledOn(1, "a touch that went mostly up turned the page")
+    }
+
+    @Test fun leaningSwipeStillTurnsThePage() {
+        show()
+        trace(-15f to -9f, -40f to -23f, -80f to -45f, -120f to -66f)
+        settledOn(2, "a sideways swipe at a slant was lost")
+    }
+
+    @Test fun shortClearFlickStillTurnsThePage() {
+        show()
+        trace(-15f to -1f, -35f to -3f, -60f to -5f)
+        settledOn(2, "a short clear flick was lost")
+    }
 }
