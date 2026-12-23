@@ -34,7 +34,7 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
             override fun onSkipToNext() = hub.skip(10)
             override fun onSkipToPrevious() = hub.skip(-10)
             override fun onCustomAction(action: String?, extras: android.os.Bundle?) {
-                when (action) { BACK -> hub.skip(-10); FWD -> hub.skip(10); RANDOM -> hub.shuffle.next() }
+                when (action) { BACK -> hub.skip(-10); FWD -> hub.skip(10) }
             }
         })
     }
@@ -96,7 +96,6 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
         // A live channel's clock isn't a place in a show: no position, so no bar.
         val pos = np.positionMs?.takeUnless { np.live } ?: PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
         val updated = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - np.positionAtMs).coerceAtLeast(0)
-        val shuffling = hub.shuffle.here != null
         session.setPlaybackState(
             PlaybackStateCompat.Builder()
                 .setActions(actions)
@@ -106,7 +105,6 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
                         addCustomAction(PlaybackStateCompat.CustomAction.Builder(BACK, "Back 10 seconds", R.drawable.ic_replay10).build())
                         addCustomAction(PlaybackStateCompat.CustomAction.Builder(FWD, "Forward 10 seconds", R.drawable.ic_forward10).build())
                     }
-                    if (shuffling) addCustomAction(PlaybackStateCompat.CustomAction.Builder(RANDOM, "Next random episode", R.drawable.ic_shuffle).build())
                 }
                 .build(),
         )
@@ -121,11 +119,10 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
                 if (np.canSkip) addAction(R.drawable.ic_replay10, "Back 10 seconds", action(ActionReceiver.SKIP_BACK))
                 addAction(R.drawable.ic_play_pause, if (np.paused) "Play" else "Pause", action(ActionReceiver.PLAY_PAUSE))
                 if (np.canSkip) addAction(R.drawable.ic_forward10, "Forward 10 seconds", action(ActionReceiver.SKIP_FWD))
-                if (shuffling) addAction(R.drawable.ic_shuffle, "Next random episode", action(ActionReceiver.NEXT_RANDOM))
             }
             .setStyle(
                 androidx.media.app.NotificationCompat.MediaStyle().setMediaSession(session.sessionToken)
-                    .setShowActionsInCompactView(*(when { np.canSkip && shuffling -> intArrayOf(0, 1, 3); np.canSkip -> intArrayOf(0, 1, 2); shuffling -> intArrayOf(0, 1); else -> intArrayOf(0) })),
+                    .setShowActionsInCompactView(*(if (np.canSkip) intArrayOf(0, 1, 2) else intArrayOf(0))),
             )
             .setContentIntent(RemoteService.fullRemoteIntent(service))
             .setOnlyAlertOnce(true)
@@ -151,7 +148,6 @@ class NowPlayingMedia(private val service: Service, private val hub: DeviceHub, 
         const val CHANNEL = "now_playing"
         const val NOTIFICATION_ID = 2
         private const val BACK = "back10"
-        private const val RANDOM = "nextRandom"
         private const val FWD = "fwd10"
     }
 }

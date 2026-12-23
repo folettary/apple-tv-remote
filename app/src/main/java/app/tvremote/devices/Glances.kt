@@ -26,8 +26,19 @@ data class RoomGlance(
     val app: String? = null,
     val at: Long = System.currentTimeMillis(),
 ) {
-    /** There's something on this TV to see (and to carry to another room). */
-    val hasSomething: Boolean get() = on != false && (playing != null || app != null)
+    /** There's something on this TV to see (and to carry to another room: music stays on its speaker). */
+    val hasSomething: Boolean get() = on != false && (playing != null || app != null) && !music
+
+    /** What's on is music on the room's Sonos, with the TV off or saying nothing. */
+    val music: Boolean get() = playing?.isMusic == true
+
+    /** With [m] on the room's Sonos (or no longer): it's what's on unless the TV has something of its own. */
+    internal fun with(m: DeviceHub.NowPlaying?): RoomGlance = when {
+        hasSomething -> this
+        m != null -> copy(playing = m, reachable = true)
+        music -> copy(playing = null)
+        else -> this
+    }
 }
 
 /**
@@ -50,7 +61,30 @@ class Glances(private val hub: DeviceHub) {
 
     internal fun pretend(rooms: Map<String, RoomGlance>) { pretending = true; _rooms.value = rooms }
 
-    private fun put(room: String, g: RoomGlance) = _rooms.update { it + (room to g) }
+    private fun put(room: String, g: RoomGlance) = _rooms.update { it + (room to g.with(musicIn(room))) }
+
+    /** The music last heard on [room]'s Sonos, if any. */
+    private fun musicIn(room: String) = hub.links(room).sonos.music.value?.asPlaying()
+
+    private val listenedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Asks the Sonos in each of [ids] what it's playing: one quick question, so more often than the TVs. */
+    private fun listen(ids: Collection<String>) {
+        val now = System.currentTimeMillis()
+        for (id in ids) {
+            if (id == hub.activeTvId.value || hub.prefs.devices(id).sonosIp == null || now - (listenedAt[id] ?: 0L) < 5_000L) continue
+            listenedAt[id] = now
+            hub.scope.launch {
+                runCatching { hub.links(id).sonos.lookForMusic() }
+                if (id == hub.activeTvId.value) return@launch
+                val m = musicIn(id)
+                _rooms.update { all ->
+                    val g = all[id] ?: if (m != null) RoomGlance() else return@update all
+                    all + (id to g.with(m))
+                }
+            }
+        }
+    }
 
     /** You left [room]: what it showed is what's on there, until the next look. */
     internal fun leave(room: String, playing: DeviceHub.NowPlaying?, on: Boolean?) {
@@ -71,6 +105,7 @@ class Glances(private val hub: DeviceHub) {
     /** Asks [ids] (never the active room, or one asked too lately) what's on. Returns at once. */
     fun look(ids: Collection<String>) {
         if (pretending) return
+        listen(ids)
         val now = System.currentTimeMillis()
         for (id in ids) {
             if (id == hub.activeTvId.value || hub.devicesIn(id).isEmpty() || now - (askedAt[id] ?: 0L) < restMs(id)) continue

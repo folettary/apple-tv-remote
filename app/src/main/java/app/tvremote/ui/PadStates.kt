@@ -72,6 +72,8 @@ internal sealed interface PadState {
      * between shows): the pad takes the app's color and logo.
      */
     data class InApp(val app: String, /** You just opened it and the device hasn't said so yet. */ val opening: Boolean = false) : PadState
+    /** Music on the room's Sonos while the TV is off: the pad is the record player, and its buttons the player's. */
+    data class Music(val m: app.tvremote.core.sonos.SonosMusic) : PadState
     data object Empty : PadState
     /** The device's state isn't in yet (just opened, connecting): the pad waits, blank, then fades the state in. */
     data object Pending : PadState
@@ -90,7 +92,7 @@ internal data class RoomOff(
 /** A small number per kind of state, so the pad crossfades between kinds but not on every update. */
 internal val PadState.slot: Int get() = when (this) {
     is PadState.Start -> 1; is PadState.Problem -> 2; is PadState.Off -> 3
-    is PadState.Keyboard -> 4; is PadState.Playing -> 5; is PadState.InApp -> 6; PadState.Empty -> 0; PadState.Pending -> -1
+    is PadState.Keyboard -> 4; is PadState.Playing -> 5; is PadState.InApp -> 6; is PadState.Music -> 7; PadState.Empty -> 0; PadState.Pending -> -1
 }
 
 /** How long a problem must last before the pad shows it, and how long the pad waits, blank, for a first answer. */
@@ -144,7 +146,17 @@ internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
         fromSmart && st?.tone == Tone.ON -> padAppName(st.detail)?.let { PadState.InApp(it) } ?: PadState.Empty
         else -> PadState.Empty
     }
-    return opening(hub, kind, settled(hub, kind, withRoom(hub, kind, steady(hub, kind, raw, name))))
+    val shown = opening(hub, kind, settled(hub, kind, withRoom(hub, kind, steady(hub, kind, raw, name))))
+    // The TV is off and the Sonos has music on: that's what's on in this room.
+    val music by hub.frontMusic.collectAsState()
+    val m = music ?: return shown
+    return when (shown) {
+        is PadState.Start, is PadState.Problem, is PadState.Keyboard -> shown
+        // On its way on: the TV is what you asked for.
+        is PadState.Off -> if (shown.busy) shown else PadState.Music(m)
+        is PadState.InApp -> if (shown.opening) shown else PadState.Music(m)
+        else -> PadState.Music(m)
+    }
 }
 
 /**
@@ -331,12 +343,11 @@ internal fun BoxScope.PadWords(
     reserveTop: Dp = 0.dp,
     compact: Boolean = false,
     lead: @Composable () -> Unit = {},
-    room: PadRoom = PadRoom.None,
     actions: (@Composable () -> Unit)? = null,
 ) {
     Column(
         Modifier.align(Alignment.BottomStart).fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp + room.end, bottom = (if (compact) 14.dp else 18.dp) + room.bottom, top = reserveTop + 12.dp),
+            .padding(start = 20.dp, end = 20.dp, bottom = if (compact) 14.dp else 18.dp, top = reserveTop + 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Column(Modifier.weight(1f, fill = false).graphicsLayer { alpha = 1f - 0.55f * touch }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -667,7 +678,7 @@ internal fun padAppName(front: String?): String? {
  * and tap still goes to the TV.
  */
 @Composable
-internal fun BoxScope.PadApp(s: PadState.InApp, touch: Float, compact: Boolean, reserveTop: Dp = 0.dp, room: PadRoom = PadRoom.None) {
+internal fun BoxScope.PadApp(s: PadState.InApp, touch: Float, compact: Boolean, reserveTop: Dp = 0.dp) {
     val svc = remember(s.app) { nowService(s.app) }
     Box(Modifier.matchParentSize().graphicsLayer { alpha = 1f - 0.5f * touch }.brandWash(svc))
     // The same fade as Now Playing, so an app looks the same whether or not something plays in it.
@@ -683,7 +694,7 @@ internal fun BoxScope.PadApp(s: PadState.InApp, touch: Float, compact: Boolean, 
     )
     // Its logo is still on the way from the neon signs (NeonApps.kt).
     if (!NeonApps.flying.value) PadLitLogo(s.app, svc, touch, "pad-app-logo", reserveTop = reserveTop)
-    PadWords(kicker = if (s.opening) "OPENING" else "ON THE TV", title = s.app, line = null, touch = touch, reserveTop = reserveTop, compact = compact, room = room)
+    PadWords(kicker = if (s.opening) "OPENING" else "ON THE TV", title = s.app, line = null, touch = touch, reserveTop = reserveTop, compact = compact)
 }
 
 /**

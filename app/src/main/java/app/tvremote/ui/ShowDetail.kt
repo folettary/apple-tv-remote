@@ -517,17 +517,15 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 if (behind) wasBehind.value = true
                 if (!st.released || caughtUp || hero != null) item(key = "play") {
                     Revealed(reveal, order = 2, modifier = Modifier.testTag("section:play")) {
-                        val shuffle = shuffleButton(hub, ref.id, ref.imdbId, ref.title, eps)
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             if (!st.released) NotOutCard(st, ref.options.firstOrNull { it.included })
-                            if (caughtUp) CaughtUpCard(st.latest!!, watched = st.latest.key in savedTitle!!.watched, celebrate = wasBehind.value, shuffle = shuffle)
+                            if (caughtUp) CaughtUpCard(st.latest!!, watched = st.latest.key in savedTitle!!.watched, celebrate = wasBehind.value)
                             else if (hero != null) HeroEpisode(
                                 label = if (notStarted) "START WATCHING" else if (behind) "CONTINUE WATCHING" else "LATEST EPISODE",
                                 ep = hero,
                                 left = if (behind) st.unwatched.size else 0,
                                 progress = if (behind) st else null,
                                 note = if (notStarted) startNote(hero, st.latest) else null,
-                                shuffle = shuffle,
                             ) { opt -> Guard.play(hub, "Play ${ref.title}") { hub.library.play(ref.id, ref.title, hero, opt) } }
                         }
                     }
@@ -675,7 +673,7 @@ private fun MovieWatchCardSkeleton() {
 }
 
 @Composable
-fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatus? = null, note: String? = null, shuffle: (@Composable () -> Unit)? = null, onPlay: (WatchOption) -> Unit) {
+fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatus? = null, note: String? = null, onPlay: (WatchOption) -> Unit) {
     val best = ep.options.firstOrNull() ?: return
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
@@ -720,10 +718,7 @@ fun HeroEpisode(label: String, ep: EpisodeItem, left: Int, progress: SeriesStatu
         }
         Spacer(Modifier.height(6.dp))
         var choosing by remember(ep.key) { mutableStateOf(false) }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { PlayPill(best) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) } }
-            shuffle?.invoke()
-        }
+        PlayPill(best) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) }
         Leaving(choosing) { PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) } }
     }
 }
@@ -780,7 +775,7 @@ private fun EpisodeRowSkeleton(modifier: Modifier = Modifier) {
 
 /** Saved and nothing left to watch: one line saying so, with the newest episode and its day. */
 @Composable
-private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean, celebrate: Boolean = false, shuffle: (@Composable () -> Unit)? = null) {
+private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean, celebrate: Boolean = false) {
     Row(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
             .border(1.dp, Palette.Outline, Corners.Large).padding(horizontal = 16.dp, vertical = 14.dp),
@@ -796,7 +791,6 @@ private fun CaughtUpCard(latest: EpisodeItem, watched: Boolean, celebrate: Boole
                 color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
             )
         }
-        shuffle?.let { Spacer(Modifier.width(12.dp)); it() }
     }
 }
 

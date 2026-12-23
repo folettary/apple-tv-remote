@@ -306,10 +306,6 @@ class Library(context: Context, private val hub: DeviceHub) {
 
     private data class Cached(val at: Long, val data: SeriesData)
     private val cache = ConcurrentHashMap<String, Cached>()
-    /** Tests only: this show has these episodes, without asking anybody. */
-    internal fun pretendEpisodes(id: String, title: String, eps: List<EpisodeItem>) {
-        cache[id] = Cached(System.currentTimeMillis(), SeriesData(Show(id = id, title = title, showType = "series"), eps, tvStatus = null, premiere = null))
-    }
 
     // ---------------------------------------------------------------- My List snapshot
     // What My List last showed for each saved title, kept on the phone so the page draws at once

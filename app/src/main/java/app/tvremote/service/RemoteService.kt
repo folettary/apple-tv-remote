@@ -25,10 +25,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import app.tvremote.devices.asPlaying
 
 /**
  * Foreground service that keeps the app process (and with it every device connection)
@@ -55,8 +55,6 @@ class RemoteService : Service() {
         // The TV's now playing as the phone's media player (artwork, seek bar), while something is on.
         val media = NowPlayingMedia(this, hub, scope).also { nowPlayingMedia = it }
         scope.launch { hub.nowPlaying.collect { media.update(it) } }
-        // Shuffle on or off: its button comes and goes on the card.
-        scope.launch { hub.shuffle.run.map { it?.room }.distinctUntilChanged().collect { media.update(hub.nowPlaying.value) } }
 
         @OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         scope.launch {
@@ -85,7 +83,10 @@ class RemoteService : Service() {
                 Status(tvOn == true, tvPart ?: hub.activeName, atvAwake == true && atv == LinkStatus.CONNECTED, atvPart, volPart,
                     connecting = atv == LinkStatus.CONNECTING || (hub.hasTv && tvOn == null && atv != LinkStatus.CONNECTED))
             }
-            }.combine(hub.nowPlaying) { st, np -> st to np }
+            }.combine(
+                // Music on the Sonos with the TV off counts as what's on. Its place in the song isn't shown here, so it's left out.
+                combine(hub.nowPlaying, hub.frontMusic) { np, m -> m?.copy(positionMs = null, atMs = 0)?.asPlaying() ?: np },
+            ) { st, np -> st to np }
                 .combine(combine(hub.hereHouse, hub.playReady, hub.prefs.changes) { h, r, _ -> Place(hub.houseName(h), r, hub.activeName, StatusIcon.badge(hub.activeName, h?.let { hub.roomsIn(it) }?.map { it.second }?.takeIf { it.isNotEmpty() } ?: hub.allTvs().map { it.second })) }) { (st, np), place -> Triple(st, np, place) }
                 .distinctUntilChanged().debounce(250).collect { (st, np, place) ->
                     getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(st, np, place))
@@ -179,6 +180,7 @@ class RemoteService : Service() {
             big.setTextViewText(R.id.n_np_text, listOfNotNull(
                 if (np.paused) "❚❚ Paused" else "▶ Playing",
                 np.title ?: np.app ?: np.device,
+                np.subtitle?.takeIf { np.isMusic },
             ).joinToString("  ·  "))
         }
         val npText = np?.let { (if (it.paused) "Paused" else "Playing") + " · " + (it.app ?: it.device) }
@@ -199,7 +201,7 @@ class RemoteService : Service() {
             // A plain, labeled button under the remote: the obvious way into the full app.
             .addAction(R.drawable.ic_open, "Open full remote", fullRemoteIntent(this))
             // While something plays and there's another room here: move it there (opens the room sheet).
-            .apply { if (np != null && hub.moves.targets().isNotEmpty()) addAction(R.drawable.ic_move, "Move", moveIntent(this@RemoteService)) }
+            .apply { if (np != null && !np.isMusic && hub.moves.targets().isNotEmpty()) addAction(R.drawable.ic_move, "Move", moveIntent(this@RemoteService)) }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)

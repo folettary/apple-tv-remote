@@ -6,7 +6,7 @@ Android remote for an Apple TV, a Samsung TV (S95F, Tizen) and a Sonos soundbar,
 - **Samsung TV**: power on/off, switch HDMI inputs, turn on straight to an input, TV menu keys.
 - **Fire TV Stick / Cube**: remote buttons, play/pause and skipping, typing, opening apps, playing shows and movies,
   Now Playing, and the TV's power and volume through the Fire TV over HDMI-CEC (network ADB, approved once on the TV).
-- **Sonos**: volume and mute (phone volume buttons work too while the app is open).
+- **Sonos**: volume and mute (phone volume buttons work too while the app is open), and the music it plays on its own (Spotify, AirPlay, radio): the song and cover on the touchpad while the TV is off, with pause, next and previous.
 - **Watch**: search a title across your services and play it on the Apple TV, or open any streaming app.
 - **Always there**: a remote in the notification shade, plus Quick Settings tiles for the remote and for power.
   Connections live in a background service and reconnect on their own.
@@ -40,7 +40,7 @@ take volume over CEC, the room remembers that and says to use the TV's remote. A
 - `core/`: plain Kotlin protocol code with unit tests (`./gradlew :core:test`). No Android SDK needed.
   - `atv/`: Apple TV Companion protocol (OPACK, TLV8, SRP pairing, ChaCha20 transport), ported from [pyatv](https://github.com/postlund/pyatv).
   - `samsung/`: remote WebSocket (port 8002), IP Control JSON-RPC (port 1516), Wake-on-LAN.
-  - `sonos/`: UPnP volume control (port 1400).
+  - `sonos/`: UPnP volume control and what's playing (port 1400).
   - `adb/`, `firetv/`: network ADB client (RSA sign-in, shell streams) and Fire TV commands; `FakeFireTvTest` runs it against a pretend adbd.
   - `search/`: Streaming Availability API client and service → Apple TV app mapping.
 - `app/`: Android app (Compose UI, foreground service, notification remote, Quick Settings tiles).

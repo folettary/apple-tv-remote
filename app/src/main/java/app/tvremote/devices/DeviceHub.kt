@@ -113,8 +113,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val googleTv = GoogleTvLink(prefs, discovery, scope) { keepAlive || inForeground }
     /** What happens after Play: the Starting card on the Remote tab (see [Launches]). */
     val launches = Launches(this)
-    /** Random episodes, one after another (see [Shuffle]). */
-    val shuffle by lazy { Shuffle(this, app) }
 
     /** The active room's Fire TV, if it has one (one connection that follows the room). */
     val fireTv = FireTvLink(prefs, discovery, scope) { keepAlive || inForeground }
@@ -245,6 +243,24 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
         }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
 
+    /** Bumped to ask the Sonos at once instead of at the next look. */
+    private val _musicPokes = kotlinx.coroutines.flow.MutableStateFlow(0)
+    /** Music on the active room's Sonos, whatever the TV is doing. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val music: kotlinx.coroutines.flow.StateFlow<app.tvremote.core.sonos.SonosMusic?> =
+        _activeLinks.flatMapLatest { it.sonos.music }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+
+    /** The music when it's what's on in this room: it plays and the TV is off. With the TV on, the TV comes first. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val frontMusic: kotlinx.coroutines.flow.StateFlow<app.tvremote.core.sonos.SonosMusic?> by lazy {
+        kotlinx.coroutines.flow.combine(music, activeOn, music.flatMapLatest { if (it == null) kotlinx.coroutines.flow.flowOf(null) else nowPlaying }) { m, on, now ->
+            m.takeIf { on == false || (on == null && now == null) }
+        }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+    }
+
+    fun musicToggle() = act { sonos.toggleMusic() }
+    fun musicSkip(forward: Boolean) = act { sonos.skipMusic(forward) }
+
     private val _roomInput = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap())
     /**
      * The input each room's TV is on, by room id. It belongs to the room, not to a remote: every
@@ -276,6 +292,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
          */
         val contentArt: Boolean = false,
     ) {
+        /** Music on the room's Sonos rather than something on a TV (see [DeviceHub.frontMusic]). */
+        val isMusic: Boolean get() = device == MUSIC_DEVICE
+
         /**
          * A live channel (YouTube TV): the position it reports is the channel's clock (13:38:55),
          * not a place in a show, so there's no real length and nothing to seek along.
@@ -453,12 +472,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
             // The Apple TV names what's playing: a saved title playing there counts as watched now,
             // even when it was started with the Siri remote. (Other devices don't report titles.)
-            if (np != null && np.device == "Apple TV" && !np.paused) np.title?.takeUnless { shuffle.isShuffling(it) }?.let { library.touchByTitle(it) }
+            if (np != null && np.device == "Apple TV" && !np.paused) np.title?.let { library.touchByTitle(it) }
             // An answer that arrives after a room switch belongs to the old room: never show it.
             emit(if (room == _activeTvId.value) np?.withPending() else null)
             kotlinx.coroutines.withTimeoutOrNull(
                 // Each look makes a Fire TV stick run a command: with only the notification watching, look less often.
-                if (isFireTv && !inForeground) (if (shuffle.run.value != null) 8_000L else 20_000L) else if (isRoku || isFireTv) 4000L else 1000L,
+                if (isFireTv && !inForeground) 20_000L else if (isRoku || isFireTv) 4000L else 1000L,
             ) {
                 kotlinx.coroutines.flow.combine(pokes, _activeTvId) { p, r -> p to r }.first { it != seen to room }
             }
@@ -657,7 +676,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val runtimeLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /** A movie's or episode's running time if known yet; otherwise looked up once (Now Playing redraws when it lands). */
-    internal fun runtimeFor(id: String?, imdbId: String?, season: Int? = null, episode: Int? = null): Long? {
+    private fun runtimeFor(id: String?, imdbId: String?, season: Int? = null, episode: Int? = null): Long? {
         val base = id ?: imdbId ?: return null
         val key = if (season != null && episode != null) "$base:$season:$episode" else base
         runtimes[key]?.let { return it.takeIf { ms -> ms > 0 } }
@@ -1139,6 +1158,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Called when the app or notification becomes visible. */
     fun wake() {
         refreshHouse()
+        _musicPokes.value++
         googleTv.ensure()
         fireTv.ensure()
         smart?.let { st -> scope.launch { runCatching { st.refreshState() } } }
@@ -1176,6 +1196,33 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 if (keepAlive || inForeground || tvIsRoku) refreshPowerStates()
                 // Devices come and go (a TV unplugged, leaving the house): keep Play's state true.
                 if (inForeground) refreshHouse()
+            }
+        }
+    }
+
+    init {
+        // Music on the Sonos: asked often while you're looking, now and then for the notification,
+        // and less and less while the speaker doesn't answer (you're out).
+        scope.launch {
+            var missed = 0
+            while (true) {
+                val seen = _musicPokes.value
+                val room = _activeTvId.value
+                val watching = inForeground
+                if ((watching || keepAlive) && dp.sonosIp != null) {
+                    missed = if (runCatching { sonos.lookForMusic() }.getOrDefault(false)) 0 else missed + 1
+                    // Someone else's hand on the volume (the Spotify app) shows too.
+                    if (watching && sonos.music.value != null && System.currentTimeMillis() - sonos.userChangedAt > 4000) sonos.levelNow()
+                }
+                val rest = when {
+                    missed > 0 -> 10_000L * minOf(missed, 6)
+                    !watching -> 15_000L
+                    sonos.music.value != null -> 2_500L
+                    else -> 4_000L
+                }
+                kotlinx.coroutines.withTimeoutOrNull(rest) {
+                    kotlinx.coroutines.flow.combine(_musicPokes, _activeTvId) { p, r -> p to r }.first { it != seen to room }
+                }
             }
         }
     }
@@ -1248,7 +1295,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     fun press(button: AtvButton, fromLaunch: Boolean = false) {
-        if (!fromLaunch) { launches.onPress(button); shuffle.touched() }
+        if (!fromLaunch) launches.onPress(button)
         if (button == AtvButton.HOME && !isSmart) appleTv.noteLeft(null)
         act {
             if (!fromLaunch && remoteAsleep()) return@act
@@ -1280,7 +1327,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     fun playPause() {
-        shuffle.touched()
+        // The TV is off and music is on: there's only one thing Play/Pause can mean.
+        if (frontMusic.value != null) { musicToggle(); return }
         launches.onPress(AtvButton.PLAY_PAUSE)
         nowPlaying.value?.let { pending = Pending(paused = !it.paused, positionMs = it.positionNow()) }
         act { if (remoteAsleep()) return@act; val st = smart; if (isSmart && st != null) st.playPause() else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
@@ -1302,7 +1350,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val glances = Glances(this)
 
     fun skip(seconds: Int) {
-        shuffle.touched()
         val np = nowPlaying.value
         val pos = np?.positionNow()
         if (!isSmart && np != null && np.canSeek && pos != null) {
@@ -1339,7 +1386,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun volume(steps: Int) = volumePulse.run { value = System.currentTimeMillis() to steps }.let { volumeNow(steps) }
 
     private fun volumeNow(steps: Int) = act {
-        shuffle.touched()
         if (dp.sonosIp != null) {
             // Ask first: a volume press could wake an Apple TV that went to sleep on its own.
             if (hasAppleTv && !isSmart) appleTv.refreshAwake()
@@ -1422,6 +1468,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private fun sonosViaHdmi(): Boolean {
         if (dp.sonosIp == null || !hasAppleTv || isSmart) return false
         if (appleTv.awake.value != true) return false
+        // Its own music has the speaker, not the TV: the TV's idea of the volume isn't in play.
+        if (sonos.music.value?.paused == false && nowPlaying.value?.paused != false) return false
         val input = _roomInput.value[_activeTvId.value]
         return input == null || input == dp.appleTvInput
     }
@@ -1603,7 +1651,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
-    fun allOff() = run { shuffle.end(); notePowerIntent(false, "all"); act { allOffNow() } }
+    fun allOff() = run { notePowerIntent(false, "all"); act { allOffNow() } }
 
     /**
      * A Vizio or LG beside a stick: the TV on over the network, then the stick woken, which also
@@ -1756,14 +1804,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      *  3. opening the app and typing the title into its search (Netflix, which isn't in the
      *     Apple TV app). Apps that take links just open, with a note on what went wrong.
      */
-    /** [ep]: the episode's season and number, when playing one episode of a show. [showId]: the title's id, when known (episode options don't carry it). [quiet]: started by itself, so the app stays on the page you're on. */
-    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null, showId: String? = null, quiet: Boolean = false): kotlinx.coroutines.Job {
-        // Playing anything else ends a shuffle.
-        shuffle.onPlay()
+    /** [ep]: the episode's season and number, when playing one episode of a show. [showId]: the title's id, when known (episode options don't carry it). */
+    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null, showId: String? = null): kotlinx.coroutines.Job {
         val name = if (picked.viaHulu) "Disney+" else picked.serviceName
         // A saved show or movie you just played moves to the front of Continue watching.
-        title?.takeUnless { shuffle.isShuffling(it) }?.let { library.touchByTitle(it) }
-        val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) }, quiet)
+        title?.let { library.touchByTitle(it) }
+        val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
         // Episode options don't carry the title's id; a Hulu one needs it to find its Disney+ page.
         val needsId = picked.viaHulu || picked.url.isBlank()
         val titleId = showId ?: picked.showId ?: if (needsId) savedIdFor(title, series) else null
@@ -2530,6 +2576,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }?.second
 
     companion object {
+        /** [NowPlaying.device] for music on a Sonos. */
+        const val MUSIC_DEVICE = "Sonos"
+
         /** How long a title's cast and description are kept (on the phone too): two weeks. */
         const val TitleKeepMs = 14L * 24 * 3_600_000L
 

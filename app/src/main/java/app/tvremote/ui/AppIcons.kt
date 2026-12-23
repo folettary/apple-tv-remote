@@ -57,7 +57,6 @@ object AppIcons {
     val Keyboard: ImageVector by lazy { icon("Keyboard", false, "M10 8h.01", "M12 12h.01", "M14 8h.01", "M16 12h.01", "M18 8h.01", "M6 8h.01", "M7 16h10", "M8 12h.01", "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z") }
     val Menu: ImageVector by lazy { icon("Menu", false, "M4 12h16", "M4 18h16", "M4 6h16") }
     val Asterisk: ImageVector by lazy { icon("Asterisk", false, "M12 6v12", "M17.196 9 6.804 15", "m6.804 9 10.392 6") }
-    val Shuffle: ImageVector by lazy { icon("Shuffle", false, "m18 14 4 4-4 4", "m18 2 4 4-4 4", "M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22", "M2 6h1.972a4 4 0 0 1 3.6 2.2", "M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45") }
     val Replay: ImageVector by lazy { icon("Replay", false, "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5") }
     /** A die showing five: pick something for me. */
     val Dice: ImageVector by lazy { icon("Dice", false, "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Z", "M8.3 8.3h.01", "M15.7 8.3h.01", "M12 12h.01", "M8.3 15.7h.01", "M15.7 15.7h.01") }
@@ -70,6 +69,9 @@ object AppIcons {
     val Mic: ImageVector by lazy { icon("Mic", false, "M12 19v3", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 2h0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-0a3 3 0 0 1 -3 -3v-7a3 3 0 0 1 3 -3Z") }
     val Movie: ImageVector by lazy { icon("Movie", false, "m12.296 3.464 3.02 3.956", "M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z", "M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "m6.18 5.276 3.1 3.899") }
     val Pause: ImageVector by lazy { icon("Pause", true, "M15 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1Z", "M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1Z") }
+    val SkipNext: ImageVector by lazy { icon("SkipNext", true, "M6 5.5a1 1 0 0 1 1.55-.83l9.4 6.5a1 1 0 0 1 0 1.66l-9.4 6.5A1 1 0 0 1 6 18.5z", "M20 5v14") }
+    val SkipPrevious: ImageVector by lazy { icon("SkipPrevious", true, "M18 5.5a1 1 0 0 0-1.55-.83l-9.4 6.5a1 1 0 0 0 0 1.66l9.4 6.5A1 1 0 0 0 18 18.5z", "M4 5v14") }
+    val MusicNote: ImageVector by lazy { icon("MusicNote", false, "M9 18V5l12-2v13", "M3 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z", "M15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z") }
     val PlayArrow: ImageVector by lazy { icon("PlayArrow", true, "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z") }
     val PowerSettingsNew: ImageVector by lazy { icon("PowerSettingsNew", false, "M12 2v10", "M18.4 6.6a9 9 0 1 1-12.77.04") }
     val RadioButtonUnchecked: ImageVector by lazy { icon("RadioButtonUnchecked", false, "M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0Z") }

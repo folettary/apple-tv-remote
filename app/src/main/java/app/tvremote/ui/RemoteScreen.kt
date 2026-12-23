@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tvremote.core.atv.AtvButton
 import app.tvremote.devices.DeviceHub
+import app.tvremote.devices.asPlaying
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -82,14 +83,16 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
     // While the whole room is off, the inputs and buttons step away and the pad takes their room;
     // they rise back into view as it turns on. The quick remote keeps its buttons.
     val away = !compact && controlsAway(hub, pad, PadKind.REMOTE)
-    val animate = powerMotion(hub, PadKind.REMOTE)
+    val music = (pad as? PadState.Music)?.m
+    val animate = powerMotion(hub, PadKind.REMOTE) or musicMotion(hub, music != null)
     val gap = if (compact) 14.dp else 18.dp
     LitRemote(
         (if (compact) modifier.fillMaxWidth() else modifier.fillMaxSize())
             .padding(horizontal = 20.dp, vertical = if (compact) 16.dp else 12.dp),
     ) {
-        Header(hub, compact, away, animate)
-        SourceBar(hub, away, gap, animate)
+        Header(hub, compact, away, animate, music = music != null)
+        // The TV is off while its Sonos plays: no input to pick.
+        SourceBar(hub, away || music != null, gap, animate)
         Spacer(Modifier.height(gap))
         // Now Playing, the Starting card and the device's state live inside the pad, so the pad
         // never shrinks for them (the quick remote's smaller pad too).
@@ -102,8 +105,8 @@ fun RemoteScreen(hub: DeviceHub, compact: Boolean = false, modifier: Modifier = 
         ArriveBlock(away, animate) {
             val a = List(6) { arrival(it, 6, animate) }
             Column(Modifier.padding(top = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
-                if (!compact) DeviceKeys(hub, a[0])
-                Controls(hub, if (compact) 60.dp else 68.dp, a.drop(1))
+                if (!compact && music == null) DeviceKeys(hub, a[0])
+                Controls(hub, if (compact) 60.dp else 68.dp, a.drop(1), music)
             }
         }
     }
@@ -199,7 +202,7 @@ internal fun padArt(n: DeviceHub.NowPlaying): Any? = when {
  * TV. While a finger is down ([touch] 0..1) the art dims so the light under it shows.
  */
 @Composable
-internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying, touch: Float, reserveTop: androidx.compose.ui.unit.Dp = 0.dp, room: PadRoom = PadRoom.None) {
+internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying, touch: Float, reserveTop: androidx.compose.ui.unit.Dp = 0.dp) {
     val pos = livePosition(n)
     val named = nowNamed(n)
     val svc = remember(n.app) { nowService(n.app) }
@@ -250,7 +253,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
         if (art == null) PadLitLogo(n.app, svc, touch, "pad-logo", icon, reserveTop)
     }
     Column(
-        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp + room.end, bottom = 20.dp + room.bottom, top = reserveTop + 8.dp)
+        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 20.dp, top = reserveTop + 8.dp)
             .graphicsLayer { alpha = 1f - 0.55f * touch },
     ) {
         // The PAUSED tag pops in with a little spring, and tucks away again on Play.
@@ -297,14 +300,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
             n.live -> { Spacer(Modifier.height(12.dp)); LiveTag() }
             pos != null && dur != null && dur > 0 -> {
                 Spacer(Modifier.height(12.dp))
-                val frac = (pos.toFloat() / dur).coerceIn(0f, 1f)
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(Corners.Pill).background(Color.White.copy(alpha = 0.18f))) {
-                    Box(Modifier.fillMaxWidth(frac).height(4.dp).clip(Corners.Pill).background(Color.White))
-                }
-                Row(Modifier.padding(top = 6.dp)) {
-                    Text(clockText(pos), style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.8f), modifier = Modifier.weight(1f))
-                    Text("-" + clockText((dur - pos).coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.8f))
-                }
+                PadProgress(pos, dur)
             }
             // No length to draw a bar against (Netflix on a Roku sends only the position).
             pos != null && n.device != "Apple TV" -> Text(
@@ -312,6 +308,19 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
                 modifier = Modifier.padding(top = 10.dp),
             )
         }
+    }
+}
+
+/** A thin bar along the pad's words, with the time gone and the time left under it. */
+@Composable
+internal fun PadProgress(pos: Long, dur: Long) {
+    val frac = (pos.toFloat() / dur).coerceIn(0f, 1f)
+    Box(Modifier.fillMaxWidth().height(4.dp).clip(Corners.Pill).background(Color.White.copy(alpha = 0.18f))) {
+        Box(Modifier.fillMaxWidth(frac).height(4.dp).clip(Corners.Pill).background(Color.White))
+    }
+    Row(Modifier.padding(top = 6.dp)) {
+        Text(clockText(pos), style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.8f), modifier = Modifier.weight(1f))
+        Text("-" + clockText((dur - pos).coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Palette.Text.copy(alpha = 0.8f))
     }
 }
 
@@ -355,7 +364,7 @@ internal fun Modifier.brandWash(svc: app.tvremote.core.search.StreamingService?,
 
 /** "❚❚ PAUSED" over the title while paused. */
 @Composable
-private fun PausedTag() {
+internal fun PausedTag() {
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(Palette.Amber.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -531,7 +540,7 @@ internal fun clockText(ms: Long): String {
 // ----------------------------------------------------------------------------- header
 
 @Composable
-private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false, animate: Boolean = false) {
+private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false, animate: Boolean = false, music: Boolean = false) {
     val activeId by hub.activeTvId.collectAsState()
     val isOn by hub.activeOn.collectAsState()
     val smartTv = hub.smart
@@ -552,7 +561,8 @@ private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false, anim
         // In an Apple TV room the TV comes first, as before; on its own a smart TV is the only chip.
         tvState?.let { DeviceStatusChip(hub, tvLabel, it) }
         panelTvState?.let { DeviceStatusChip(hub, hub.tvPanel?.brand ?: "TV", it) }
-        atvState?.let { DeviceStatusChip(hub, "Apple TV", it) }
+        // Music on with everything else off: the Sonos is the one worth the room.
+        if (music) MusicChip(hub) else atvState?.let { DeviceStatusChip(hub, "Apple TV", it) }
         if (smartTv != null && hub.isRoku && !rokuControl) DeviceChip("Buttons", Palette.Red, "Blocked on TV")
     }
 
@@ -564,6 +574,7 @@ private fun Header(hub: DeviceHub, compact: Boolean, away: Boolean = false, anim
             Row(Modifier.weight(1f).keepsSideSwipes(chipScroll).horizontalScroll(chipScroll), horizontalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
             Spacer(Modifier.width(8.dp))
             NowPlayingButton(hub)
+            if (!music) MusicButton(hub)
             AppsButton(hub)
             // While the room is off the pad is the power button, so this one steps aside.
             AwayPower(away, animate) {
@@ -795,6 +806,10 @@ private fun TvSwitcher(
         Leaving(open) {
         AppSheet(if (playTarget) "Play in" else "Rooms", onDismiss = { open = false }) {
             val currentState = (if (hub.hasTv) (if (hub.smart != null) smartState(hub) else samsungState(hub)) else null) ?: appleTvState(hub)
+            // Music on a room's Sonos while its TV is off is what's on there.
+            val music by hub.frontMusic.collectAsState()
+            val seen by hub.glances.rooms.collectAsState()
+            fun song(m: DeviceHub.NowPlaying) = glanceWords(app.tvremote.devices.RoomGlance(on = false, playing = m)) to if (m.paused) Palette.Amber else Palette.Green
             groups.forEach { (house, rooms) ->
                 if (house != null) SheetLabel(house)
                 rooms.forEach { (room, away) ->
@@ -804,6 +819,8 @@ private fun TvSwitcher(
                     // The room you're in says what its main device is doing, in the remote's own words.
                     val (state, dot) = when {
                         away -> "Not on this Wi-Fi" to Palette.Red
+                        current && music != null -> song(music!!.asPlaying())
+                        !current && seen[id]?.music == true -> song(seen[id]!!.playing!!)
                         current -> currentState?.let { it.text to it.color } ?: (null to null)
                         else -> null to null
                     }
@@ -1100,22 +1117,25 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     androidx.compose.runtime.SideEffect { port?.takesLogo = takesLogo }
     // What's playing glows softly around the pad in the art's own colors (dimmer while paused).
     val playing = state as? PadState.Playing
-    val glowColors = rememberArtGlow(playing?.n?.let { padArt(it) }.takeIf { motionOn })
+    val song = (state as? PadState.Music)?.m
+    val glowColors = rememberArtGlow((playing?.n?.let { padArt(it) } ?: song?.artUrl).takeIf { motionOn })
     val glowLevel by animateFloatAsState(
-        when { playing == null || glowColors == null -> 0f; playing.n.paused -> 0.3f; else -> 1f },
+        when { (playing == null && song == null) || glowColors == null -> 0f; (playing?.n?.paused ?: song?.paused) == true -> 0.3f; else -> 1f },
         androidx.compose.animation.core.tween(600), label = "padGlow",
     )
     var shownGlow by remember { mutableStateOf<List<Color>?>(null) }
     if (glowColors != null) shownGlow = glowColors
     // The keys are lit in the color of what's playing, or of the app that's open (Backlit.kt).
     val light = when {
-        playing != null && glowColors != null -> glowColors[1]
+        (playing != null || song != null) && glowColors != null -> glowColors[1]
         playing != null -> padLogo(nowService(playing.n.app))?.glowColor
         state is PadState.InApp -> padLogo(nowService(state.app))?.glowColor
         else -> null
     }
     androidx.compose.runtime.SideEffect { board?.color = light?.let { asLight(it) } ?: RestingLight }
     fun off() = current is PadState.Off
+    // Music: a tap pauses, a swipe changes the song, and nothing reaches the TV.
+    fun music() = (current as? PadState.Music)?.m
     fun powerOn(landed: Boolean = false) {
         if (landed) Haptics.holdLanded() else Haptics.powerOn()
         if (kind == PadKind.TV) hub.tvPower(true) else hub.allOn()
@@ -1166,7 +1186,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         val c = e.changes.firstOrNull() ?: continue
                         if (c.pressed) {
                             touch = c.position; lastTouch = c.position
-                            if (kind == PadKind.REMOTE && motionOn && !off()) {
+                            if (kind == PadKind.REMOTE && motionOn && !off() && music() == null) {
                                 trail.add(c.position to android.os.SystemClock.uptimeMillis())
                                 if (trail.size > 28) trail.removeAt(0)
                             }
@@ -1178,14 +1198,24 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 val step = 44.dp.toPx()
                 var accX = 0f
                 var accY = 0f
+                var skipped = false
                 detectDragGestures(
-                    onDragStart = { accX = 0f; accY = 0f },
+                    onDragStart = { accX = 0f; accY = 0f; skipped = false },
                     onDrag = { change, amount ->
                         change.consume()
                         // Off: swipes do nothing, so nothing wakes it by accident.
                         if (off()) return@detectDragGestures
                         accX += amount.x
                         accY += amount.y
+                        music()?.let { m ->
+                            // One song per swipe, however long: pushing the record left brings the next one.
+                            if (!skipped && abs(accX) > step && abs(accX) > abs(accY)) {
+                                skipped = true
+                                val next = accX < 0
+                                if (if (next) m.canNext else m.canPrevious) { Haptics.click(); hub.musicSkip(next) }
+                            }
+                            return@detectDragGestures
+                        }
                         if (abs(accX) > step && abs(accX) > abs(accY)) {
                             val key = if (accX > 0) "KEY_RIGHT" else "KEY_LEFT"
                             arrow(key); tick(); flashEdge(key)
@@ -1233,7 +1263,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                             }
                             return@detectTapGestures
                         }
-                        if (kind != PadKind.TV) return@detectTapGestures
+                        if (kind != PadKind.TV || music() != null) return@detectTapGestures
                         val key = keyAt(p, size.width.toFloat(), size.height.toFloat())
                         lit = key
                         lean(key, hold = true)
@@ -1248,6 +1278,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     },
                     onTap = { p ->
                         if (off()) return@detectTapGestures
+                        if (music() != null) { Haptics.click(); hub.musicToggle(); sendRing(p); lean("KEY_ENTER"); return@detectTapGestures }
                         if (heldRepeat) return@detectTapGestures
                         Haptics.click()
                         arrow(keyAt(p, size.width.toFloat(), size.height.toFloat()))
@@ -1255,7 +1286,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     },
                     onLongPress = if (kind == PadKind.REMOTE) ({ _: Offset ->
                         // A finger that just picked the picture up (CarryHandle) isn't holding OK.
-                        if (!off() && house?.carrying == null) { Haptics.heavy(); hub.longPress(AtvButton.SELECT) }
+                        if (!off() && music() == null && house?.carrying == null) { Haptics.heavy(); hub.longPress(AtvButton.SELECT) }
                     }) else null,
                 )
             }
@@ -1360,9 +1391,6 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         val covered = state.slot > 0
         // On the TV pad the small arrows sit in the top corner while something fills the pad.
         val reserve = if (kind == PadKind.TV) MINI_ARROWS + 12.dp else 0.dp
-        // Shuffling: the words make way for its button.
-        val shuffleRun = if (kind == PadKind.REMOTE) shuffleHere(hub) else null
-        val shuffleRoom = shuffleRun?.let { padRoomFor(it) } ?: PadRoom.None
         // The Starting card after Play grows up into the pad from its bottom edge; every other
         // change of kind crossfades.
         androidx.compose.animation.AnimatedContent(
@@ -1413,8 +1441,9 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     is PadState.Problem -> PadProblem(hub, m, glow, compact, reserve)
                     is PadState.Off -> PadOff(hub, m, glow, compact, hold = hold.value)
                     is PadState.Keyboard -> PadKeyboard(hub, m, glow, compact)
-                    is PadState.Playing -> PadNowPlaying(m.n, glow, reserveTop = reserve, room = shuffleRoom)
-                    is PadState.InApp -> PadApp(m, glow, compact, reserve, shuffleRoom)
+                    is PadState.Playing -> PadNowPlaying(m.n, glow, reserveTop = reserve)
+                    is PadState.InApp -> PadApp(m, glow, compact, reserve)
+                    is PadState.Music -> PadMusic(hub, m.m, glow, compact)
                     else -> Unit
                 }
             }
@@ -1422,17 +1451,15 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         TubeLight(state is PadState.Off, powerMotion)
         // Something on it to carry: a handle at the top of the picture (RoomHouse.kt). The TV pad's Up arrow is there.
         if (house != null && kind == PadKind.REMOTE && (state is PadState.Playing || (state is PadState.InApp && !state.opening))) CarryHandle(house)
-        // Random episodes on: the next one, a press away (ShuffleUi.kt).
-        if (shuffleRun != null && (state is PadState.Playing || (state is PadState.InApp && !state.opening) || state is PadState.Empty)) PadShuffle(hub, shuffleRun)
         // The hints fade with the states too, so nothing pops: the dots only on an empty pad, the
         // ring whenever the pad takes taps as OK (not while off or still waiting for the device).
         val pending = state is PadState.Pending
         val dotsAlpha by animateFloatAsState(if (state is PadState.Empty) 1f else 0f, androidx.compose.animation.core.tween(260), label = "dots")
-        val ringAlpha by animateFloatAsState(if (pending || state is PadState.Off) 0f else 1f, androidx.compose.animation.core.tween(260), label = "ring")
+        val ringAlpha by animateFloatAsState(if (pending || state is PadState.Off || state is PadState.Music) 0f else 1f, androidx.compose.animation.core.tween(260), label = "ring")
         if (kind == PadKind.TV) {
             Box(Modifier.matchParentSize().graphicsLayer { alpha = ringAlpha }) {
                 when {
-                    state is PadState.Off || pending -> Unit
+                    state is PadState.Off || state is PadState.Music || pending -> Unit
                     covered -> TvMiniArrows(lit)
                     else -> { TvArrows(lit); TvOkRing(lit == "KEY_ENTER") }
                 }
@@ -1531,7 +1558,7 @@ private fun androidx.compose.foundation.layout.BoxScope.TubeLight(off: Boolean, 
 // ---------------------------------------------------------------------------- buttons
 
 @Composable
-private fun Controls(hub: DeviceHub, size: Dp, arrive: List<Modifier> = emptyList()) {
+internal fun Controls(hub: DeviceHub, size: Dp, arrive: List<Modifier> = emptyList(), music: app.tvremote.core.sonos.SonosMusic? = null) {
     fun at(i: Int) = arrive.getOrElse(i) { Modifier }
     val sonosMuted by hub.sonos.muted.collectAsState()
     val activeId by hub.activeTvId.collectAsState()
@@ -1541,16 +1568,22 @@ private fun Controls(hub: DeviceHub, size: Dp, arrive: List<Modifier> = emptyLis
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             Box(at(0)) {
-                RemoteButton(AppIcons.ArrowBackIos, "Back", size = size, onLongClick = { hub.press(AtvButton.HOME) }) {
+                if (music != null) SkipSong(forward = false, music, size) { hub.musicSkip(false) }
+                else RemoteButton(AppIcons.ArrowBackIos, "Back", size = size, onLongClick = { hub.press(AtvButton.HOME) }) {
                     hub.press(AtvButton.MENU)
                 }
             }
-            Box(at(2)) { PlayPauseButton(size, hub) { hub.playPause() } }
+            Box(at(2)) {
+                if (music != null) RemoteButtonContent(if (music.paused) "Play" else "Pause", size, onClick = { hub.musicToggle() }) {
+                    PlayPauseGlyph(music.paused, 25.dp, Palette.Text)
+                } else PlayPauseButton(size, hub) { hub.playPause() }
+            }
         }
         Spacer(Modifier.width(gap + 6.dp))
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             Box(at(1)) {
-                RemoteButton(AppIcons.Tv, "Home", size = size, onLongClick = { hub.longPress(AtvButton.HOME) }) {
+                if (music != null) SkipSong(forward = true, music, size) { hub.musicSkip(true) }
+                else RemoteButton(AppIcons.Tv, "Home", size = size, onLongClick = { hub.longPress(AtvButton.HOME) }) {
                     hub.press(AtvButton.HOME)
                 }
             }
