@@ -131,6 +131,8 @@ fun WordText(
     textAlign: androidx.compose.ui.text.style.TextAlign? = null,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
+    /** How far a word may shrink to stay whole, as a share of its size at normal text size. */
+    least: Float = 0.9f,
 ) {
     val shown = remember(text) { wrapAtHyphens(text) }
     val base0 = style.merge(TextStyle(fontWeight = fontWeight, textAlign = textAlign ?: androidx.compose.ui.text.style.TextAlign.Unspecified))
@@ -150,7 +152,7 @@ fun WordText(
                 shown, s, maxLines = maxLines, overflow = overflow,
                 constraints = androidx.compose.ui.unit.Constraints(maxWidth = max),
             ).breaksWord(shown)
-            val floor = minOf(0.7f, 0.9f / density.fontScale.coerceAtLeast(1f))
+            val floor = minOf(0.7f, least / density.fontScale.coerceAtLeast(1f))
             var scale = 1f
             while (scale >= floor) { if (whole(at(scale))) return@remember at(scale); scale -= 0.04f }
             // Even the floor can't hold the word whole: a proper hyphen beats a bare cut.
