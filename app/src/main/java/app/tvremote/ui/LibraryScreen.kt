@@ -366,7 +366,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
             // The sections you play from or look ahead with: a swipe row each, with a count and,
             // past three titles, See all (the whole section as a grid).
             // Each section's poster carries its own light (ListLights.kt).
-            // Continue watching: how much of the show is behind you, as a glowing line under the poster.
+            // Continue watching: how much of the show is behind you, as a glowing ring around the poster.
             val readyCard: @Composable (SavedTitle, Modifier) -> Unit = readyCard@{ t, m ->
                 val s = st(t) ?: return@readyCard
                 val ep = s.nextUp ?: return@readyCard
@@ -375,7 +375,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     t.poster, t.title, ListLight.Progress(showProgress(s)), modifier = m,
                     left = ep.code, right = "${s.unwatched.size} left", rightShort = "${s.unwatched.size}", rightSays = "${s.unwatched.size} left", pair = true,
                     // You're behind, so the backlog wins: the caption has the count, and the next
-                    // airing sits at the end of the progress line. The countdown is for caught-up shows.
+                    // airing sits in the ring's break. The countdown is for caught-up shows.
                     next = date?.let(::newOn), nextShort = date?.let(::dayNameShort),
                     apps = showApps(s, ep),
                     onClick = { onOpen(t.toRef()) },
@@ -427,8 +427,8 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     onClick = { onOpen(t.toRef()) },
                 )
             }
-            // Coming up: show premieres and movies on their way, by date, each with a ring that
-            // closes on the day. New shows with no date at all wait at the end, their ring unlit.
+            // Coming up: show premieres and movies on their way, by date, light climbing
+            // from behind each as its day nears. New shows with no date at all wait at the end, in the dark.
             val noDate = if (showShows) notOut else emptyList()
             val comingCard: @Composable (SavedTitle, Modifier) -> Unit = comingCard@{ t, m ->
                 val c = coming(t)
@@ -437,9 +437,9 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 val left = date?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) }
                 val brandNew = t.isSeries && s?.released == false
                 LitCard(
-                    t.poster, t.title, ListLight.Ring(left?.let(::ringClosed) ?: 0f), modifier = m,
+                    t.poster, t.title, ListLight.Sunrise(left?.let(::sunAt) ?: 0f), modifier = m,
                     left = date?.let(::shortDate) ?: "Date TBA", pair = true,
-                    // The ring already shows how close it is, so a brand new show says that instead of the days.
+                    // The light already shows how close it is, so a brand new show says that instead of the days.
                     right = if (brandNew) "New show" else left?.let(::daysLeft), rightShort = if (brandNew) "New" else null,
                     apps = if (t.isSeries) (if (s != null) withYttv(showApps(s, s.upcoming), s.upcoming?.tvChannel, yttv) else emptyList())
                         else withYttv(listOfNotNull(c?.option), c?.tvChannel, yttv),
@@ -908,7 +908,7 @@ private fun LibrarySkeleton(hub: DeviceHub) {
             val stripCard = stripCardWidth(w)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 HeaderSkeleton(130.dp)
-                StripSkeleton(w, stripCard) { TubeSkeleton() }
+                StripSkeleton(w, stripCard, ring = true)
                 HeaderSkeleton(90.dp)
                 Box(Modifier.height(weekHeadHeight() - 12.dp), contentAlignment = Alignment.CenterStart) { SkeletonLines(DayWords, Modifier.width(64.dp)) }
                 StripSkeleton(w, stripCard, pair = false)
@@ -920,17 +920,10 @@ private fun LibrarySkeleton(hub: DeviceHub) {
 }
 
 @Composable
-private fun StripSkeleton(pageWidth: androidx.compose.ui.unit.Dp, card: androidx.compose.ui.unit.Dp, pair: Boolean = true, under: (@Composable () -> Unit)? = null) {
+private fun StripSkeleton(pageWidth: androidx.compose.ui.unit.Dp, card: androidx.compose.ui.unit.Dp, pair: Boolean = true, ring: Boolean = false) {
     Row(Modifier.requiredWidth(pageWidth + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
-        repeat(4) { CardSkeleton(Modifier.width(card), pair, under) }
+        repeat(4) { CardSkeleton(Modifier.width(card), pair, ring) }
     }
-}
-
-/** The line under a Continue watching poster, before it's lit. */
-@Composable
-private fun TubeSkeleton() {
-    Spacer(Modifier.height(TubeGap))
-    Box(Modifier.fillMaxWidth().height(TubeRowHeight() + 2.dp), contentAlignment = Alignment.CenterStart) { Box(Modifier.fillMaxWidth().height(LineHeight).skeleton(Corners.Pill)) }
 }
 
 /** A section [Header]'s skeleton: its accent bar and a title line, with the same room around it. */
@@ -943,12 +936,13 @@ private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
     }
 }
 
-/** A [LitCard]'s skeleton: the poster, the progress line's row where there's one, and the one line of words. */
+/** A [LitCard]'s skeleton: the poster (with its [ring]'s room around it) and the one line of words. */
 @Composable
-private fun CardSkeleton(modifier: Modifier, pair: Boolean, under: (@Composable () -> Unit)?) {
+private fun CardSkeleton(modifier: Modifier, pair: Boolean, ring: Boolean) {
     Column(modifier) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
-        if (under != null) under() else Spacer(Modifier.height(PosterLineGap))
+        val around = if (ring) Modifier.padding(RingRoom, RingRoom, RingRoom, ringDateHeight()) else Modifier
+        Box(around.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
+        Spacer(Modifier.height(if (ring) RingBottomGap else PosterLineGap))
         PosterLineSkeleton(pair)
     }
 }

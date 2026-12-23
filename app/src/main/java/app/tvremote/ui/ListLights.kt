@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
@@ -49,15 +50,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SweepGradientShader
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -68,19 +69,22 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.tvremote.core.search.WatchOption
-import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.min
 import kotlin.random.Random
+import kotlinx.coroutines.delay
 
 /*
  * My List's lights. Every section keeps its plain posters and adds one small light that says what
  * the section is about, in the poster's own color:
  *
- *  - Continue watching: a glowing line under the poster, as long as how far you are, with the next
- *    episode's date at its end when there's one on the way.
+ *  - Continue watching: a ring around the poster that fills as you watch and fades out at both
+ *    ends, with the next episode's date in a break at its bottom when there's one on the way.
  *  - This week: a line of light over the day you're looking at (WeekRow.kt).
  *  - Start watching: still in its wrap, which catches the light as the page moves.
  *  - Shuffles: a light that can't sit still between a mix's shows (MixMaker.kt).
- *  - Coming up: a ring around the poster that closes on the day it's out.
+ *  - Coming up: sunrise. Light climbs from behind the poster, and is all around it on the day.
  *  - Caught up & watched: lights off.
  *  - In theaters: in the projector's beam.
  *
@@ -96,13 +100,13 @@ internal sealed interface ListLight {
     class Day(val amount: () -> Float) : ListLight
     /** Still wrapped. */
     data object Wrap : ListLight
-    /** Closes as the date nears: [closed] of the way around. */
-    class Ring(val closed: Float) : ListLight
+    /** Coming up behind the poster: [near] is 0 for no date yet, 1 on the day. */
+    class Sunrise(val near: Float) : ListLight
     data object None : ListLight
 }
 
-/** How much of a Coming up ring is lit [days] before the date: a sliver at 80 days or more, closed on the day. */
-internal fun ringClosed(days: Long): Float = (1f - days / 80f).coerceIn(0.03f, 1f)
+/** How far up a Coming up title's sun is [days] before the date: barely at 80 days or more, all the way on the day. */
+internal fun sunAt(days: Long): Float = (1f - days / 80f).coerceIn(0.03f, 1f)
 
 /** "14 days", "1 day", and past three months "5 mo", so it always fits beside the date. */
 internal fun daysLeft(days: Long): String = when {
@@ -124,7 +128,7 @@ internal fun LitCard(
     leftShort: String = left, rightShort: String? = null,
     /** What [right] means, for a screen reader, when the word alone doesn't say. */
     rightSays: String? = null,
-    /** When the next episode is out, at the end of the progress line ("Mon"), and its shorter form. */
+    /** When the next episode is out, in the break at the ring's bottom ("Mon"), and its shorter form. */
     next: String? = null, nextShort: String? = null,
     apps: List<WatchOption> = emptyList(),
     paid: Boolean = false,
@@ -135,31 +139,31 @@ internal fun LitCard(
     val focus = if (light is ListLight.Day) Modifier.graphicsLayer { alpha = 0.5f + 0.5f * light.amount() } else Modifier
     Column(modifier.then(focus).clickable(onClick = onClick)) {
         val lit = when (light) {
-            is ListLight.Progress -> Modifier.glowUnder { color }
-            is ListLight.Ring -> Modifier.closingRing(light.closed) { color }.padding(RingRoom)
+            is ListLight.Sunrise -> Modifier.sunrise(light.near) { color }
             else -> Modifier
         }
-        Box(Modifier.fillMaxWidth().then(lit)) {
+        // The ring's bottom runs through the middle of a line of words, so the date can sit in it, off the art.
+        // Every card has that line, so the posters and captions of a row stay level.
+        val dateLine = if (light is ListLight.Progress) lineHeightOf(NextWords) else 0.dp
+        var broken by remember(next) { mutableStateOf(0) }
+        Box(if (light is ListLight.Progress) Modifier.fillMaxWidth().progressRing(light.at, dateLine / 2, if (next != null) broken else 0) { color }.padding(RingRoom, RingRoom, RingRoom, dateLine) else Modifier.fillMaxWidth().then(lit)) {
             // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
             Box(
                 Modifier.fillMaxWidth().aspectRatio(2f / 3f).pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh)
-                    .then(if (light == ListLight.Wrap) Modifier.wrapSheen() else Modifier).testTag("art"),
+                    .then(when (light) {
+                        ListLight.Wrap -> Modifier.wrapSheen()
+                        is ListLight.Sunrise -> Modifier.beforeDawn(light.near)
+                        else -> Modifier
+                    }).testTag("art"),
             ) { PosterArt(poster, title, Modifier.fillMaxSize().then(if (light is ListLight.Day) Modifier.dayWash({ color }, light.amount) else Modifier)) }
-        }
-        if (light is ListLight.Progress) {
-            Spacer(Modifier.height(TubeGap))
-            // Every card keeps the date's height, so the lines and captions of a row stay level.
-            Row(Modifier.fillMaxWidth().height(lineHeightOf(NextWords)), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f).height(LineHeight).progressTube(light.at) { color })
-                if (next != null) BoxWithConstraints(Modifier.padding(start = 6.dp)) {
-                    FitText(
-                        next, Modifier.widthIn(max = this@BoxWithConstraints.maxWidth * 0.62f).semantics { contentDescription = "Next episode $next" },
-                        style = NextWords, color = Palette.Text.copy(alpha = 0.8f), shorter = nextShort,
-                    )
-                }
+            if (light is ListLight.Progress && next != null) BoxWithConstraints(Modifier.align(Alignment.BottomCenter).offset(y = dateLine)) {
+                FitText(
+                    next, Modifier.widthIn(max = maxWidth * 0.8f).onSizeChanged { broken = it.width }.semantics { contentDescription = "Next episode $next" },
+                    style = NextWords, color = Palette.Text.copy(alpha = 0.85f), shorter = nextShort,
+                )
             }
-            Spacer(Modifier.height(2.dp))
-        } else Spacer(Modifier.height(PosterLineGap))
+        }
+        Spacer(Modifier.height(if (light is ListLight.Progress) RingBottomGap else PosterLineGap))
         PosterLine(
             left, short = leftShort, more = right, moreShort = rightShort, pair = pair, moreSays = rightSays,
             apps = apps, paidKnown = paid, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null,
@@ -167,20 +171,20 @@ internal fun LitCard(
     }
 }
 
-private val NextWords = CaptionStrong.copy(fontSize = 11.sp, lineHeight = 13.sp)
+private val NextWords = CaptionStrong.copy(fontSize = 10.5.sp, lineHeight = 13.sp)
 
 // ------------------------------------------------------------------------- the lights
 
-/** The progress line's row before it's in, as tall as the real one. */
+/** How tall the line with the ring's bottom and the next date is. */
 @Composable
-internal fun TubeRowHeight() = lineHeightOf(NextWords)
+internal fun ringDateHeight() = lineHeightOf(NextWords)
 
 /** How thick every line of light is. */
 internal val LineHeight = 4.dp
-internal val TubeGap = 5.dp
 
 /** Room for the ring between the card's edge and its poster. */
-private val RingRoom = 5.dp
+internal val RingRoom = 5.dp
+internal val RingBottomGap = 4.dp
 
 /** The lit part of a line, in a poster's [color]. */
 internal fun litLine(color: Color) = lerp(color, Color.White, 0.22f)
@@ -202,22 +206,6 @@ internal fun DrawScope.glowLine(paint: Brush, from: Float, to: Float, y: Float, 
     drawRoundRect(Color.White.copy(alpha = 0.38f * lit), Offset(from + 1.dp.toPx(), y - h / 6), Size((to - from - 2.dp.toPx()).coerceAtLeast(0f), h / 3), CornerRadius(h / 6))
 }
 
-private fun Modifier.progressTube(at: Float, color: () -> Color) = drawBehind {
-    drawRoundRect(Color.White.copy(alpha = 0.12f), cornerRadius = CornerRadius(size.height / 2))
-    // You've started it and there's some left, so it's never quite empty and never quite full.
-    glowLine(SolidColor(litLine(color())), 0f, size.width * at.coerceIn(0.06f, 0.94f), size.height / 2)
-}
-
-/** A soft pool of the poster's color under it. */
-private fun Modifier.glowUnder(color: () -> Color) = drawBehind {
-    val c = color()
-    val middle = Offset(size.width / 2, size.height)
-    withTransform({ scale(1f, 0.22f, middle) }) {
-        val r = size.width * 0.6f
-        drawCircle(Brush.radialGradient(0.45f to c.copy(alpha = 0.5f), 1f to c.copy(alpha = 0f), center = middle, radius = r), r, middle)
-    }
-}
-
 /** Light falling on the poster from the line above it. */
 private fun Modifier.dayWash(color: () -> Color, amount: () -> Float) = drawWithContent {
     drawContent()
@@ -230,13 +218,28 @@ private fun Modifier.dayWash(color: () -> Color, amount: () -> Float) = drawWith
     )
 }
 
-/** The poster's edge as a track, lit clockwise from the top center: [closed] of the way around. */
-private fun Modifier.closingRing(closed: Float, color: () -> Color) = drawWithCache {
+/** How much of the way around each end of the ring takes to fade. */
+private const val RING_FADE = 0.13f
+
+/** 0 to 1, starting and ending gently. */
+private fun ease(x: Float): Float = x.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+
+/** How lit a ring filled to [at] is, [f] of the way around: it comes on gently from the top and fades out toward [at]. */
+internal fun ringLight(at: Float, f: Float): Float {
+    val fade = min(RING_FADE, at * 0.45f)
+    return min(ease(f / fade), ease((at - f) / fade))
+}
+
+/**
+ * The ring around a poster as a track, lit clockwise from the top center for [at] of the way, its
+ * bottom [low] above this box's bottom edge, with a break [gap] pixels wide there for the date.
+ */
+private fun Modifier.progressRing(at: Float, low: Dp, gap: Int, color: () -> Color) = drawWithCache {
     val line = 3.dp.toPx()
-    val edge = Rect(Offset.Zero, size).deflate(line / 2)
+    val edge = Rect(line / 2, line / 2, size.width - line / 2, size.height - low.toPx())
     val r = Corners.Control.topStart.toPx(size, this) + RingRoom.toPx() - line / 2
     fun corner(x: Float, y: Float) = Rect(x, y, x + 2 * r, y + 2 * r)
-    val whole = Path().apply {
+    val ring = Path().apply {
         moveTo(edge.center.x, edge.top)
         arcTo(corner(edge.right - 2 * r, edge.top), -90f, 90f, false)
         arcTo(corner(edge.right - 2 * r, edge.bottom - 2 * r), 0f, 90f, false)
@@ -244,13 +247,58 @@ private fun Modifier.closingRing(closed: Float, color: () -> Color) = drawWithCa
         arcTo(corner(edge.left, edge.top), 180f, 90f, false)
         close()
     }
-    val lit = if (closed >= 1f) whole else Path().also { PathMeasure().apply { setPath(whole, false) }.let { m -> m.getSegment(0f, m.length * closed, it) } }
-    onDrawBehind {
-        drawPath(whole, Color.White.copy(alpha = 0.13f), style = Stroke(line))
-        val c = litLine(color())
-        for ((reach, strength) in Halo) drawPath(lit, c.copy(alpha = strength), style = Stroke(line + reach.dp.toPx() * 0.7f, cap = StrokeCap.Round))
-        drawPath(lit, c, style = Stroke(line, cap = StrokeCap.Round))
+    val measure = PathMeasure().apply { setPath(ring, false) }
+    val shown = at.coerceIn(0.08f, 0.96f)
+    // Light by the angle from the middle: a point every 1/200 of the way around.
+    val steps = 200
+    val half = if (gap > 0) gap / 2f + 3.dp.toPx() else 0f
+    val angles = FloatArray(steps + 1)
+    val open = FloatArray(steps + 1)
+    for (n in 0..steps) {
+        val p = measure.getPosition(measure.length * n / steps)
+        angles[n] = when (n) { 0 -> 0f; steps -> 1f; else -> ((Math.toDegrees(atan2(p.x - edge.center.x, edge.center.y - p.y).toDouble()) + 360) % 360 / 360).toFloat() }
+        open[n] = if (half == 0f || p.y < edge.bottom - 1f) 1f else ease((abs(p.x - edge.center.x) - half) / 5.dp.toPx())
     }
+    fun around(c: Color, alpha: (Int) -> Float) = ShaderBrush(
+        SweepGradientShader(edge.center, List(steps + 1) { c.copy(alpha = alpha(it) * open[it]) }, angles.toList())
+            // A sweep starts at the right; the ring starts at the top.
+            .apply { setLocalMatrix(android.graphics.Matrix().apply { setRotate(-90f, edge.center.x, edge.center.y) }) },
+    )
+    val track = around(Color.White) { 0.13f }
+    val lit = around(litLine(color())) { ringLight(shown, it / steps.toFloat()) }
+    onDrawBehind {
+        drawPath(ring, track, style = Stroke(line))
+        for ((reach, strength) in Halo) drawPath(ring, lit, alpha = strength, style = Stroke(line + reach.dp.toPx() * 0.7f))
+        drawPath(ring, lit, style = Stroke(line))
+    }
+}
+
+/** Where a sun [near] its day has come to on a poster [height] tall: below the first it's all light, above the second none. */
+private fun skyline(near: Float, height: Float): Pair<Float, Float> {
+    val up = near * 1.22f - 0.12f
+    return height * (1f - (up - 0.08f)) to height * (1f - (up + 0.26f))
+}
+
+/** Light climbing from behind the poster, from its bottom edge to all the way around on the day. */
+private fun Modifier.sunrise(near: Float, color: () -> Color) = drawWithCache {
+    val c = litLine(color())
+    val (all, none) = skyline(near, size.height)
+    val sky = Brush.verticalGradient(listOf(c.copy(alpha = 0f), c.copy(alpha = 0.5f), c), startY = none, endY = all)
+    val r = Corners.Control.topStart.toPx(size, this)
+    onDrawBehind {
+        if (near <= 0f) return@onDrawBehind
+        fun glow(out: Float, strength: Float) = drawRoundRect(sky, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(r + out), alpha = strength)
+        // It stops short of the next poster in the row.
+        for ((reach, strength) in Halo) glow(reach.dp.toPx() * 0.4f, strength * 2.4f)
+        glow(1.dp.toPx(), 0.6f)
+    }
+}
+
+/** The part of a poster the sun hasn't reached is still in the half dark, but always readable. */
+private fun Modifier.beforeDawn(near: Float) = drawWithCache {
+    val (all, none) = skyline(near, size.height)
+    val dark = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.45f), Color.Black.copy(alpha = 0f)), startY = none, endY = all)
+    onDrawWithContent { drawContent(); drawRect(dark) }
 }
 
 /**
