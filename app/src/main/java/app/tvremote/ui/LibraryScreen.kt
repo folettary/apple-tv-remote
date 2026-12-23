@@ -365,13 +365,13 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
             // The sections you play from or look ahead with: a swipe row each, with a count and,
             // past three titles, See all (the whole section as a grid).
             // Each section's poster carries its own light (ListLights.kt).
-            // Continue watching: how far into the season you are, as a glowing line under the poster.
+            // Continue watching: how much of the show is behind you, as a glowing line under the poster.
             val readyCard: @Composable (SavedTitle, Modifier) -> Unit = readyCard@{ t, m ->
                 val s = st(t) ?: return@readyCard
                 val ep = s.nextUp ?: return@readyCard
                 val date = s.nextDate?.takeIf { stillAiring(s) }
                 LitCard(
-                    t.poster, t.title, ListLight.Progress(seasonProgress(s, ep) ?: 0f), modifier = m,
+                    t.poster, t.title, ListLight.Progress(showProgress(s)), modifier = m,
                     left = ep.code, right = "${s.unwatched.size} left", pair = true,
                     // You're behind, so the backlog wins: the caption has the count, and the next
                     // airing is a flag on the poster. The countdown is for caught-up shows.
@@ -672,13 +672,11 @@ private fun newOn(d: LocalDate): String {
     }
 }
 
-/** How far into [ep]'s season you are, for the thin bar on the poster; null at the very start. */
-private fun seasonProgress(s: SeriesStatus, ep: app.tvremote.devices.EpisodeItem): Float? {
-    val total = s.episodes.count { it.season == ep.season }
-    val done = s.episodes.count { it.season == ep.season && it.number < ep.number }
-    return if (total == 0 || done == 0) null else done.toFloat() / total
-}
-
+/**
+ * How much of what's out you're done with, 0 to 1: the other side of "6 left". It counts the whole
+ * show, not the season, so it doesn't start over at each new season's first episode.
+ */
+internal fun showProgress(s: SeriesStatus): Float = if (s.airedCount == 0) 0f else 1f - s.unwatched.size.toFloat() / s.airedCount
 
 @Composable
 private fun Header(text: String, quiet: Boolean = false, count: Int? = null, onMore: (() -> Unit)? = null) {
