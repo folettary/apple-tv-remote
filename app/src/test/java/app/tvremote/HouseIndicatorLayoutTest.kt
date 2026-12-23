@@ -44,7 +44,8 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 abstract class HouseIndicatorLayoutBase {
-    @get:Rule val compose = androidx.compose.ui.test.junit4.createAndroidComposeRule<androidx.activity.ComponentActivity>()
+    @get:Rule(order = 0) val uiThread = UiThreadRule()
+    @get:Rule(order = 1) val compose = androidx.compose.ui.test.junit4.createAndroidComposeRule<androidx.activity.ComponentActivity>()
     private val app get() = ApplicationProvider.getApplicationContext<TvRemoteApp>()
     abstract val tag: String
 
