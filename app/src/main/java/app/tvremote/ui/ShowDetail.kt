@@ -178,6 +178,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     var upcoming by remember(ref.id) {
         mutableStateOf((knownMovie as? DeviceHub.Availability.Coming)?.let { it.copy(option = it.option ?: ref.options.firstOrNull { o -> o.included }) })
     }
+    // A movie that's only in theaters: the day it opened there.
+    var openedOn by remember(ref.id) { mutableStateOf(savedTitle?.theatersSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() }) }
     // The shared title record: poster and description for shows and movies alike. Null until
     // answered; done once answered (a title TMDB doesn't own answers at once with nothing).
     val knownInfo = remember(ref.id) { hub.knownTitleInfo(ref.id) }
@@ -202,6 +204,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             // Same answer as Soon, search and My List (free): watchable now, or when and where.
             val a = runCatching { hub.availability(ref.id, ref.imdbId) }.getOrNull()
             if (a is DeviceHub.Availability.Streaming) movieOptions = if (ref.options.isEmpty()) a.options else ref.options
+            if (a == DeviceHub.Availability.Unavailable) runCatching { hub.inTheatersSince(ref.id) }.getOrNull()?.let { openedOn = it.firstOrNull() }
+            else if (a != null) openedOn = null
             // Couldn't ask (null): what was known stays.
             if (a != null && a !is DeviceHub.Availability.Coming) upcoming = null
             // Not out yet: no Play buttons, just when and where (the app it's coming to, if known).
@@ -467,7 +471,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     reveal, order = 2, ready = movieDone, modifier = Modifier.testTag("section:play"),
                     skeleton = { BigPictureSkeleton(MoviePicture) },
                 ) {
-                    MovieWatch(hub, movieOptions, coming, ref.title, info?.minutes, picture, light)
+                    MovieWatch(hub, movieOptions, coming, openedOn, ref.title, info?.minutes, picture, light)
                 }
             }
             // Movies track "watched" like episodes do: a ticket you tear (Ticket.kt). It unfolds when
@@ -649,15 +653,19 @@ fun SaveButton(saved: Boolean, onClick: () -> Unit) {
 
 /**
  * A movie's ways to watch: its picture with what you can do right now, and a ticket for each app that
- * sells it. Not out yet ([coming]): its day, with any way to pay for it until then under that.
+ * sells it. Not out yet ([coming]): its day, with any way to pay for it until then under that. Only in
+ * theaters: since when ([openedOn]).
  */
 @Composable
-private fun MovieWatch(hub: DeviceHub, options: List<WatchOption>, coming: DeviceHub.Availability.Coming?, title: String, minutes: Int?, picture: String?, light: androidx.compose.ui.graphics.Color) {
+private fun MovieWatch(hub: DeviceHub, options: List<WatchOption>, coming: DeviceHub.Availability.Coming?, openedOn: LocalDate?, title: String, minutes: Int?, picture: String?, light: androidx.compose.ui.graphics.Color) {
     hub.prefs.changes.collectAsState().value
     val shown = shownOptions(rememberPriced(hub, options), hub.prefs.hidePaidWhenMine)
     fun pick(opt: WatchOption) = Guard.play(hub, "Play $title", hub.launchPoster(title)) { hub.watch(opt, title) }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (coming != null) ComingMovie(coming, minutes, picture, light) else MoviePictureCard(shown, minutes, picture, light) { pick(it) }
+        if (coming?.theaters == true) TheatersPicture(coming.date, minutes, picture)
+        else if (coming != null) ComingMovie(coming, minutes, picture, light)
+        else if (openedOn != null && options.isEmpty()) TheatersPicture(openedOn, minutes, picture)
+        else MoviePictureCard(shown, minutes, picture, light) { pick(it) }
         // On the way to an app, and already out some other way.
         val mine = if (coming != null) shown.filter { it.included } else emptyList()
         val paid = shown.filterNot { it.included }

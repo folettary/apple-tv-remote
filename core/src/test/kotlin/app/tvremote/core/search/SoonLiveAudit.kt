@@ -54,6 +54,27 @@ class SoonLiveAudit {
         assertTrue(offenders.isEmpty(), "Soon lists titles that are already out:\n" + offenders.joinToString("\n"))
     }
 
+    /** Movies opening in theaters: a good handful of them, each with a day to come and nothing out at home. */
+    @Test
+    fun theatersSoonHasDates() = runBlocking {
+        val token = System.getenv("TMDB_TOKEN")?.takeIf { it.isNotBlank() } ?: return@runBlocking
+        val t = Tmdb(token)
+        val today = LocalDate.now()
+        val out = StringBuilder()
+        var shown = 0
+        for (item in t.discoverTheatersSoon(emptyList(), 1) + t.discoverTheatersSoon(emptyList(), 2)) {
+            val opens = t.opensInTheaters(item.id, today)
+            val home = t.upcoming(item, today)
+            val providers = t.providers("movie/${item.id}").map { it.first.name }
+            if (opens != null && providers.isEmpty()) shown++
+            out.appendLine("THEATERS ${item.title} opens=$opens home=${home?.date} (${home?.note}) providers=$providers popularity=${item.popularity}")
+            assertTrue(opens == null || opens.isAfter(today), "${item.title} opens $opens")
+        }
+        println(out)
+        java.io.File(System.getProperty("user.dir"), "build/soon-audit-theaters.txt").apply { parentFile.mkdirs() }.writeText(out.toString())
+        assertTrue(shown >= 5, "only $shown movies opening in theaters:\n$out")
+    }
+
     @Test
     fun printSeasonsForSpotChecks() = runBlocking {
         val token = System.getenv("TMDB_TOKEN")?.takeIf { it.isNotBlank() } ?: return@runBlocking

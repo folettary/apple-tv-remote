@@ -114,6 +114,25 @@ class TmdbTest {
     }
 
     @Test
+    fun opensInTheatersOnlyWhenItsNew() {
+        val today = java.time.LocalDate.parse("2026-12-23")
+        val opens = java.time.LocalDate.parse("2027-01-15")
+        fun at(type: Int, d: String) = TmdbReleaseDate(type, "${d}T00:00:00.000Z")
+        assertEquals(opens, Tmdb.theatricalOpening(listOf(at(1, "2026-12-14"), at(3, "2027-01-15")), today))
+        // A few theaters first, everywhere later: the day it's everywhere, before and after those few have it.
+        assertEquals(opens, Tmdb.theatricalOpening(listOf(at(2, "2026-12-18"), at(3, "2027-01-15")), today))
+        assertEquals(opens, Tmdb.theatricalOpening(listOf(at(2, "2026-12-25"), at(3, "2027-01-15")), today))
+        // Only ever in a few.
+        assertEquals(opens, Tmdb.theatricalOpening(listOf(at(2, "2027-01-15")), today))
+        assertNull(Tmdb.theatricalOpening(listOf(at(2, "2026-12-18")), today))
+        // Open since today, back in theaters after years, or already out at home.
+        assertNull(Tmdb.theatricalOpening(listOf(at(3, "2026-12-23")), today))
+        assertNull(Tmdb.theatricalOpening(listOf(at(3, "1999-03-31"), at(3, "2027-01-15")), today))
+        assertNull(Tmdb.theatricalOpening(listOf(at(2, "1999-03-31"), at(3, "2027-01-15")), today))
+        assertNull(Tmdb.theatricalOpening(listOf(at(4, "2026-12-01"), at(3, "2027-01-15")), today))
+    }
+
+    @Test
     fun theatricalMovieWithNoAppComesToRentOrBuy() {
         val today = java.time.LocalDate.parse("2026-12-14")
         val digger = listOf(TmdbReleaseDate(3, "2026-10-02T00:00:00.000Z"), TmdbReleaseDate(4, "2026-12-29T00:00:00.000Z"))

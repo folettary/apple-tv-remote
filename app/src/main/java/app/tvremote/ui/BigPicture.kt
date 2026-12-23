@@ -101,10 +101,11 @@ private val PictureDim = Color(0xFFD6D6DC)
 /**
  * The picture, edge to edge, with [content] at its foot. It fades in under the description and out
  * under the words, however tall they are. [dawn]: for something still to come, the picture is dimmer
- * and the sun is coming up under it in the poster's color ([light]).
+ * and the sun is coming up under it in the poster's color ([light]). [beam]: for theaters, it's lit
+ * from above instead, by the projector.
  */
 @Composable
-internal fun BigPicture(url: String?, light: Color, modifier: Modifier = Modifier, dawn: Boolean = false, least: Dp = ShowPicture, content: @Composable ColumnScope.() -> Unit) {
+internal fun BigPicture(url: String?, light: Color, modifier: Modifier = Modifier, dawn: Boolean = false, beam: Boolean = false, least: Dp = ShowPicture, content: @Composable ColumnScope.() -> Unit) {
     // Another episode's picture is loaded before it takes over, so there's never a gap between them.
     val context = LocalContext.current
     var shown by remember { mutableStateOf(url) }
@@ -122,11 +123,12 @@ internal fun BigPicture(url: String?, light: Color, modifier: Modifier = Modifie
             },
         ) {
             Crossfade(shown, Modifier.fillMaxSize(), tween(420), label = "bigPicture") { u ->
-                if (u != null) FadeImage(u, null, Modifier.fillMaxSize(), alpha = if (dawn) 0.68f else 1f, alignment = BiasAlignment(0f, -0.35f)) {}
+                if (u != null) FadeImage(u, null, Modifier.fillMaxSize(), alpha = if (dawn || beam) 0.68f else 1f, alignment = BiasAlignment(0f, -0.35f)) {}
             }
         }
         // Behind the words, and with no picture at all: the poster's own light.
-        if (dawn || shown == null) Sunrise(light, Modifier.matchParentSize())
+        if (beam) Glow(ProjectorLight, above = true, Modifier.matchParentSize())
+        else if (dawn || shown == null) Glow(light, above = false, Modifier.matchParentSize())
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(top = PictureHeadroom).onSizeChanged { words = it.height }.padding(horizontal = Side),
             content = content,
@@ -134,13 +136,14 @@ internal fun BigPicture(url: String?, light: Color, modifier: Modifier = Modifie
     }
 }
 
-/** The sun coming up at the picture's foot. It ends softly, with no edge against the page. */
+/** The sun coming up at the picture's foot, or a projector's light from [above]. It ends softly, with no edge against the page. */
 @Composable
-private fun Sunrise(light: Color, modifier: Modifier) = Box(
+private fun Glow(light: Color, above: Boolean, modifier: Modifier) = Box(
     modifier.drawBehind {
-        val c = Offset(size.width / 2, size.height * 0.86f)
+        val c = Offset(size.width / 2, size.height * if (above) 0.1f else 0.86f)
         val r = size.width * 0.62f
-        melted(Brush.verticalGradient(0.72f to Color.Black, 1f to Color.Transparent)) {
+        val mask = if (above) Brush.verticalGradient(0f to Color.Transparent, 0.2f to Color.Black) else Brush.verticalGradient(0.72f to Color.Black, 1f to Color.Transparent)
+        melted(mask) {
             scale(1f, 0.62f, c) {
                 drawCircle(Brush.radialGradient(0f to light.copy(alpha = 0.56f), 0.45f to light.copy(alpha = 0.26f), 1f to light.copy(alpha = 0f), center = c, radius = r), r, c)
             }
@@ -314,6 +317,30 @@ internal fun ComingPicture(head: String, note: String?, wait: String?, app: Watc
         }
     }
 }
+
+/**
+ * A movie on its way to theaters, or only in theaters: that day ([opens]), lit from above like its
+ * poster in My List, and under it that there's no day to watch it at home yet.
+ */
+@Composable
+internal fun TheatersPicture(opens: LocalDate, minutes: Int?, picture: String?, today: LocalDate = LocalDate.now()) {
+    val days = ChronoUnit.DAYS.between(today, opens)
+    BigPicture(picture, ProjectorLight, beam = true, least = MoviePicture) {
+        PictureHead(if (days > 0) "In theaters ${dayAfterWord(opens, today)}" else "In theaters now")
+        val since = if (days > 1) "In $days days" else if (days == 1L) friendlyDay(opens) else if (days == 0L) "Opened today" else "Since ${friendlyDate(opens)}"
+        PictureNote(listOfNotNull(since, minutes?.takeIf { it > 0 }?.let(::minutesText)).joinToString(" · "), Modifier.padding(top = 4.dp))
+        Row(Modifier.padding(top = 12.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(AppIcons.Home, null, tint = PictureDim, modifier = Modifier.size(26.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("At home", style = MaterialTheme.typography.titleSmall.onPicture(), fontWeight = FontWeight.SemiBold)
+                PictureNote("No date announced yet", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+private fun friendlyDay(d: LocalDate) = d.format(longDay)
 
 // ---------------------------------------------------------------- tickets
 

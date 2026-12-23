@@ -29,6 +29,7 @@ private const val NAME_AND_SEASON_FITS = 10
  */
 internal fun posterCaption(hit: SearchHit, facts: CardFacts.Entry?, pay: PayWay, today: LocalDate = LocalDate.now()): PosterCaption {
     val show = hit.show
+    if (hit.theaters) return PosterCaption("Theaters")
     when (pay) {
         PayWay.RENT -> return PosterCaption("Rent now", "Rent", gold = true)
         PayWay.BUY -> return PosterCaption("Buy now", "Buy", gold = true)
@@ -76,7 +77,7 @@ internal fun HitLine(hub: DeviceHub, hit: SearchHit, inList: Boolean) {
     // What's looked up a moment later fades in, instead of the words jumping.
     Crossfade(posterCaption(hit, facts, pay) to (pay == PayWay.OTHER), animationSpec = tween(220), label = "caption") { (says, coin) ->
         PosterLine(
-            says.words, short = says.short, gold = says.gold, apps = hit.included, inList = inList,
+            says.words, short = says.short, gold = says.gold, apps = hit.included, inList = inList, theaters = hit.theaters,
             paidKnown = coin, paid = if (coin) ({ PaidStamp(inFoot = true) }) else null,
         )
     }

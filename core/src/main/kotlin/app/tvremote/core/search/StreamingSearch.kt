@@ -187,9 +187,10 @@ data class WatchOption(
 /**
  * [season]: on Coming soon, the new season of a running series that premieres on [releaseDate]
  * (null for a brand-new show or a movie). [pay]: how a movie can be paid for before it's on one of
- * your apps ([PayWay]), when that was already looked up with the list.
+ * your apps ([PayWay]), when that was already looked up with the list. [theaters]: [releaseDate] is the
+ * day it opens in theaters, not a day you can watch it at home.
  */
-data class SearchHit(val show: Show, val options: List<WatchOption>, val releaseDate: String? = null, val season: Int? = null, val pay: PayWay? = null) {
+data class SearchHit(val show: Show, val options: List<WatchOption>, val releaseDate: String? = null, val season: Int? = null, val pay: PayWay? = null, val theaters: Boolean = false) {
     val included: List<WatchOption> get() = options.filter { it.included }
     val other: List<WatchOption> get() = options.filterNot { it.included }
 }

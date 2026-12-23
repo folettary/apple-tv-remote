@@ -131,13 +131,15 @@ class BigPictureTest {
         says("Rent or buy", "Rent", "Buy", "$3.99", "$14.99", "Prime Video", "Apple TV")
         open("coming"); shot("coming")
         says("in 12 days", "On HBO Max", "Until then, to rent or buy", "$5.99")
+        open("theaters"); shot("theaters", 30)
+        says("In 23 days", "At home", "No date announced yet")
         open("nowhere"); shot("nowhere")
         says("Not streaming right now")
     }
 
     @Test fun nothingIsCutOffAtAnyTextSize() {
         val problems = mutableListOf<String>()
-        for (k in listOf("reggie", "snl", "potter", "long", "pay", "coming", "ready")) for (s in listOf(1f, 1.3f, 2f)) {
+        for (k in listOf("reggie", "snl", "potter", "long", "pay", "coming", "ready", "theaters")) for (s in listOf(1f, 1.3f, 2f)) {
             scale.floatValue = s
             open(k)
             if (s > 1f || k == "long") shot("text-$k-$s", 2)
@@ -186,8 +188,8 @@ class BigPictureApp : TvRemoteApp() {
             "movie/ready" to people("d", "Timothée Chalamet" to "Paul Atreides", "Zendaya" to "Chani", "Rebecca Ferguson" to "Jessica", "Javier Bardem" to "Stilgar", "Josh Brolin" to "Gurney Halleck", "Austin Butler" to "Feyd-Rautha", "Florence Pugh" to "Princess Irulan", "Dave Bautista" to "Beast Rabban"),
             "movie/pay" to people("g", "Tom Cruise" to "Digger Rockwell", "Riz Ahmed" to "Ganesh", "John Goodman" to "President", "Sandra Hüller" to "Emma"),
         )
-        val wides = mapOf("tv/snl" to "snbg", "tv/potter" to "hpwide", "movie/ready" to "dbg", "movie/pay" to "gbg", "movie/coming" to "gbg", "tv/over" to "hpwide")
-        val ids = listOf("tv/reggie", "tv/snl", "tv/over", "tv/potter", "tv/long", "movie/ready", "movie/pay", "movie/coming", "movie/nowhere")
+        val wides = mapOf("tv/snl" to "snbg", "tv/potter" to "hpwide", "movie/ready" to "dbg", "movie/pay" to "gbg", "movie/coming" to "gbg", "movie/theaters" to "gbg", "tv/over" to "hpwide")
+        val ids = listOf("tv/reggie", "tv/snl", "tv/over", "tv/potter", "tv/long", "movie/ready", "movie/pay", "movie/coming", "movie/theaters", "movie/nowhere")
         java.io.File(cacheDir, "titles.json").apply { parentFile?.mkdirs() }.writeText(ids.joinToString(",", "{", "}") { id ->
             val about = when (id) {
                 "tv/reggie" -> "A former football star who has fallen from grace sets out to win back his good name, with a filmmaker he isn't sure he can trust following his every step along the way."
@@ -224,13 +226,14 @@ class BigPictureApp : TvRemoteApp() {
         val paid = listOf(on("apple", "rent", "3.99 USD"), on("prime", "rent", "3.99 USD"), on("apple", "buy", "14.99 USD"), on("prime", "buy", "14.99 USD"), on("youtubetv", "addon"))
         lib.pretendMovie("movie/pay", Availability.Streaming(paid))
         lib.pretendMovie("movie/coming", Availability.Coming(today.plusDays(12), on("hbo"), paidNow = listOf(on("apple", "rent", "5.99 USD"))))
+        lib.pretendMovie("movie/theaters", Availability.Coming(today.plusDays(23), null, theaters = true))
         lib.pretendMovie("movie/nowhere", Availability.Unavailable)
     }
 
     companion object {
         val titles = mapOf(
             "reggie" to "The Fall and Rise of Reggie Dinkins", "snl" to "Saturday Night Live", "over" to "Long Over", "potter" to "Harry Potter", "long" to "Long names",
-            "ready" to "Dune: Part Two", "pay" to "Digger", "coming" to "Coming Movie", "nowhere" to "Lost Movie",
+            "ready" to "Dune: Part Two", "pay" to "Digger", "coming" to "Coming Movie", "theaters" to "Theaters Movie", "nowhere" to "Lost Movie",
         )
         private val posters = mapOf("reggie" to "rp", "snl" to "snp", "potter" to "hpc1", "ready" to "dp", "pay" to "gp", "coming" to "bone")
         fun ref(k: String): TitleRef {

@@ -89,19 +89,25 @@ internal data class FilterPicks(
     val hideSaved: Boolean = false,
     /** Coming soon only: titles none of your apps will have. */
     val includePaid: Boolean = false,
+    /** Coming soon only: movies opening in theaters. */
+    val theaters: Boolean = true,
 ) {
     /** The catalog a page asks for: "all", "tv" or "movie". */
     fun typeOn(soon: Boolean): String = if (!soon) type else when (soonKind) { "movie" -> "movie"; "new", "seasons" -> "tv"; else -> "all" }
+
+    /** Whether movies opening in theaters are in Coming soon. Not when only some apps are picked, or only shows. */
+    val showsTheaters: Boolean get() = theaters && theatersFit
+    private val theatersFit get() = apps.isEmpty() && typeOn(true) != "tv"
 
     /** The genre on a page: none when its type has no such genre (there are no Horror shows, only movies). */
     fun genreOn(soon: Boolean): String? = genre?.takeIf { it in genresFor(typeOn(soon)) }
 
     fun changedOn(soon: Boolean): Boolean =
-        genreOn(soon) != null || apps.isNotEmpty() || hideSaved || (if (soon) soonKind != "all" || includePaid else type != "all" || sort != "trending")
+        genreOn(soon) != null || apps.isNotEmpty() || hideSaved || (if (soon) soonKind != "all" || includePaid || !theaters else type != "all" || sort != "trending")
 
     /** Back to everything on this page; the other page keeps what's only its own. */
     fun clearedOn(soon: Boolean): FilterPicks =
-        copy(genre = null, apps = emptyList(), hideSaved = false).let { if (soon) it.copy(soonKind = "all", includePaid = false) else it.copy(type = "all", sort = "trending") }
+        copy(genre = null, apps = emptyList(), hideSaved = false).let { if (soon) it.copy(soonKind = "all", includePaid = false, theaters = true) else it.copy(type = "all", sort = "trending") }
 
     /** What you're looking at, in words: "crime shows", "new seasons", "shows & movies". */
     fun titlesOn(soon: Boolean): String {
@@ -118,8 +124,8 @@ internal data class FilterPicks(
     companion object {
         /** Kept while you're on another tab. */
         val Saver = androidx.compose.runtime.saveable.listSaver<FilterPicks, Any?>(
-            save = { listOf(it.type, it.soonKind, it.sort, it.genre, it.hideSaved, it.includePaid) + it.apps },
-            restore = { FilterPicks(it[0] as String, it[1] as String, it[2] as String, it[3] as String?, it.drop(6).map { a -> a as String }, it[4] as Boolean, it[5] as Boolean) },
+            save = { listOf(it.type, it.soonKind, it.sort, it.genre, it.hideSaved, it.includePaid) + it.apps + it.theaters },
+            restore = { FilterPicks(it[0] as String, it[1] as String, it[2] as String, it[3] as String?, it.drop(6).filterIsInstance<String>(), it[4] as Boolean, it[5] as Boolean, it.getOrNull(6 + it.drop(6).count { a -> a is String }) as? Boolean ?: true) },
         )
     }
 }
@@ -202,11 +208,20 @@ internal fun FilterLine(soon: Boolean, picks: FilterPicks, services: List<Pair<S
             if (!soon) SentenceWord(Sorts.first { it.first == picks.sort }.second, FilterWord.Sort, "Sort", tray, changed = picks.sort != "trending")
             SentenceWord(if (soon) titles.replaceFirstChar { it.uppercase() } else titles, FilterWord.Titles, "Titles", tray, changed = titlesChanged)
             Plain(if (soon) "coming to" else "on")
-            val more = picks.hideSaved || (soon && picks.includePaid)
+            val theaters = soon && picks.showsTheaters
+            val paid = soon && picks.includePaid
+            val more = picks.hideSaved || paid
             if (on.isEmpty()) {
-                if (appsOpen) SentenceWord("my apps", FilterWord.Apps, "Apps", tray, changed = false, comma = more) else Plain(if (more) "my apps," else "my apps")
+                if (appsOpen) SentenceWord("my apps", FilterWord.Apps, "Apps", tray, changed = false, comma = more && !theaters) else Plain(if (more) "my apps," else "my apps")
             } else SentenceApps(on.map { it.second }, tray, comma = more)
-            if (soon && picks.includePaid) SentenceWord("or to buy", FilterWord.Apps, "Rent or buy", tray, changed = true, comma = picks.hideSaved)
+            if (theaters) {
+                // On a new line they go together.
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Plain("&")
+                    SentenceWord("theaters", FilterWord.Apps, "Theaters", tray, changed = false, comma = more)
+                }
+            }
+            if (paid) SentenceWord("or to buy", FilterWord.Apps, "Rent or buy", tray, changed = true, comma = picks.hideSaved)
             if (picks.hideSaved) SentenceWord("not saved", FilterWord.Titles, "My List", tray, changed = true)
         }
         // Everything back to how it started, only while something is changed.
@@ -220,7 +235,8 @@ internal fun FilterLine(soon: Boolean, picks: FilterPicks, services: List<Pair<S
     }
 }
 
-private val SentenceText @Composable get() = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, lineHeight = 23.sp, letterSpacing = (-0.25).sp, fontWeight = FontWeight.SemiBold)
+/** "Shows & movies coming to my apps & theaters" fits on one line on a 411dp wide phone at this size. */
+private val SentenceText @Composable get() = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, lineHeight = 23.sp, letterSpacing = (-0.25).sp, fontWeight = FontWeight.SemiBold)
 
 /** Room above and below a word, so it's easy to hit; its line sits in the lower part. */
 private val WordPad = 6.dp
@@ -367,6 +383,9 @@ private fun ColumnScope.AppChoices(soon: Boolean, picks: FilterPicks, services: 
             }
         }
     }
+    if (soon && picks.typeOn(true) != "tv") Toggle(
+        "Include theaters", picks.showsTheaters, subtitle = if (picks.apps.isEmpty()) "Movies opening in theaters" else "Off while only some apps are picked", inset = false,
+    ) { on -> onPick(if (on) picks.copy(theaters = true, apps = emptyList()) else picks.copy(theaters = false)) }
     if (soon) Toggle("Include rent or buy", picks.includePaid, subtitle = "Titles none of your apps will have", inset = false) { onPick(picks.copy(includePaid = it)) }
 }
 

@@ -71,6 +71,7 @@ private const val STACK_AT = 1.2f
  * It's all kept together at the start. The words come first, always at the same size: only a line that
  * doesn't fit whole gets smaller, and only one that still doesn't is shortened. A second app only shows
  * when there's room.
+ * A movie coming to [theaters] has a small projector where its app would be.
  * With large text the parts go under each other; [pair] keeps [more]'s line even for a card without
  * one, so a row's cards are the same height.
  */
@@ -81,6 +82,7 @@ internal fun PosterLine(
     apps: List<WatchOption> = emptyList(), inList: Boolean = false,
     /** Draws the $ (or nothing, while that's being looked up); [paidKnown] when it's sure to show. */
     paid: (@Composable () -> Unit)? = null, paidKnown: Boolean = false, gold: Boolean = false,
+    theaters: Boolean = false,
 ) {
     val stacked = LocalDensity.current.fontScale > STACK_AT
     val measurer = rememberTextMeasurer()
@@ -92,7 +94,7 @@ internal fun PosterLine(
     val says = if (moreSays != null) Modifier.semantics { contentDescription = moreSays } else Modifier
     BoxWithConstraints(modifier.fillMaxWidth().testTag("caption")) {
         fun wide(t: String, s: Float) = with(density) { measurer.measure(t, PosterWords.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width.toDp() + 1.dp }
-        val coins = Mark * ((if (inList) 1 else 0) + (if (paidKnown) 1 else 0))
+        val coins = Mark * ((if (inList) 1 else 0) + (if (paidKnown) 1 else 0) + (if (theaters) 1 else 0))
         // On the narrowest posters the $ simply goes before the app; the words need the arrow's room.
         val arrow = goldFirst || (coinFirst && wide(short, LEAST) + ArrowSize + MarkGap <= maxWidth - coins - Mark)
         val taken = coins + (if (arrow) ArrowSize + MarkGap else 0.dp)
@@ -111,6 +113,7 @@ internal fun PosterLine(
         val marks: @Composable () -> Unit = {
             if (coinFirst) paid?.invoke()
             if (arrow) Icon(AppIcons.ArrowForward, "then on", tint = Quiet, modifier = Modifier.size(ArrowSize))
+            if (theaters) Icon(AppIcons.Projector, "In theaters", tint = ProjectorLight, modifier = Modifier.size(MarkSize))
             shown.forEach { ServiceBadge(it, MarkSize.value.toInt()) }
             if (inList) InListCheck(MarkSize)
             if (!coinFirst) paid?.invoke()

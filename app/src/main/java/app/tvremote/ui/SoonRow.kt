@@ -123,7 +123,7 @@ internal fun SoonRow(
                     DayHead(day, card, width, named = n > 0 || !goesOn, before = if (at < row.size) BeforeDate else 0.dp, lit)
                     Row(horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                         day.forEachIndexed { i, hit -> key(hit.show.id) {
-                            SoonTile(hub, hit, Modifier.width(card).then(tile(from + i, hit)), onLongClick = { onLongClick(hit) }) { onOpen(hit) }
+                            SoonTile(hub, hit, Modifier.width(card).then(tile(from + i, hit)), lit, onLongClick = { onLongClick(hit) }) { onOpen(hit) }
                         } }
                     }
                 }
@@ -135,7 +135,7 @@ internal fun SoonRow(
 /** The date (unless it carries on from the row above, not [named]) and its light on one line, the light painted so each part has the color of the poster under it. The light stops [before] the end, where another date follows. */
 @Composable
 private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, named: Boolean, before: Dp, lit: () -> Float) {
-    val colors = day.map { litLine(rememberPosterLight(it.show.poster)) }
+    val colors = day.map { val own = rememberPosterLight(it.show.poster); litLine(if (it.theaters) ProjectorLight else own) }
     val date = day[0].releaseDate?.let { d -> runCatching { LocalDate.parse(d.take(10)) }.getOrNull() }
     val name = date?.let { soonDay(it) } ?: "Later"
     val short = date?.let { soonDayShort(it) } ?: name
@@ -178,12 +178,13 @@ private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, named: Boolean, b
 /** One title: the whole poster, and under it the line with what it is and where it's coming. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SoonTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun SoonTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, lit: () -> Float, onLongClick: () -> Unit, onClick: () -> Unit) {
     val saved by hub.library.items.collectAsState()
     val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
     WarmWhenShown(hit.show.id, hit.show.isSeries)
     Column(modifier.combinedClickable(onLongClick = onLongClick, onLongClickLabel = "More", onClick = onClick)) {
-        PosterCard(hit.show.poster, hit.show.title) { HitLine(hub, hit, inList) }
+        // Opening in theaters: lit from above, brighter in the row you're looking at.
+        PosterCard(hit.show.poster, hit.show.title, if (hit.theaters) Modifier.projectorLight { 0.5f + 0.5f * lit() } else Modifier) { HitLine(hub, hit, inList) }
     }
 }
 

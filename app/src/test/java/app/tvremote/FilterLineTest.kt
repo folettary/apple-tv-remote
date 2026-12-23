@@ -177,6 +177,14 @@ class FilterLineTest {
         val horror = FilterPicks(type = "tv", genre = "Horror")
         assertEquals("shows", horror.titlesOn(false)); assertEquals("horror titles", horror.titlesOn(true))
         // Discover has no rent or buy, so it can't be on there without a sign of it.
+        // Theaters are in until you say so, and only where they fit: any app, and movies.
+        assertTrue(FilterPicks().showsTheaters && FilterPicks(soonKind = "movie").showsTheaters)
+        assertFalse(FilterPicks(theaters = false).showsTheaters || FilterPicks(apps = listOf("hbo")).showsTheaters || FilterPicks(soonKind = "seasons").showsTheaters)
+        assertTrue(FilterPicks(theaters = false).changedOn(true) && !FilterPicks(theaters = false).changedOn(false))
+        val scope = androidx.compose.runtime.saveable.SaverScope { true }
+        for (p in listOf(FilterPicks(), FilterPicks(apps = listOf("hbo", "netflix"), theaters = false, hideSaved = true, genre = "Drama"))) assertEquals(p, with(FilterPicks.Saver) { restore(scope.save(p)!!) })
+        // Saved before there was a word for theaters.
+        assertEquals(FilterPicks(apps = listOf("hbo")), FilterPicks.Saver.restore(listOf("all", "all", "trending", null, false, false, "hbo")))
         assertFalse(FilterPicks(includePaid = true).changedOn(false)); assertTrue(FilterPicks(includePaid = true).changedOn(true))
         assertEquals(FilterPicks(type = "tv", sort = "new"), FilterPicks(type = "tv", sort = "new", soonKind = "movie", apps = listOf("hbo"), includePaid = true, hideSaved = true).clearedOn(true))
     }
