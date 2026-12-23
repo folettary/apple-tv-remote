@@ -92,7 +92,7 @@ class SoonRowTest {
 
     @Test fun cardsSayWhatThePosterDoesNot() {
         open(tall = true)
-        fun seen(words: String) = compose.onAllNodesWithText(words, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        fun seen(words: String) = compose.onAllNodesWithText(words, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 }
         assertTrue("a new season", seen("Season 6").isNotEmpty())
         assertTrue("a new show", seen("New show").isNotEmpty())
         assertTrue("what kind of movie", seen("Animation").isNotEmpty())
@@ -142,7 +142,8 @@ class SoonRowTest {
         assertEquals("", compose.cutText("soon@$scale").joinToString("\n"))
         // Every caption's marks stay inside its own column.
         val captions = boxes("caption")
-        val checks = compose.onAllNodesWithContentDescription("In My List", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        val checks = compose.onAllNodesWithContentDescription("In My List", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 } // not Discover's, off the screen
+        assertTrue("checks are there at $scale", checks.isNotEmpty())
         checks.forEach { c -> assertTrue("a check is outside its caption at $scale: $c", captions.any { it.left <= c.left && it.right >= c.right && it.top <= c.top && it.bottom >= c.bottom }) }
     }
 
@@ -230,6 +231,8 @@ class SoonApp : TvRemoteApp() {
         getSharedPreferences("library", Context.MODE_PRIVATE).edit().putString("items", saved.joinToString(",", "[", "]")).commit()
         java.io.File(cacheDir, "card-facts.json").writeText("""{"movie/fluffy":{"bare":["fluffy.jpg"],"at":${System.currentTimeMillis()}}}""")
         super.onCreate()
-        hub.pretendSoon(shows, movies, toRentToo = setOf("movie/oppen", "movie/interstellar"))
+        hub.pretendSoon(shows, movies, toRentToo = setOf("movie/oppen", "movie/interstellar"),
+            // Discover stays ready beside Coming soon, just off the screen, and has a saved title too.
+            trending = shows.filter { it.show.id == "tv/pitt" }.map { it.copy(releaseDate = null, season = null) })
     }
 }

@@ -3065,8 +3065,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val browseLists = java.util.concurrent.ConcurrentHashMap<String, BrowseList>()
     private val browseLock = kotlinx.coroutines.sync.Mutex()
 
-    /** Tests only: Coming soon has exactly these, without asking anybody. [toRentToo] are out to rent now as well. */
-    internal fun pretendSoon(shows: List<SearchHit>, movies: List<SearchHit>, toRentToo: Set<String> = emptySet()) {
+    /** Tests only: Coming soon has exactly these, without asking anybody. [toRentToo] are out to rent now as well. [trending] is what Discover, the page beside it, has. */
+    internal fun pretendSoon(shows: List<SearchHit>, movies: List<SearchHit>, toRentToo: Set<String> = emptySet(), trending: List<SearchHit> = emptyList()) {
+        if (trending.isNotEmpty()) browseLists[browseKey("trending", "all", null)] = BrowseList(System.currentTimeMillis()).apply { hits += trending; trending.forEach { seen += it.show.id }; done = true }
         for ((type, hits) in listOf("tv" to shows, "movie" to movies, "all" to (shows + movies).sortedBy { it.releaseDate }))
             browseLists[browseKey("soon", type, null)] = BrowseList(System.currentTimeMillis()).apply { this.hits += hits; hits.forEach { seen += it.show.id }; done = true }
         (shows + movies).forEach { h ->
