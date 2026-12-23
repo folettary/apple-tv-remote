@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.RoomGlance
+import app.tvremote.devices.asPlaying
 import app.tvremote.devices.RoomMove
 import kotlin.math.exp
 import kotlin.math.ln
@@ -334,7 +335,9 @@ internal fun hereGlance(hub: DeviceHub): RoomGlance {
     val app = if (hub.isSmart) hub.smart?.frontApp?.collectAsState()?.value else null
     // Just turned off from here: dark at once, whatever the TV says while it winds down.
     val turnedOff = intent?.let { !it.on && it.room == room && it.scope != "atv" && System.currentTimeMillis() - it.at < 15_000 } == true
-    return if (turnedOff || on == false) RoomGlance(on = false) else RoomGlance(on = on, playing = now, app = padAppName(app))
+    val music by hub.frontMusic.collectAsState()
+    return (if (turnedOff || on == false) RoomGlance(on = false) else RoomGlance(on = on, playing = now, app = padAppName(app)))
+        .with(music?.asPlaying())
 }
 
 /** True for the first seconds in a room, while its devices are still being connected to. */
@@ -364,6 +367,8 @@ internal fun glanceWords(g: RoomGlance?, setUp: Boolean = true): String {
     return when {
         !setUp -> "Nothing set up"
         g == null -> ""
+        // The TV is off, but the room isn't quiet.
+        g.music && n != null -> (if (n.paused) "Paused · " else "\u266A ") + n.title.orEmpty()
         !g.reachable -> "Not answering"
         g.on == false -> "Off"
         n != null -> (if (nowNamed(n)) n.title.orEmpty() else n.app ?: "Playing").let { if (n.paused) "Paused · $it" else it }
@@ -425,7 +430,8 @@ internal fun BoxScope.TvFace(g: RoomGlance?) {
         art != null || app != null -> {
             val svc = remember(app) { nowService(app) }
             Box(Modifier.matchParentSize().brandWash(svc))
-            if (art != null) FaceArt(art, if (n?.paused == true) 0.6f else 1f)
+            if (g?.music == true && n != null) MusicFace(n)
+            else if (art != null) FaceArt(art, if (n?.paused == true) 0.6f else 1f)
             else PadLitLogo(app, svc, 0f, "house-logo", centered = true)
         }
         else -> Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0xFF39436E), Color(0xFF1D2340)))))
@@ -730,7 +736,9 @@ private fun BoxScope.HouseTitle(house: HouseView, plan: HousePlan, shown: String
     val to = house.over
     val moving = house.moving
     val show = from?.let { house.glance(it) }?.let { g -> g.playing?.takeIf { nowNamed(it) }?.title ?: g.playing?.app ?: padAppName(g.app) }
-    val on = plan.rooms.count { house.glance(it.id).lit() }
+    // A room with only music lights up too, but its TV is off.
+    val tunes = plan.rooms.filter { house.glance(it.id)?.music == true }
+    val on = plan.rooms.count { house.glance(it.id).lit() } - tunes.size
     val (title, line) = when {
         moving != null -> "Moving to ${hub.roomName(moving.second)}" to "From ${hub.roomName(moving.first)}"
         from != null && to != null && to != from -> playIn(hub.roomName(to)) to listOfNotNull(
@@ -741,8 +749,11 @@ private fun BoxScope.HouseTitle(house: HouseView, plan: HousePlan, shown: String
         else -> remember(shown, changes) { hub.houseName(shown) ?: "Home" } to when {
             away -> "Not on this Wi-Fi"
             ready == false -> "Can't reach your devices"
-            on == 0 -> "Everything is off"
-            else -> "$on TV${if (on == 1) "" else "s"} on"
+            on == 0 && tunes.isEmpty() -> "Everything is off"
+            else -> listOfNotNull(
+                "$on TV${if (on == 1) "" else "s"} on".takeIf { on > 0 },
+                (if (tunes.size == 1) "Music in ${hub.roomName(tunes[0].id)}" else "Music in ${tunes.size} rooms").takeIf { tunes.isNotEmpty() },
+            ).joinToString(" · ")
         }
     }
     Column(

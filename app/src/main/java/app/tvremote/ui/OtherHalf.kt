@@ -80,6 +80,7 @@ import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.MOVIE_KEY
 import app.tvremote.devices.Phase
 import app.tvremote.devices.SavedTitle
+import app.tvremote.devices.asPlaying
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.conflate
@@ -386,7 +387,8 @@ private fun barWords(hub: DeviceHub): BarWords {
     val starting = startingNow(hub)
     val now by hub.nowPlaying.collectAsState()
     hub.activeTvId.collectAsState().value
-    val n = now
+    val music by hub.frontMusic.collectAsState()
+    val n = music?.asPlaying() ?: now
     val l = starting?.launch
     if (starting != null) {
         val service = l?.service ?: starting.assist?.service
@@ -494,8 +496,9 @@ private fun barSp(size: Float): androidx.compose.ui.unit.TextUnit = with(LocalDe
 @Composable
 private fun BoxScope.BarPlay(hub: DeviceHub, halves: Halves) {
     val now by hub.nowPlaying.collectAsState()
+    val music by hub.frontMusic.collectAsState()
     if (startingNow(hub) != null) return
-    val n = now ?: return
+    val n = music?.asPlaying() ?: now ?: return
     Box(
         Modifier.align(Alignment.CenterEnd).padding(end = 11.dp).graphicsLayer {
             val q = (halves.at.value * 3f - 2f).coerceIn(0f, 1f)

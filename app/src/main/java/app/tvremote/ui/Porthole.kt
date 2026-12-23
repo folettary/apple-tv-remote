@@ -58,7 +58,7 @@ internal fun Porthole(house: HouseView) {
     // What's on there, asked once as the remote opens and as you change rooms.
     LaunchedEffect(other) { if (other != null) hub.glances.look(listOf(other)) }
     val g = other?.let { rooms[it] }
-    val lit = g?.hasSomething == true
+    val lit = g?.hasSomething == true || g?.music == true
     val light = glanceLight(g)
     val ring by animateColorAsState(if (lit) light else Color.White.copy(alpha = 0.16f), label = "window")
     var center by remember { mutableStateOf(Offset.Zero) }

@@ -122,18 +122,21 @@ fun TvRemoteScreen(hub: DeviceHub) {
     // While the TV is off its inputs and buttons step away and the pad takes their room; they
     // rise back into view as it turns on (the same as every remote).
     val away = controlsAway(hub, pad, PadKind.TV)
-    val animate = powerMotion(hub, PadKind.TV)
+    val music = (pad as? PadState.Music)?.m
+    val animate = powerMotion(hub, PadKind.TV) or musicMotion(hub, music != null)
     val gap = 18.dp
     LitRemote(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
         // Status row: this TV's state and its own power (the TV only), sliding in with the page.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f)) {
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 // The same words as everywhere else: "On · HDMI 2", "Standby", "Off", "Turning on…".
                 val st = hub.smart
                 val state = if (st != null) smartState(hub) else samsungState(hub)
                 if (state != null) DeviceStatusChip(hub, st?.kindName ?: "TV", state)
                 else DeviceChip("TV", Palette.TextDim, "Not set up")
+                if (music != null) MusicChip(hub)
             }
+            if (music == null) MusicButton(hub)
             AwayPower(away, animate) {
                 PowerButton(on = isOn == true) { if (isOn == true) Guard.check(hub, "Turn the TV off") { hub.tvPower(false) } else hub.tvPower(true) }
             }
@@ -141,7 +144,7 @@ fun TvRemoteScreen(hub: DeviceHub) {
 
         // The same input bar as the Apple TV remote, with the TV's own Input menu pinned at the end.
         // (A Fire TV can't change the TV's input, so it has no bar.)
-        if (!hub.tvIsFire) AwayBar(away, animate) {
+        if (!hub.tvIsFire) AwayBar(away || music != null, animate) {
             Column {
                 Spacer(Modifier.height(gap))
                 InputBar(
@@ -157,7 +160,9 @@ fun TvRemoteScreen(hub: DeviceHub) {
 
         ArriveBlock(away, animate) {
             val a = List(7) { arrival(it, 7, animate) }
-            Column(Modifier.padding(top = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+            // Music with the TV off: the player's buttons, the same as on the other remote.
+            if (music != null) Box(Modifier.padding(top = gap)) { Controls(hub, 68.dp, a.drop(1), music) }
+            else Column(Modifier.padding(top = gap), verticalArrangement = Arrangement.spacedBy(gap)) {
                 // The TV's own extra keys, where the Roku keeps ✱ and replay.
                 Row(a[0].fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally)) {
                     RemoteButton(AppIcons.Settings, "Settings", size = 46.dp) { hub.tvKey("KEY_MENU") }

@@ -245,6 +245,24 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
         }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
 
+    /** Bumped to ask the Sonos at once instead of at the next look. */
+    private val _musicPokes = kotlinx.coroutines.flow.MutableStateFlow(0)
+    /** Music on the active room's Sonos, whatever the TV is doing. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val music: kotlinx.coroutines.flow.StateFlow<app.tvremote.core.sonos.SonosMusic?> =
+        _activeLinks.flatMapLatest { it.sonos.music }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+
+    /** The music when it's what's on in this room: it plays and the TV is off. With the TV on, the TV comes first. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val frontMusic: kotlinx.coroutines.flow.StateFlow<app.tvremote.core.sonos.SonosMusic?> by lazy {
+        kotlinx.coroutines.flow.combine(music, activeOn, music.flatMapLatest { if (it == null) kotlinx.coroutines.flow.flowOf(null) else nowPlaying }) { m, on, now ->
+            m.takeIf { on == false || (on == null && now == null) }
+        }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+    }
+
+    fun musicToggle() = act { sonos.toggleMusic() }
+    fun musicSkip(forward: Boolean) = act { sonos.skipMusic(forward) }
+
     private val _roomInput = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap())
     /**
      * The input each room's TV is on, by room id. It belongs to the room, not to a remote: every
@@ -276,6 +294,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
          */
         val contentArt: Boolean = false,
     ) {
+        /** Music on the room's Sonos rather than something on a TV (see [DeviceHub.frontMusic]). */
+        val isMusic: Boolean get() = device == MUSIC_DEVICE
+
         /**
          * A live channel (YouTube TV): the position it reports is the channel's clock (13:38:55),
          * not a place in a show, so there's no real length and nothing to seek along.
@@ -1139,6 +1160,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Called when the app or notification becomes visible. */
     fun wake() {
         refreshHouse()
+        _musicPokes.value++
         googleTv.ensure()
         fireTv.ensure()
         smart?.let { st -> scope.launch { runCatching { st.refreshState() } } }
@@ -1176,6 +1198,33 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 if (keepAlive || inForeground || tvIsRoku) refreshPowerStates()
                 // Devices come and go (a TV unplugged, leaving the house): keep Play's state true.
                 if (inForeground) refreshHouse()
+            }
+        }
+    }
+
+    init {
+        // Music on the Sonos: asked often while you're looking, now and then for the notification,
+        // and less and less while the speaker doesn't answer (you're out).
+        scope.launch {
+            var missed = 0
+            while (true) {
+                val seen = _musicPokes.value
+                val room = _activeTvId.value
+                val watching = inForeground
+                if ((watching || keepAlive) && dp.sonosIp != null) {
+                    missed = if (runCatching { sonos.lookForMusic() }.getOrDefault(false)) 0 else missed + 1
+                    // Someone else's hand on the volume (the Spotify app) shows too.
+                    if (watching && sonos.music.value != null && System.currentTimeMillis() - sonos.userChangedAt > 4000) sonos.levelNow()
+                }
+                val rest = when {
+                    missed > 0 -> 10_000L * minOf(missed, 6)
+                    !watching -> 15_000L
+                    sonos.music.value != null -> 2_500L
+                    else -> 4_000L
+                }
+                kotlinx.coroutines.withTimeoutOrNull(rest) {
+                    kotlinx.coroutines.flow.combine(_musicPokes, _activeTvId) { p, r -> p to r }.first { it != seen to room }
+                }
             }
         }
     }
@@ -1280,6 +1329,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     fun playPause() {
+        // The TV is off and music is on: there's only one thing Play/Pause can mean.
+        if (frontMusic.value != null) { musicToggle(); return }
         shuffle.touched()
         launches.onPress(AtvButton.PLAY_PAUSE)
         nowPlaying.value?.let { pending = Pending(paused = !it.paused, positionMs = it.positionNow()) }
@@ -1422,6 +1473,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private fun sonosViaHdmi(): Boolean {
         if (dp.sonosIp == null || !hasAppleTv || isSmart) return false
         if (appleTv.awake.value != true) return false
+        // Its own music has the speaker, not the TV: the TV's idea of the volume isn't in play.
+        if (sonos.music.value?.paused == false && nowPlaying.value?.paused != false) return false
         val input = _roomInput.value[_activeTvId.value]
         return input == null || input == dp.appleTvInput
     }
@@ -2530,6 +2583,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }?.second
 
     companion object {
+        /** [NowPlaying.device] for music on a Sonos. */
+        const val MUSIC_DEVICE = "Sonos"
+
         /** How long a title's cast and description are kept (on the phone too): two weeks. */
         const val TitleKeepMs = 14L * 24 * 3_600_000L
 

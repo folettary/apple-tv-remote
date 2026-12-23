@@ -191,8 +191,9 @@ fun AppSheet(
                 Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 action?.invoke()
             }
-            // A pop-up opened from in here leaves (or not) on its own.
-            androidx.compose.runtime.CompositionLocalProvider(LocalLeaving provides null) { content() }
+            // A pop-up opened from in here leaves (or not) on its own. It's a window of its own, so its
+            // keys don't light the remote's behind it.
+            androidx.compose.runtime.CompositionLocalProvider(LocalLeaving provides null, LocalLightBoard provides null) { content() }
         }
     }
 }

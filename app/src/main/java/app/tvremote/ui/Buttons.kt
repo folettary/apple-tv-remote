@@ -187,7 +187,7 @@ fun AppDialog(
             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)) +
                 androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(180, easing = Motion.Glide), targetScale = 0.92f),
         ) {
-        CompositionLocalProvider(LocalLeaving provides null) {
+        CompositionLocalProvider(LocalLeaving provides null, LocalLightBoard provides null) {
         Column(
             modifier.deafWhile(leaving).fillMaxWidth().clip(Corners.Large).background(Palette.Surface)
                 .border(1.dp, Palette.Outline, Corners.Large).padding(22.dp),

@@ -72,6 +72,8 @@ internal sealed interface PadState {
      * between shows): the pad takes the app's color and logo.
      */
     data class InApp(val app: String, /** You just opened it and the device hasn't said so yet. */ val opening: Boolean = false) : PadState
+    /** Music on the room's Sonos while the TV is off: the pad is the record player, and its buttons the player's. */
+    data class Music(val m: app.tvremote.core.sonos.SonosMusic) : PadState
     data object Empty : PadState
     /** The device's state isn't in yet (just opened, connecting): the pad waits, blank, then fades the state in. */
     data object Pending : PadState
@@ -90,7 +92,7 @@ internal data class RoomOff(
 /** A small number per kind of state, so the pad crossfades between kinds but not on every update. */
 internal val PadState.slot: Int get() = when (this) {
     is PadState.Start -> 1; is PadState.Problem -> 2; is PadState.Off -> 3
-    is PadState.Keyboard -> 4; is PadState.Playing -> 5; is PadState.InApp -> 6; PadState.Empty -> 0; PadState.Pending -> -1
+    is PadState.Keyboard -> 4; is PadState.Playing -> 5; is PadState.InApp -> 6; is PadState.Music -> 7; PadState.Empty -> 0; PadState.Pending -> -1
 }
 
 /** How long a problem must last before the pad shows it, and how long the pad waits, blank, for a first answer. */
@@ -144,7 +146,17 @@ internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
         fromSmart && st?.tone == Tone.ON -> padAppName(st.detail)?.let { PadState.InApp(it) } ?: PadState.Empty
         else -> PadState.Empty
     }
-    return opening(hub, kind, settled(hub, kind, withRoom(hub, kind, steady(hub, kind, raw, name))))
+    val shown = opening(hub, kind, settled(hub, kind, withRoom(hub, kind, steady(hub, kind, raw, name))))
+    // The TV is off and the Sonos has music on: that's what's on in this room.
+    val music by hub.frontMusic.collectAsState()
+    val m = music ?: return shown
+    return when (shown) {
+        is PadState.Start, is PadState.Problem, is PadState.Keyboard -> shown
+        // On its way on: the TV is what you asked for.
+        is PadState.Off -> if (shown.busy) shown else PadState.Music(m)
+        is PadState.InApp -> if (shown.opening) shown else PadState.Music(m)
+        else -> PadState.Music(m)
+    }
 }
 
 /**

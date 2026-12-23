@@ -1,6 +1,8 @@
 package app.tvremote.devices
 
 import app.tvremote.core.sonos.SonosClient
+import app.tvremote.core.sonos.SonosMusic
+import app.tvremote.core.sonos.SonosMusicReader
 import app.tvremote.data.DevicePrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -13,7 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 
 /**
- * Sonos volume. Every call is a self-contained HTTP request, so there is no connection to
+ * Sonos volume, and the music it plays on its own. Every call is a self-contained HTTP request, so there is no connection to
  * lose. Button presses are applied to a local value immediately and sent in order, so quick
  * repeated taps never get dropped or reordered.
  */
@@ -118,5 +120,96 @@ class SonosLink(
     fun reset() {
         _status.value = if (prefs.sonosIp == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
         scope.launch { refresh() }
+    }
+
+    // ---------------------------------------------------------------- music
+
+    private val _music = MutableStateFlow<SonosMusic?>(null)
+    /**
+     * The music on it (Spotify, AirPlay, radio), kept up by [lookForMusic]. Null while it's silent or
+     * playing the TV. Paused music stays for [PAUSED_STAYS_MS]; one that was already paused when
+     * first seen could be from last week, so it doesn't count.
+     */
+    val music: StateFlow<SonosMusic?> = _music
+
+    private var reader: Pair<String, SonosMusicReader>? = null
+    private val lookLock = Mutex()
+    private var playedAt = 0L
+    private var heardAt = 0L
+    /** What a button just asked for, shown until the speaker says so itself. */
+    @Volatile private var asked: Pair<Boolean, Long>? = null
+    @Volatile private var pretending = false
+    /** Which way the last skip went, so the next record comes in from that side. */
+    @Volatile var skippedBack = false
+        private set
+
+    /** Tests put music here themselves. */
+    internal fun pretendMusic(m: SonosMusic?) { pretending = true; _music.value = m }
+
+    private fun reader(): SonosMusicReader? {
+        val ip = prefs.sonosIp ?: return null
+        return reader?.takeIf { it.first == ip }?.second ?: SonosMusicReader(ip).also { reader = ip to it }
+    }
+
+    /** Asks the speaker what it's playing. False when it couldn't be reached (never searches for it: volume does). */
+    suspend fun lookForMusic(): Boolean = lookLock.withLock {
+        if (pretending) return true
+        val r = reader() ?: run { _music.value = null; return true }
+        val now = System.currentTimeMillis()
+        // Away for a while: what it played then is old news.
+        if (now - heardAt > LOST_MS) _music.value = null
+        val m = try { r.read() } catch (e: IOException) { return false }
+        heardAt = System.currentTimeMillis()
+        // The TV has the speaker, or it's silent: whatever was paused is over.
+        if (m == null) { playedAt = 0L; asked = null; _music.value = null; return true }
+        if (!m.paused) playedAt = heardAt
+        val a = asked?.takeIf { heardAt - it.second < 4000 }
+        if (a == null || a.first == m.paused) asked = null
+        val shown = if (a != null) m.copy(paused = a.first) else m
+        val old = _music.value
+        _music.value = when {
+            shown.paused && heardAt - playedAt > PAUSED_STAYS_MS -> null
+            // Its clock counts whole seconds: while ours agrees, keep ours, so the time never stutters.
+            old != null && old.copy(positionMs = null, atMs = 0) == shown.copy(positionMs = null, atMs = 0) &&
+                kotlin.math.abs((old.positionNow(shown.atMs) ?: 0) - (shown.positionMs ?: 0)) < 1800 -> old
+            else -> shown
+        }
+        return true
+    }
+
+    /** Pauses or plays the music. */
+    suspend fun toggleMusic() {
+        val m = _music.value ?: return
+        val pause = !m.paused
+        val now = System.currentTimeMillis()
+        asked = pause to now
+        _music.value = m.copy(paused = pause, positionMs = m.positionNow(now), atMs = now)
+        tell { if (pause) it.pause(stop = !m.canPause) else it.play() }
+    }
+
+    suspend fun skipMusic(forward: Boolean) {
+        val m = _music.value ?: return
+        if (if (forward) !m.canNext else !m.canPrevious) return
+        skippedBack = !forward
+        tell { if (forward) it.next() else it.previous() }
+        // The new song shows as soon as the speaker has it.
+        scope.launch {
+            for (wait in longArrayOf(250, 400, 700, 1200)) {
+                delay(wait); lookForMusic()
+                if (!m.sameSong(_music.value)) break
+            }
+            delay(1500); skippedBack = false
+        }
+    }
+
+    private suspend fun tell(block: suspend (SonosMusicReader) -> Unit) {
+        if (pretending) return
+        try { reader()?.let { block(it) } } catch (e: IOException) { asked = null; scope.launch { lookForMusic() }; throw e }
+    }
+
+    private companion object {
+        const val PAUSED_STAYS_MS = 10 * 60_000L
+        /** Not heard from for this long (its answers stopped, or the app was away): nothing to show. */
+        const val LOST_MS = 45_000L
     }
 }
