@@ -50,9 +50,9 @@ class PosterLineTest {
 
     private val cases = listOf(
         Case("S22 E10", more = "111 left", moreShort = "111"), Case("S6 E5", more = "1 left", moreShort = "1"),
-        Case("Jan 24", more = "32 days", tight = true), Case("Date TBA", more = "New show", moreShort = "New"),
+        Case("Jan 24", more = "32 days", tight = true), Case("Date TBA", more = "New show", moreShort = "New", tight = true),
         Case("10 episodes", "10 eps", "Tomorrow", "Thu"), Case("S12 premiere"), Case("Season 12", "S12", inList = true, apps = 3),
-        Case("New show", "New", inList = true), Case("Movie", inList = true, paid = true, apps = 3), Case("2017–2022", "2017–22", inList = true, paid = true, tight = true), Case("Movie", paid = true, apps = 0),
+        Case("New show", "New", inList = true), Case("Movie", inList = true, paid = true, apps = 3, tight = true), Case("2017–2022", "2017–22", inList = true, paid = true, tight = true), Case("Movie", paid = true, apps = 0),
     )
 
     private fun render(scale: Float) {
