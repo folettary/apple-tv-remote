@@ -4,7 +4,8 @@ import app.tvremote.ui.WeekPlan
 import app.tvremote.ui.dayName
 import app.tvremote.ui.dayNameShort
 import app.tvremote.ui.daysLeft
-import app.tvremote.ui.ringClosed
+import app.tvremote.ui.ringLight
+import app.tvremote.ui.sunAt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -72,9 +73,21 @@ class WeekPlanTest {
         assertEquals(listOf("Today", "Wed", "Thu", "Mon", "Dec 29"), listOf(0L, 1, 2, 6, 7).map { dayNameShort(tue.plusDays(it), tue) })
     }
 
-    @Test fun theRingClosesOnTheDay() {
-        assertEquals(1f, ringClosed(0), 0f)
-        assertTrue(ringClosed(14) > ringClosed(40) && ringClosed(400) > 0f)
+    @Test fun theSunIsUpOnTheDay() {
+        assertEquals(1f, sunAt(0), 0f)
+        assertTrue(sunAt(14) > sunAt(40) && sunAt(400) > 0f)
         assertEquals(listOf("Out now", "1 day", "14 days", "4 mo"), listOf(0L, 1, 14, 120).map(::daysLeft))
+    }
+
+    @Test fun theRingFadesAtBothEnds() {
+        for (at in listOf(0.08f, 0.3f, 0.62f, 0.96f)) {
+            assertEquals("starts from nothing", 0f, ringLight(at, 0f), 0f)
+            assertEquals("ends at nothing", 0f, ringLight(at, at), 0.001f)
+            assertEquals("dark past the end", 0f, ringLight(at, at + 0.03f), 0f)
+            assertEquals("fully lit in the middle", 1f, ringLight(at, at / 2), 0.001f)
+            // No sudden step anywhere.
+            val steps = (0..200).map { ringLight(at, it / 200f) }
+            assertTrue(steps.zipWithNext().all { (a, b) -> kotlin.math.abs(a - b) < 0.25f })
+        }
     }
 }
