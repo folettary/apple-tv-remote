@@ -219,7 +219,7 @@ internal fun lightsAt(i: Int, n: Int): Float = 240f + (i * (if (n % 7 == 0) 3 el
 private fun allLitMs(n: Int): Int = (240f + (n - 1).coerceAtLeast(0) * 80f + FLICKER_MS).toInt()
 
 /** A brand color as gas in a tube: the dark ones (HBO's blue) are lifted until they shine. */
-private fun neon(c: Color): Color {
+internal fun neon(c: Color): Color {
     val top = maxOf(c.red, c.green, c.blue)
     val lifted = if (top <= 0f) Color.White else Color(c.red / top, c.green / top, c.blue / top)
     return lerp(lifted, Color.White, 0.06f)
@@ -421,7 +421,7 @@ private fun Wall(hub: DeviceHub, port: PadPort?, leaving: Boolean, onGone: () ->
 private fun allAppsLabel(hub: DeviceHub): String =
     if (hub.isRoku) "All Roku apps" else if (hub.isGoogleTv) "All Google TV apps" else if (hub.isFireTv) "All Fire TV apps" else "All Apple TV apps"
 
-private fun signColor(svc: StreamingService): Color = padLogo(svc)?.glowColor ?: washColor(svc)
+internal fun signColor(svc: StreamingService): Color = padLogo(svc)?.glowColor ?: washColor(svc)
 
 /** Where a sign's logo sits on it: as big as the sign allows, in the middle. */
 internal fun signLogo(sign: Rect, logo: PadLogo, u: Float): Rect {

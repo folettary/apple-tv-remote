@@ -63,6 +63,7 @@ class SearchBarScrollTest {
             heights += bar1
             println("BAR up: bar ${"%.1f".format(bar1)}dp, grid moved ${"%.1f".format(grid0 - grid1)}dp")
             if (grid0 - grid1 > step + 2f) problems += "posters jumped ${grid0 - grid1}dp for a ${step}dp drag"
+            if (bar1 > step && bar0 - bar1 < step - 2f) problems += "bar lagged behind the finger: ${bar0 - bar1}dp for a ${step}dp drag"
             if (bar0 - bar1 > step + 2f) problems += "bar dropped ${bar0 - bar1}dp at once for a ${step}dp drag"
         }
         // It went partly, not all or nothing, along the way.
