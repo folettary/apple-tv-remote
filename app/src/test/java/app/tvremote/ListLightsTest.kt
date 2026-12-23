@@ -79,6 +79,7 @@ class ListLightsTest {
             sections(),
         )
         shot("all-0")
+        assertTrue("a long count keeps its word on a 411dp phone", compose.onAllNodesWithText("111 left", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         compose.onAllNodesWithText("Shows").onFirst().performClick()
         compose.waitForIdle()
         assertEquals(listOf("CONTINUE WATCHING", "THIS WEEK", "START WATCHING", "SHUFFLES", "COMING UP", "CAUGHT UP"), sections())
@@ -116,6 +117,26 @@ class ListLightsTest {
         assertTrue("logos are still there (${logos.size})", logos.size >= 10)
         assertTrue("so are posters (${art.size})", art.size >= 10)
         for (l in logos) assertTrue("logo at $l is on a poster", art.none { it.overlaps(l) })
+    }
+
+    /** A Continue watching card: the poster, then the light with the next date, then one line with the words and the app. */
+    @Test fun continueWatchingFitsUnderThePosterInTwoShortLines() {
+        open()
+        // Every card, as a grid.
+        compose.onAllNodesWithTag("section:CONTINUE WATCHING").onFirst().performClick()
+        compose.waitForIdle()
+        shot("continue-all")
+        val dp = compose.density.density
+        fun box(m: SemanticsMatcher) = compose.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.first { it.width > 0 && it.left >= 0 && it.left < width }
+        val words = box(androidx.compose.ui.test.hasText("S6 E3"))
+        val left = box(androidx.compose.ui.test.hasContentDescription("5 left"))
+        val next = box(SemanticsMatcher("next") { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Next episode") } == true })
+        val art = compose.onAllNodesWithTag("art", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.left <= words.left + 1 && it.right > words.left && it.bottom < words.top }.maxBy { it.bottom }
+        assertTrue("the count is beside the episode", left.left > words.right && kotlin.math.abs(left.center.y - words.center.y) < 2)
+        assertTrue("the next date is between the poster and the words", next.top >= art.bottom && next.bottom <= words.top + 1)
+        val app = compose.onAllNodesWithTag("app", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.first { it.left > left.left && it.right <= art.right + 1 && it.top >= art.bottom && it.bottom <= words.bottom + 8 }
+        assertTrue("the app is on the same line", kotlin.math.abs(app.center.y - words.center.y) < 2)
+        assertTrue("no more than 40dp under the poster: ${(app.bottom - art.bottom) / dp}", app.bottom - art.bottom < 40 * dp)
     }
 
     @Test fun seeAllSaysEachDay() {

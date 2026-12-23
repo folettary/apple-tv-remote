@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -193,9 +194,9 @@ private class DayGlide(private val state: LazyListState, private val plan: WeekP
 }
 
 /**
- * This week, a day at a time. Each day's name sits on its own posters, with a dim track as wide as
- * they are; the day in focus is lit by a line of light over exactly its posters, which slides on to
- * the next day as you swipe. The line takes each poster's color above that poster. Days with
+ * This week, a day at a time. Each day's name sits on its own posters, with a dim track from there to
+ * the last of them; the day in focus is lit by a line of light on that track, which slides on to the
+ * next day as you swipe. The line takes each poster's color above that poster. Days with
  * nothing on take no room. [card] draws a title, given how lit it is.
  */
 @Composable
@@ -232,13 +233,18 @@ internal fun WeekRow(
         // Names: every day's in full, or every day's short, whichever fits the narrowest.
         val measurer = rememberTextMeasurer()
         val (names, size) = remember(days.map { it.date }, plan, density) {
-            fun fits(l: List<String>, s: Float) = l.indices.all { measurer.measure(l[it], DayName.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width < plan.width[it] }
+            // Each leaves room for some light beside it.
+            val light = with(density) { (DayGap + DayLight).roundToPx() }
+            fun fits(l: List<String>, s: Float) = l.indices.all { measurer.measure(l[it], DayWords.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width + light <= plan.width[it] }
             val full = days.map { dayName(it.date) }
             val short = days.map { dayNameShort(it.date) }
-            val sizes = generateSequence(DayName.fontSize.value) { it - 0.5f }
-            listOf(full to 14.5f, short to 14.5f, short to 7f).firstNotNullOfOrNull { (l, least) -> sizes.takeWhile { it >= least }.firstOrNull { fits(l, it) }?.let { l to it } } ?: (short to 7f)
+            val sizes = generateSequence(DayWords.fontSize.value) { it - 0.5f }
+            listOf(full to 13.5f, short to 13.5f, short to 7f).firstNotNullOfOrNull { (l, least) -> sizes.takeWhile { it >= least }.firstOrNull { fits(l, it) }?.let { l to it } } ?: (short to 7f)
         }
-        val nameHeight = lineHeightOf(DayName)
+        val nameHeight = lineHeightOf(DayWords)
+        val nameWidth = remember(names, size, density) { names.map { measurer.measure(it, DayWords.copy(fontSize = size.sp), softWrap = false, maxLines = 1).size.width } }
+        // A day wider than the screen keeps its name in sight while you're in it.
+        fun shift(n: Int): Float = (state.swiped(plan) - plan.left.getOrElse(n) { 0 }).coerceIn(0f, max(0f, plan.width.getOrElse(n) { 0 } - nameWidth.getOrElse(n) { 0 } - with(density) { (DayGap + DayLight).toPx() }))
 
         LazyRow(
             Modifier.requiredWidth(maxWidth + 40.dp).pageRow(state, glide).testTag("strip:thisWeekRow")
@@ -262,18 +268,16 @@ internal fun WeekRow(
                             if (plan.fits) Modifier else Modifier.clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Go to ${names[n]}") { Haptics.tick(); go(n) },
                         ),
                     ) {
-                        BasicText(
-                            names[n], maxLines = 1, softWrap = false, style = DayName.copy(fontSize = size.sp),
+                        Box(Modifier.fillMaxWidth().height(nameHeight).drawBehind {
+                            val x = shift(n) + nameWidth.getOrElse(n) { 0 } + DayGap.toPx()
+                            val h = LineHeight.toPx()
+                            drawRoundRect(Color.White.copy(alpha = 0.11f), Offset(x, (this.size.height - h) / 2), Size((this.size.width - x).coerceAtLeast(0f), h), CornerRadius(h / 2))
+                        }, contentAlignment = Alignment.CenterStart) { BasicText(
+                            names[n], maxLines = 1, softWrap = false, style = DayWords.copy(fontSize = size.sp),
                             color = { lerp(DayDim, Color.White, lit()) },
-                            // A day wider than the screen keeps its name in sight while you're in it.
-                            modifier = Modifier.graphicsLayer {
-                                val hidden = state.swiped(plan) - plan.left.getOrElse(n) { 0 }
-                                translationX = hidden.coerceIn(0f, max(0f, plan.width.getOrElse(n) { 0 } - this.size.width))
-                            }.semantics { heading() }.height(nameHeight),
-                        )
-                        Spacer(Modifier.height(NameGap))
-                        Box(Modifier.fillMaxWidth().height(LineHeight).drawBehind { drawRoundRect(Color.White.copy(alpha = 0.11f), cornerRadius = CornerRadius(this.size.height / 2)) })
-                        Spacer(Modifier.height(LineGap))
+                            modifier = Modifier.graphicsLayer { translationX = shift(n) }.semantics { heading() },
+                        ) }
+                        Spacer(Modifier.height(DayBottom))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                         day.titles.forEach { t ->
@@ -288,10 +292,12 @@ internal fun WeekRow(
         }
 
         // The light itself, over the row: painted by position, so each part has the color of the
-        // poster right under it and the colors run together where posters meet.
-        Canvas(Modifier.requiredWidth(maxWidth + 40.dp).height(nameHeight + NameGap + LineHeight)) {
+        // poster right under it and the colors run together where posters meet. It shares its line
+        // with the days' names, so it only shows beside them: it goes out at the end of one day and
+        // comes on again after the next one's name.
+        Canvas(Modifier.requiredWidth(maxWidth + 40.dp).height(nameHeight)) {
             val s = state.swiped(plan)
-            val y = this.size.height - LineHeight.toPx() / 2
+            val y = this.size.height / 2
             var at = 0
             val inset = plan.card * 0.27f
             val stops = counts.flatMapIndexed { n, c -> (0 until c).flatMap { i ->
@@ -302,17 +308,20 @@ internal fun WeekRow(
             val from = stops.first().first
             val far = stops.last().first
             val paint = Brush.horizontalGradient(*stops.map { (x, c) -> (x - from) / (far - from) to c }.toTypedArray(), startX = from, endX = far)
-            if (plan.fits) counts.indices.forEach { n -> (plan.pad + plan.left[n]).toFloat().let { glowLine(paint, it, it + plan.width[n], y) } }
-            else plan.light(s).let { (l, r) -> glowLine(paint, max(l, -40f), min(r, this.size.width + 40f), y) }
+            val (l, r) = if (plan.fits) 0f to this.size.width else plan.light(s)
+            counts.indices.forEach { n ->
+                val x = plan.pad + plan.left[n] - s
+                val a = max(l, x + shift(n) + nameWidth.getOrElse(n) { 0 } + DayGap.toPx()).coerceAtLeast(-40f)
+                val b = min(r, x + plan.width[n]).coerceAtMost(this.size.width + 40f)
+                // A bit of light as it comes on or goes out is faint, never a bright dot.
+                glowLine(paint, a, b, y, ((b - a) / DayLight.toPx()).coerceIn(0f, 1f))
+            }
         }
     }
 }
 
-private val DayName = SectionTitle.copy(fontSize = 16.sp, lineHeight = 22.sp)
 private val DayDim = Color(0xFF85858F)
-private val NameGap = 5.dp
-private val LineGap = 12.dp
 
-/** The room above This week's posters: the day's name, the line and the space around it. */
+/** The room above This week's posters: the day's name with its light, and the space under them. */
 @Composable
-internal fun weekHeadHeight(): Dp = lineHeightOf(DayName) + NameGap + LineHeight + LineGap
+internal fun weekHeadHeight(): Dp = lineHeightOf(DayWords) + DayBottom

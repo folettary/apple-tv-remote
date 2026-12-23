@@ -753,41 +753,38 @@ private fun PeopleRow(people: List<app.tvremote.core.search.Person>, onPerson: (
 internal val PosterGap = 6.dp
 
 /**
- * Just the poster, and under it the foot: the app logos (up to three) and the $ when renting or
- * buying is a way to watch. A green check on its corner when it's already in My List. The poster
- * carries the title. (Coming soon has its own tiles, see SoonRow.kt.)
+ * The poster, and under it the same line as in My List and Coming soon: show or movie, the check when
+ * it's already in My List, the $ when renting or buying is a way to watch, and its apps.
+ * (Coming soon adds its dates, see SoonRow.kt.)
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    val app = hit.included.firstOrNull()
-    // Already in My List? A green check on the poster's corner says so without opening it.
     val saved by hub.library.items.collectAsState()
     val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
     WarmWhenShown(hit.show.id, hit.show.isSeries)
-    // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
-    Column(modifier.pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh)
-        .combinedClickable(onLongClick = onLongClick, onLongClickLabel = "More", onClick = onClick)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+    Column(modifier.combinedClickable(onLongClick = onLongClick, onLongClickLabel = "More", onClick = onClick)) {
+        // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh).testTag("art")) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
-            if (inList) InListCorner()
         }
+        Spacer(Modifier.height(PosterLineGap))
         // Paying is a way to watch it: the same $ as My List.
-        val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else if (app != null) false else null
-        PosterFoot(
-            hit.show.poster,
-            options = hit.included,
-            paid = { PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) },
+        val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else if (hit.included.isNotEmpty()) false else null
+        PosterLine(
+            if (hit.show.isSeries) "Show" else "Movie", apps = hit.included, inList = inList, paidKnown = paidKnown == true,
+            paid = if (paidKnown == false) null else ({ PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) }),
         )
     }
 }
 
-/** [PosterTile]'s skeleton: the poster and its foot. */
+/** [PosterTile]'s skeleton: the poster and its line. */
 @Composable
 private fun PosterTileSkeleton(modifier: Modifier) {
-    Column(modifier.clip(Corners.Control)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
-        Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
+    Column(modifier) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
+        Spacer(Modifier.height(PosterLineGap))
+        PosterLineSkeleton()
     }
 }
 

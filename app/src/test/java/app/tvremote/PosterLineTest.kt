@@ -1,0 +1,98 @@
+package app.tvremote
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import app.tvremote.core.search.Services
+import app.tvremote.core.search.WatchOption
+import app.tvremote.ui.Palette
+import app.tvremote.ui.PaidStamp
+import app.tvremote.ui.PosterLine
+import app.tvremote.ui.TvRemoteTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * The one line under a poster, at the narrowest poster there is (a swipe row on a 360dp phone),
+ * with the longest things it has to say. Nothing is cut or overlaps at any text size, the check and
+ * the $ keep their size, and there's always at least one app.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w360dp-h1400dp-xhdpi")
+class PosterLineTest {
+    @get:Rule val compose = androidx.compose.ui.test.junit4.createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+    private val apps = listOf("netflix", "hbo", "hulu", "apple", "prime").mapNotNull { id ->
+        Services.all.firstOrNull { it.apiId == id }?.let { WatchOption(id, it.displayName, it, "", "subscription", null, included = true) }
+    }
+
+    private class Case(val words: String, val short: String = words, val more: String? = null, val moreShort: String? = null, val inList: Boolean = false, val paid: Boolean = false, val apps: Int = 1,
+        /** Too much for the narrowest poster to also keep room free at the end. */
+        val tight: Boolean = false)
+
+    private val cases = listOf(
+        Case("S22 E10", more = "111 left", moreShort = "111"), Case("S6 E5", more = "1 left", moreShort = "1"),
+        Case("Jan 24", more = "32 days", tight = true), Case("Date TBA", more = "New show", moreShort = "New", tight = true),
+        Case("10 episodes", "10 eps", "Tomorrow", "Thu"), Case("S12 premiere"), Case("Season 12", "S12", inList = true, apps = 3),
+        Case("New show", "New", inList = true), Case("Movie", inList = true, paid = true, apps = 3, tight = true), Case("2017–2022", "2017–22", inList = true, paid = true, tight = true), Case("Movie", paid = true, apps = 0),
+    )
+
+    private fun render(scale: Float) {
+        compose.setContent {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density, scale)) {
+                TvRemoteTheme {
+                    Column(Modifier.background(Palette.Background).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        cases.forEachIndexed { i, c ->
+                            PosterLine(
+                                c.words, Modifier.width(95.dp).testTag("line-$i"), short = c.short, more = c.more, moreShort = c.moreShort, apps = apps.take(c.apps),
+                                inList = c.inList, paidKnown = c.paid, paid = if (c.paid) ({ PaidStamp(inFoot = true) }) else null,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertEquals("", compose.cutText("line@$scale").joinToString("\n"))
+        val dp = compose.density.density
+        fun boxes(what: String) = compose.onAllNodesWithContentDescription(what, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        val logos = compose.onAllNodesWithTag("app", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        val checks = boxes("In My List")
+        val coins = boxes("Rent or buy")
+        assertEquals(cases.count { it.inList }, checks.size)
+        assertEquals(cases.count { it.paid }, coins.size)
+        // The icon inside the green dot is 70% of 16dp.
+        for (b in checks) assertTrue("the check is shrunk at $scale: ${b.width / dp}dp", b.width / dp > 10.5f)
+        for (b in coins + logos) assertEquals("a mark is shrunk at $scale", 16f, b.width / dp, 0.6f)
+        cases.forEachIndexed { i, c ->
+            val line = compose.onNodeWithTag("line-$i", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val mine = (logos + checks + coins).filter { it.top >= line.top - 1 && it.bottom <= line.bottom + 1 }
+            for (m in mine) assertTrue("a mark is outside line $i at $scale: $m vs $line", m.left >= line.left && m.right <= line.right - (if (c.tight) 0f else 5 * dp))
+            if (c.apps > 0) assertTrue("no app on line $i at $scale", logos.any { it.top >= line.top - 1 && it.bottom <= line.bottom + 1 })
+            if (scale == 1f) assertEquals("line $i is one line", 16f, line.height / dp, 0.6f)
+        }
+    }
+
+    @Test fun normalText() = render(1.0f)
+    @Test fun largerText() = render(1.3f)
+    @Test fun largestText() = render(2.0f)
+}
