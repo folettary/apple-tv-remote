@@ -47,7 +47,7 @@ class PosterLineTest {
     }
 
     private class Case(val words: String, val short: String = words, val more: String? = null, val moreShort: String? = null, val inList: Boolean = false, val paid: Boolean = false, val apps: Int = 1, val gold: Boolean = false,
-        /** In Continue watching the ring takes 5dp on each side. */
+        /** In Continue watching the ring takes 4dp on each side. */
         val ring: Boolean = false)
 
     private val cases = listOf(
@@ -66,7 +66,7 @@ class PosterLineTest {
                     Column(Modifier.background(Palette.Background).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         cases.forEachIndexed { i, c ->
                             PosterLine(
-                                c.words, Modifier.width(if (c.ring) 74.dp else 84.dp).testTag("line-$i"), short = c.short, more = c.more, moreShort = c.moreShort, apps = apps.take(c.apps),
+                                c.words, Modifier.width(if (c.ring) 83.dp else 91.dp).testTag("line-$i"), short = c.short, more = c.more, moreShort = c.moreShort, apps = apps.take(c.apps),
                                 gold = c.gold, inList = c.inList, paidKnown = c.paid, paid = if (c.paid) ({ PaidStamp(inFoot = true) }) else null,
                             )
                         }
@@ -105,8 +105,8 @@ class PosterLineTest {
         compose.setContent {
             TvRemoteTheme {
                 Column {
-                    same.forEach { (w, m) -> PosterLine(w, Modifier.width(100.dp), more = m, apps = apps.take(1), gold = w == "Rent now") }
-                    PosterLine("S22 E10", Modifier.width(90.dp).testTag("long"), more = "111 left", moreShort = "111", apps = apps.take(1))
+                    same.forEach { (w, m) -> PosterLine(w, Modifier.width(99.dp), more = m, apps = apps.take(1), gold = w == "Rent now") }
+                    PosterLine("S22 E10", Modifier.width(91.dp).testTag("long"), more = "111 left", moreShort = "111", apps = apps.take(1))
                 }
             }
         }

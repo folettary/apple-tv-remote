@@ -109,6 +109,22 @@ class ListLightsTest {
         assertTrue("three posters wide", b!!.width > width * 0.8f)
     }
 
+    /** Posters are as big as three across allow, in every row and in See all, with the same small gap. */
+    @Test fun postersAreBigWithSmallGaps() {
+        open()
+        val dp = compose.density.density
+        fun row(section: String) = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("art") and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("strip:$section")), useUnmergedTree = true)
+            .fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 && it.left >= 0 && it.right < width }.sortedBy { it.left }
+        for (section in listOf("startNow", "comingAll")) {
+            val r = row(section)
+            assertTrue("three whole posters in $section: ${r.size}", r.size >= 3)
+            assertTrue("$section: ${r[0].width / dp}", r[0].width / dp > 117)
+            assertEquals("gap in $section", 6f, (r[1].left - r[0].right) / dp, 0.6f)
+        }
+        // The next one still shows at the edge, so the row looks like it goes on.
+        assertTrue("the fourth peeks in", width - row("startNow")[2].right > 18 * dp)
+    }
+
     @Test fun appLogosNeverCoverThePosters() {
         open()
         fun boxes(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 && it.height > 0 }
