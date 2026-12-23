@@ -310,6 +310,8 @@ class Library(context: Context, private val hub: DeviceHub) {
     internal fun pretendEpisodes(id: String, title: String, eps: List<EpisodeItem>) {
         cache[id] = Cached(System.currentTimeMillis(), SeriesData(Show(id = id, title = title, showType = "series"), eps, tvStatus = null, premiere = null))
     }
+    /** Tests only: this movie can be watched like this, without asking anybody. */
+    internal fun pretendMovie(id: String, a: DeviceHub.Availability) { movieSnaps[id] = a }
 
     // ---------------------------------------------------------------- My List snapshot
     // What My List last showed for each saved title, kept on the phone so the page draws at once

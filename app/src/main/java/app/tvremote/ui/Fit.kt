@@ -45,19 +45,13 @@ fun FitText(
     color: Color = Color.Unspecified,
     fontSize: TextUnit = TextUnit.Unspecified,
     shorter: String? = null,
-    /** Use [shorter] even if the full text fits (its row already switched to the short form). */
-    forceShort: Boolean = false,
-    /** The widest text in the same row: if that one needs its short form here, this one uses it too. */
-    alsoFit: String? = null,
-    /** Called when this one ends up in its short form, so the rest of its row can follow. */
-    onShort: (() -> Unit)? = null,
 ) {
     val measurer = rememberTextMeasurer()
     val base = if (fontSize != TextUnit.Unspecified) fontSize else style.fontSize.takeIf { it != TextUnit.Unspecified } ?: 14.sp
     val density = LocalDensity.current
     BoxWithConstraints(modifier) {
         val max = constraints.maxWidth
-        val (shown, size) = remember(text, shorter, style, base, max, density, forceShort, alsoFit) {
+        val (shown, size) = remember(text, shorter, style, base, max, density) {
             if (!constraints.hasBoundedWidth) return@remember text to base
             val floor = base.value * 0.85f / density.fontScale.coerceAtLeast(1f)
             fun fits(t: String, s: Float) = measurer.measure(t, style.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width <= max - 1
@@ -69,27 +63,14 @@ fun FitText(
             // A little smaller first; then the short form at full size ("98 LEFT" reads better
             // than a tiny "98 TO WATCH"); only then either one as small as the floor.
             val short = shorter?.takeIf { it != text }
-            val rowShort = short != null && (forceShort || (alsoFit != null && alsoFit != text && largest(alsoFit, maxOf(floor, base.value * 0.9f)) == null))
-            if (rowShort) largest(short!!, floor)?.let { return@remember short to it.sp }
             largest(text, maxOf(floor, base.value * 0.9f))?.let { return@remember text to it.sp }
             short?.let { t -> largest(t, floor)?.let { return@remember t to it.sp } }
             largest(text, floor)?.let { return@remember text to it.sp }
             (short ?: text) to floor.sp
         }
-        if (onShort != null && shorter != null && shown == shorter && shorter != text) androidx.compose.runtime.SideEffect { onShort() }
         Text(shown, style = style.copy(fontSize = size), color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
-
-/**
- * One wording per row of posters: once any tag in a row needs its short form ("1017 LEFT"), every
- * tag in that row uses it, instead of "54 TO WATCH" next to "1017 LEFT". Rows are named by [LocalRowKey].
- */
-class RowTags { val short = androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
-val LocalRowTags = androidx.compose.runtime.staticCompositionLocalOf<RowTags?> { null }
-val LocalRowKey = androidx.compose.runtime.staticCompositionLocalOf<String?> { null }
-/** The widest tag in the row (the biggest count), so a row can pick its wording before it's swiped. */
-val LocalRowWidest = androidx.compose.runtime.staticCompositionLocalOf<String?> { null }
 
 /** A shorter form of a strip's text, for when the full one can't fit: "FRI · 3 DAYS" to "FRI", "12 TO WATCH" to "12 LEFT", "JAN 10 '27" to "JAN 10". */
 fun shorterTag(text: String): String? = when {

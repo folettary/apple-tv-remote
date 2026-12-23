@@ -128,43 +128,7 @@ class ClipGuardTest {
         }
     }
 
-    private fun scan(tag: String) {
-        val root = compose.onRoot(useUnmergedTree = true).fetchSemanticsNode()
-        val dp = compose.density.density
-        fun label(n: SemanticsNode): String =
-            n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }
-                ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
-                ?: "#${n.id}"
-        fun walk(n: SemanticsNode, allowed: Boolean) {
-            val c = n.config
-            val ok = allowed || c.getOrNull(MayShorten) == true
-            if (c.contains(SemanticsActions.GetTextLayoutResult)) {
-                val results = mutableListOf<TextLayoutResult>()
-                c[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
-                results.firstOrNull()?.let { r ->
-                    val ell = (0 until r.lineCount).any { r.isLineEllipsized(it) }
-                    // A few pixels of rounding aren't a cut; a hidden line or word is several dp.
-                    val slack = 3f * dp
-                    val wide = (0 until r.lineCount).any { r.getLineRight(it) - r.getLineLeft(it) > r.size.width + slack }
-                    val tall = r.multiParagraph.height > r.size.height + slack
-                    val kind = when {
-                        ell && !ok -> "ends in \u2026"
-                        r.breaksWord() -> "breaks a word across lines"
-                        !ell && tall -> "cut at the bottom"
-                        !ell && wide -> "cut at the side"
-                        else -> null
-                    }
-                    if (kind != null) {
-                        val msg = "$tag: '${label(n).take(60)}' $kind (box ${(n.size.width / dp).toInt()}x${(n.size.height / dp).toInt()}dp)"
-                        println("CLIP $msg")
-                        if (msg !in problems) problems += msg
-                    }
-                }
-            }
-            n.children.forEach { walk(it, ok) }
-        }
-        walk(root, false)
-    }
+    private fun scan(tag: String) { compose.cutText(tag).forEach { if (it !in problems) problems += it } }
 
     private fun shot(tag: String) = runCatching {
         val root = compose.onRoot(useUnmergedTree = true).fetchSemanticsNode()
@@ -180,6 +144,47 @@ class ClipGuardTest {
         java.io.File("build/clip-guard").apply { mkdirs() }.resolve("$tag.jpg").writeBytes(out.toByteArray())
         println("IMG $tag ${android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)}")
     }.onFailure { println("CLIP $tag: no picture ($it)") }
+}
+
+/** Every text on the screen that's cut off, or ends in "…" without being marked [mayShorten]. */
+fun androidx.compose.ui.test.junit4.ComposeTestRule.cutText(tag: String): List<String> {
+    val problems = mutableListOf<String>()
+    val root = onRoot(useUnmergedTree = true).fetchSemanticsNode()
+    val dp = density.density
+    fun label(n: SemanticsNode): String =
+        n.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }
+            ?: n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
+            ?: "#${n.id}"
+    fun walk(n: SemanticsNode, allowed: Boolean) {
+        val c = n.config
+        val ok = allowed || c.getOrNull(MayShorten) == true
+        if (c.contains(SemanticsActions.GetTextLayoutResult)) {
+            val results = mutableListOf<TextLayoutResult>()
+            c[SemanticsActions.GetTextLayoutResult].action?.invoke(results)
+            results.firstOrNull()?.let { r ->
+                val ell = (0 until r.lineCount).any { r.isLineEllipsized(it) }
+                // A few pixels of rounding aren't a cut; a hidden line or word is several dp.
+                val slack = 3f * dp
+                val wide = (0 until r.lineCount).any { r.getLineRight(it) - r.getLineLeft(it) > r.size.width + slack }
+                val tall = r.multiParagraph.height > r.size.height + slack
+                val kind = when {
+                    ell && !ok -> "ends in \u2026"
+                    r.breaksWord() -> "breaks a word across lines"
+                    !ell && tall -> "cut at the bottom"
+                    !ell && wide -> "cut at the side"
+                    else -> null
+                }
+                if (kind != null) {
+                    val msg = "$tag: '${label(n).take(60)}' $kind (box ${(n.size.width / dp).toInt()}x${(n.size.height / dp).toInt()}dp)"
+                    println("CLIP $msg")
+                    if (msg !in problems) problems += msg
+                }
+            }
+        }
+        n.children.forEach { walk(it, ok) }
+    }
+    walk(root, false)
+    return problems
 }
 
 /** A saved list with long titles and a mix of states, set up before the app starts. */

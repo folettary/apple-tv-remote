@@ -276,14 +276,14 @@ fun Modifier.pageSwipes(swipes: PageSwipes, enabled: Boolean = true): Modifier =
 
 /**
  * Put on a LazyRow inside [pageSwipes] pages, with the row's state, and turn off the row's own
- * swiping (userScrollEnabled = false): [pageSwipes] moves it instead.
+ * swiping (userScrollEnabled = false): [pageSwipes] moves it instead. [glide] is how it comes to
+ * rest after a swipe, for a row that stops at set places.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Modifier.pageRow(state: LazyListState): Modifier {
+fun Modifier.pageRow(state: LazyListState, glide: FlingBehavior = ScrollableDefaults.flingBehavior()): Modifier {
     val swipes = LocalPageSwipes.current ?: return this
     val scope = rememberCoroutineScope()
-    val glide = ScrollableDefaults.flingBehavior()
     val stretch = ScrollableDefaults.overscrollEffect()
     val row = remember(state, scope, glide, stretch) { SideRow(state, scope, glide, stretch) }
     return this

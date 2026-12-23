@@ -1,0 +1,233 @@
+package app.tvremote
+
+import android.content.Context
+import android.os.Looper
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ApplicationProvider
+import app.tvremote.core.search.Services
+import app.tvremote.core.search.WatchOption
+import app.tvremote.devices.DeviceHub.Availability
+import app.tvremote.devices.EpisodeItem
+import app.tvremote.devices.Shuffle
+import app.tvremote.ui.LibraryScreen
+import app.tvremote.ui.Palette
+import app.tvremote.ui.TvRemoteTheme
+import app.tvremote.ui.dayName
+import app.tvremote.ui.dayNameShort
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDate
+
+/**
+ * My List with something in every section, made up on the spot (no network): the sections' order,
+ * This week's days, and that nothing in them is cut off at any text size.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w411dp-h2400dp-xhdpi", application = ListLightsApp::class)
+class ListLightsTest {
+    @get:Rule(order = 0) val uiThread = UiThreadRule()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+    private val app get() = ApplicationProvider.getApplicationContext<TvRemoteApp>()
+
+    private fun open(scale: Float = 1f) {
+        app.hub.shuffle.save(MIX)
+        compose.setContent {
+            val d = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(d.density, scale)) {
+                TvRemoteTheme { Box(Modifier.background(Palette.Background)) { LibraryScreen(app.hub) {} } }
+            }
+        }
+        compose.waitUntil(20_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithTag("section:COMING UP").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+    }
+
+    private val width get() = 411 * compose.density.density
+
+    /** What's on the page that's showing, top to bottom. */
+    private fun sections(): List<String> =
+        compose.onAllNodes(SemanticsMatcher("section") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("section:") == true }, useUnmergedTree = true)
+            .fetchSemanticsNodes().filter { it.boundsInRoot.let { b -> b.width > 0 && b.left >= 0 && b.left < width } }
+            .sortedBy { it.boundsInRoot.top }.map { it.config[SemanticsProperties.TestTag].removePrefix("section:") }
+
+    @Test fun shufflesComeAfterWhatYouCanWatchNow() {
+        open()
+        assertEquals(
+            listOf("CONTINUE WATCHING", "THIS WEEK", "START WATCHING", "SHUFFLES", "COMING UP", "RENT OR BUY", "CAUGHT UP & WATCHED", "NOT ON YOUR APPS", "IN THEATERS"),
+            sections(),
+        )
+        shot("all-0")
+        compose.onAllNodesWithText("Shows").onFirst().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("CONTINUE WATCHING", "THIS WEEK", "START WATCHING", "SHUFFLES", "COMING UP", "CAUGHT UP"), sections())
+        compose.onAllNodesWithText("Movies").onFirst().performClick()
+        compose.waitForIdle()
+        assertTrue("no shuffles on Movies: ${sections()}", "SHUFFLES" !in sections() && "READY TO WATCH" in sections())
+        shot("movies")
+    }
+
+    private fun day(n: Long) = compose.onAllNodesWithTag("day:${LocalDate.now().plusDays(n)}", useUnmergedTree = true).fetchSemanticsNodes()
+        .map { it.boundsInRoot }.firstOrNull { it.width > 0 && it.left >= 0 && it.right <= width }
+
+    @Test fun thisWeekGoesDayByDay() {
+        open()
+        assertTrue("today comes first", day(0) != null)
+        // Two shows and a movie on one day are one day, as wide as its three posters.
+        compose.onAllNodesWithTag("strip:thisWeekRow").onFirst().performTouchInput { swipeLeft(durationMillis = 120) }
+        compose.waitForIdle()
+        shot("week-swiped")
+        val names = compose.onAllNodesWithText(dayName(LocalDate.now().plusDays(4)), useUnmergedTree = true)
+        assertTrue(names.fetchSemanticsNodes().isNotEmpty())
+        names.onFirst().performClick()
+        compose.waitForIdle()
+        shot("week-big-day")
+        val b = day(4)
+        assertTrue("tapping a day's name brings all of it on the screen", b != null)
+        assertTrue("three posters wide", b!!.width > width * 0.8f)
+    }
+
+    @Test fun seeAllSaysEachDay() {
+        open()
+        compose.onAllNodesWithTag("section:THIS WEEK").onFirst().performClick()
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText(dayNameShort(LocalDate.now().plusDays(4)), useUnmergedTree = true).fetchSemanticsNodes().size >= 3)
+        shot("week-all")
+    }
+
+    /** Shuffling a mix: the light races until the shuffle has picked, then the tile says what's coming on. */
+    @Test fun theShuffleLightLandsOnThePick() {
+        open()
+        fun <T> set(flow: String, v: T) {
+            val f = Shuffle::class.java.getDeclaredField(flow).apply { isAccessible = true }.get(app.hub.shuffle)
+            @Suppress("UNCHECKED_CAST") (f as kotlinx.coroutines.flow.MutableStateFlow<T>).value = v
+        }
+        fun shows(t: String) = compose.onAllNodesWithText(t, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        compose.mainClock.autoAdvance = false
+        fun pass(ms: Long) = repeat((ms / 100).toInt()) { shadowOf(Looper.getMainLooper()).idle(); compose.mainClock.advanceTimeBy(100) }
+        try {
+            set("_finding", MIX.id)
+            pass(1_000)
+            assertTrue("racing", shows("Picking one"))
+            val pick = MIX.shows[2]
+            set("_run", Shuffle.Run(MIX, pick, "home", Shuffle.Doing.OPENING, EpisodeItem(5, 12, "Homer Goes to College", null, emptyList()), "Disney+"))
+            set("_finding", null)
+            pass(3_500)
+            assertTrue("landed", shows("S5 E12, starting now") && shows(pick.title))
+            pass(4_000)
+            assertTrue("and back to the mix", shows("4 shows"))
+        } finally { set("_run", null); compose.mainClock.autoAdvance = true }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h3600dp-xhdpi") fun nothingCutAtNormalText() = nothingCut(1f)
+    @Test @Config(qualifiers = "w360dp-h3600dp-xhdpi") fun nothingCutAtLargerText() = nothingCut(1.3f)
+    @Test @Config(qualifiers = "w360dp-h3600dp-xhdpi") fun nothingCutAtTheLargestText() = nothingCut(2f)
+
+    private fun nothingCut(scale: Float) {
+        open(scale)
+        shot("text-$scale")
+        assertEquals("", compose.cutText("mylist@$scale").joinToString("\n"))
+    }
+
+    /** Only with LIST_SHOTS=dir in the environment: pictures to look at. */
+    private fun shot(name: String) {
+        val dir = System.getenv("LIST_SHOTS") ?: return
+        val v = compose.activity.window.decorView
+        val b = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888)
+        // A picture's fade starts at its first drawing: the last copy counts.
+        repeat(8) {
+            repeat(12) { Thread.sleep(12); shadowOf(Looper.getMainLooper()).idle(); compose.mainClock.advanceTimeBy(48) }
+            compose.waitForIdle()
+            compose.runOnUiThread { v.draw(android.graphics.Canvas(b)) }
+        }
+        java.io.File(dir, "$name.png").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}
+
+private val MIX = Shuffle.Mix("mix:1", "Cartoons", listOf("fg" to "Family Guy", "sp" to "South Park", "si" to "The Simpsons", "fu" to "Futurama").map { (k, t) -> Shuffle.MixShow("tv/$k", null, t, art("p_$k")) })
+
+/** Posters to look at: LIST_ART is a folder of them (see [ListLightsTest.shot]); without it, none load. */
+private fun art(key: String) = System.getenv("LIST_ART")?.let { "file://$it/$key.jpg" }
+
+/** A list with every kind of title in it, set up before the app starts. */
+class ListLightsApp : TvRemoteApp() {
+    private fun on(id: String) = Services.byApiId(id)!!.let { WatchOption(it.apiId, it.displayName, it, "https://example.com/$id", "subscription", null, true) }
+
+    override fun onCreate() {
+        getSharedPreferences("tvremote", Context.MODE_PRIVATE).edit().putBoolean("setup_done", true).putBoolean("battery_asked", true).commit()
+        val today = LocalDate.now()
+        val items = mutableListOf<String>()
+        val shows = mutableListOf<Triple<String, String, List<EpisodeItem>>>()
+        val movies = mutableListOf<Pair<String, Availability>>()
+        fun save(id: String, k: String, title: String, series: Boolean, extra: String = "") {
+            items += """{"id":"$id","title":${org.json.JSONObject.quote(title)},"isSeries":$series,"numbering":1,"addedAt":${1765000000000L - items.size}${art(k)?.let { ",\"poster\":\"$it\"" } ?: ""}$extra}"""
+        }
+        /** [out] of [total] episodes of its season are out; the first [seen] are watched; the next one is [next] days off. */
+        fun show(k: String, title: String, app: String, season: Int, out: Int, total: Int = out, seen: Int = 0, next: Long? = null) {
+            val eps = (1..total).map { n ->
+                val date = if (n <= out) today.minusDays(200L - n) else today.plusDays((next ?: 0) + (n - out - 1) * 7L)
+                EpisodeItem(season, n, "Episode $n", date, listOf(on(app)),
+                    // Out later today, not yet.
+                    outAt = if (n > out && date == today) date.atTime(23, 59, 59).atZone(java.time.ZoneId.systemDefault()).toInstant() else null)
+            }
+            // A premiere's last season, all watched.
+            val before = if (out == 0 && season > 1) listOf(EpisodeItem(season - 1, 1, "Before", today.minusDays(400), listOf(on(app)))) else emptyList()
+            val watched = (before + eps.take(seen)).joinToString(",") { "\"${it.key}\"" }
+            shows += Triple("tv/$k", title, before + eps)
+            save("tv/$k", k, title, true, if (watched.isEmpty()) "" else ",\"watched\":[$watched]")
+        }
+        fun movie(k: String, title: String, a: Availability, extra: String = "") { movies += "movie/$k" to a; save("movie/$k", k, title, false, extra) }
+
+        show("pitt", "The Pitt", "hbo", 2, 15, seen = 8)
+        show("severance", "Severance", "apple", 2, 10, seen = 4)
+        show("slow", "Slow Horses", "apple", 6, 7, 8, seen = 2, next = 3)
+        show("fallout", "Fallout", "prime", 2, 8, seen = 5)
+        show("snl2", "Saturday Night Live", "peacock", 22, 120, seen = 9)
+        show("survivor", "Survivor", "paramount", 51, 12, 14, seen = 12, next = 0)
+        show("silo", "Silo", "apple", 3, 7, 10, seen = 7, next = 2)
+        show("shrinking", "Shrinking", "apple", 4, 0, 8, next = 4)
+        show("tlou", "The Last of Us", "hbo", 3, 1, 7, seen = 1, next = 4)
+        movie("insideout", "Inside Out 2", Availability.Coming(today.plusDays(4), on("disney")))
+        show("abbott", "Abbott Elementary", "disney", 6, 7, 20, seen = 7, next = 6)
+        movie("dune", "Dune: Part Two", Availability.Streaming(listOf(on("hbo"))), ",\"runtime\":167,\"year\":2024")
+        show("andor", "Andor", "disney", 1, 12)
+        movie("interstellar", "Interstellar", Availability.Streaming(listOf(on("paramount"))), ",\"runtime\":169,\"year\":2014")
+        show("frm", "From", "netflix", 1, 10, 12, next = 5)
+        movie("matrix", "The Matrix", Availability.Streaming(listOf(on("hbo"))), ",\"runtime\":136,\"year\":1999")
+        show("landman", "Landman", "paramount", 3, 0, 10, next = 14)
+        show("snl", "The Tonight Show Starring Jimmy Fallon", "peacock", 52, 0, 10, next = 32)
+        show("boys", "The Boys", "prime", 5, 0, 8, next = 70)
+        movie("avatar", "Avatar", Availability.Coming(today.plusDays(400), on("disney")))
+        movie("oppen", "Oppenheimer", Availability.Streaming(listOf(on("prime").copy(kind = "rent", included = false))))
+        show("bear", "The Bear", "disney", 1, 8, seen = 8)
+        show("ted", "Ted Lasso", "apple", 1, 8, seen = 8)
+        movie("heat", "Heat", Availability.Streaming(listOf(on("netflix"))), ",\"watched\":[\"MOVIE\"]")
+        movie("tron", "Tron", Availability.Unavailable)
+        movie("avengers", "Avengers: Doomsday", Availability.Unavailable, ",\"theatersSince\":\"${today.minusDays(4)}\",\"theatersCheckedAt\":${System.currentTimeMillis()}")
+        getSharedPreferences("library", Context.MODE_PRIVATE).edit().putString("items", items.joinToString(",", "[", "]")).commit()
+        super.onCreate()
+        shows.forEach { (id, t, eps) -> hub.library.pretendEpisodes(id, t, eps) }
+        movies.forEach { (id, a) -> hub.library.pretendMovie(id, a) }
+    }
+}

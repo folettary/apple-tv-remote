@@ -70,6 +70,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.Shuffle
 import app.tvremote.devices.Shuffle.Mix
@@ -257,21 +266,25 @@ private fun ShowTile(s: MixShow, on: Boolean, count: Int?, onClick: () -> Unit) 
 
 // ------------------------------------------------------------------------- My List's row
 
-private val TileWidth = 204.dp
-private val TileHeight = 112.dp
+private val TileWidth = 216.dp
+private val TileHeight = 156.dp
+private val MixPoster = 58.dp
+
+/** How long the race keeps going at least, and the gap after each of its hops: quick at first, then slowing down. */
+private const val HOPS = 15
+private fun hopMs(n: Int) = 55L + minOf(n, HOPS) * minOf(n, HOPS) * 19L / 10L
 
 /** My List's Shuffles: one tap and something is on. The pencil (or a long press) changes a mix. */
 @Composable
 internal fun MixRow(hub: DeviceHub) {
     val mixes by hub.shuffle.mixes.collectAsState()
-    val finding by hub.shuffle.finding.collectAsState()
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val row = rememberLazyListState()
         LazyRow(
             Modifier.requiredWidth(maxWidth + 40.dp).pageRow(row).testTag("strip:shuffles"), state = row, userScrollEnabled = false,
             contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(mixes, key = { it.id }) { m -> Box(Modifier.animateItem()) { MixTile(m, busy = finding == m.id, onEdit = { MixMaker.open(m) }) { Guard.play(hub, "Shuffle ${m.name}", m.shows.map { it.poster }) { hub.shuffle.start(m) } } } }
+            items(mixes, key = { it.id }) { m -> Box(Modifier.animateItem()) { MixTile(hub, m, onEdit = { MixMaker.open(m) }) { Guard.play(hub, "Shuffle ${m.name}", m.shows.map { it.poster }) { hub.shuffle.start(m) } } } }
             item(key = "new") {
                 Row(
                     Modifier.animateItem().tactile(Corners.Large) { MixMaker.open() }.testTag("mix-new").width(if (mixes.isEmpty()) 240.dp else 132.dp).heightIn(min = TileHeight)
@@ -289,31 +302,102 @@ internal fun MixRow(hub: DeviceHub) {
     }
 }
 
+/**
+ * A mix: its shows in the dark, and one light that can't sit still between them. Shuffle it and the
+ * light races, slows down and lands on the show that's coming on.
+ */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun MixTile(m: Mix, busy: Boolean, onEdit: () -> Unit, onPlay: () -> Unit) {
+private fun MixTile(hub: DeviceHub, m: Mix, onEdit: () -> Unit, onPlay: () -> Unit) {
     val p = rememberPress()
+    val motionOn = rememberMotionOn()
+    var lit by remember(m.shows) { mutableIntStateOf(0) }
+    var racing by remember { mutableStateOf(false) }
+    var landed by remember { mutableStateOf<Shuffle.Run?>(null) }
+    // Four at most; one that isn't among them takes the last spot when it's picked.
+    val shows = m.shows.take(4).let { l -> landed?.show?.takeIf { on -> l.none { it.id == on.id } }?.let { l.dropLast(1) + it } ?: l }
+    fun hop() { if (shows.size > 1) lit = (lit + (1 until shows.size).random()) % shows.size }
+
+    LaunchedEffect(m, motionOn) {
+        landed = null; racing = false
+        hub.shuffle.finding.filter { it == m.id }.collect {
+            // What the shuffle picks, whenever that is during the race.
+            val picked = async { hub.shuffle.run.first { it?.mix?.id == m.id && it.doing == Shuffle.Doing.OPENING } }
+            racing = true
+            var n = 0
+            while (if (motionOn) n < HOPS || !picked.isCompleted else !picked.isCompleted) {
+                if (!picked.isCompleted && !finding(hub, m)) break // nothing in it plays here
+                if (motionOn) { hop(); Haptics.tick() }
+                delay(hopMs(++n))
+            }
+            racing = false
+            if (picked.isCompleted) {
+                val run = picked.await()
+                landed = run
+                lit = m.shows.take(4).indexOfFirst { it.id == run?.show?.id }.let { if (it < 0) minOf(m.shows.size, 4) - 1 else it }
+                Haptics.click()
+                delay(2_800)
+                landed = null
+            }
+            picked.cancel()
+        }
+    }
+    val wander = whileSeen(m, { (1_700L..3_000L).random() }) { if (!racing && landed == null) hop() }
+
     Column(
         // Taller with large text, never cut.
-        Modifier.press(p).width(TileWidth).heightIn(min = TileHeight).clip(Corners.Large).background(Palette.Surface).border(1.dp, Palette.Outline, Corners.Large)
+        Modifier.press(p).width(TileWidth).heightIn(min = TileHeight).clip(Corners.Large).background(Palette.Surface)
+            .border(1.dp, if (landed != null) Color.White.copy(alpha = 0.44f) else Palette.Outline, Corners.Large)
             .combinedClickable(p.source, null, onLongClick = { Haptics.heavy(); onEdit() }, onClick = onPlay)
-            .testTag("mix-${m.id}").semantics { contentDescription = "Shuffle ${m.name}"; role = Role.Button },
+            .testTag("mix-${m.id}").semantics { contentDescription = "Shuffle ${m.name}"; role = Role.Button }.then(wander),
     ) {
-        Box(Modifier.fillMaxWidth()) {
-            // The posters in it, one behind the other.
-            m.shows.take(4).forEachIndexed { i, s ->
-                Box(Modifier.zIndex((4 - i).toFloat()).padding(start = 12.dp + 22.dp * i, top = 10.dp + 3.dp * i).size(width = 38.dp - 2.dp * i, height = 57.dp - 3.dp * i).clip(Corners.Tag).border(1.dp, Color.Black.copy(alpha = 0.5f), Corners.Tag)) {
-                    PosterArt(s.poster, s.title, Modifier.fillMaxSize(), alpha = 1f - 0.14f * i, track = false)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp)) {
+            // The posters in it, side by side and overlapping as much as they need to.
+            val step = if (shows.size > 1) minOf((maxWidth - MixPoster) / (shows.size - 1), MixPoster + 6.dp) else 0.dp
+            shows.forEachIndexed { i, s ->
+                key(s.id) {
+                    val on by animateFloatAsState(if (i == lit) 1f else 0f, tween(if (racing) 60 else 450), label = "mixLight")
+                    MixPosterInTheDark(s, on, big = landed != null, Modifier.zIndex(if (i == lit) 5f else i.toFloat()).padding(start = step * i))
                 }
             }
-            Box(Modifier.playDim().align(Alignment.TopEnd).padding(10.dp).size(38.dp).clip(CircleShape).background(Palette.Text), contentAlignment = Alignment.Center) {
-                if (busy) BusyDot(8.dp) else Icon(AppIcons.Shuffle, null, Modifier.size(18.dp), tint = Palette.Background)
-            }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(m.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).mayShorten())
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                val on = landed
+                Text(on?.show?.title ?: m.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
+                Text(
+                    when { on != null -> "${on.episode.code}, starting now"; racing -> "Picking one"; m.shows.size == 1 -> "1 show"; else -> "${m.shows.size} shows" },
+                    style = CaptionText, color = if (on != null) Palette.Text else Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
+                )
+            }
             Spacer(Modifier.width(4.dp))
             AppIconButton(AppIcons.Edit, "Change ${m.name}", size = 28.dp, iconSize = 13.dp, tint = Palette.TextDim, onClick = onEdit)
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.playDim().alpha(if (racing) 0.5f else 1f).size(34.dp).clip(CircleShape).background(Palette.Text), contentAlignment = Alignment.Center) {
+                Icon(AppIcons.Shuffle, null, Modifier.size(16.dp), tint = Palette.Background)
+            }
         }
     }
 }
+
+/** One of a mix's posters: dark, or lit and a little forward ([on], 0 to 1); more so once it's the pick ([big]). */
+@Composable
+private fun MixPosterInTheDark(s: MixShow, on: Float, big: Boolean, modifier: Modifier) {
+    val grown by animateFloatAsState(if (big) 1f else 0f, tween(260), label = "mixPick")
+    Box(
+        modifier.size(MixPoster, MixPoster * 1.5f).graphicsLayer {
+            val k = 1f + on * (0.05f + 0.06f * grown)
+            scaleX = k; scaleY = k; translationY = -3.dp.toPx() * on
+        }.drawBehind {
+            if (on > 0f) { val r = size.height * 0.72f; drawCircle(Brush.radialGradient(0.45f to Color(0xFFCFE0FF).copy(alpha = 0.42f * on), 1f to Color(0x00CFE0FF), radius = r), r) }
+        }.clip(Corners.Small),
+    ) {
+        PosterArt(s.poster, s.title, Modifier.fillMaxSize().drawWithContent {
+            drawContent()
+            drawRect(Color.Black.copy(alpha = 0.62f * (1f - on)))
+            drawRoundRect(Color.White.copy(alpha = 0.12f + (0.4f + 0.45f * grown) * on), cornerRadius = CornerRadius(10.dp.toPx()), style = Stroke((1f + grown * on).dp.toPx() * 2))
+        }, track = false)
+    }
+}
+
+private fun finding(hub: DeviceHub, m: Mix) = hub.shuffle.finding.value == m.id
