@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.tvremote.core.search.Services
@@ -30,7 +31,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The one line under a poster, at the narrowest poster there is (a swipe row on a 360dp phone),
+ * The one line on a poster's strip, at the narrowest poster there is (a swipe row on a 360dp phone),
  * with the longest things it has to say. Nothing is cut or overlaps at any text size, the check and
  * the $ keep their size, and there's always at least one app.
  */
@@ -46,15 +47,15 @@ class PosterLineTest {
     }
 
     private class Case(val words: String, val short: String = words, val more: String? = null, val moreShort: String? = null, val inList: Boolean = false, val paid: Boolean = false, val apps: Int = 1, val gold: Boolean = false,
-        /** Too much for the narrowest poster to also keep room free at the end. */
-        val tight: Boolean = false)
+        /** In Continue watching the ring takes 5dp on each side. */
+        val ring: Boolean = false)
 
     private val cases = listOf(
-        Case("S22 E10", more = "111 left", moreShort = "111"), Case("S6 E5", more = "1 left", moreShort = "1"),
-        Case("Jan 24", more = "32 days", tight = true), Case("Date TBA", more = "New show", moreShort = "New", tight = true),
+        Case("S22 E10", more = "111 left", moreShort = "111", ring = true), Case("S6 E5", more = "1 left", moreShort = "1", ring = true),
+        Case("Jan 24", more = "32 days"), Case("Date TBA", more = "New show", moreShort = "New"),
         Case("10 episodes", "10 eps", "Tomorrow", "Thu"), Case("S12 premiere"), Case("Season 12", "S12", inList = true, apps = 3),
-        Case("New show", "New", inList = true), Case("Movie", inList = true, paid = true, apps = 3, tight = true), Case("2017–2022", "2017–22", inList = true, paid = true, tight = true), Case("Movie", paid = true, apps = 0),
-        Case("Rent now", "Rent", gold = true), Case("Rent now", "Rent", gold = true, inList = true, tight = true), Case("Rent or buy", "Rent", gold = true, apps = 0), Case("Adventure", inList = true, tight = true), Case("Gabriel Iglesias", tight = true),
+        Case("New show", "New", inList = true), Case("Movie", inList = true, paid = true, apps = 3), Case("2017–2022", "2017–22", inList = true, paid = true), Case("Movie", paid = true, apps = 0),
+        Case("Rent now", "Rent", gold = true), Case("Rent now", "Rent", gold = true, inList = true), Case("Rent or buy", "Rent", gold = true, apps = 0), Case("Adventure", inList = true), Case("Gabriel Iglesias"),
     )
 
     private fun render(scale: Float) {
@@ -65,7 +66,7 @@ class PosterLineTest {
                     Column(Modifier.background(Palette.Background).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         cases.forEachIndexed { i, c ->
                             PosterLine(
-                                c.words, Modifier.width(95.dp).testTag("line-$i"), short = c.short, more = c.more, moreShort = c.moreShort, apps = apps.take(c.apps),
+                                c.words, Modifier.width(if (c.ring) 74.dp else 84.dp).testTag("line-$i"), short = c.short, more = c.more, moreShort = c.moreShort, apps = apps.take(c.apps),
                                 gold = c.gold, inList = c.inList, paidKnown = c.paid, paid = if (c.paid) ({ PaidStamp(inFoot = true) }) else null,
                             )
                         }
@@ -92,10 +93,32 @@ class PosterLineTest {
         cases.forEachIndexed { i, c ->
             val line = compose.onNodeWithTag("line-$i", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val mine = (logos + checks + coins).filter { it.top >= line.top - 1 && it.bottom <= line.bottom + 1 }
-            for (m in mine) assertTrue("a mark is outside line $i at $scale: $m vs $line", m.left >= line.left && m.right <= line.right - (if (c.tight) 0f else 5 * dp))
+            for (m in mine) assertTrue("a mark is outside line $i at $scale: $m vs $line", m.left >= line.left && m.right <= line.right + 1)
             if (c.apps > 0) assertTrue("no app on line $i at $scale", logos.any { it.top >= line.top - 1 && it.bottom <= line.bottom + 1 })
             if (scale == 1f) assertEquals("line $i is one line", 16f, line.height / dp, 0.6f)
         }
+    }
+
+    /** Every line is the same size, unless its words don't fit; then nothing is left out until it can't be helped. */
+    @Test fun oneSizeForAll() {
+        val same = listOf("Rent now" to null, "Season 12" to null, "New show" to null, "5 seasons" to null, "2h 47m" to null, "S5 E3" to "10 left", "S1 E4" to "14 left", "Jan 4" to "12 days")
+        compose.setContent {
+            TvRemoteTheme {
+                Column {
+                    same.forEach { (w, m) -> PosterLine(w, Modifier.width(100.dp), more = m, apps = apps.take(1), gold = w == "Rent now") }
+                    PosterLine("S22 E10", Modifier.width(90.dp).testTag("long"), more = "111 left", moreShort = "111", apps = apps.take(1))
+                }
+            }
+        }
+        compose.waitForIdle()
+        fun size(text: String): Float {
+            val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult].action!!(out)
+            return out.first().layoutInput.style.fontSize.value
+        }
+        assertEquals(same.associateWith { 11f }, same.associateWith { size(it.first) })
+        assertEquals(size("S22 E10"), size("111 left"), 0f)
+        assertTrue("a long line gets smaller, but not tiny: ${size("111 left")}", size("111 left") in 8f..10.5f)
     }
 
     @Test fun normalText() = render(1.0f)

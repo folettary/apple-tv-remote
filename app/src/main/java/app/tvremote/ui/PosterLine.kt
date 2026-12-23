@@ -33,8 +33,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tvremote.core.search.WatchOption
 
-/** The words under a poster, everywhere: My List, Coming soon, Discover and actor pages. */
-internal val PosterWords: TextStyle = CaptionStrong.copy(fontSize = 12.5.sp, lineHeight = 16.sp)
+/**
+ * The words on a poster's strip, everywhere: My List, Coming soon, Discover and actor pages. One size
+ * for all of them, small enough that nearly every line fits: only one that doesn't gets smaller.
+ */
+internal val PosterWords: TextStyle = CaptionStrong.copy(fontSize = 11.sp, lineHeight = 16.sp)
+
+/** The quieter words, and gold, bright enough to read on any poster's glass. */
+private val Quiet = Color.White.copy(alpha = 0.78f)
+private val Gold = Color(0xFFFFD84A)
 
 /** The day over a poster (This week, Coming soon). It shares its line with the light. */
 internal val DayWords: TextStyle = SectionTitle.copy(fontSize = 14.5.sp, lineHeight = 18.sp)
@@ -44,28 +51,26 @@ internal val DayGap = 8.dp
 internal val DayLight = 12.dp
 internal val DayBottom = 7.dp
 
-/** Between a poster and the line under it. */
-internal val PosterLineGap = 6.dp
 private val MarkSize = 16.dp
 private val MarkGap = 4.dp
 private val Mark = MarkSize + MarkGap
 private val ArrowSize = 10.dp
 
-/** Always free at the end of the line, on top of the space between the cards. */
-private val EndRoom = 6.dp
+/** The smallest a line gets before it says less. */
+private const val LEAST = 8f
 
 /** Past this text size the words and the marks stack instead of sitting side by side. */
 private const val STACK_AT = 1.2f
 
 /**
- * The one line under a poster, so nothing ever covers the art: what it is or where you are
+ * The one line on a poster's strip ([PosterCard]), so nothing ever covers the art: what it is or where you are
  * ([words]), a quieter second part ([more], "14 left"), and right after them its apps, the check when
  * it's in My List, and the $ for rent or buy ([paid]; last, so one that's looked up moves nothing).
  * Words about paying are [gold], with an arrow to the app it comes to later: "Rent now → Peacock".
  * A $ beside an app means the same, so it goes before the app with the same arrow.
- * It's all kept together and ends a little before the poster does, so the room that's left is
- * between this line and the next card's, never inside it. The words come first: they step down in
- * size when a long pair needs it, then shorten, and a second app only shows when there's room.
+ * It's all kept together at the start. The words come first, always at the same size: only a line that
+ * doesn't fit whole gets smaller, and only one that still doesn't is shortened. A second app only shows
+ * when there's room.
  * With large text the parts go under each other; [pair] keeps [more]'s line even for a card without
  * one, so a row's cards are the same height.
  */
@@ -83,36 +88,38 @@ internal fun PosterLine(
     val options = apps.distinctBy { it.serviceName }
     val coinFirst = paidKnown && options.isNotEmpty() && more == null
     val goldFirst = gold && options.isNotEmpty()
-    val ink = if (gold) Palette.Amber else Palette.Text
+    val ink = if (gold) Gold else Palette.Text
     val says = if (moreSays != null) Modifier.semantics { contentDescription = moreSays } else Modifier
     BoxWithConstraints(modifier.fillMaxWidth().testTag("caption")) {
         fun wide(t: String, s: Float) = with(density) { measurer.measure(t, PosterWords.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width.toDp() + 1.dp }
         val coins = Mark * ((if (inList) 1 else 0) + (if (paidKnown) 1 else 0))
         // On the narrowest posters the $ simply goes before the app; the words need the arrow's room.
-        val arrow = goldFirst || (coinFirst && wide(short, 9f) + ArrowSize + MarkGap <= maxWidth - coins - Mark)
+        val arrow = goldFirst || (coinFirst && wide(short, LEAST) + ArrowSize + MarkGap <= maxWidth - coins - Mark)
         val taken = coins + (if (arrow) ArrowSize + MarkGap else 0.dp)
         val base = PosterWords.fontSize.value
         // Both parts at one size, beside at least one app.
         val (line, size) = remember(words, short, more, moreShort, options.size, taken, maxWidth, density) {
             val room = maxWidth - taken - (if (options.isEmpty()) 0.dp else Mark)
-            fun fits(l: Pair<String, String?>, s: Float, end: Dp) = wide(l.first, s) + (l.second?.let { wide(it, s) + MarkGap } ?: 0.dp) + end <= room
+            fun fits(l: Pair<String, String?>, s: Float) = wide(l.first, s) + (l.second?.let { wide(it, s) + MarkGap } ?: 0.dp) <= room
             val forms = listOfNotNull(words to more, moreShort?.let { words to it }, (short to (moreShort ?: more)).takeIf { short != words })
             fun sizes(least: Float) = generateSequence(base) { it - 0.5f }.takeWhile { it >= least }
-            fun pick(least: Float, end: Dp) = forms.firstNotNullOfOrNull { l -> sizes(least).firstOrNull { fits(l, it, end) }?.let { l to it } }
-            pick(10f, EndRoom) ?: pick(7f, 0.dp) ?: (forms.last() to 7f)
+            fun pick(least: Float) = forms.firstNotNullOfOrNull { l -> sizes(least).firstOrNull { fits(l, it) }?.let { l to it } }
+            pick(LEAST) ?: pick(7f) ?: (forms.last() to 7f)
         }
         val used = if (stacked) 0.dp else wide(line.first, size) + (line.second?.let { wide(it, size) + MarkGap } ?: 0.dp)
-        val shown = options.take(((maxWidth - EndRoom - used - taken) / Mark).toInt().coerceIn(1, 3))
+        val shown = options.take(((maxWidth - used - taken) / Mark).toInt().coerceIn(1, 3))
         val marks: @Composable () -> Unit = {
             if (coinFirst) paid?.invoke()
-            if (arrow) Icon(AppIcons.ArrowForward, "then on", tint = Palette.TextDim, modifier = Modifier.size(ArrowSize))
+            if (arrow) Icon(AppIcons.ArrowForward, "then on", tint = Quiet, modifier = Modifier.size(ArrowSize))
             shown.forEach { ServiceBadge(it, MarkSize.value.toInt()) }
             if (inList) InListCheck(MarkSize)
             if (!coinFirst) paid?.invoke()
         }
         if (stacked) Column {
-            FitText(words, Modifier.padding(end = EndRoom), style = PosterWords, color = ink, shorter = short)
-            if (pair) FitText(more ?: " ", Modifier.padding(end = EndRoom).then(says), style = PosterWords, color = Palette.TextDim, shorter = moreShort)
+            // A line that had to get smaller is still as tall, so a row's cards end level.
+            val tall = Modifier.heightIn(min = lineHeightOf(PosterWords))
+            Box(tall, contentAlignment = Alignment.CenterStart) { FitText(words, style = PosterWords, color = ink, shorter = short) }
+            if (pair) Box(tall, contentAlignment = Alignment.CenterStart) { FitText(more ?: " ", says, style = PosterWords, color = Quiet, shorter = moreShort) }
             Spacer(Modifier.height(3.dp))
             Row(Modifier.height(MarkSize), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MarkGap)) { marks() }
         } else Row(Modifier.heightIn(min = maxOf(MarkSize, lineHeightOf(PosterWords))), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MarkGap)) {
@@ -120,7 +127,7 @@ internal fun PosterLine(
             if (more == null) FitText(line.first, Modifier.weight(1f, fill = false), style = PosterWords, fontSize = size.sp, color = ink, shorter = short)
             else {
                 Text(line.first, style = PosterWords, fontSize = size.sp, color = Palette.Text, maxLines = 1, softWrap = false)
-                Text(line.second.orEmpty(), Modifier.weight(1f, fill = false).then(says), style = PosterWords, fontSize = size.sp, color = Palette.TextDim, maxLines = 1, softWrap = false)
+                Text(line.second.orEmpty(), Modifier.weight(1f, fill = false).then(says), style = PosterWords, fontSize = size.sp, color = Quiet, maxLines = 1, softWrap = false)
             }
             marks()
         }
