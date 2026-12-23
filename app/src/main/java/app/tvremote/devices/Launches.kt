@@ -108,8 +108,8 @@ class Launches(private val hub: DeviceHub) {
     @Volatile var recent: Recent? = null
         private set
 
-    /** Play was tapped: the card appears right away while the devices wake and the link is found. */
-    fun begin(title: String, service: String, serviceId: String, poster: String?): Long {
+    /** Play was tapped (or, [quiet], a shuffle moved on by itself: you stay on the page you're on): the card appears right away while the devices wake and the link is found. */
+    fun begin(title: String, service: String, serviceId: String, poster: String?, quiet: Boolean = false): Long {
         watcher?.cancel(); countdownJob?.cancel()
         val id = nextId++
         this.serviceId = serviceId
@@ -119,7 +119,7 @@ class Launches(private val hub: DeviceHub) {
         coldStart = false; coldResent = false
         _launch.value = Launch(id, title, service, Stage.STARTING, "Opening $service…", poster = poster)
         recent = Recent(title, service, hub.activeTvId.value, System.currentTimeMillis(), poster)
-        _started.tryEmit(Unit)
+        if (!quiet) _started.tryEmit(Unit)
         return id
     }
 
@@ -272,7 +272,10 @@ class Launches(private val hub: DeviceHub) {
         delay(1500)
         while (current == id && System.currentTimeMillis() < deadline) {
             val now = System.currentTimeMillis()
-            val p = runCatching { hub.launchProbe(target, sentAt) }.getOrDefault(Probe(null, null))
+            val p = runCatching { hub.launchProbe(target, sentAt) }.getOrDefault(Probe(null, null)).let {
+                // The last episode still playing isn't this one starting (and mustn't get a Select).
+                if (it.playing == true && hub.shuffle.oldStillOn()) it.copy(playing = null) else it
+            }
             val l = _launch.value ?: return
             if (p.playing == true) {
                 if (landing == Landing.TITLE) learnSelfStart(now)
