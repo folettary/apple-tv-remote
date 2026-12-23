@@ -168,6 +168,7 @@ data class TmdbEpisode(
     val overview: String? = null,
     @SerialName("air_date") val airDate: String? = null,
     @SerialName("still_path") val stillPath: String? = null,
+    @SerialName("runtime") val minutes: Int? = null,
 ) {
     /** The episode's still, sharp at phone width. */
     val still: String? get() = stillPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w780$it" }

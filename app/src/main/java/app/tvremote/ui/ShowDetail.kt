@@ -293,6 +293,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     fun retry() { if (!refreshing) { refreshing = true; error = null; refreshTick++ } }
     // The page takes its poster's color (glow, progress, counts, the light across Play).
     val accent by androidx.compose.animation.animateColorAsState(rememberShowAccent(posterUrl), androidx.compose.animation.core.tween(500), label = "showAccent")
+    // The light down the episode list, the same as this poster's lights in My List.
+    val light by androidx.compose.animation.animateColorAsState(rememberPosterLight(posterUrl), androidx.compose.animation.core.tween(500), label = "episodeLight")
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // The top bar that frosts in once the header has scrolled away (see CollapsedTitleBar).
     val topFrost = rememberFrost()
@@ -552,21 +554,25 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     }
                 }
                 val rows = eps.filter { it.season == rowsSeason }.distinctBy { it.key }
+                val usual = usualApp(rows)
                 itemsIndexed(rows, key = { _, it -> it.key }) { i, ep ->
                     Revealed(reveal, order = 7 + i, modifier = if (i == 0) Modifier.testTag("section:episodes") else Modifier) {
-                      Column(slide.row(i + 1)) {
+                      val seen = if (ep.aired) savedTitle?.watched?.contains(ep.key) else null
+                      Column(slide.row(i + 1).episodeLine(seen == true, last = i == rows.lastIndex, light = light)) {
                         EpisodeRow(
                             ep = ep,
                             // The next episode to watch opens already expanded.
                             startExpanded = ep.key == hero?.key,
                             // Nothing to mark for an episode that isn't out yet.
-                            watched = if (ep.aired) savedTitle?.watched?.contains(ep.key) else null,
+                            watched = seen,
+                            light = light,
+                            usualApp = usual,
                             onToggleWatched = { on ->
                                 hub.library.setWatched(ref.id, listOf(ep.key), on)
                                 // Ticked with earlier episodes still unticked: offer (never do) those too.
-                                val seen = savedTitle?.watched.orEmpty()
+                                val ticked = savedTitle?.watched.orEmpty()
                                 val before = eps.filter {
-                                    it.aired && it.season > 0 && it.key !in seen &&
+                                    it.aired && it.season > 0 && it.key !in ticked &&
                                         (it.season < ep.season || (it.season == ep.season && it.number < ep.number))
                                 }.distinctBy { it.key }
                                 markEarlier = if (on && before.isNotEmpty()) ep.key to before else null
@@ -756,25 +762,6 @@ private fun HeroEpisodeSkeleton(withProgress: Boolean) {
         SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.6f)
         Spacer(Modifier.height(6.dp))
         Box(Modifier.fillMaxWidth().height(52.dp).skeleton(Corners.Card))
-    }
-}
-
-/** A collapsed [EpisodeRow]'s skeleton: circle, title and date lines, play button. */
-@Composable
-private fun EpisodeRowSkeleton(modifier: Modifier = Modifier) {
-    Row(
-        modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(width = 38.dp, height = 44.dp), contentAlignment = Alignment.CenterStart) {
-            Box(Modifier.size(22.dp).skeleton(CircleShape))
-        }
-        Column(Modifier.weight(1f)) {
-            SkeletonLines(MaterialTheme.typography.bodyLarge, width = 0.7f)
-            SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.45f)
-        }
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.size(42.dp).skeleton(CircleShape))
     }
 }
 
@@ -1068,96 +1055,6 @@ private class SeasonSlide(private val scope: kotlinx.coroutines.CoroutineScope) 
     private companion object { const val InMs = 620 }
 }
 
-@Composable
-private fun EpisodeRow(
-    ep: EpisodeItem,
-    startExpanded: Boolean = false,
-    watched: Boolean?,
-    onToggleWatched: (Boolean) -> Unit,
-    onPlay: (WatchOption) -> Unit,
-    hub: DeviceHub,
-    title: String,
-    still: String? = ep.still,
-    upNext: Boolean = false,
-) {
-    var expanded by remember(ep.key, startExpanded) { mutableStateOf(startExpanded) }
-    // The next one to watch wears a soft blue outline, which moves on when you mark it watched.
-    val lit by androidx.compose.animation.core.animateFloatAsState(if (upNext) 1f else 0f, androidx.compose.animation.core.tween(420, easing = Motion.Glide), label = "upNext")
-    val accent = LocalAccent.current
-    var choosing by remember(ep.key) { mutableStateOf(false) }
-    val best = if (ep.aired) ep.options.firstOrNull() else null
-    hub.prefs.changes.collectAsState().value
-    // More than one way to watch after paid ones are hidden: worth listing under the row.
-    // Where it plays, listed when expanded even with one app (From's season 4, only on MGM+ in
-    // Prime Video, showed nothing there in build 297).
-    val listable = ep.aired && shownOptions(ep.options, hub.prefs.hidePaidWhenMine).isNotEmpty()
-    Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Card).background(Palette.Surface)
-            .background(accent.copy(alpha = 0.08f * lit))
-            .border(1.dp, accent.copy(alpha = 0.45f * lit), Corners.Card).padding(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (watched != null) {
-                // A 44 dp-tall target that runs from the circle to the title, so it's easy to hit.
-                Box(
-                    Modifier.size(width = 38.dp, height = 44.dp).clip(Corners.Control).clickable { Haptics.tick(); onToggleWatched(!watched) },
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    WatchedMark(watched)
-                }
-            }
-            val canExpand = ep.summary != null || still != null || listable
-            Column(Modifier.weight(1f).clip(Corners.Small).clickable(enabled = canExpand) { expanded = !expanded }) {
-                // Long titles wrap onto more lines instead of ending in "…"; the number and badge stay on the first line.
-                Row(verticalAlignment = Alignment.Top) {
-                    Text("E${ep.number}", color = Palette.TextDim, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 2.dp))
-                    Spacer(Modifier.width(8.dp))
-                    WordText(ep.title, modifier = Modifier.weight(1f, fill = false))
-                    if (ep.isNew && watched != true) { Spacer(Modifier.width(8.dp)); Badge("NEW") }
-                }
-                Text(
-                    smallMeridiem(buildString {
-                        append(ep.airDate?.let { if (ep.aired) friendlyDate(it) else "Airs ${friendlyWhen(it, ep.outAt)}" } ?: "")
-                        // A channel says so: "Prime Video · MGM+", not just "Prime Video".
-                        if (best != null) { if (isNotEmpty()) append(" · "); append(ep.appNote ?: best.serviceName); if (!best.included) append(" · ${best.label}") else best.channel?.let { append(" · $it") } }
-                    }),
-                    color = Palette.TextDim, style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            // No separate arrow: tapping the title opens and closes the row, so the title gets the room.
-            if (canExpand) Spacer(Modifier.width(10.dp))
-            if (best != null) {
-                val p = rememberPress()
-                Box(
-                    Modifier.playDim().press(p).size(42.dp).clip(CircleShape).background(if (best.included) Palette.Text else Palette.SurfaceHighest)
-                        .pressClick(p) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(AppIcons.PlayArrow, "Play", tint = if (best.included) Palette.Background else Palette.Text) }
-                Leaving(choosing) { PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) } }
-            }
-        }
-        AnimatedVisibility(expanded, enter = UnfoldIn, exit = FoldOut) {
-            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                still?.let { EpisodeStill(it, ep.title) }
-                ep.summary?.let { Text(it, color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium) }
-                // Every way to watch, the play button's app first: with it left out, an episode on
-                // Netflix and MGM+ showed only "Play on Prime Video" here and looked like it had no Netflix.
-                if (listable) WatchOptions(hub, ep.options, title, onPick = onPlay)
-            }
-        }
-    }
-}
-
-/** The episode's still, wide like the TV: shimmer, then a fade. Nothing at all if it fails to load (no broken box). */
-@Composable
-private fun EpisodeStill(url: String, title: String) {
-    var failed by remember(url) { mutableStateOf(false) }
-    if (failed) return
-    FadeImage(url, title, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(Corners.Control).background(Palette.SurfaceHigh)) {
-        androidx.compose.runtime.SideEffect { failed = true }
-    }
-}
-
 /** "Coming to Netflix · Fri, Dec 18" for a title that isn't out yet. */
 @Composable
 fun ComingCard(up: DeviceHub.Availability.Coming) {
@@ -1413,7 +1310,7 @@ private fun MarkEarlierBar(earlier: List<EpisodeItem>, onDismiss: () -> Unit, on
         else -> "Mark the ${earlier.size} earlier episodes watched too?"
     }
     Row(
-        Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp).fillMaxWidth().clip(Corners.Card)
+        Modifier.padding(start = EpisodeTextStart, end = 20.dp, top = 2.dp, bottom = 8.dp).fillMaxWidth().clip(Corners.Card)
             .background(LocalAccent.current.copy(alpha = 0.16f)).padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1424,45 +1321,6 @@ private fun MarkEarlierBar(earlier: List<EpisodeItem>, onDismiss: () -> Unit, on
         ) { Text("Mark") }
         Spacer(Modifier.width(8.dp))
         AppIconButton(AppIcons.Close, "Not now", size = 36.dp, iconSize = 18.dp, tint = Palette.TextDim, onClick = onDismiss)
-    }
-}
-
-/**
- * The watched circle: ticking it fills green with a little pop and draws the check in; unticking
- * empties it again. Shown already watched, it starts full (no animation on opening a page).
- */
-@Composable
-private fun WatchedMark(watched: Boolean) {
-    val fill by androidx.compose.animation.core.animateFloatAsState(if (watched) 1f else 0f, Motion.pop(), label = "markFill")
-    val draw by androidx.compose.animation.core.animateFloatAsState(
-        if (watched) 1f else 0f,
-        androidx.compose.animation.core.tween(if (watched) 260 else 120, delayMillis = if (watched) 90 else 0, easing = Motion.Glide),
-        label = "markCheck",
-    )
-    val label = if (watched) "Watched" else "Not watched"
-    androidx.compose.foundation.Canvas(
-        Modifier.size(22.dp).semantics { contentDescription = label },
-    ) {
-        val r = size.minDimension / 2f
-        val stroke = 1.6.dp.toPx()
-        drawCircle(Palette.TextDim.copy(alpha = (1f - fill).coerceIn(0f, 1f)), radius = r - stroke / 2f, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
-        if (fill > 0f) drawCircle(Palette.Green, radius = r * fill.coerceIn(0f, 1.12f))
-        if (draw > 0f) {
-            val check = androidx.compose.ui.graphics.Path().apply {
-                moveTo(size.width * 0.28f, size.height * 0.52f)
-                lineTo(size.width * 0.44f, size.height * 0.67f)
-                lineTo(size.width * 0.73f, size.height * 0.36f)
-            }
-            val measure = androidx.compose.ui.graphics.PathMeasure().apply { setPath(check, false) }
-            val part = androidx.compose.ui.graphics.Path()
-            measure.getSegment(0f, measure.length * draw, part, true)
-            drawPath(
-                part, Palette.Background,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                    2.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round,
-                ),
-            )
-        }
     }
 }
 
