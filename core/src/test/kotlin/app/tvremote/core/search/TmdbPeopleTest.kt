@@ -61,6 +61,25 @@ class TmdbPeopleTest {
         assertEquals(listOf("Guest Star", "Second"), movie.map { it.name })
     }
 
+    /** SNL lists its own cast as "Self - Various Characters"; they were dropped for a few uncredited writers. */
+    @Test fun sketchShowPlayersAreItsCast() {
+        val members = listOf(
+            TmdbCastMember(1, "Kenan Thompson", order = 0, totalEpisodes = 460, roles = listOf(TmdbRole("Self - Various Characters", 460))),
+            TmdbCastMember(2, "Musical Guest", order = 1, totalEpisodes = 500, roles = listOf(TmdbRole("Self - Musical Guest", 500))),
+            TmdbCastMember(3, "A Writer", order = 2, totalEpisodes = 80, roles = listOf(TmdbRole("Bank Robber / Clerk (uncredited)", 80))),
+        )
+        val c = People.cast(members, series = true)
+        assertEquals(listOf("Kenan Thompson", "A Writer"), c.map { it.name })
+        // A player has no one part.
+        assertEquals(listOf("", "Bank Robber"), c.map { it.character })
+        assertEquals("Passerby", People.shortPart("Passerby (uncredited)"))
+        val films = People.filmography(listOf(
+            TmdbCastCredit(1667, "tv", name = "Saturday Night Live", firstAirDate = "1975-10-11", character = "Self - Various Characters", episodeCount = 460),
+            TmdbCastCredit(2, "tv", name = "One Night", firstAirDate = "2015-01-01", character = "Self - Various Characters", episodeCount = 1),
+        ))
+        assertEquals(listOf("Saturday Night Live"), films.map { it.item.name })
+    }
+
     @Test fun seriesRunYears() {
         assertEquals("2017–2022", TmdbItem(1, "tv", firstAirDate = "2017-07-21", status = "Ended", lastAirDate = "2022-04-29").runYears())
         assertEquals("2020", TmdbItem(1, "tv", firstAirDate = "2020-01-12", status = "Ended", lastAirDate = "2020-03-08").runYears())

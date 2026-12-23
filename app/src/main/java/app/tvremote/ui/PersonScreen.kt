@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -48,7 +47,6 @@ import app.tvremote.core.search.Credit
 import app.tvremote.core.search.Filmography
 import app.tvremote.core.search.Person
 import app.tvremote.devices.DeviceHub
-import coil.compose.AsyncImage
 
 /** A page that sits over the tabs: a title, or an actor's filmography. Back pops one. */
 sealed interface Page {
@@ -57,6 +55,8 @@ sealed interface Page {
     data class Actor(val person: Person) : Page { override val key get() = "person:${person.id}" }
 }
 
+private fun initials(name: String) = name.split(' ').filter { it.isNotBlank() }.let { w -> (w.firstOrNull()?.take(1).orEmpty() + (if (w.size > 1) w.last().take(1) else "")) }.uppercase()
+
 /** A round headshot, or their initials on a dark disc when TMDB has no photo. */
 @Composable
 fun Headshot(person: Person, size: Dp, modifier: Modifier = Modifier) {
@@ -64,8 +64,7 @@ fun Headshot(person: Person, size: Dp, modifier: Modifier = Modifier) {
         // The photo fades in over the shimmer; initials only when there's no photo (or it fails).
         FadeImage(person.photo, person.name, Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                val initials = person.name.split(' ').filter { it.isNotBlank() }.let { w -> (w.firstOrNull()?.take(1).orEmpty() + (if (w.size > 1) w.last().take(1) else "")) }.uppercase()
-                Text(initials, color = Palette.TextDim, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.32f).sp)
+                Text(initials(person.name), color = Palette.TextDim, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.32f).sp)
             }
         }
     }
@@ -92,57 +91,53 @@ fun PersonResult(person: Person, onClick: () -> Unit) {
     }
 }
 
-/** Title pages: the main cast, swiped sideways; tap a face for that actor's page. */
+/** A cast card at normal text size. */
+private val CastWidth = 78.dp
+private val CastHeight = 104.dp
+
+/** Cast cards grow with the text on them. */
+@Composable
+private fun castScale() = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 2f)
+
+/** Title pages: the main cast as little posters, swiped sideways; tap one for that actor's page. */
 @Composable
 fun CastRow(cast: List<Person>, onPerson: (Person) -> Unit) {
-    Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(vertical = 14.dp),
-    ) {
-        Text("CAST", style = SectionLabel, modifier = Modifier.padding(horizontal = 16.dp))
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            // Names and parts wrap in full ("President Josiah Bartlet", never "Josiah…"); with
-            // large text the cards widen so a word isn't broken across lines.
-            val wide = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
-            cast.forEach { p ->
-                val spot = remember(p.id) { RowSpot() }
+    val scale = castScale()
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        cast.forEach { p ->
+            val spot = remember(p.id) { RowSpot() }
+            Box(
+                Modifier.size(CastWidth * scale, CastHeight * scale).growsFrom(spot)
+                    .tactile(Corners.Control) { FaceFlight.tapped(p, spot.rect); onPerson(p) }.background(Palette.SurfaceHigh),
+            ) {
+                FadeImage(p.photo, null, Modifier.fillMaxSize(), alignment = androidx.compose.ui.BiasAlignment(0f, -0.6f)) {
+                    Box(Modifier.fillMaxSize().padding(top = 14.dp * scale), contentAlignment = Alignment.TopCenter) {
+                        Text(initials(p.name), color = Palette.TextDim, fontWeight = FontWeight.SemiBold, fontSize = 24.sp)
+                    }
+                }
                 Column(
-                    Modifier.width(82.dp * wide).tactile(Corners.Small) { FaceFlight.tapped(p, spot.rect); onPerson(p) }.padding(6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Palette.Background.copy(alpha = 0f), 0.5f to Palette.Background.copy(alpha = 0.78f), 1f to Palette.Background.copy(alpha = 0.92f)))
+                        .padding(start = 7.dp, end = 5.dp, top = 18.dp, bottom = 6.dp),
                 ) {
-                    Headshot(p, 64.dp, Modifier.growsFrom(spot))
-                    Spacer(Modifier.height(6.dp))
-                    WordText(p.name, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
-                    if (p.character.isNotBlank()) WordText(
-                        p.character, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, textAlign = TextAlign.Center,
-                    )
+                    WordText(p.name, style = CastName, color = Palette.Text)
+                    // A long part is set a little smaller, and only then cut.
+                    if (p.character.isNotBlank()) FitText(p.character, Modifier.mayShorten(), style = CastPart, color = Palette.Text.copy(alpha = 0.78f))
                 }
             }
         }
     }
 }
 
-/** [CastRow]'s skeleton: the same card, five headshots and two lines each for name and part. */
+private val CastName = androidx.compose.ui.text.TextStyle(fontFamily = Inter, fontSize = 12.sp, lineHeight = 13.5.sp, fontWeight = FontWeight.SemiBold)
+private val CastPart = androidx.compose.ui.text.TextStyle(fontFamily = Inter, fontSize = 11.sp, lineHeight = 14.sp)
+
+/** [CastRow]'s skeleton: the same little posters. */
 @Composable
 fun CastRowSkeleton() {
-    Column(
-        Modifier.padding(horizontal = 20.dp).fillMaxWidth().clip(Corners.Large).background(Palette.Surface).padding(vertical = 14.dp),
-    ) {
-        SkeletonLines(SectionLabel, Modifier.padding(horizontal = 16.dp).width(44.dp))
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val wide = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.6f)
-            repeat(5) {
-                Column(Modifier.width(82.dp * wide).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(64.dp).skeleton(CircleShape))
-                    Spacer(Modifier.height(6.dp))
-                    // The card is as tall as its longest entry: names take two lines at this width
-                    // ("Millie Bobby / Brown"), the longest parts three ("Eleven / Jane / Hopper").
-                    SkeletonLines(MaterialTheme.typography.labelMedium, lines = 2, width = 0.9f, lastWidth = 0.6f)
-                    SkeletonLines(MaterialTheme.typography.bodySmall, lines = 3, width = 0.8f, lastWidth = 0.5f)
-                }
-            }
-        }
+    val scale = castScale()
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), enabled = false).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        repeat(5) { Box(Modifier.size(CastWidth * scale, CastHeight * scale).skeleton(Corners.Control)) }
     }
 }
 

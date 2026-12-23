@@ -49,7 +49,7 @@ fun PosterArt(url: String?, title: String, modifier: Modifier = Modifier, alpha:
  * already in memory shows at once. [fallback] draws when there's no address or it fails.
  */
 @Composable
-fun FadeImage(url: String?, description: String?, modifier: Modifier = Modifier, alpha: Float = 1f, fallback: @Composable () -> Unit) {
+fun FadeImage(url: String?, description: String?, modifier: Modifier = Modifier, alpha: Float = 1f, alignment: androidx.compose.ui.Alignment = androidx.compose.ui.Alignment.Center, fallback: @Composable () -> Unit) {
     var failed by remember(url) { mutableStateOf(url.isNullOrBlank()) }
     // 0 while loading, 1 once the art is in. Art from disk or the network fades in.
     val shown = remember(url) { androidx.compose.animation.core.Animatable(0f) }
@@ -66,7 +66,7 @@ fun FadeImage(url: String?, description: String?, modifier: Modifier = Modifier,
         else {
             if (shown.value < 1f) Shimmer(Modifier.fillMaxSize())
             AsyncImage(
-                model = url, contentDescription = description, contentScale = ContentScale.Crop,
+                model = url, contentDescription = description, contentScale = ContentScale.Crop, alignment = alignment,
                 modifier = Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha * shown.value },
                 onSuccess = { s -> loaded = s.result.dataSource != coil.decode.DataSource.MEMORY_CACHE },
                 onError = { failed = true },
