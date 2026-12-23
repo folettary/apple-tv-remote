@@ -388,7 +388,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     val c = coming(t)
                     LitCard(
                         t.poster, t.title, light, modifier = m,
-                        // The app is a logo on the poster, so the caption says what it is.
+                        // The app is a logo under the poster, so the caption says what it is.
                         left = c?.tvChannel ?: (if (c?.paidOnly == true) "Rent or buy" else "Movie"), right = day, pair = day != null,
                         paid = paidOnly(t), apps = withYttv(listOfNotNull(c?.option), c?.tvChannel, yttv),
                         onClick = { onOpen(t.toRef()) },
@@ -986,7 +986,11 @@ private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
 @Composable
 private fun CardSkeleton(modifier: Modifier, under: @Composable () -> Unit) {
     Column(modifier) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
+        // The poster with its foot, in one piece like the real card.
+        Column(Modifier.fillMaxWidth().skeleton(Corners.Control)) {
+            Spacer(Modifier.fillMaxWidth().aspectRatio(2f / 3f))
+            Spacer(Modifier.height(PosterFootHeight))
+        }
         under()
         Spacer(Modifier.height(7.dp))
         SkeletonLines(CaptionStrong, width = 0.6f)

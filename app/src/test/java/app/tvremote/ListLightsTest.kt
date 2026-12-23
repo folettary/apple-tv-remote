@@ -108,6 +108,16 @@ class ListLightsTest {
         assertTrue("three posters wide", b!!.width > width * 0.8f)
     }
 
+    @Test fun appLogosNeverCoverThePosters() {
+        open()
+        fun boxes(tag: String) = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 && it.height > 0 }
+        val logos = boxes("app")
+        val art = boxes("art")
+        assertTrue("logos are still there (${logos.size})", logos.size >= 10)
+        assertTrue("so are posters (${art.size})", art.size >= 10)
+        for (l in logos) assertTrue("logo at $l is on a poster", art.none { it.overlaps(l) })
+    }
+
     @Test fun seeAllSaysEachDay() {
         open()
         compose.onAllNodesWithTag("section:THIS WEEK").onFirst().performClick()
