@@ -598,7 +598,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
     PullRefresh(refreshing, { refresh() }, Modifier.fillMaxSize()) {
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag(if (reveal.open && browse != null) "reveal:open" else "reveal:hold"),
-        state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalUnderBar.current), verticalArrangement = Arrangement.spacedBy(10.dp),
+        state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalUnderBar.current), verticalArrangement = Arrangement.spacedBy(if (mode == "soon") 10.dp else PosterGap),
     ) {
         if (list == null) {
             // First load: tile-shaped skeletons in the same grid (under their dates on Coming soon), not a spinner.
@@ -720,7 +720,7 @@ private fun PeopleRow(people: List<app.tvremote.core.search.Person>, onPerson: (
     }
 }
 
-/** Space between posters side by side (Discover, actor pages): the same 6dp as My List's swipe rows, so the posters are a little bigger. */
+/** Space between posters side by side (Discover, actor pages): the same as My List's. */
 internal val PosterGap = StripGap
 
 /**

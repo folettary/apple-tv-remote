@@ -185,7 +185,10 @@ internal fun ringDateHeight() = lineHeightOf(NextWords)
 internal val LineHeight = 4.dp
 
 /** Room for the ring between the ring and the card in it. */
-internal val RingRoom = 5.dp
+internal val RingRoom = 4.dp
+
+/** How thick the ring is. */
+private val RingLine = 2.5.dp
 
 /** The lit part of a line, in a poster's [color]. */
 internal fun litLine(color: Color) = lerp(color, Color.White, 0.22f)
@@ -194,13 +197,13 @@ internal fun litLine(color: Color) = lerp(color, Color.White, 0.22f)
 private const val HALO = 14
 private val Halo = (0 until HALO).map { i -> 24f * (1f - i / HALO.toFloat()) to 0.008f + 0.033f * i / HALO }
 
-/** A glowing line [from]..[to] with its middle at [y], painted with [paint] (a color, or a row of them), [lit] of the way on. */
-internal fun DrawScope.glowLine(paint: Brush, from: Float, to: Float, y: Float, lit: Float = 1f) {
+/** A glowing line [from]..[to] with its middle at [y], painted with [paint] (a color, or a row of them), [lit] of the way on. [end] is how much of the glow goes on past its right end, for a line with words close after it. */
+internal fun DrawScope.glowLine(paint: Brush, from: Float, to: Float, y: Float, lit: Float = 1f, end: Float = 1f) {
     if (to <= from || lit <= 0f) return
     val h = LineHeight.toPx()
     for ((reach, strength) in Halo) {
         val r = reach.dp.toPx() / 2f
-        drawRoundRect(paint, Offset(from - r, y - h / 2 - r), Size(to - from + 2 * r, h + 2 * r), CornerRadius(h / 2 + r), alpha = strength * lit)
+        drawRoundRect(paint, Offset(from - r, y - h / 2 - r), Size(to - from + r + r * end, h + 2 * r), CornerRadius(h / 2 + r), alpha = strength * lit)
     }
     drawRoundRect(paint, Offset(from, y - h / 2), Size(to - from, h), CornerRadius(h / 2), alpha = lit)
     // Hotter along the middle, like a real tube.
@@ -219,6 +222,9 @@ private fun Modifier.dayWash(color: () -> Color, amount: () -> Float) = drawWith
     )
 }
 
+/** How much of a line's glow the ring has: it's gone by the next card's ring, [StripGap] away. */
+private const val RING_GLOW = 0.5f
+
 /** How much of the way around each end of the ring takes to fade. */
 private const val RING_FADE = 0.13f
 
@@ -236,7 +242,7 @@ internal fun ringLight(at: Float, f: Float): Float {
  * bottom [low] above this box's bottom edge, with a break [gap] pixels wide there for the date.
  */
 private fun Modifier.progressRing(at: Float, low: Dp, gap: Int, color: () -> Color) = drawWithCache {
-    val line = 3.dp.toPx()
+    val line = RingLine.toPx()
     val edge = Rect(line / 2, line / 2, size.width - line / 2, size.height - low.toPx())
     val r = Corners.Control.topStart.toPx(size, this) + RingRoom.toPx() - line / 2
     fun corner(x: Float, y: Float) = Rect(x, y, x + 2 * r, y + 2 * r)
@@ -269,7 +275,7 @@ private fun Modifier.progressRing(at: Float, low: Dp, gap: Int, color: () -> Col
     val lit = around(litLine(color())) { ringLight(shown, it / steps.toFloat()) }
     onDrawBehind {
         drawPath(ring, track, style = Stroke(line))
-        for ((reach, strength) in Halo) drawPath(ring, lit, alpha = strength, style = Stroke(line + reach.dp.toPx() * 0.7f))
+        for ((reach, strength) in Halo) drawPath(ring, lit, alpha = strength, style = Stroke(line + reach.dp.toPx() * RING_GLOW))
         drawPath(ring, lit, style = Stroke(line))
     }
 }
@@ -280,6 +286,9 @@ private fun skyline(near: Float, height: Float): Pair<Float, Float> {
     return height * (1f - (up - 0.08f)) to height * (1f - (up + 0.26f))
 }
 
+/** How far the sunrise reaches sideways, as a share of how far it reaches up and down. */
+private const val SUN_SIDE = 0.6f
+
 /** Light climbing from behind the poster, from its bottom edge to all the way around on the day. */
 private fun Modifier.sunrise(near: Float, color: () -> Color) = drawWithCache {
     val c = litLine(color())
@@ -288,10 +297,11 @@ private fun Modifier.sunrise(near: Float, color: () -> Color) = drawWithCache {
     val r = Corners.Control.topStart.toPx(size, this)
     onDrawBehind {
         if (near <= 0f) return@onDrawBehind
-        fun glow(out: Float, strength: Float) = drawRoundRect(sky, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out), CornerRadius(r + out), alpha = strength)
-        // It stops short of the next poster in the row.
-        for ((reach, strength) in Halo) glow(reach.dp.toPx() * 0.4f, strength * 2.4f)
-        glow(1.dp.toPx(), 0.6f)
+        fun glow(out: Float, side: Float, strength: Float) =
+            drawRoundRect(sky, Offset(-side, -out), Size(size.width + 2 * side, size.height + 2 * out), CornerRadius(r + side, r + out), alpha = strength)
+        // Sideways it stops short of the next poster in the row; there's more room above and below.
+        for ((reach, strength) in Halo) (reach.dp.toPx() * 0.4f).let { glow(it, it * SUN_SIDE, strength * 2.4f) }
+        glow(1.dp.toPx(), 1.dp.toPx(), 0.6f)
     }
 }
 
@@ -379,7 +389,7 @@ internal fun TheatersRow(movies: List<TheaterMovie>) {
         val card: Dp = maxWidth * 0.82f
         LazyRow(
             Modifier.requiredWidth(maxWidth + 40.dp).pageRow(row).testTag("strip:theaters"), state = row, userScrollEnabled = false,
-            contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap),
+            contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) { items(movies, key = { it.id }) { TheaterCard(it, Modifier.animateItem().width(card)) } }
     }
 }
@@ -423,8 +433,11 @@ private fun TheaterCard(m: TheaterMovie, modifier: Modifier) {
 
 private val CardTitle = SectionTitle.copy(fontSize = 18.sp, lineHeight = 22.sp)
 
-/** Space between posters in a swipe row: enough to tell one card's caption from the next one's. */
-internal val StripGap = 10.dp
+/**
+ * Space between posters side by side, everywhere. Small, so the posters are as big as they can be: a card
+ * holds its own words, and every light here fades out before it gets to the next poster.
+ */
+internal val StripGap = 6.dp
 
 /** In a section opened as a grid the cards stand on their own: This week's then say their day. */
 internal val LocalInGrid = staticCompositionLocalOf { false }

@@ -781,7 +781,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterRows(
 ) {
     val rows = titles.chunked(3)
     items(rows.size, key = { "$section-${rows[it].first().id}" }) { i ->
-        Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
             rows[i].forEach { t -> Box(Modifier.weight(1f).unfolds("$section:${t.id}")) { WarmWhenShown(t.id, t.isSeries); card(t, Modifier.fillMaxWidth()) } }
             repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
         }
@@ -796,7 +796,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
     section: String, titles: List<SavedTitle>, spots: UnfoldSpots, card: @Composable (SavedTitle, Modifier) -> Unit,
 ) {
     item(key = "$section-strip") {
-        // Three posters and a quarter of a fourth fit before the screen's edge, so the row
+        // Three posters and the edge of a fourth fit before the screen's edge, so the row
         // clearly swipes (see [stripCardWidth]).
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cardWidth = stripCardWidth(maxWidth)
@@ -823,11 +823,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.posterStrip(
 /**
  * A swipe-row poster's width on a page [pageWidth] wide (inside the 20dp side margins). The row runs
  * to the screen's right edge, so from the first poster to that edge there's pageWidth + 20dp: room for
- * three posters, three gaps and a quarter of a fourth poster, which shows the row swipes.
- * About 111dp on a 411dp-wide phone and still a little under a 3-across grid poster.
+ * three posters, three gaps and the edge of a fourth poster, which shows the row swipes.
+ * About 118dp on a 411dp-wide phone, as good as a 3-across grid poster.
  */
 private fun stripCardWidth(pageWidth: androidx.compose.ui.unit.Dp) =
-    minOf((pageWidth - 20.dp) / 3, (pageWidth + 20.dp - StripGap * 3) / 3.25f)
+    minOf((pageWidth - StripGap * 2) / 3, (pageWidth + 20.dp - StripGap * 3) / 3.15f)
 
 /**
  * The quiet end of the page (caught up, watched, not on your apps): small dim posters

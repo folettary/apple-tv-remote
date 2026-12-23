@@ -211,7 +211,7 @@ internal fun WeekRow(
         val width = cardWidth(maxWidth)
         val counts = days.map { it.titles.size }
         val plan = remember(counts, width, maxWidth, density) {
-            with(density) { WeekPlan(counts, width.roundToPx(), StripGap.roundToPx(), 20.dp.roundToPx(), 20.dp.roundToPx(), (maxWidth + 40.dp).roundToPx(), 24.dp.roundToPx()) }
+            with(density) { WeekPlan(counts, width.roundToPx(), StripGap.roundToPx(), DaysApart.roundToPx(), 20.dp.roundToPx(), (maxWidth + 40.dp).roundToPx(), 24.dp.roundToPx()) }
         }
         val state = rememberLazyListState()
         val decay = rememberSplineBasedDecay<Float>()
@@ -257,7 +257,7 @@ internal fun WeekRow(
                 },
             state = state, userScrollEnabled = false, // pageRow moves it
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp + with(density) { plan.extra.toDp() }),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(DaysApart),
         ) {
             itemsIndexed(days, key = { _, d -> d.date.toEpochDay() }) { n, day ->
                 val lit = { if (n < plan.days) plan.lit(n, state.swiped(plan)) else 0f }
@@ -319,6 +319,9 @@ internal fun WeekRow(
         }
     }
 }
+
+/** Between one day's posters and the next day's: clearly more than between posters, and enough for the light's glow. */
+private val DaysApart = 16.dp
 
 private val DayDim = Color(0xFF85858F)
 

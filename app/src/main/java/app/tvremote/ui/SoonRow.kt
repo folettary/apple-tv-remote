@@ -120,7 +120,7 @@ internal fun SoonRow(
                 at += day.size
                 val width = card * day.size + StripGap * (day.size - 1)
                 Column(Modifier.width(width).testTag("soon:${day[0].releaseDate}")) {
-                    DayHead(day, card, width, named = n > 0 || !goesOn, lit)
+                    DayHead(day, card, width, named = n > 0 || !goesOn, before = if (at < row.size) BeforeDate else 0.dp, lit)
                     Row(horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                         day.forEachIndexed { i, hit -> key(hit.show.id) {
                             SoonTile(hub, hit, Modifier.width(card).then(tile(from + i, hit)), onLongClick = { onLongClick(hit) }) { onOpen(hit) }
@@ -132,17 +132,17 @@ internal fun SoonRow(
     }
 }
 
-/** The date (unless it carries on from the row above, not [named]) and its light on one line, the light painted so each part has the color of the poster under it. */
+/** The date (unless it carries on from the row above, not [named]) and its light on one line, the light painted so each part has the color of the poster under it. The light stops [before] the end, where another date follows. */
 @Composable
-private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, named: Boolean, lit: () -> Float) {
+private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, named: Boolean, before: Dp, lit: () -> Float) {
     val colors = day.map { litLine(rememberPosterLight(it.show.poster)) }
     val date = day[0].releaseDate?.let { d -> runCatching { LocalDate.parse(d.take(10)) }.getOrNull() }
     val name = date?.let { soonDay(it) } ?: "Later"
     val short = date?.let { soonDayShort(it) } ?: name
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val (words, size, end) = remember(name, short, width, density) {
-        val room = with(density) { (width - DayGap - DayLight).toPx() }
+    val (words, size, end) = remember(name, short, width, before, density) {
+        val room = with(density) { (width - before - DayGap - DayLight).toPx() }
         fun wide(t: String, s: Float) = measurer.measure(t, DayWords.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width.toFloat()
         val sizes = generateSequence(DayWords.fontSize.value) { it - 0.5f }
         val (t, s) = listOf(name to 12.5f, short to 7f).firstNotNullOfOrNull { (t, least) -> sizes.takeWhile { it >= least }.firstOrNull { wide(t, it) <= room }?.let { t to it } } ?: (short to 7f)
@@ -152,7 +152,8 @@ private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, named: Boolean, l
         val from = if (named) end + DayGap.toPx() else 0f
         val h = LineHeight.toPx()
         val at = Offset(from, (this.size.height - h) / 2)
-        val track = Size(this.size.width - from, h)
+        val to = this.size.width - before.toPx()
+        val track = Size(to - from, h)
         val paint = if (colors.size == 1) SolidColor(colors[0]) else {
             val c = card.toPx()
             val step = c + StripGap.toPx()
@@ -164,7 +165,7 @@ private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, named: Boolean, l
         drawRoundRect(Color.White.copy(alpha = 0.11f), at, track, CornerRadius(h / 2))
         // Always a little of its color, so you see which posters it belongs to before it lights up.
         drawRoundRect(paint, at, track, CornerRadius(h / 2), alpha = 0.45f * (1f - k))
-        glowLine(paint, from, this.size.width, this.size.height / 2, k)
+        glowLine(paint, from, to, this.size.height / 2, k, end = 0.5f)
     }, contentAlignment = Alignment.CenterStart) {
         if (named) BasicText(
             words, maxLines = 1, softWrap = false, style = DayWords.copy(fontSize = size.sp), color = { lerp(DayDim, Color.White, lit()) },
@@ -221,3 +222,6 @@ internal fun SoonRowSkeleton(modifier: Modifier = Modifier) {
 private val SoonGroupTitle: TextStyle = SectionTitle.copy(fontSize = 18.sp, lineHeight = 24.sp)
 private val DayDim = Color(0xFF85858F)
 private val RowGap = 8.dp
+
+/** Between a date's light and the next date's name, on top of the gap between the posters. */
+private val BeforeDate = 4.dp
