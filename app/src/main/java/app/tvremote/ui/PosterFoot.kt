@@ -167,14 +167,7 @@ fun FootTag(text: String, color: Color, modifier: Modifier = Modifier, compact: 
         modifier.clip(Corners.Tag).background(if (color == Palette.Accent) color else FootTagDark)
             .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = 2.dp),
     ) {
-        val tags = LocalRowTags.current
-        val row = LocalRowKey.current
-        val widest = LocalRowWidest.current?.takeIf { w -> shorterTag(w) != null && w.substringAfter(' ') == text.substringAfter(' ') }
-        FitText(
-            text, style = TagText, fontSize = if (compact) 9.5.sp else 10.5.sp, color = Color.White, shorter = shorterTag(text),
-            forceShort = tags != null && row != null && tags.short[row] == true, alsoFit = widest,
-            onShort = if (tags != null && row != null) ({ tags.short[row] = true }) else null,
-        )
+        FitText(text, style = TagText, fontSize = if (compact) 9.5.sp else 10.5.sp, color = Color.White, shorter = shorterTag(text))
     }
 }
 

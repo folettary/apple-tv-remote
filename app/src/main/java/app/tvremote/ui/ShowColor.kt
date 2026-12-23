@@ -41,15 +41,74 @@ fun rememberShowAccent(poster: String?): Color {
     var color by remember(poster) { mutableStateOf(poster?.let { accents[it] } ?: Palette.Accent) }
     LaunchedEffect(poster) {
         if (poster == null || accents.containsKey(poster)) return@LaunchedEffect
-        val request = ImageRequest.Builder(context).data(poster).size(64).allowHardware(false).build()
-        val bitmap = runCatching {
-            ((context.imageLoader.execute(request) as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
-        }.getOrNull() ?: return@LaunchedEffect
-        val picked = withContext(Dispatchers.Default) { runCatching { accentOf(bitmap) }.getOrNull() } ?: Palette.Accent
-        accents[poster] = picked
-        color = picked
+        color = colorOf(context, poster, accents, Palette.Accent, ::accentOf) ?: return@LaunchedEffect
     }
     return color
+}
+
+/** Works out a poster's color with [pick] and keeps it in [kept]; null when the poster can't be loaded. */
+private suspend fun colorOf(
+    context: android.content.Context, poster: String, kept: MutableMap<String, Color>, none: Color, pick: (Bitmap) -> Color,
+): Color? {
+    val request = ImageRequest.Builder(context).data(poster).size(64).allowHardware(false).build()
+    val bitmap = runCatching {
+        ((context.imageLoader.execute(request) as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
+    }.getOrNull() ?: return null
+    return (withContext(Dispatchers.Default) { runCatching { pick(bitmap) }.getOrNull() } ?: none).also { kept[poster] = it }
+}
+
+/** The light each poster gives off in My List (see [rememberPosterLight]), kept like [accents]. */
+private val lights = java.util.concurrent.ConcurrentHashMap<String, Color>()
+
+/** A poster with no color of its own, or one that hasn't loaded, glows a soft moonlight white. */
+internal val Moonlight = Color(0xFFC9D2E0)
+
+/**
+ * The color of a poster's light in My List: its progress line, ring and line of light. Unlike
+ * [rememberShowAccent] it takes muted posters at their word (a sandy poster glows sand) instead of
+ * falling back to the app's blue, so every light belongs to the poster it sits on.
+ */
+@Composable
+internal fun rememberPosterLight(poster: String?): Color {
+    val context = LocalContext.current
+    var color by remember(poster) { mutableStateOf(poster?.let { lights[it] } ?: Moonlight) }
+    LaunchedEffect(poster) {
+        if (poster == null || lights.containsKey(poster)) return@LaunchedEffect
+        color = colorOf(context, poster, lights, Moonlight, ::lightOf) ?: return@LaunchedEffect
+    }
+    return color
+}
+
+/**
+ * The poster's main color as a light: the heaviest of 18 hues, weighted by how colorful and bright
+ * its pixels are, then set to one brightness so every poster's light is as strong as the next.
+ */
+internal fun lightOf(bitmap: Bitmap): Color {
+    val small = Bitmap.createScaledBitmap(bitmap, 40, 60, true)
+    val bins = 18
+    val weight = FloatArray(bins)
+    val sum = Array(bins) { FloatArray(3) }
+    val hsv = FloatArray(3)
+    for (x in 0 until small.width) for (y in 0 until small.height) {
+        val p = small.getPixel(x, y)
+        android.graphics.Color.colorToHSV(p, hsv)
+        if (hsv[1] < 0.18f || hsv[2] < 0.2f) continue
+        val w = Math.pow(hsv[1].toDouble(), 1.3).toFloat() * Math.pow(hsv[2].toDouble(), 1.2).toFloat()
+        val i = ((hsv[0] / 360f) * bins).toInt().coerceIn(0, bins - 1)
+        weight[i] += w
+        sum[i][0] += android.graphics.Color.red(p) * w
+        sum[i][1] += android.graphics.Color.green(p) * w
+        sum[i][2] += android.graphics.Color.blue(p) * w
+    }
+    val best = weight.indices.maxBy { weight[it] }
+    val w = weight[best]
+    // A black-and-white poster has a speck of color at most.
+    if (w < small.width * small.height * 0.004f) return Moonlight
+    val hsl = FloatArray(3)
+    androidx.core.graphics.ColorUtils.RGBToHSL((sum[best][0] / w).toInt(), (sum[best][1] / w).toInt(), (sum[best][2] / w).toInt(), hsl)
+    hsl[1] = hsl[1].coerceIn(0.55f, 0.95f)
+    hsl[2] = hsl[2].coerceIn(0.56f, 0.66f)
+    return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
 }
 
 /**

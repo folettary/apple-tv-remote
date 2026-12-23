@@ -99,10 +99,10 @@ private fun PosterFallback(title: String, modifier: Modifier) {
             initials(title), color = white, fontWeight = FontWeight.Bold, fontSize = letters, lineHeight = letters * 1.07f,
             textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = words,
         )
-        // Large text steps down rather than splitting a word.
+        // Large text steps down rather than splitting a word, down to what a small poster can hold.
         else WordText(
             title, words, androidx.compose.material3.LocalTextStyle.current.copy(fontSize = if (w < 120f) 13.sp else 17.sp, lineHeight = if (w < 120f) 16.sp else 21.sp),
-            color = white, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis,
+            color = white, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis, least = 0.7f,
         )
     }
 }
