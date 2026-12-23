@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -301,5 +302,9 @@ fun Modifier.pageRow(state: LazyListState, glide: FlingBehavior = ScrollableDefa
                 swipes.touched = row
             }
         }
+        // While it stretches, the system redraws the row only as wide as the layer it's in. These
+        // rows run past the page's margins, so in the page's layer their right edge was cut off
+        // (the poster peeking in there vanished). A layer of its own is as wide as the row.
+        .graphicsLayer()
         .overscroll(stretch)
 }
