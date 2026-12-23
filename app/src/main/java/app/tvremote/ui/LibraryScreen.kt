@@ -561,6 +561,12 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 // Every section is a row of posters, like the Apple TV app: what it is at a glance,
                 // one strip under the art for the thing that matters, one short line underneath.
                 // The header says how many; past three, its chevron opens the whole section.
+                // Your shuffle mixes, right after what you're watching (MixMaker.kt).
+                fun shuffles() {
+                    if (filter == "movie" || items.isEmpty()) return
+                    item { Header("SHUFFLES") }
+                    item(key = "shuffles") { MixRow(hub) }
+                }
                 for (sec in sections) {
                     // On the Movies page Ready to watch is its only playable section, so it stays a
                     // grid that already shows every title (no See all).
@@ -577,7 +583,9 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     }
                     if (grid) posterRows(sec.key, sec.titles, sec.widest, sec.card)
                     else posterStrip(sec.key, sec.titles, sec.widest, spots, sec.card)
+                    if (sec === sections.firstOrNull()) shuffles()
                 }
+                if (sections.isEmpty()) shuffles()
                 // The quiet end of the page: smaller titles, small dim posters. A show that couldn't be
                 // checked isn't a section of its own; it waits here with a small retry mark (pull down
                 // to try again, or open it).
@@ -1029,6 +1037,9 @@ private fun LibrarySkeleton(hub: DeviceHub) {
                 Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }
                 }
+                // Shuffles: one tile, as before you've made any.
+                HeaderSkeleton(80.dp)
+                Box(Modifier.width(240.dp).height(112.dp).skeleton(Corners.Large))
                 HeaderSkeleton(90.dp)
                 Row(Modifier.requiredWidth(w + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
                     repeat(4) { CardSkeleton(Modifier.width(stripCard)) }

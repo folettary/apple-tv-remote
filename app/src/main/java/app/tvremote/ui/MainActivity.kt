@@ -358,6 +358,8 @@ class MainActivity : ComponentActivity() {
                 } } }
                 // The dice in My List: the wheel, over the whole app (SpinTonight.kt).
                 TonightLayer()
+                // Making a shuffle mix, over the whole app (MixMaker.kt).
+                MixMakerLayer(hub)
                 // A poster added to My List flies down into its button, over everything.
                 FlightLayer()
             }

@@ -90,17 +90,19 @@ private fun PosterFallback(title: String, modifier: Modifier) {
     BoxWithConstraints(modifier.background(Brush.linearGradient(listOf(top, bottom)))) {
         val w = maxWidth.value
         val small = w < 70f
-        androidx.compose.material3.Text(
-            if (small) initials(title) else title,
-            color = Color.White.copy(alpha = 0.92f),
-            fontWeight = FontWeight.Bold,
-            fontSize = when { small -> (w / 3.2f).sp; w < 120f -> 13.sp; else -> 17.sp },
-            lineHeight = when { small -> (w / 3f).sp; w < 120f -> 16.sp; else -> 21.sp },
-            textAlign = TextAlign.Center,
-            maxLines = if (small) 1 else 4,
-            overflow = TextOverflow.Ellipsis,
-            // Stand-in art for a poster that did not load, so a long title may end in "…" here.
-            modifier = Modifier.align(Alignment.Center).mayShorten().padding(horizontal = (w / 12f).dp),
+        // Stand-in art for a poster that did not load, so a long title may end in "…" here.
+        val words = Modifier.align(Alignment.Center).mayShorten().padding(horizontal = (w / 12f).dp)
+        val white = Color.White.copy(alpha = 0.92f)
+        // Initials are part of the picture: sized by it, not by the text size, which would leave only "…".
+        val letters = with(androidx.compose.ui.platform.LocalDensity.current) { (w / 3.2f).dp.toSp() }
+        if (small) androidx.compose.material3.Text(
+            initials(title), color = white, fontWeight = FontWeight.Bold, fontSize = letters, lineHeight = letters * 1.07f,
+            textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = words,
+        )
+        // Large text steps down rather than splitting a word.
+        else WordText(
+            title, words, androidx.compose.material3.LocalTextStyle.current.copy(fontSize = if (w < 120f) 13.sp else 17.sp, lineHeight = if (w < 120f) 16.sp else 21.sp),
+            color = white, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis,
         )
     }
 }

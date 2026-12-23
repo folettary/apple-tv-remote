@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.core.search.Show
+import app.tvremote.ui.MixPage
 import app.tvremote.ui.Halves
 import app.tvremote.ui.HouseLookPage
 import app.tvremote.ui.LibraryScreen
@@ -88,6 +89,7 @@ class ClipGuardTest {
                 val halves = remember { Halves(true) }
                 Box(Modifier.fillMaxSize()) { OtherHalf(hub, halves, rememberPadPort(halves), rememberFrost(), 0.dp, 4, 4, onReach = {}, onBrowse = {}, onRemote = {}) {} }
             }),
+            Triple("mix", null, @Composable { MixPage(hub, null) }),
             Triple("westwing", "Season", @Composable { ShowDetail(hub, TitleRef("tv/688", "The West Wing", null, null, true, 1999)) {} }),
             Triple("svu", "Season", @Composable { ShowDetail(hub, TitleRef("tv/2734", "Law & Order: Special Victims Unit", null, null, true, 1999)) {} }),
             Triple("from", "Season", @Composable { ShowDetail(hub, TitleRef("tv/124364", "From", null, null, true, 2022)) {} }),

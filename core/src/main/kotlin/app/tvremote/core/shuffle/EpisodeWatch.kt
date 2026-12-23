@@ -58,6 +58,9 @@ class EpisodeWatch(
     private var changeSince: Long? = null
     private var stillSince: Long? = null
 
+    /** The app it plays in, as the TV names it. */
+    val appName: String? get() = app
+
     /** Is the TV still on what was playing when the link went? */
     val waiting: Boolean get() = startedAt == null
 
