@@ -30,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -52,7 +54,7 @@ import kotlin.math.abs
 
 /*
  * Coming soon, in the same light as My List's This week: each date sits on top of its own posters
- * with a line as wide as they are, in their colors, and the row you're looking at glows. Nothing
+ * and shares its line with a light in their colors, and the row you're looking at glows. Nothing
  * covers the art; what it is and where it's coming go in a line under the poster.
  */
 
@@ -138,7 +140,7 @@ internal fun SoonRow(
     }
 }
 
-/** The date and its line of light, painted so each part has the color of the poster under it. */
+/** The date and its light on one line, the light painted so each part has the color of the poster under it. */
 @Composable
 private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, lit: () -> Float) {
     val colors = day.map { litLine(rememberPosterLight(it.show.poster)) }
@@ -147,32 +149,37 @@ private fun DayHead(day: List<SearchHit>, card: Dp, width: Dp, lit: () -> Float)
     val short = date?.let { soonDayShort(it) } ?: name
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val (words, size) = remember(name, short, width, density) {
-        val room = with(density) { width.toPx() }
-        fun fits(t: String, s: Float) = measurer.measure(t, SoonDayName.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width <= room - 1
-        val sizes = generateSequence(SoonDayName.fontSize.value) { it - 0.5f }
-        listOf(name to 14f, short to 7f).firstNotNullOfOrNull { (t, least) -> sizes.takeWhile { it >= least }.firstOrNull { fits(t, it) }?.let { t to it } } ?: (short to 7f)
+    val (words, size, end) = remember(name, short, width, density) {
+        val room = with(density) { (width - DayGap - DayLight).toPx() }
+        fun wide(t: String, s: Float) = measurer.measure(t, DayWords.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width.toFloat()
+        val sizes = generateSequence(DayWords.fontSize.value) { it - 0.5f }
+        val (t, s) = listOf(name to 12.5f, short to 7f).firstNotNullOfOrNull { (t, least) -> sizes.takeWhile { it >= least }.firstOrNull { wide(t, it) <= room }?.let { t to it } } ?: (short to 7f)
+        Triple(t, s, wide(t, s))
     }
-    BasicText(
-        words, maxLines = 1, softWrap = false, style = SoonDayName.copy(fontSize = size.sp), color = { lerp(DayDim, Color.White, lit()) },
-        modifier = Modifier.semantics { heading() }.height(lineHeightOf(SoonDayName)),
-    )
-    Spacer(Modifier.height(NameGap))
-    Box(Modifier.fillMaxWidth().height(LineHeight).drawBehind {
+    Box(Modifier.fillMaxWidth().height(lineHeightOf(DayWords)).drawBehind {
+        val from = end + DayGap.toPx()
+        val h = LineHeight.toPx()
+        val at = Offset(from, (this.size.height - h) / 2)
+        val track = Size(this.size.width - from, h)
         val paint = if (colors.size == 1) SolidColor(colors[0]) else {
             val c = card.toPx()
             val step = c + StripGap.toPx()
             Brush.horizontalGradient(*colors.flatMapIndexed { i, color ->
                 listOf((i * step + c * 0.27f) / this.size.width to color, (i * step + c * 0.73f) / this.size.width to color)
-            }.toTypedArray())
+            }.toTypedArray(), startX = 0f, endX = this.size.width)
         }
         val k = lit()
-        drawRoundRect(Color.White.copy(alpha = 0.11f), cornerRadius = CornerRadius(this.size.height / 2))
+        drawRoundRect(Color.White.copy(alpha = 0.11f), at, track, CornerRadius(h / 2))
         // Always a little of its color, so you see which posters it belongs to before it lights up.
-        drawRoundRect(paint, cornerRadius = CornerRadius(this.size.height / 2), alpha = 0.45f * (1f - k))
-        glowLine(paint, 0f, this.size.width, this.size.height / 2, k)
-    })
-    Spacer(Modifier.height(LineGap))
+        drawRoundRect(paint, at, track, CornerRadius(h / 2), alpha = 0.45f * (1f - k))
+        glowLine(paint, from, this.size.width, this.size.height / 2, k)
+    }, contentAlignment = Alignment.CenterStart) {
+        BasicText(
+            words, maxLines = 1, softWrap = false, style = DayWords.copy(fontSize = size.sp), color = { lerp(DayDim, Color.White, lit()) },
+            modifier = Modifier.semantics { heading() },
+        )
+    }
+    Spacer(Modifier.height(DayBottom))
 }
 
 /** One title: the whole poster, and under it what it is, the check when it's in My List, the $ and its apps. */
@@ -187,39 +194,14 @@ private fun SoonTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLongC
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh).testTag("art")) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
         }
-        Spacer(Modifier.height(CaptionGap))
-        SoonCaption(hub, hit, inList)
-    }
-}
-
-/** Side by side at normal text sizes; the marks go under the words with large text. */
-@Composable
-private fun SoonCaption(hub: DeviceHub, hit: SearchHit, inList: Boolean) {
-    val (kind, short) = soonKind(hit)
-    // Only to rent or buy, or headed to your app but out to rent now: known here, or looked up.
-    val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else null
-    val apps = hit.included.distinctBy { it.serviceName }
-    val stacked = LocalDensity.current.fontScale > STACK_AT
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    BoxWithConstraints(Modifier.fillMaxWidth().testTag("caption")) {
-        val taken = Mark * ((if (inList) 1 else 0) + (if (paidKnown == true) 1 else 0))
-        val words = if (stacked) 0.dp else with(density) { measurer.measure(kind, SoonWords, softWrap = false, maxLines = 1).size.width.toDp() } + 2.dp
-        // The words come first; more than one app only when there's room for it.
-        val shown = apps.take(((maxWidth - words - taken) / Mark).toInt().coerceIn(1, 3))
-        val marks: @Composable () -> Unit = {
-            if (inList) InListCheck(MarkSize)
-            PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true)
-            shown.forEach { ServiceBadge(it, MarkSize.value.toInt()) }
-        }
-        if (stacked) Column {
-            FitText(kind, style = SoonWords, color = Palette.Text, shorter = short)
-            Spacer(Modifier.height(3.dp))
-            Row(Modifier.height(MarkSize), horizontalArrangement = Arrangement.spacedBy(MarkGap)) { marks() }
-        } else Row(Modifier.heightIn(min = MarkSize), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MarkGap)) {
-            FitText(kind, Modifier.weight(1f), style = SoonWords, color = Palette.Text, shorter = short)
-            marks()
-        }
+        Spacer(Modifier.height(PosterLineGap))
+        val (kind, short) = soonKind(hit)
+        // Only to rent or buy, or headed to your app but out to rent now: known here, or looked up.
+        val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else null
+        PosterLine(
+            kind, short = short, apps = hit.included, inList = inList, paidKnown = paidKnown == true,
+            paid = { PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) },
+        )
     }
 }
 
@@ -248,34 +230,19 @@ internal fun SoonHeaderSkeleton(modifier: Modifier = Modifier) {
 /** A [SoonRow] before it's in: same heights, so nothing moves when it arrives. */
 @Composable
 internal fun SoonRowSkeleton(modifier: Modifier = Modifier) {
-    val stacked = LocalDensity.current.fontScale > STACK_AT
     Row(modifier.padding(bottom = RowGap), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
         repeat(3) {
             Column(Modifier.weight(1f)) {
-                SkeletonLines(SoonDayName, width = 0.5f)
-                Spacer(Modifier.height(NameGap))
-                Box(Modifier.fillMaxWidth().height(LineHeight).skeleton(Corners.Pill))
-                Spacer(Modifier.height(LineGap))
+                SkeletonLines(DayWords, width = 0.5f)
+                Spacer(Modifier.height(DayBottom))
                 Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
-                Spacer(Modifier.height(CaptionGap))
-                Box(Modifier.heightIn(min = MarkSize), contentAlignment = Alignment.CenterStart) { SkeletonLines(SoonWords, width = 0.6f) }
-                if (stacked) Spacer(Modifier.height(3.dp + MarkSize))
+                Spacer(Modifier.height(PosterLineGap))
+                PosterLineSkeleton()
             }
         }
     }
 }
 
-private val SoonDayName: TextStyle = SectionTitle.copy(fontSize = 15.sp, lineHeight = 20.sp)
 private val SoonGroupTitle: TextStyle = SectionTitle.copy(fontSize = 18.sp, lineHeight = 24.sp)
-private val SoonWords: TextStyle = CaptionStrong.copy(fontSize = 12.5.sp, lineHeight = 16.sp)
 private val DayDim = Color(0xFF85858F)
-private val NameGap = 5.dp
-private val LineGap = 10.dp
-private val CaptionGap = 7.dp
 private val RowGap = 8.dp
-private val MarkSize = 16.dp
-private val MarkGap = 4.dp
-private val Mark = MarkSize + MarkGap
-
-/** Past this text size the words and the marks stack instead of sitting side by side. */
-private const val STACK_AT = 1.2f

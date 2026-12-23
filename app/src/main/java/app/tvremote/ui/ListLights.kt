@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,10 +20,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,9 +59,9 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,7 +75,8 @@ import kotlin.random.Random
  * My List's lights. Every section keeps its plain posters and adds one small light that says what
  * the section is about, in the poster's own color:
  *
- *  - Continue watching: a glowing line under the poster, as long as how far you are.
+ *  - Continue watching: a glowing line under the poster, as long as how far you are, with the next
+ *    episode's date at its end when there's one on the way.
  *  - This week: a line of light over the day you're looking at (WeekRow.kt).
  *  - Start watching: still in its wrap, which catches the light as the page moves.
  *  - Shuffles: a light that can't sit still between a mix's shows (MixMaker.kt).
@@ -112,21 +112,20 @@ internal fun daysLeft(days: Long): String = when {
     else -> "${(days + 15) / 30} mo"
 }
 
-/** Past this text size a card's two short captions stack instead of sitting side by side. */
-private const val STACK_AT = 1.2f
-
 /**
- * A poster in one of My List's lit sections: the art with its apps in the foot under it, the section's [light],
- * and one line under it ([left], and [right] at the far end). A section whose cards have a right
- * side passes [pair], so every card in it is the same height.
+ * A poster in one of My List's sections: the art with the section's [light], and one line under it
+ * ([PosterLine]): [left], [right] in a quieter color, the $ and its apps. A section whose cards have
+ * a second part passes [pair], so every card in it is the same height.
  */
 @Composable
 internal fun LitCard(
     poster: String?, title: String, light: ListLight,
     left: String, right: String? = null, pair: Boolean = false,
-    /** A short note on the poster's top corner: when the next episode is out. */
-    flag: String? = null,
-    corner: String? = null,
+    leftShort: String = left, rightShort: String? = null,
+    /** What [right] means, for a screen reader, when the word alone doesn't say. */
+    rightSays: String? = null,
+    /** When the next episode is out, at the end of the progress line ("Mon"), and its shorter form. */
+    next: String? = null, nextShort: String? = null,
     apps: List<WatchOption> = emptyList(),
     paid: Boolean = false,
     modifier: Modifier = Modifier,
@@ -140,81 +139,45 @@ internal fun LitCard(
             is ListLight.Ring -> Modifier.closingRing(light.closed) { color }.padding(RingRoom)
             else -> Modifier
         }
-        // The apps sit in the foot attached under the art (PosterFoot, as on Discover), so nothing covers
-        // the poster's title. Every card has the foot, with or without an app, so a row stays even.
         Box(Modifier.fillMaxWidth().then(lit)) {
             // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
-            Column(
-                Modifier.fillMaxWidth().pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh)
-                    .then(if (light == ListLight.Wrap) Modifier.wrapSheen() else Modifier),
-            ) {
-                Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).testTag("art")) {
-                    PosterArt(poster, title, Modifier.fillMaxSize().then(if (light is ListLight.Day) Modifier.dayWash({ color }, light.amount) else Modifier))
-                    if (flag != null) PosterFlag(flag.uppercase(), Modifier.align(Alignment.TopStart).padding(6.dp))
-                    if (corner != null) CornerRibbon(corner)
-                }
-                PosterFoot(poster, options = apps, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null)
-            }
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(2f / 3f).pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh)
+                    .then(if (light == ListLight.Wrap) Modifier.wrapSheen() else Modifier).testTag("art"),
+            ) { PosterArt(poster, title, Modifier.fillMaxSize().then(if (light is ListLight.Day) Modifier.dayWash({ color }, light.amount) else Modifier)) }
         }
         if (light is ListLight.Progress) {
             Spacer(Modifier.height(TubeGap))
-            Box(Modifier.fillMaxWidth().height(LineHeight).progressTube(light.at) { color })
-        }
-        Spacer(Modifier.height(7.dp))
-        Captions(left, right, pair)
-    }
-}
-
-/** "NEW SHOW" across the poster's top corner. */
-@Composable
-internal fun BoxScope.CornerRibbon(text: String) {
-    Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.8f), contentAlignment = Alignment.TopEnd) {
-        FitText(
-            text, style = TagText, fontSize = 11.sp, color = Color.Black,
-            modifier = Modifier.clip(RoundedCornerShape(bottomStart = 8.dp)).background(Palette.Amber).padding(horizontal = 6.dp, vertical = 2.dp),
+            // Every card keeps the date's height, so the lines and captions of a row stay level.
+            Row(Modifier.fillMaxWidth().height(lineHeightOf(NextWords)), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).height(LineHeight).progressTube(light.at) { color })
+                if (next != null) BoxWithConstraints(Modifier.padding(start = 6.dp)) {
+                    FitText(
+                        next, Modifier.widthIn(max = this@BoxWithConstraints.maxWidth * 0.62f).semantics { contentDescription = "Next episode $next" },
+                        style = NextWords, color = Palette.Text.copy(alpha = 0.8f), shorter = nextShort,
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+        } else Spacer(Modifier.height(PosterLineGap))
+        PosterLine(
+            left, short = leftShort, more = right, moreShort = rightShort, pair = pair, moreSays = rightSays,
+            apps = apps, paidKnown = paid, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null,
         )
     }
 }
 
-/**
- * The line under a poster. Side by side at normal text sizes, stepping down a little when a long
- * pair needs it ("S22 E10" and "104 left" on a narrow phone); one under the other with large text.
- */
-@Composable
-private fun Captions(left: String, right: String?, pair: Boolean) {
-    val stacked = LocalDensity.current.fontScale > STACK_AT
-    if (!pair) {
-        FitText(left, style = CaptionStrong, color = Palette.Text)
-        return
-    }
-    if (stacked) {
-        FitText(left, style = CaptionStrong, color = Palette.Text)
-        FitText(right ?: " ", style = CaptionStrong, color = Palette.TextDim)
-        return
-    }
-    val measurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val size = remember(left, right, maxWidth, density) {
-            val gap = with(density) { 5.dp.roundToPx() }
-            fun wide(s: Float) = listOfNotNull(left, right).sumOf { measurer.measure(it, CaptionStrong.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width + 1 } + gap
-            generateSequence(CaptionStrong.fontSize.value) { it - 0.5f }.takeWhile { it >= 10f }.firstOrNull { wide(it) <= constraints.maxWidth } ?: 10f
-        }
-        // The line keeps its full height when its words are smaller, so a row's cards stay even.
-        Text(" ", style = CaptionStrong, maxLines = 1)
-        Row(Modifier.fillMaxWidth().align(Alignment.CenterStart)) {
-            Text(left, style = CaptionStrong, fontSize = size.sp, color = Palette.Text, maxLines = 1, softWrap = false)
-            Spacer(Modifier.weight(1f))
-            if (right != null) Text(right, style = CaptionStrong, fontSize = size.sp, color = Palette.TextDim, maxLines = 1, softWrap = false)
-        }
-    }
-}
+private val NextWords = CaptionStrong.copy(fontSize = 11.sp, lineHeight = 13.sp)
 
 // ------------------------------------------------------------------------- the lights
 
+/** The progress line's row before it's in, as tall as the real one. */
+@Composable
+internal fun TubeRowHeight() = lineHeightOf(NextWords)
+
 /** How thick every line of light is. */
 internal val LineHeight = 4.dp
-internal val TubeGap = 11.dp
+internal val TubeGap = 5.dp
 
 /** Room for the ring between the card's edge and its poster. */
 private val RingRoom = 5.dp

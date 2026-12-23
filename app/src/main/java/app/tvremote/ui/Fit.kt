@@ -72,14 +72,6 @@ fun FitText(
     }
 }
 
-/** A shorter form of a strip's text, for when the full one can't fit: "FRI · 3 DAYS" to "FRI", "12 TO WATCH" to "12 LEFT", "JAN 10 '27" to "JAN 10". */
-fun shorterTag(text: String): String? = when {
-    " · " in text -> text.substringBefore(" · ")
-    text.endsWith(" TO WATCH") -> text.removeSuffix(" TO WATCH") + " LEFT"
-    Regex(" '\\d\\d$").containsMatchIn(text) -> text.substringBeforeLast(" '")
-    else -> null
-}
-
 /**
  * A card's header label with a pill on its right ("CONTINUE WATCHING" · "3 TO WATCH"). When both
  * don't fit side by side (large text, narrow phone), the pill moves under the label instead of

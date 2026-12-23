@@ -252,8 +252,6 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
     // Only the poster's corners are rounded: a rounded clip on the whole tile cut off the first
     // letter of the caption's last line.
     Column(modifier.tactile(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp), onClick = onClick)) {
-        // The same poster as Discover: the In My List check on its corner, and a blurred foot under
-        // it with the $ for rent or buy and the logos of your apps that have it.
         val avail by androidx.compose.runtime.produceState(hub.knownAvailability(show.id), show.id) {
             if (value == null) value = runCatching { hub.availability(show.id, show.imdbId) }.getOrNull()
         }
@@ -262,38 +260,38 @@ private fun CreditTile(hub: app.tvremote.devices.DeviceHub, c: Credit, show: app
             is app.tvremote.devices.DeviceHub.Availability.Coming -> listOfNotNull(a.option)
             else -> emptyList()
         }
-        Column(Modifier.fillMaxWidth().clip(Corners.Control).background(Palette.SurfaceHigh)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) { PosterArt(show.poster, show.title, Modifier.fillMaxSize()); if (inList) InListCorner() }
-            PosterFoot(
-                show.poster, options = apps,
-                paid = { PaidStampFor(hub, show.id, show.imdbId, known = avail?.let(app.tvremote.devices.DeviceHub::isPaid) ?: false, inFoot = true) },
-            )
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Corners.Control).background(Palette.SurfaceHigh)) { PosterArt(show.poster, show.title, Modifier.fillMaxSize()) }
+        Spacer(Modifier.height(PosterLineGap))
+        // The same line as under Discover's posters: the years, the In My List check, the $ and your apps that have it.
+        // A series' end year comes a moment later: it cross-fades in ("2017–" to "2017–2022").
+        val paid = avail?.let(app.tvremote.devices.DeviceHub::isPaid) ?: false
+        androidx.compose.animation.Crossfade(
+            (if (show.isSeries) runYears ?: show.year?.let { "$it–" } else show.year?.toString()) ?: "Coming",
+            animationSpec = androidx.compose.animation.core.tween(220), label = "years",
+        ) { years ->
+            PosterLine(years, short = years.replace(EndYear, "–"), apps = apps, inList = inList, paidKnown = paid, paid = { PaidStampFor(hub, show.id, show.imdbId, known = paid, inFoot = true) })
         }
-        Spacer(Modifier.height(5.dp))
-        // Title, part and year each wrap in full; the row's tiles stay top-aligned.
+        Spacer(Modifier.height(3.dp))
+        // Title and part each wrap in full; the row's tiles stay top-aligned.
         WordText(show.title, style = MaterialTheme.typography.labelMedium)
         if (c.character.isNotBlank()) WordText(
             "as ${c.character}", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim,
         )
-        // A series' end year comes a moment later: it cross-fades in ("2017–" to "2017–2022").
-        androidx.compose.animation.Crossfade(
-            (if (show.isSeries) runYears ?: show.year?.let { "$it–" } else show.year?.toString()) ?: "Coming",
-            animationSpec = androidx.compose.animation.core.tween(220), label = "years",
-        ) { years -> WordText(years, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim) }
     }
 }
 
-/** [CreditTile]'s skeleton: poster, title, part and years. */
+/** The century of a run's end year, dropped when there's little room: "2017–22". */
+private val EndYear = Regex("–\\d\\d(?=\\d\\d)")
+
+/** [CreditTile]'s skeleton: poster, years, title and part. */
 @Composable
 private fun CreditTileSkeleton(modifier: Modifier) {
     Column(modifier) {
-        Column(Modifier.fillMaxWidth().clip(Corners.Control)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
-            Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
-        }
-        Spacer(Modifier.height(5.dp))
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
+        Spacer(Modifier.height(PosterLineGap))
+        PosterLineSkeleton()
+        Spacer(Modifier.height(3.dp))
         SkeletonLines(MaterialTheme.typography.labelMedium, width = 0.9f)
         SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.65f)
-        SkeletonLines(MaterialTheme.typography.bodySmall, width = 0.35f)
     }
 }

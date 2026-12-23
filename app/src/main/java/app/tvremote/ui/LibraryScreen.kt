@@ -54,7 +54,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tvremote.devices.DeviceHub
@@ -372,10 +371,10 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 val date = s.nextDate?.takeIf { stillAiring(s) }
                 LitCard(
                     t.poster, t.title, ListLight.Progress(showProgress(s)), modifier = m,
-                    left = ep.code, right = "${s.unwatched.size} left", pair = true,
+                    left = ep.code, right = "${s.unwatched.size} left", rightShort = "${s.unwatched.size}", rightSays = "${s.unwatched.size} left", pair = true,
                     // You're behind, so the backlog wins: the caption has the count, and the next
-                    // airing is a flag on the poster. The countdown is for caught-up shows.
-                    flag = date?.let { newOn(it) },
+                    // airing sits at the end of the progress line. The countdown is for caught-up shows.
+                    next = date?.let(::newOn), nextShort = date?.let(::dayNameShort),
                     apps = showApps(s, ep),
                     onClick = { onOpen(t.toRef()) },
                 )
@@ -388,8 +387,8 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     val c = coming(t)
                     LitCard(
                         t.poster, t.title, light, modifier = m,
-                        // The app is a logo under the poster, so the caption says what it is.
-                        left = c?.tvChannel ?: (if (c?.paidOnly == true) "Rent or buy" else "Movie"), right = day, pair = day != null,
+                        // The apps and the $ are marks beside it, so the words say what it is.
+                        left = c?.tvChannel ?: "Movie", right = day, pair = day != null,
                         paid = paidOnly(t), apps = withYttv(listOfNotNull(c?.option), c?.tvChannel, yttv),
                         onClick = { onOpen(t.toRef()) },
                     )
@@ -401,7 +400,6 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     t.poster, t.title, light, modifier = m,
                     left = nextCaption(s, next), right = day, pair = day != null,
                     apps = withYttv(showApps(s, next), next?.tvChannel, yttv),
-                    corner = if (!s.released) "NEW SHOW" else null,
                     onClick = { onOpen(t.toRef()) },
                 )
             }
@@ -411,7 +409,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
             val startCard: @Composable (SavedTitle, Modifier) -> Unit = startCard@{ t, m ->
                 if (!t.isSeries) {
                     val opt = playable(t) ?: return@startCard
-                    LitCard(t.poster, t.title, ListLight.Wrap, modifier = m, left = movieLine(t), apps = listOf(opt), onClick = { onOpen(t.toRef()) })
+                    LitCard(t.poster, t.title, ListLight.Wrap, modifier = m, left = movieLine(t), pair = true, apps = listOf(opt), onClick = { onOpen(t.toRef()) })
                     return@startCard
                 }
                 val s = st(t) ?: return@startCard
@@ -419,8 +417,8 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 val date = s.nextDate?.takeIf { stillAiring(s) }
                 LitCard(
                     t.poster, t.title, ListLight.Wrap, modifier = m,
-                    left = showSize(s) ?: ep.code,
-                    flag = date?.let { newOn(it) },
+                    left = showSize(s) ?: ep.code, leftShort = (showSize(s) ?: ep.code).replace("episode", "ep"),
+                    right = date?.let(::newOn), rightShort = date?.let(::dayNameShort), rightSays = date?.let { "Next episode ${newOn(it)}" }, pair = true,
                     apps = showApps(s, ep),
                     onClick = { onOpen(t.toRef()) },
                 )
@@ -433,13 +431,15 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 val s = st(t)
                 val date = if (t.isSeries) s?.nextDate else c?.date
                 val left = date?.let { ChronoUnit.DAYS.between(LocalDate.now(), it) }
+                val brandNew = t.isSeries && s?.released == false
                 LitCard(
                     t.poster, t.title, ListLight.Ring(left?.let(::ringClosed) ?: 0f), modifier = m,
-                    left = date?.let(::shortDate) ?: "Date TBA", right = left?.let(::daysLeft), pair = true,
+                    left = date?.let(::shortDate) ?: "Date TBA", pair = true,
+                    // The ring already shows how close it is, so a brand new show says that instead of the days.
+                    right = if (brandNew) "New show" else left?.let(::daysLeft), rightShort = if (brandNew) "New" else null,
                     apps = if (t.isSeries) (if (s != null && date != null) withYttv(showApps(s, s.upcoming), s.upcoming?.tvChannel, yttv) else emptyList())
                         else withYttv(listOfNotNull(c?.option), c?.tvChannel, yttv),
                     paid = !t.isSeries && paidOnly(t),
-                    corner = if (t.isSeries && s?.released == false) "NEW SHOW" else null,
                     onClick = { onOpen(t.toRef()) },
                 )
             }
@@ -448,7 +448,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
             // row. Once one of your apps has a date it moves to Coming up (with its $).
             val rentBuy = offApps.filter(::paidOnly)
             val rentCard: @Composable (SavedTitle, Modifier) -> Unit = { t, m ->
-                PosterCard(t.poster, t.title, modifier = m, line1 = "Rent or buy", paid = true, onClick = { onOpen(t.toRef()) })
+                LitCard(t.poster, t.title, ListLight.None, modifier = m, left = if (t.isSeries) "Show" else "Movie", paid = true, onClick = { onOpen(t.toRef()) })
             }
             val sections = listOf(
                 PageSection("readyNow", "CONTINUE WATCHING", readyNow, readyCard),
@@ -651,15 +651,15 @@ private fun showApps(s: SeriesStatus, ep: app.tvremote.devices.EpisodeItem?): Li
     listOfNotNull(ep, s.nextUp, s.latest, s.upcoming).firstNotNullOfOrNull { e -> e.options.filter { it.included }.takeIf { it.isNotEmpty() } } ?: emptyList()
 
 private fun nextCaption(s: SeriesStatus, next: app.tvremote.devices.EpisodeItem?): String = when {
-    !s.released -> "Series premiere"
+    !s.released -> "New show"
     next != null && next.number == 1 -> "S${next.season} premiere"
     next != null -> next.code
     else -> "New episodes"
 }
 
 /**
- * The flag on a show you're behind on: when its next episode comes out ("Tue", "Tomorrow"). The
- * flag's clock icon says "next episode", so the words stay short enough to always fit the poster.
+ * For a show you're behind on: when its next episode comes out ("Tue", "Tomorrow"), short enough to
+ * always fit beside the progress line.
  */
 private fun newOn(d: LocalDate): String {
     val days = ChronoUnit.DAYS.between(LocalDate.now(), d)
@@ -846,8 +846,8 @@ private fun SmallPosterStrip(
             horizontalArrangement = Arrangement.spacedBy(StripGap), verticalAlignment = Alignment.Top,
         ) {
             items(titles, key = { it.id }) { t ->
-                PosterCard(
-                    t.poster, t.title, compact = true, off = off, retry = retry(t),
+                SmallPoster(
+                    t.poster, t.title, off = off, retry = retry(t),
                     modifier = Modifier.animateItem().width(76.dp),
                 ) { onOpen(t) }
             }
@@ -856,79 +856,36 @@ private fun SmallPosterStrip(
 }
 
 /**
- * A plain poster: small and dim at the quiet end of the page ([compact]), or full size with the $
- * and one line below (Rent or buy). The sections with a light of their own use [LitCard].
+ * A small, dim poster at the quiet end of the page. It carries no words: the poster already shows
+ * the title. The other sections use [LitCard].
  */
 @Composable
-private fun PosterCard(
+private fun SmallPoster(
     poster: String?,
     title: String,
-    line1: String? = null,
-    compact: Boolean = false,
     /** In the dark until it's touched. */
     off: Boolean = false,
-    /** Only to rent or buy: a small gold $ coin in the foot. */
-    paid: Boolean = false,
     /** Couldn't be checked: a small dim retry mark in the corner. */
     retry: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    val corners = if (compact) Corners.Small else Corners.Control
     val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val touched by touch.collectIsPressedAsState()
     val lit = androidx.compose.animation.core.animateFloatAsState(if (touched) 1f else 0f, androidx.compose.animation.core.tween(if (touched) 120 else 420), label = "lit")
-    Column(
-        modifier.clickable(touch, androidx.compose.foundation.LocalIndication.current, onClick = onClick)
-            .then(if (compact) Modifier.semantics { contentDescription = title } else Modifier),
+    // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
+    Box(
+        modifier.clickable(touch, androidx.compose.foundation.LocalIndication.current, onClick = onClick).semantics { contentDescription = title }
+            .fillMaxWidth().aspectRatio(2f / 3f).pressTilt(Corners.Small).clip(Corners.Small).background(Palette.SurfaceHigh),
     ) {
-        // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
-        Column(Modifier.fillMaxWidth().pressTilt(corners).clip(corners)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Palette.SurfaceHigh)) {
-                PosterArt(poster, title, Modifier.fillMaxSize().then(if (off) Modifier.lightsOff { lit.value } else Modifier), alpha = if (compact && !off) 0.75f else 1f)
-                if (retry) Box(
-                    Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp).clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.65f)),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(AppIcons.Refresh, "Couldn't check", Modifier.size(11.dp), tint = Palette.TextDim) }
-            }
-            // The foot, as on Discover: the poster's own colors, with the $ on the right.
-            if (!compact) PosterFoot(poster, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null)
-        }
-        // The poster already shows the title, so small posters carry no name under them (cut short,
-        // it only added noise).
-        if (line1 != null) {
-            Spacer(Modifier.height(6.dp))
-            Text(line1, color = Palette.TextDim, style = CaptionStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
-        }
+        PosterArt(poster, title, Modifier.fillMaxSize().then(if (off) Modifier.lightsOff { lit.value } else Modifier), alpha = if (off) 1f else 0.75f)
+        if (retry) Box(
+            Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp).clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.65f)),
+            contentAlignment = Alignment.Center,
+        ) { Icon(AppIcons.Refresh, "Couldn't check", Modifier.size(11.dp), tint = Palette.TextDim) }
     }
 }
-
-/** When a show's next episode is out: a clock and the day, in a small glass pill that fits its text. */
-@Composable
-internal fun PosterFlag(text: String, modifier: Modifier) {
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
-        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        val clock = with(density) {
-            val textW = measurer.measure(text, TagText.copy(fontSize = 10.sp), softWrap = false, maxLines = 1).size.width.toDp()
-            textW + 5.dp + 7.dp + 11.dp + 4.dp <= maxWidth
-        }
-        Row(
-            Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f))
-                .border(1.dp, Palette.Accent.copy(alpha = 0.7f), RoundedCornerShape(50))
-                .padding(start = if (clock) 5.dp else 7.dp, end = 7.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (clock) {
-                Icon(AppIcons.Schedule, "Next episode", Modifier.size(11.dp), tint = Palette.Accent)
-                Spacer(Modifier.width(4.dp))
-            }
-            FitText(text, Modifier.weight(1f, fill = false), style = TagText, fontSize = 10.sp, color = Palette.Text)
-        }
-    }
-}
-
 
 /** First-load placeholder: the page's own shape (rows, grid, captions) on the shared shimmer. */
 @Composable
@@ -949,19 +906,19 @@ private fun LibrarySkeleton(hub: DeviceHub) {
                 HeaderSkeleton(130.dp)
                 StripSkeleton(w, stripCard) { TubeSkeleton() }
                 HeaderSkeleton(90.dp)
-                Box(Modifier.height(weekHeadHeight() - 12.dp), contentAlignment = Alignment.CenterStart) { SkeletonLines(HeaderTitle, Modifier.width(64.dp)) }
-                StripSkeleton(w, stripCard) {}
+                Box(Modifier.height(weekHeadHeight() - 12.dp), contentAlignment = Alignment.CenterStart) { SkeletonLines(DayWords, Modifier.width(64.dp)) }
+                StripSkeleton(w, stripCard, pair = false)
                 HeaderSkeleton(120.dp)
-                StripSkeleton(w, stripCard) {}
+                StripSkeleton(w, stripCard)
             }
         }
     }
 }
 
 @Composable
-private fun StripSkeleton(pageWidth: androidx.compose.ui.unit.Dp, card: androidx.compose.ui.unit.Dp, under: @Composable () -> Unit) {
+private fun StripSkeleton(pageWidth: androidx.compose.ui.unit.Dp, card: androidx.compose.ui.unit.Dp, pair: Boolean = true, under: (@Composable () -> Unit)? = null) {
     Row(Modifier.requiredWidth(pageWidth + 40.dp).padding(start = 20.dp), horizontalArrangement = Arrangement.spacedBy(StripGap)) {
-        repeat(4) { CardSkeleton(Modifier.width(card), under) }
+        repeat(4) { CardSkeleton(Modifier.width(card), pair, under) }
     }
 }
 
@@ -969,7 +926,7 @@ private fun StripSkeleton(pageWidth: androidx.compose.ui.unit.Dp, card: androidx
 @Composable
 private fun TubeSkeleton() {
     Spacer(Modifier.height(TubeGap))
-    Box(Modifier.fillMaxWidth().height(LineHeight).skeleton(Corners.Pill))
+    Box(Modifier.fillMaxWidth().height(TubeRowHeight() + 2.dp), contentAlignment = Alignment.CenterStart) { Box(Modifier.fillMaxWidth().height(LineHeight).skeleton(Corners.Pill)) }
 }
 
 /** A section [Header]'s skeleton: its accent bar and a title line, with the same room around it. */
@@ -982,17 +939,12 @@ private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
     }
 }
 
-/** A [LitCard]'s skeleton: poster, whatever is [under] it, and the one caption line. */
+/** A [LitCard]'s skeleton: the poster, the progress line's row where there's one, and the one line of words. */
 @Composable
-private fun CardSkeleton(modifier: Modifier, under: @Composable () -> Unit) {
+private fun CardSkeleton(modifier: Modifier, pair: Boolean, under: (@Composable () -> Unit)?) {
     Column(modifier) {
-        // The poster with its foot, in one piece like the real card.
-        Column(Modifier.fillMaxWidth().skeleton(Corners.Control)) {
-            Spacer(Modifier.fillMaxWidth().aspectRatio(2f / 3f))
-            Spacer(Modifier.height(PosterFootHeight))
-        }
-        under()
-        Spacer(Modifier.height(7.dp))
-        SkeletonLines(CaptionStrong, width = 0.6f)
+        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
+        if (under != null) under() else Spacer(Modifier.height(PosterLineGap))
+        PosterLineSkeleton(pair)
     }
 }
