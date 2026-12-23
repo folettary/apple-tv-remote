@@ -108,9 +108,9 @@ class OtherHalfTest {
     }
 
     private fun openSettings() {
-        compose.onNode(hasContentDescription("Play in", substring = true) and hasClickAction()).performClick(); compose.waitForIdle()
-        // Touches don't reach a sheet's own window in these tests, so the row is pressed by its action.
-        compose.onNode(hasText("Settings") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick); compose.waitForIdle()
+        // One room: a tap on the round button is the house, over the page.
+        compose.onNodeWithTag("room-button").performClick(); compose.waitForIdle()
+        compose.onNode(hasText("Settings") and hasClickAction()).performClick(); compose.waitForIdle()
     }
 
     @Test fun aPullLandsFarEnoughOrFastEnough() {

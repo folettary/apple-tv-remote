@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsNode
@@ -28,7 +29,8 @@ import app.tvremote.data.House
 import app.tvremote.ui.PageTabs
 import app.tvremote.ui.Palette
 import app.tvremote.ui.PlayTargetButton
-import app.tvremote.ui.RoomPicker
+import app.tvremote.ui.Porthole
+import app.tvremote.ui.rememberHouseView
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,9 +61,6 @@ abstract class HouseIndicatorLayoutBase {
     private fun bounds(text: String, sub: Boolean = true): List<Rect> =
         compose.onAllNodesWithText(text, substring = sub, useUnmergedTree = true).fetchSemanticsNodes().map(SemanticsNode::boundsInRoot)
 
-    private fun tv(): Rect = compose.onAllNodesWithContentDescription("Play in", substring = true, useUnmergedTree = true)
-        .fetchSemanticsNodes().first().boundsInRoot
-
     /** A picture for a look by eye; best effort, the bounds checks below are what pass or fail. */
     private fun shot(name: String) = runCatching {
         compose.waitForIdle()
@@ -86,7 +85,7 @@ abstract class HouseIndicatorLayoutBase {
                 // Remote, as in RemotePager.
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     PageTabs(listOf("Apple TV", "TV"), rememberPagerState { 2 }, Modifier.weight(1f))
-                    RoomPicker(app.hub)
+                    Porthole(rememberHouseView(app.hub))
                 }
                 // Discover, on its Coming soon page (the widest titles), as in WatchScreen.
                 Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -111,11 +110,10 @@ abstract class HouseIndicatorLayoutBase {
         shot(label)
         val w = screenWidth()
         val dp = compose.density.density
-        val tvs = compose.onAllNodesWithContentDescription("in ", substring = true, useUnmergedTree = true).fetchSemanticsNodes()
-            .map { it.boundsInRoot }.filter { it.width < 30f * dp }
+        val tvs = compose.onAllNodes(hasTestTag("porthole") or hasTestTag("room-button"), useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
         assertTrue("$tag: four TV buttons, got ${tvs.size}", tvs.size == 4)
         // Every TV button in the same place from the right edge.
-        tvs.forEach { assertTrue("$tag: TV button squeezed, off screen or moved $it", it.right <= w + 0.5f && it.width >= 19.5f * dp && kotlin.math.abs(it.right - tvs[0].right) < 1f) }
+        tvs.forEach { assertTrue("$tag: TV button squeezed, off screen or moved $it", it.right <= w + 0.5f && it.width >= 39.5f * dp && kotlin.math.abs(it.right - tvs[0].right) < 1f) }
         val titles = listOf("TV", "Coming soon", "Movies").flatMap { bounds(it, sub = false) }
         val names = if (house == null && ready != false) emptyList() else bounds(house ?: "No house", sub = false)
         assertTrue("$tag: the house shows under every TV button (${names.size})", names.size == 4)

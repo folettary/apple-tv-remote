@@ -353,6 +353,8 @@ class MainActivity : ComponentActivity() {
                 }
                 // The Apps button's wall of neon signs, over the remote (NeonApps.kt).
                 NeonAppsLayer(hub, padPort)
+                // Every room, from the round button on the browsing pages (RoomDrawer.kt).
+                RoomDrawerLayer(hub)
                 // "TV is off", "something's playing": asked by the house, over the page that asked (HouseDrawer.kt).
                 HouseDrawerLayer(hub, padPort) { tab == 0 && pages.isEmpty() && !house.visible }
                 } } }
