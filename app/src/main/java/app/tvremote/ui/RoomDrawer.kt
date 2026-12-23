@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -68,6 +69,9 @@ object RoomDrawer {
 
 /** How long the drawer stays after a pick, to see the outline land on the room. */
 private const val PICKED_MS = 520L
+
+/** The keys on the lawn, as in the Remote's house. */
+private val LawnKey = Color(0xFF232949)
 
 /** What it says over the house: where Play goes, or whose house this is when that room isn't in it. */
 internal fun roomDrawerWords(house: String, room: String?, rooms: Int, away: Boolean, reachable: Boolean): AskWords = AskWords(
@@ -197,8 +201,12 @@ private fun RoomDrawerPage(hub: DeviceHub, onGone: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     others.forEach { o -> LawnButton(o.name, AppIcons.Home, live) { shown = o.id } }
-                    LawnButton("Add a room", AppIcons.Add, live) { close(); AddTv.open(hub) }
-                    LawnButton("Settings", AppIcons.Settings, live) { close(); OpenSettings.request.value = true }
+                    // Beside other houses these are the round keys they are in the Remote's house, or they'd run off a phone's edge.
+                    @Composable fun key(label: String, icon: ImageVector, onClick: () -> Unit) =
+                        if (others.isEmpty()) LawnButton(label, icon, live, onClick)
+                        else AppIconButton(icon, label, size = 48.dp, iconSize = 21.dp, background = LawnKey, enabled = live) { onClick() }
+                    key("Add a room", AppIcons.Add) { close(); AddTv.open(hub) }
+                    key("Settings", AppIcons.Settings) { close(); OpenSettings.request.value = true }
                 }
             }
         }
@@ -206,9 +214,9 @@ private fun RoomDrawerPage(hub: DeviceHub, onGone: () -> Unit) {
 }
 
 @Composable
-private fun LawnButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean, onClick: () -> Unit) = AppButton(
+private fun LawnButton(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) = AppButton(
     onClick, Modifier.heightIn(min = 48.dp), enabled = enabled, small = true,
-    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF232949), contentColor = Palette.Text),
+    colors = ButtonDefaults.buttonColors(containerColor = LawnKey, contentColor = Palette.Text),
 ) {
     Icon(icon, null, Modifier.size(17.dp))
     Text(label, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = 7.dp))

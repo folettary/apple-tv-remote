@@ -2,7 +2,9 @@ package app.tvremote
 
 import android.os.Looper
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -83,8 +85,8 @@ class RoomDrawerTest {
         hold()
         assertEquals("holding changes nothing", "bed", active)
         assertTrue(reads("Play in Bedroom") && reads("Tap a room to change it"))
-        wait("Upstairs says it's off") { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Upstairs, Off")).fetchSemanticsNodes().isNotEmpty() }
-        wait("the Office says what's on") { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Office, Netflix")).fetchSemanticsNodes().isNotEmpty() }
+        wait("Upstairs says it's off") { compose.onAllNodes(hasContentDescription("Upstairs, Off")).fetchSemanticsNodes().isNotEmpty() }
+        wait("the Office says what's on") { compose.onAllNodes(hasContentDescription("Office, Netflix")).fetchSemanticsNodes().isNotEmpty() }
         shot("house")
         // Nothing is set up in the Living Room, so Play can't go there.
         tapRoom("living")
@@ -108,10 +110,14 @@ class RoomDrawerTest {
         hub.prefs.extraTvs = hub.prefs.extraTvs + TvEntry("den", "roku", "Den", "127.0.0.14", isTv = true, house = dads)
         compose.waitForIdle()
         hold(); shot("two-houses")
+        val right = compose.onNodeWithTag("room-drawer").fetchSemanticsNode().boundsInRoot.right
+        val settings = compose.onNode(hasContentDescription("Settings") and hasClickAction() and hasAnyAncestor(hasTestTag("room-drawer"))).fetchSemanticsNode()
+        // Laid out whole, not only its visible part, on this phone and, being centered, on one 50 dp narrower.
+        assertTrue("Settings isn't off the edge", settings.positionInRoot.x + settings.size.width < right - 25 * compose.density.density)
         compose.onNode(hasText("Tom House") and hasClickAction()).performClick(); compose.waitForIdle()
         assertTrue("his rooms, not yours", shows("ask-room-den") && !shows("ask-room-bed"))
         assertTrue(reads("Not on this Wi-Fi")); shot("other-house")
-        compose.onNode(hasText("Home") and hasClickAction() and androidx.compose.ui.test.hasAnyAncestor(hasTestTag("room-drawer"))).performClick(); compose.waitForIdle()
+        compose.onNode(hasText("Home") and hasClickAction() and hasAnyAncestor(hasTestTag("room-drawer"))).performClick(); compose.waitForIdle()
         assertTrue(shows("ask-room-bed"))
         assertEquals("only looking", "bed", active)
     }
