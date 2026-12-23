@@ -289,6 +289,10 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val reveal = rememberReveal(ref.id, ready = coreDone && imagesDone, instant = dataDone, stage = Triple(dataDone, infoDone, castAnswer != null))
     val open = reveal.open
 
+    // The picture across the season spines, on its way before you scroll down to them.
+    val seasonCount = remember(eps) { eps?.distinctBy { it.season }?.size ?: 0 }
+    val spineArt = rememberSpineArt(ref.id, seasonCount) { hub.widePictures(ref.id) }
+
     // Pull down, or Try again on an error: check again now.
     fun retry() { if (!refreshing) { refreshing = true; error = null; refreshTick++ } }
     // The page takes its poster's color (glow, progress, counts, the light across Play).
@@ -534,7 +538,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 }
                 youTubeTvItem()
                 castItem()
-                // The seasons stand on a shelf, their spines as full as you've watched.
+                // The seasons stand on a shelf, their spines lit as far as you've watched.
                 val seenKeys = savedTitle?.watched
                 val boxes = eps.groupBy { it.season }.map { (s, list) ->
                     val out = list.filter { it.aired }.map { it.key }.distinct()
@@ -542,7 +546,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 }
                 item(key = "seasons") {
                     Revealed(reveal, order = 5, modifier = Modifier.testTag("section:seasons")) {
-                        BoxSet(boxes, shownSeason, posterUrl, ref.title) { s -> if (s != season) { slide.go(from = season, to = s); season = s } }
+                        BoxSet(boxes, shownSeason, posterUrl, ref.title, spineArt) { s -> if (s != season) { slide.go(from = season, to = s); season = s } }
                     }
                 }
                 val inSeason = eps.filter { it.season == rowsSeason && it.aired }.map { it.key }

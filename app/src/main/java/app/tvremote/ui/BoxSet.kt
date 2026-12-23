@@ -35,15 +35,21 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,12 +69,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -76,8 +84,8 @@ import kotlin.math.sin
 
 /** One season on the shelf: its cover, and how much of what's out you've watched (null: not in My List). */
 class SeasonBox(val number: Int, val art: String?, val out: Int, val watched: Int?) {
-    /** How full its spine is. */
-    val fill: Float get() = if (watched == null || out == 0) 0f else (watched.toFloat() / out).coerceIn(0f, 1f)
+    /** How much of its spine is lit: as far as you've watched, or all of it for a show that isn't in My List. */
+    val fill: Float get() = if (out == 0) 0f else if (watched == null) 1f else (watched.toFloat() / out).coerceIn(0f, 1f)
 
     /** The line under the shelf. */
     val note: String get() = when {
@@ -90,8 +98,8 @@ class SeasonBox(val number: Int, val art: String?, val out: Int, val watched: In
 
 // The shelf's measures, in dp. A box is a cover's shape, as deep as a stack of discs.
 private const val FrontW = 122f
-private const val BoxH = 183f
-private const val Deep = 27f
+internal const val BoxH = 183f
+internal const val Deep = 27f
 private const val ShelfH = 214f
 private const val Eye = 740f
 
@@ -121,11 +129,12 @@ internal fun dragPerSeason(count: Int): Float = when { count > 24 -> 22f; count 
 
 /**
  * A show's seasons as a box set on a shelf. Slide along it (or flick, for a show with dozens) and
- * each season turns from its spine to its cover; tap a spine to bring that one out. The spines fill
- * up as you watch. [onPick] is told where the shelf comes to rest.
+ * each season turns from its spine to its cover; tap a spine to bring that one out. The spines line
+ * up into one picture of the show, or wear a strip of their own cover ([SpineArt]), and light up as
+ * you watch. [onPick] is told where the shelf comes to rest.
  */
 @Composable
-fun BoxSet(boxes: List<SeasonBox>, selected: Int, showArt: String?, title: String, onPick: (Int) -> Unit) {
+internal fun BoxSet(boxes: List<SeasonBox>, selected: Int, showArt: String?, title: String, art: SpineArt = remember { SpineArt() }, onPick: (Int) -> Unit) {
     if (boxes.isEmpty()) return
     val here = boxes.indexOfFirst { it.number == selected }.coerceAtLeast(0)
     val pos = remember { Animatable(here.toFloat()) }
@@ -199,13 +208,18 @@ fun BoxSet(boxes: List<SeasonBox>, selected: Int, showArt: String?, title: Strin
         ) {
             // Only the boxes near enough to show anything, however long the show.
             val near by remember { derivedStateOf { (pos.value.toInt() - 9).coerceAtLeast(0)..(pos.value.toInt() + 10).coerceAtMost(list.lastIndex) } }
+            LoadStrips(art, boxes, showArt, near)
             val spines = near.filter { it in boxes.indices }.map { i ->
                 key(boxes[i].number) {
                     val accent = rememberShowAccent(boxes[i].art ?: showArt)
                     // Watching an episode raises the level, like pouring.
                     val fill = remember { Animatable(boxes[i].fill) }
                     LaunchedEffect(boxes[i].fill) { fill.animateTo(boxes[i].fill, tween(700, easing = Motion.Glide)) }
-                    Spine(i, boxes[i], accent) { fill.value }
+                    // Art already here is just there; art that arrives fades in over the plain color.
+                    val slice = art.of(i)
+                    val shown = remember { Animatable(if (slice != null) 1f else 0f) }
+                    LaunchedEffect(slice != null) { if (slice != null) shown.animateTo(1f, tween(450)) }
+                    Spine(i, boxes[i], accent, slice, { shown.value }) { fill.value }
                 }
             }
             val covers by remember { derivedStateOf { (pos.value.toInt() - 1).coerceAtLeast(0)..(pos.value.toInt() + 2).coerceAtMost(list.lastIndex) } }
@@ -240,7 +254,10 @@ fun BoxSetSkeleton(modifier: Modifier = Modifier) {
     }
 }
 
-private class Spine(val index: Int, val box: SeasonBox, val color: Color, val fill: () -> Float)
+private class Spine(val index: Int, val box: SeasonBox, val color: Color, val art: SpineSlice?, val shown: () -> Float, val fill: () -> Float)
+
+/** What you haven't watched: the same art with the lights down. */
+private val LightsDown = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.35f); timesAssign(ColorMatrix().apply { setToScale(0.42f, 0.42f, 0.42f, 1f) }) })
 
 /** A season with no cover of its own, and none for the show: its number on a dark cover. */
 @Composable
@@ -305,7 +322,7 @@ private fun ContentDrawScope.cover(p: BoxPose, width: Float) {
     }
 }
 
-/** A box's spine: the season's color, filled as far as you've watched, with its name down the side. */
+/** A box's spine: its part of the picture, or of its cover, lit as far as you've watched, with its number at the foot. */
 private fun DrawScope.spine(b: Spine, p: BoxPose, measurer: TextMeasurer) {
     val c = cos(p.turn); val s = sin(p.turn)
     if (abs(p.x) * density > size.width / 2 + 40.dp.toPx()) return
@@ -319,25 +336,37 @@ private fun DrawScope.spine(b: Spine, p: BoxPose, measurer: TextMeasurer) {
     drawOval(Color.Black.copy(alpha = 0.35f * s), Offset(foot.x - w * 0.62f, foot.y - 3.dp.toPx()), Size(w * 1.24f, 7.dp.toPx()))
     onFace(w, h, tl, tr, at(Deep / 2, BoxH / 2), at(-Deep / 2, BoxH / 2)) {
         val soon = b.box.out == 0
-        val dark = lerp(b.color, Color(0xFF14141C), if (soon) 0.86f else 0.7f)
-        val face = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, w, h, CornerRadius(2.5.dp.toPx()))) }
-        drawPath(face, dark)
+        val face = Path().apply { addRoundRect(RoundRect(0f, 0f, w, h, CornerRadius(2.5.dp.toPx()))) }
         val fill = b.fill()
-        if (fill > 0f) {
-            val top = h * (1f - fill)
-            drawRect(lerp(b.color, Color(0xFF14141C), 0.22f), Offset(0f, top), Size(w, h - top))
-            if (fill < 0.995f) drawRect(Color.White.copy(alpha = 0.7f), Offset(0f, top), Size(w, 1.5.dp.toPx()))
+        val top = h * (1f - fill)
+        clipPath(face) {
+            drawRect(lerp(b.color, Color(0xFF14141C), if (soon) 0.86f else 0.7f), size = Size(w, h))
+            if (fill > 0f) drawRect(lerp(b.color, Color(0xFF14141C), 0.32f), Offset(0f, top), Size(w, h - top))
+            val shown = b.shown()
+            if (b.art != null && shown > 0f) {
+                val to = IntSize(ceil(w).toInt(), ceil(h).toInt())
+                if (fill < 1f) drawImage(b.art.image, b.art.at, b.art.size, dstSize = to, alpha = shown, colorFilter = LightsDown, filterQuality = FilterQuality.Medium)
+                if (fill > 0f) clipRect(top = top, right = w, bottom = h) { drawImage(b.art.image, b.art.at, b.art.size, dstSize = to, alpha = shown, filterQuality = FilterQuality.Medium) }
+            }
+            // Dark at the foot, so the number reads on any art.
+            drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.58f to Color.Black.copy(alpha = 0.72f), 1f to Color.Black.copy(alpha = 0.85f), startY = h - 62.dp.toPx(), endY = h), Offset(0f, h - 62.dp.toPx()), Size(w, 62.dp.toPx()))
+            // Where you are: a line of light in the season's color.
+            if (fill > 0f && fill < 0.995f) {
+                val glow = 9.dp.toPx()
+                drawRect(Brush.verticalGradient(listOf(b.color.copy(alpha = 0f), b.color.copy(alpha = 0.75f), b.color.copy(alpha = 0f)), top - glow, top + glow), Offset(0f, top - glow), Size(w, glow * 2))
+                drawRect(lerp(b.color, Color.White, 0.75f), Offset(0f, top - 0.75.dp.toPx()), Size(w, 1.5.dp.toPx()))
+            }
+            // A box's edge: light on its hinge, a crease beside it, and it rounds off into shade.
+            drawRect(Brush.horizontalGradient(0f to Color.White.copy(alpha = 0.3f), 0.07f to Color.White.copy(alpha = 0.08f), 0.11f to Color.Black.copy(alpha = 0.18f), 0.17f to Color.Transparent, 0.38f to Color.White.copy(alpha = 0.09f), 0.58f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.38f), endX = w), size = Size(w, h))
         }
-        // Rounded like a spine: lit down the middle.
-        drawRect(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.34f), 0.32f to Color.White.copy(alpha = 0.12f), 0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.34f), endX = w), size = Size(w, h))
-        val plain = Density(density, 1f)
-        val ink = Color.White.copy(alpha = if (soon) 0.6f else 0.95f)
-        val name = measurer.measure("Season ${b.box.number}", TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), softWrap = false, maxLines = 1, density = plain)
-        val top = 13.dp.toPx()
-        withTransform({ translate(w / 2 + name.size.height / 2f, top); rotate(90f, Offset.Zero) }) { drawText(name, ink) }
-        val num = measurer.measure("${b.box.number}", TextStyle(fontSize = if (b.box.number > 99) 10.sp else 14.sp, fontWeight = FontWeight.Bold), softWrap = false, maxLines = 1, density = plain)
-        drawText(num, ink, Offset((w - num.size.width) / 2f, h - num.size.height - 8.dp.toPx()))
-        drawPath(face, Color.White.copy(alpha = 0.15f), style = Stroke(1.dp.toPx()))
+        val ink = Color.White.copy(alpha = if (soon) 0.6f else 1f)
+        val num = measurer.measure(
+            "${b.box.number}",
+            TextStyle(fontFamily = Inter, fontSize = if (b.box.number > 99) 12.sp else 17.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 1.dp.toPx()), 3.dp.toPx())),
+            softWrap = false, maxLines = 1, density = Density(density, 1f),
+        )
+        drawText(num, ink, Offset((w - num.size.width) / 2f, h - num.size.height - 6.dp.toPx()))
+        drawPath(face, Color.White.copy(alpha = 0.18f), style = Stroke(1.dp.toPx()))
         drawRect(Color.Black.copy(alpha = 0.5f * (1f - s)), size = Size(w, h))
     }
 }

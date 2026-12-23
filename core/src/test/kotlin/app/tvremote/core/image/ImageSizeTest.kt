@@ -32,4 +32,18 @@ class ImageSizeTest {
         )
         assertEquals("/clean.jpg", pick?.path)
     }
+
+    @Test
+    fun onlySharpPicturesWithoutWordsGoAcrossTheSpines() {
+        val clear = Tmdb.pickClear(
+            listOf(
+                TmdbImage("/ok.jpg", votes = 5.0, width = 1920, height = 1080),
+                TmdbImage("/titled.jpg", lang = "en", votes = 9.0, width = 3840, height = 2160),
+                TmdbImage("/soft.jpg", votes = 9.0, width = 1280, height = 720),
+                TmdbImage("/best.jpg", votes = 7.0, width = 3840, height = 2160),
+                TmdbImage("/square.jpg", votes = 9.0, width = 2000, height = 2000),
+            ),
+        )
+        assertEquals(listOf("/best.jpg", "/ok.jpg"), clear.map { it.path })
+    }
 }
