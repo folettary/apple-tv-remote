@@ -228,6 +228,8 @@ data class SeriesStatus(
     val schedule: Schedule? = null,
     /** e.g. "All 8 episodes Jan 15" or "10 episodes, weekly through Mar 5". */
     val scheduleDetail: String? = null,
+    /** Not out yet: your apps it's coming to, as Coming soon shows them. Empty once it's out. */
+    val comingOn: List<WatchOption> = emptyList(),
 ) {
     /**
      * Nothing watched yet: the first episode out you can play (S1 E1 as a rule), where a show you
@@ -271,6 +273,8 @@ data class SeriesData(
     val unrecorded: List<EpisodeItem>? = null,
     /** Each season's own cover art, by season number (the box set on its page). */
     val seasonPosters: Map<Int, String> = emptyMap(),
+    /** Your apps on whose own network it is: where it's coming, before any episode is out. */
+    val comingOn: List<WatchOption> = emptyList(),
 )
 
 /** How the next season (or a new show) is scheduled to come out. */
@@ -307,8 +311,8 @@ class Library(context: Context, private val hub: DeviceHub) {
     private data class Cached(val at: Long, val data: SeriesData)
     private val cache = ConcurrentHashMap<String, Cached>()
     /** Tests only: this show has these episodes, without asking anybody. */
-    internal fun pretendEpisodes(id: String, title: String, eps: List<EpisodeItem>) {
-        cache[id] = Cached(System.currentTimeMillis(), SeriesData(Show(id = id, title = title, showType = "series"), eps, tvStatus = null, premiere = null))
+    internal fun pretendEpisodes(id: String, title: String, eps: List<EpisodeItem>, comingOn: List<WatchOption> = emptyList()) {
+        cache[id] = Cached(System.currentTimeMillis(), SeriesData(Show(id = id, title = title, showType = "series"), eps, tvStatus = null, premiere = null, comingOn = comingOn))
     }
     /** Tests only: this movie can be watched like this, without asking anybody. */
     internal fun pretendMovie(id: String, a: DeviceHub.Availability) { movieSnaps[id] = a }
@@ -926,7 +930,7 @@ class Library(context: Context, private val hub: DeviceHub) {
             // Started now, beside the episode list, rather than one after another: with a TMDB id
             // neither needs anything from the lists above.
             val earlyAvail = if (tid == null) null else async { runCatching { hub.availability(tid, imdbId) }.getOrNull() }
-            val posterAsync = async { runCatching { hub.titleInfo(tid ?: showId)?.poster }.getOrNull() }
+            val posterAsync = async { runCatching { hub.posterToday(tid ?: showId) }.getOrNull() }
             // Which of your apps has each season (TMDB by season): a show can be on an app for only
             // some seasons (From's first three on Netflix, its newest only on MGM+ in Prime Video).
             // Only asked for a show with more than one season on at least one of your apps. Started
@@ -1121,6 +1125,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 paidOnly = avail is DeviceHub.Availability.Streaming && avail.options.isNotEmpty() && avail.options.none { it.included },
                 unrecorded = plain,
                 seasonPosters = series?.seasonPosters.orEmpty(),
+                comingOn = series?.let { hub.comingApps(it.networkIds, showId) }.orEmpty(),
             )
             updatePoster(showId, poster)
             cache[showId] = Cached(System.currentTimeMillis(), data)
@@ -1271,6 +1276,7 @@ class Library(context: Context, private val hub: DeviceHub) {
             watchedCount = aired.count { it.key in watched },
             airedCount = aired.size,
             release = releasePattern(episodes, released, data.tvStatus == "Ended"),
+            comingOn = if (released) emptyList() else data.comingOn,
         ).let { st ->
             val (sch, detail) = schedule(episodes, released) ?: (null to null)
             st.copy(schedule = sch, scheduleDetail = detail)
@@ -1316,21 +1322,20 @@ class Library(context: Context, private val hub: DeviceHub) {
         }
     }
 
-    /** Keeps a saved title's poster in step with the better one found later. */
     /** Fills a saved title's poster and IMDb id from the shared title record (shows and movies alike). */
     suspend fun refreshInfo(t: SavedTitle) {
-        val info = hub.titleInfo(t.id) ?: return
-        updatePoster(t.id, info.poster)
+        updatePoster(t.id, hub.posterToday(t.id))
         if (t.imdbId == null) {
+            val info = hub.titleInfo(t.id) ?: return
             val imdb = info.imdbId ?: runCatching { hub.tmdbImdb(t.id) }.getOrNull() ?: return
             save(_items.value.map { if (it.id == t.id) it.copy(imdbId = imdb) else it })
         }
     }
 
-    private fun updatePoster(id: String, poster: String?) {
+    /** Keeps a saved title's poster the one every other screen shows. */
+    internal fun updatePoster(id: String, poster: String?) {
         poster ?: return
-        val list = _items.value
-        if (list.any { it.id == id && it.poster != poster }) save(list.map { if (it.id == id) it.copy(poster = poster) else it })
+        if (_items.value.any { it.id == id && it.poster != poster }) saveWith { l -> l.map { if (it.id == id) it.copy(poster = poster) else it } }
     }
 
     /**
@@ -1429,6 +1434,7 @@ private data class SeriesSnap(
     val notOnYourApps: Boolean = false,
     val paidOnly: Boolean = false,
     val seasonPosters: Map<Int, String> = emptyMap(),
+    val comingOn: List<SnapOption> = emptyList(),
 ) {
     fun toData(): SeriesData {
         fun date(s: String?) = s?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -1443,7 +1449,7 @@ private data class SeriesSnap(
                 )
             },
             tvStatus, date(premiere), poster, outlet, recordChannel, streamApp, notOnYourApps = notOnYourApps, paidOnly = paidOnly,
-            seasonPosters = seasonPosters,
+            seasonPosters = seasonPosters, comingOn = comingOn.map(SnapOption::toOption),
         )
     }
     companion object {
@@ -1457,7 +1463,7 @@ private data class SeriesSnap(
                 )
             },
             d.tvStatus, d.premiere?.toString(), d.poster, d.outlet, d.recordChannel, d.streamApp, d.notOnYourApps, d.paidOnly,
-            d.seasonPosters,
+            d.seasonPosters, d.comingOn.map(SnapOption::of),
         )
     }
 }

@@ -57,13 +57,6 @@ data class TmdbItem(
     fun toShow(fallbackType: String? = null): Show {
         val series = isSeries(fallbackType)
         val year = (if (series) firstAirDate else releaseDate)?.take(4)?.toIntOrNull()
-        val img = posterPath?.let { p ->
-            VerticalImage(
-                w240 = "https://image.tmdb.org/t/p/w185$p", w360 = "https://image.tmdb.org/t/p/w342$p",
-                w480 = "https://image.tmdb.org/t/p/w500$p", w600 = "https://image.tmdb.org/t/p/w500$p",
-                w720 = "https://image.tmdb.org/t/p/w780$p",
-            )
-        }
         return Show(
             id = "${if (series) "tv" else "movie"}/$id",
             title = (if (series) name else title) ?: name ?: title ?: "",
@@ -72,7 +65,7 @@ data class TmdbItem(
             releaseYear = if (series) null else year,
             firstAirYear = if (series) year else null,
             rating = if (voteCount >= 20) (voteAverage * 10).toInt() else null,
-            imageSet = img?.let { ImageSet(it) },
+            imageSet = posterPath?.let(Tmdb::posterSet),
             country = originCountry.firstOrNull(),
         )
     }
@@ -205,7 +198,7 @@ internal data class TmdbSeasonRef(
 internal data class TmdbSeasonDetail(val episodes: List<TmdbEpisode> = emptyList())
 
 @Serializable
-internal data class TmdbNetwork(val name: String? = null)
+internal data class TmdbNetwork(val name: String? = null, val id: Int = 0)
 
 @Serializable
 internal data class TmdbSeriesBase(
@@ -234,6 +227,8 @@ data class TmdbSeries(
     val episodes: List<TmdbEpisode>,
     /** Each season's own cover, by season number; seasons without one are left out. */
     val seasonPosters: Map<Int, String> = emptyMap(),
+    /** TMDB's ids of [networks], to find the app it streams on (see [Tmdb.servicesOn]). */
+    val networkIds: List<Int> = emptyList(),
 ) {
     val ended: Boolean get() = status == "Ended" || status == "Canceled"
     val poster: String? get() = posterPath?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/w342$it" }
@@ -630,7 +625,7 @@ class Tmdb(
         }
         TmdbSeries(
             id = tvId, name = base.name.orEmpty(), status = base.status, firstAirDate = base.firstAirDate?.takeIf { it.isNotBlank() },
-            posterPath = base.posterPath, overview = base.overview, networks = base.networks.mapNotNull { it.name },
+            posterPath = base.posterPath, overview = base.overview, networks = base.networks.mapNotNull { it.name }, networkIds = base.networks.map { it.id },
             imdbId = base.externalIds?.imdbId?.takeIf { it.startsWith("tt") },
             episodes = episodes.values.sortedWith(compareBy({ it.season }, { it.number })),
             seasonPosters = seasons.mapNotNull { s -> s.posterPath?.takeIf { it.isNotBlank() }?.let { s.number to "https://image.tmdb.org/t/p/w342$it" } }.toMap(),
@@ -682,6 +677,18 @@ class Tmdb(
         val networkIds = mapOf(
             "netflix" to listOf(213), "hbo" to listOf(49, 3186), "apple" to listOf(2552), "disney" to listOf(2739),
             "paramount" to listOf(4330), "peacock" to listOf(3353), "prime" to listOf(1024), "hulu" to listOf(453),
+        )
+
+        /** The services whose own networks a series is on, by [networkIds]: where a show that isn't out yet will stream. */
+        fun servicesOn(ids: List<Int>): List<String> = networkIds.filterValues { own -> own.any { it in ids } }.keys.toList()
+
+        /** A poster in every size, from TMDB's path for it ("/abc.jpg"). */
+        fun posterSet(path: String) = ImageSet(
+            VerticalImage(
+                w240 = "https://image.tmdb.org/t/p/w185$path", w360 = "https://image.tmdb.org/t/p/w342$path",
+                w480 = "https://image.tmdb.org/t/p/w500$path", w600 = "https://image.tmdb.org/t/p/w500$path",
+                w720 = "https://image.tmdb.org/t/p/w780$path",
+            ),
         )
 
         val genres = listOf(
