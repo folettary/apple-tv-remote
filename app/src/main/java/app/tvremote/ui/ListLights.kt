@@ -191,7 +191,7 @@ internal fun litLine(color: Color) = lerp(color, Color.White, 0.22f)
 
 /** How far a line's glow reaches, and how strong each step of it is: enough of them that it fades without edges. */
 private const val HALO = 14
-private val Halo = (0 until HALO).map { i -> 24f * (1f - i / HALO.toFloat()) to 0.012f + 0.05f * i / HALO }
+private val Halo = (0 until HALO).map { i -> 24f * (1f - i / HALO.toFloat()) to 0.008f + 0.033f * i / HALO }
 
 /** A glowing line [from]..[to] with its middle at [y], painted with [paint] (a color, or a row of them), [lit] of the way on. */
 internal fun DrawScope.glowLine(paint: Brush, from: Float, to: Float, y: Float, lit: Float = 1f) {

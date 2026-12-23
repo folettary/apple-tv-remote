@@ -38,13 +38,14 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w360dp-h1400dp-xhdpi")
 class PosterLineTest {
-    @get:Rule val compose = androidx.compose.ui.test.junit4.createAndroidComposeRule<androidx.activity.ComponentActivity>()
+    @get:Rule(order = 0) val uiThread = UiThreadRule()
+    @get:Rule(order = 1) val compose = androidx.compose.ui.test.junit4.createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     private val apps = listOf("netflix", "hbo", "hulu", "apple", "prime").mapNotNull { id ->
         Services.all.firstOrNull { it.apiId == id }?.let { WatchOption(id, it.displayName, it, "", "subscription", null, included = true) }
     }
 
-    private class Case(val words: String, val short: String = words, val more: String? = null, val moreShort: String? = null, val inList: Boolean = false, val paid: Boolean = false, val apps: Int = 1,
+    private class Case(val words: String, val short: String = words, val more: String? = null, val moreShort: String? = null, val inList: Boolean = false, val paid: Boolean = false, val apps: Int = 1, val gold: Boolean = false,
         /** Too much for the narrowest poster to also keep room free at the end. */
         val tight: Boolean = false)
 
@@ -53,6 +54,7 @@ class PosterLineTest {
         Case("Jan 24", more = "32 days", tight = true), Case("Date TBA", more = "New show", moreShort = "New", tight = true),
         Case("10 episodes", "10 eps", "Tomorrow", "Thu"), Case("S12 premiere"), Case("Season 12", "S12", inList = true, apps = 3),
         Case("New show", "New", inList = true), Case("Movie", inList = true, paid = true, apps = 3, tight = true), Case("2017–2022", "2017–22", inList = true, paid = true, tight = true), Case("Movie", paid = true, apps = 0),
+        Case("Rent now", "Rent", gold = true), Case("Rent now", "Rent", gold = true, inList = true, tight = true), Case("Rent or buy", "Rent", gold = true, apps = 0), Case("Adventure", inList = true, tight = true), Case("Gabriel Iglesias", tight = true),
     )
 
     private fun render(scale: Float) {
@@ -64,7 +66,7 @@ class PosterLineTest {
                         cases.forEachIndexed { i, c ->
                             PosterLine(
                                 c.words, Modifier.width(95.dp).testTag("line-$i"), short = c.short, more = c.more, moreShort = c.moreShort, apps = apps.take(c.apps),
-                                inList = c.inList, paidKnown = c.paid, paid = if (c.paid) ({ PaidStamp(inFoot = true) }) else null,
+                                gold = c.gold, inList = c.inList, paidKnown = c.paid, paid = if (c.paid) ({ PaidStamp(inFoot = true) }) else null,
                             )
                         }
                     }
@@ -80,6 +82,10 @@ class PosterLineTest {
         val coins = boxes("Rent or buy")
         assertEquals(cases.count { it.inList }, checks.size)
         assertEquals(cases.count { it.paid }, coins.size)
+        // Pay now, then the app: the arrow is between them, only where there's an app to go to.
+        val arrows = boxes("then on")
+        assertTrue("arrows at $scale: ${arrows.size}", arrows.size in cases.count { it.apps > 0 && it.gold }..cases.count { it.apps > 0 && (it.gold || it.paid) })
+        for (a in arrows) assertTrue("no app after the arrow at $scale", logos.any { it.left >= a.right && it.center.y in a.top..a.bottom })
         // The icon inside the green dot is 70% of 16dp.
         for (b in checks) assertTrue("the check is shrunk at $scale: ${b.width / dp}dp", b.width / dp > 10.5f)
         for (b in coins + logos) assertEquals("a mark is shrunk at $scale", 16f, b.width / dp, 0.6f)
