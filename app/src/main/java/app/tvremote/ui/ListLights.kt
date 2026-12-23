@@ -235,17 +235,17 @@ internal fun litLine(color: Color) = lerp(color, Color.White, 0.22f)
 private const val HALO = 14
 private val Halo = (0 until HALO).map { i -> 24f * (1f - i / HALO.toFloat()) to 0.012f + 0.05f * i / HALO }
 
-/** A glowing line [from]..[to] with its middle at [y], painted with [paint] (a color, or a row of them). */
-internal fun DrawScope.glowLine(paint: Brush, from: Float, to: Float, y: Float) {
-    if (to <= from) return
+/** A glowing line [from]..[to] with its middle at [y], painted with [paint] (a color, or a row of them), [lit] of the way on. */
+internal fun DrawScope.glowLine(paint: Brush, from: Float, to: Float, y: Float, lit: Float = 1f) {
+    if (to <= from || lit <= 0f) return
     val h = LineHeight.toPx()
     for ((reach, strength) in Halo) {
         val r = reach.dp.toPx() / 2f
-        drawRoundRect(paint, Offset(from - r, y - h / 2 - r), Size(to - from + 2 * r, h + 2 * r), CornerRadius(h / 2 + r), alpha = strength)
+        drawRoundRect(paint, Offset(from - r, y - h / 2 - r), Size(to - from + 2 * r, h + 2 * r), CornerRadius(h / 2 + r), alpha = strength * lit)
     }
-    drawRoundRect(paint, Offset(from, y - h / 2), Size(to - from, h), CornerRadius(h / 2))
+    drawRoundRect(paint, Offset(from, y - h / 2), Size(to - from, h), CornerRadius(h / 2), alpha = lit)
     // Hotter along the middle, like a real tube.
-    drawRoundRect(Color.White.copy(alpha = 0.38f), Offset(from + 1.dp.toPx(), y - h / 6), Size((to - from - 2.dp.toPx()).coerceAtLeast(0f), h / 3), CornerRadius(h / 6))
+    drawRoundRect(Color.White.copy(alpha = 0.38f * lit), Offset(from + 1.dp.toPx(), y - h / 6), Size((to - from - 2.dp.toPx()).coerceAtLeast(0f), h / 3), CornerRadius(h / 6))
 }
 
 private fun Modifier.progressTube(at: Float, color: () -> Color) = drawBehind {

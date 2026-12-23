@@ -3057,6 +3057,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val browseLists = java.util.concurrent.ConcurrentHashMap<String, BrowseList>()
     private val browseLock = kotlinx.coroutines.sync.Mutex()
 
+    /** Tests only: Coming soon has exactly these, without asking anybody. [toRentToo] are out to rent now as well. */
+    internal fun pretendSoon(shows: List<SearchHit>, movies: List<SearchHit>, toRentToo: Set<String> = emptySet()) {
+        for ((type, hits) in listOf("tv" to shows, "movie" to movies, "all" to (shows + movies).sortedBy { it.releaseDate }))
+            browseLists[browseKey("soon", type, null)] = BrowseList(System.currentTimeMillis()).apply { this.hits += hits; hits.forEach { seen += it.show.id }; done = true }
+        (shows + movies).forEach { h ->
+            val rent = h.included.firstOrNull()?.copy(kind = "rent", included = false).takeIf { h.show.id in toRentToo }
+            availabilityCache[h.show.id] = System.currentTimeMillis() to if (rent != null) Availability.Streaming(listOf(rent)) else Availability.Coming(java.time.LocalDate.parse(h.releaseDate!!), h.included.firstOrNull())
+        }
+    }
+
     /**
      * Titles to browse on your apps. [mode] is "trending" (this week), "popular", "new" or
      * "soon"; [type] is "all", "tv" or "movie"; [genre] narrows it. With [more], loads the next

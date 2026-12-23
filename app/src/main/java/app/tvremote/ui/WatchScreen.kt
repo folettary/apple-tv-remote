@@ -558,7 +558,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
                     "seasons" -> h.season != null
                     else -> true
                 }
-        }
+        }?.let { l -> if (mode == "soon") l.sortedBy { it.releaseDate ?: "9999" } else l } // a date's titles sit together under it
     }
     // Posters a little below the screen, fetched ahead so they're there when you scroll to them.
     LaunchedEffect(list) { list?.let { l -> Prefetch.images(context, l.take(36).map { it.show.poster }) } }
@@ -606,6 +606,8 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
             (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 4
         }.collect { nearEnd -> if (nearEnd) loadMore() }
     }
+    // How far from either end of Coming soon its light starts moving toward the first or last row.
+    val lightReach = with(androidx.compose.ui.platform.LocalDensity.current) { 260.dp.toPx() }
     // Long press on a poster: add it or play it without opening its page.
     var quick by remember { mutableStateOf<SearchHit?>(null) }
     Leaving(quick) { h -> QuickActions(hub, h, onOpen = { quick = null; onOpen(h.show.toRef(h.options)) }) { quick = null } }
@@ -615,10 +617,14 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
         state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = LocalUnderBar.current), verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (list == null) {
-            // First load: tile-shaped skeletons in the same grid (with the date strip on Coming soon), not a spinner.
+            // First load: tile-shaped skeletons in the same grid (under their dates on Coming soon), not a spinner.
+            if (mode == "soon") {
+                item(key = "skeleton-head") { SoonHeaderSkeleton(Modifier.testTag("section:grid")) }
+                items(3, key = { "skeleton-$it" }) { SoonRowSkeleton() }
+            } else
             items(4, key = { "skeleton-$it" }) { i ->
                 Row(if (i == 0) Modifier.testTag("section:grid") else Modifier, horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
-                    repeat(3) { PosterTileSkeleton(withStrip = mode == "soon", Modifier.weight(1f)) }
+                    repeat(3) { PosterTileSkeleton(Modifier.weight(1f)) }
                 }
             }
         } else if (list.isEmpty() && !(loadingMore || (live && hub.browseHasMore(mode, trendType, genre, apps) && browse.orEmpty().isNotEmpty()))) item {
@@ -631,21 +637,23 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
             var rowNo = 0
             groups.forEachIndexed { gi, (group, hitsInGroup) ->
                 if (group != null) item(key = "group-$mode-${group.key}") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = if (gi == 0) 0.dp else 8.dp, bottom = 2.dp).testTag(if (gi == 0) "section:grid" else "group"),
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        Text(group.title, style = SectionTitle, color = Palette.Text)
-                        Spacer(Modifier.width(8.dp))
-                        Text(group.note ?: "${hitsInGroup.size} ${if (hitsInGroup.size == 1) "title" else "titles"}", style = CaptionText, color = Palette.TextDim, modifier = Modifier.padding(bottom = 2.dp))
-                    }
+                    SoonHeader(
+                        group.title, group.note ?: "${hitsInGroup.size} ${if (hitsInGroup.size == 1) "title" else "titles"}",
+                        Modifier.padding(top = if (gi == 0) 0.dp else 8.dp).testTag(if (gi == 0) "section:grid" else "group"),
+                    )
                 }
                 val rows = hitsInGroup.chunked(3)
                 rows.forEachIndexed { i, row ->
                     val at = rowNo++
-                    item(key = "browse-${group?.key}-$i") {
+                    val rowKey = "browse-${group?.key}-$i"
+                    item(key = rowKey) {
                         Revealed(reveal, order = at, modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = tween(160)).then(if (at == 0 && group == null) Modifier.testTag("section:grid") else Modifier)) {
-                            Row(Modifier.graphicsLayer { alpha = gridAlpha }, horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
+                            if (group != null) Box(Modifier.graphicsLayer { alpha = gridAlpha }) {
+                                SoonRow(
+                                    hub, row, lit = { listState.soonLit(rowKey, lightReach) }, tile = { col, hit -> shuffle.tile(hit.show.id, at * 3 + col) },
+                                    onLongClick = { Haptics.heavy(); quick = it },
+                                ) { onOpen(it.show.toRef(it.options)) }
+                            } else Row(Modifier.graphicsLayer { alpha = gridAlpha }, horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
                                 row.forEachIndexed { col, hit -> key(hit.show.id) {
                                     PosterTile(
                                         hub, hit, Modifier.weight(1f).then(shuffle.tile(hit.show.id, at * 3 + col)),
@@ -660,8 +668,8 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
             }
             // The next batch on its way: a row of tile skeletons where it will land.
             if (loadingMore) item(key = "more") {
-                Row(horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
-                    repeat(3) { PosterTileSkeleton(withStrip = mode == "soon", Modifier.weight(1f)) }
+                if (mode == "soon") SoonRowSkeleton() else Row(horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
+                    repeat(3) { PosterTileSkeleton(Modifier.weight(1f)) }
                 }
             }
         }
@@ -686,19 +694,6 @@ internal fun soonGroup(date: String?, today: java.time.LocalDate = java.time.Loc
             SoonGroup("m${d.year}-${d.monthValue}", if (java.time.temporal.ChronoUnit.MONTHS.between(today.withDayOfMonth(1), d.withDayOfMonth(1)) >= 11) "$name ${d.year}" else name)
         }
     }
-}
-
-/**
- * Coming soon's date tag in one short form, so every tag in a row matches: "TODAY", the weekday
- * and day for the next two weeks ("WED 24"), else month and day ("JAN 14").
- */
-internal fun soonTag(d: java.time.LocalDate, today: java.time.LocalDate = java.time.LocalDate.now()): String {
-    val days = java.time.temporal.ChronoUnit.DAYS.between(today, d)
-    return when {
-        days == 0L -> "TODAY"
-        days in 1..13 -> d.format(java.time.format.DateTimeFormatter.ofPattern("EEE d"))
-        else -> d.format(java.time.format.DateTimeFormatter.ofPattern("MMM d"))
-    }.uppercase()
 }
 
 /** A filter that's on, in the filter row: blue, with its app's logo when it's an app, ✕ takes it off. */
@@ -758,16 +753,14 @@ private fun PeopleRow(people: List<app.tvremote.core.search.Person>, onPerson: (
 internal val PosterGap = 6.dp
 
 /**
- * Just the poster, and under it the foot: the app logos (up to three), the $ when renting or
- * buying is a way to watch, on Coming soon the date, and a green check when it's already in My
- * List. The poster carries the title, and
- * nothing covers it.
+ * Just the poster, and under it the foot: the app logos (up to three) and the $ when renting or
+ * buying is a way to watch. A green check on its corner when it's already in My List. The poster
+ * carries the title. (Coming soon has its own tiles, see SoonRow.kt.)
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val app = hit.included.firstOrNull()
-    val date = hit.releaseDate?.let { d -> runCatching { java.time.LocalDate.parse(d) }.getOrNull() }
     // Already in My List? A green check on the poster's corner says so without opening it.
     val saved by hub.library.items.collectAsState()
     val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
@@ -777,18 +770,12 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLon
         .combinedClickable(onLongClick = onLongClick, onLongClickLabel = "More", onClick = onClick)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
-            // Coming soon: a new season of something running ("S2") or a brand-new show ("NEW"),
-            // on the art's corner so the foot keeps its room for the date and the app logos.
-            val badge = if (date == null) null else hit.season?.let { "S$it" } ?: if (hit.show.isSeries) "NEW" else null
-            if (badge != null) PosterCornerTag(badge)
             if (inList) InListCorner()
         }
-        // Paying is a way to watch it (or the only way it's coming): the same $ as My List. A
-        // Coming soon movie headed to your app but out to rent now gets it beside the app's logo.
-        val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else if (app != null && hit.releaseDate == null) false else null
+        // Paying is a way to watch it: the same $ as My List.
+        val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else if (app != null) false else null
         PosterFoot(
             hit.show.poster,
-            tag = date?.let { soonTag(it) }, tagColor = Palette.Accent,
             options = hit.included,
             paid = { PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) },
         )
@@ -797,7 +784,7 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLon
 
 /** [PosterTile]'s skeleton: the poster and its foot. */
 @Composable
-private fun PosterTileSkeleton(withStrip: Boolean, modifier: Modifier) {
+private fun PosterTileSkeleton(modifier: Modifier) {
     Column(modifier.clip(Corners.Control)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(androidx.compose.ui.graphics.RectangleShape))
         Box(Modifier.fillMaxWidth().height(maxOf(PosterFootHeight, lineHeightOf(TagText.copy(fontSize = 10.5.sp)) + 10.dp)).background(Palette.SurfaceHigh))
