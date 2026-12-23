@@ -57,6 +57,9 @@ import kotlin.math.sign
  * A row keeps its swipes. Only a row already resting at its end (or start) hands a new swipe that
  * way to the pager; flicking through a row and hitting its end never turns the page.
  *
+ * Turning the page asks for more than moving a row does ([judgePageSwipe], [pageAfterSwipe]): it
+ * swaps everything on screen, so a tap that slid or a scroll that leaned must not do it.
+ *
  * The remotes don't use this (their touchpad must see touches first): see SwipeRows.kt.
  */
 
@@ -80,16 +83,40 @@ internal fun judgeSwipe(total: Offset, slop: Float): Swipe {
 }
 
 /**
- * The page a sideways swipe lands on: a light flick or a fifth of the page's [width] is enough.
- * Flicking back the other way before letting go stays on [base].
+ * [judgeSwipe] for a touch that would turn the page. Nothing is settled in the first three slops
+ * (24dp), where a thumb's pivot or a sliding tap can look sideways. A lean between the two is
+ * watched for twice that, then has to be clearly sideways. The page's own scroll answers up/down
+ * movement meanwhile, so waiting never holds a scroll back.
  */
-internal fun pageAfterSwipe(base: Int, moved: Float, velocity: Float, width: Int, pages: Int, minFlick: Float): Int {
+internal fun judgePageSwipe(total: Offset, slop: Float): Swipe {
+    val x = abs(total.x)
+    val y = abs(total.y)
+    val far = total.getDistance()
+    return when {
+        far < slop * 3f -> Swipe.UNDECIDED
+        x <= y -> Swipe.UP_DOWN
+        x >= y * 2f -> Swipe.SIDEWAYS
+        far >= slop * 6f -> if (x >= y * 1.5f) Swipe.SIDEWAYS else Swipe.UP_DOWN
+        else -> Swipe.UNDECIDED
+    }
+}
+
+/**
+ * The page a sideways swipe lands on, from how far it went in all ([total], since it landed): a
+ * light flick or a fifth of the page's [width] is enough. Flicking back the other way before
+ * letting go stays on [base], and so does a touch that went less than [minMove] sideways, or
+ * further up or down.
+ */
+internal fun pageAfterSwipe(
+    base: Int, total: Offset, velocity: Float, width: Int, pages: Int, minFlick: Float, minMove: Float,
+): Int {
+    if (abs(total.x) < minMove || abs(total.x) <= abs(total.y)) return base
     val way = when {
         abs(velocity) >= minFlick -> -sign(velocity).toInt()
-        abs(moved) >= width * 0.2f -> -sign(moved).toInt()
+        abs(total.x) >= width * 0.2f -> -sign(total.x).toInt()
         else -> 0
     }
-    if (way != -sign(moved).toInt()) return base
+    if (way != -sign(total.x).toInt()) return base
     return (base + way).coerceIn(0, (pages - 1).coerceAtLeast(0))
 }
 
@@ -100,10 +127,9 @@ private const val REST_MS = 600L
 @OptIn(ExperimentalFoundationApi::class)
 private class SideDrag(
     scope: CoroutineScope, private val state: ScrollableState, private val stretch: OverscrollEffect,
-    private val settle: suspend (moved: Float, velocity: Velocity) -> Unit,
+    private val settle: suspend (velocity: Velocity) -> Unit,
 ) {
     private val moves = Channel<Float>(Channel.UNLIMITED)
-    private var moved = 0f
     private var velocity = Velocity.Zero
     val job: Job = scope.launch {
         state.scroll(MutatePriority.UserInput) {
@@ -111,9 +137,9 @@ private class SideDrag(
                 stretch.applyToScroll(Offset(dx, 0f), NestedScrollSource.UserInput) { Offset(-scrollBy(-it.x), 0f) }
             }
         }
-        settle(moved, velocity)
+        settle(velocity)
     }
-    fun by(dx: Float) { moved += dx; moves.trySend(dx) }
+    fun by(dx: Float) { moves.trySend(dx) }
     fun release(v: Float) { velocity = Velocity(v, 0f); moves.close() }
 }
 
@@ -146,7 +172,7 @@ internal class SideRow(
     fun drag(): Pair<(Float) -> Unit, (Float) -> Unit> {
         moving?.cancel()
         rested = false
-        val d = SideDrag(scope, state, stretch) { _, velocity ->
+        val d = SideDrag(scope, state, stretch) { velocity ->
             stretch.applyToFling(velocity) { v ->
                 var left = 0f
                 state.scroll { left = with(glide) { performFling(-v.x) } }
@@ -165,7 +191,7 @@ internal class SideRow(
 @OptIn(ExperimentalFoundationApi::class)
 class PageSwipes internal constructor(
     private val pager: PagerState, private val scope: CoroutineScope,
-    private val stretch: OverscrollEffect, private val minFlick: Float,
+    private val stretch: OverscrollEffect, private val minFlick: Float, private val minMove: Float,
 ) {
     /** The row under the finger, set by the row itself as the touch lands. */
     internal var touched: SideRow? = null
@@ -174,14 +200,23 @@ class PageSwipes internal constructor(
 
     internal val edge: Modifier get() = Modifier.overscroll(stretch)
 
-    internal fun drag(row: SideRow?, forward: Boolean): Pair<(Float) -> Unit, (Float) -> Unit> {
+    /** Whether a swipe this way moves [row], rather than turning the page. */
+    private fun rowTakes(row: SideRow?, forward: Boolean): Boolean {
         // No page that way either: the row stretches, as it does at any end.
         val pageThere = if (forward) pager.currentPage < pager.pageCount - 1 else pager.currentPage > 0
-        if (row != null && row.swipes && (row.keeps(forward) || !pageThere)) return row.drag()
+        return row != null && row.swipes && (row.keeps(forward) || !pageThere)
+    }
+
+    internal fun judge(row: SideRow?, total: Offset, slop: Float): Swipe =
+        if (rowTakes(row, forward = total.x < 0f)) judgeSwipe(total, slop) else judgePageSwipe(total, slop)
+
+    /** Starts moving the row or the page; [total] is how far the touch has gone since it landed. */
+    internal fun drag(row: SideRow?, forward: Boolean, total: () -> Offset): Pair<(Float) -> Unit, (Float) -> Unit> {
+        if (row != null && rowTakes(row, forward)) return row.drag()
         val base = settlingTo ?: if (pager.isScrollInProgress) pager.targetPage else pager.currentPage
         settlingTo = null
-        val d = SideDrag(scope, pager, stretch) { moved, velocity ->
-            val target = pageAfterSwipe(base, moved, velocity.x, pager.layoutInfo.pageSize, pager.pageCount, minFlick)
+        val d = SideDrag(scope, pager, stretch) { velocity ->
+            val target = pageAfterSwipe(base, total(), velocity.x, pager.layoutInfo.pageSize, pager.pageCount, minFlick, minMove)
             settlingTo = target
             try {
                 stretch.applyToFling(velocity) { v -> pager.scroll { slideTo(target, -v.x) }; v }
@@ -218,7 +253,9 @@ fun rememberPageSwipes(pager: PagerState): PageSwipes {
     val stretch = ScrollableDefaults.overscrollEffect()
     // Half of what the stock pager asks for, so an easy flick turns the page.
     val minFlick = with(androidx.compose.ui.platform.LocalDensity.current) { 200.dp.toPx() }
-    return remember(pager, scope, stretch, minFlick) { PageSwipes(pager, scope, stretch, minFlick) }
+    // About a third of an inch: shorter than any swipe that's meant, longer than a tap that slid.
+    val minMove = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
+    return remember(pager, scope, stretch, minFlick, minMove) { PageSwipes(pager, scope, stretch, minFlick, minMove) }
 }
 
 /**
@@ -237,17 +274,18 @@ fun Modifier.pageSwipes(swipes: PageSwipes, enabled: Boolean = true): Modifier =
         val speed = VelocityTracker().apply { addPointerInputChange(down) }
         var move: ((Float) -> Unit)? = null
         var release: ((Float) -> Unit)? = null
+        var total = Offset.Zero
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 val calledOff = change.isConsumed // the system took the touch away
                 speed.addPointerInputChange(change)
+                total = change.position - down.position
                 if (move == null) {
-                    val total = change.position - down.position
-                    when (judgeSwipe(total, slop)) {
+                    when (swipes.judge(row, total, slop)) {
                         Swipe.UP_DOWN -> break
-                        Swipe.SIDEWAYS -> swipes.drag(row, forward = total.x < 0f).let { (m, r) -> move = m; release = r }
+                        Swipe.SIDEWAYS -> swipes.drag(row, forward = total.x < 0f) { total }.let { (m, r) -> move = m; release = r }
                         Swipe.UNDECIDED -> {
                             if (!change.pressed) break
                             // A held poster opened its menu and is using the touch: leave it alone.
