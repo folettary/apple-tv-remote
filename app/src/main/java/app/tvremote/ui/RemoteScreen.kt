@@ -199,7 +199,7 @@ internal fun padArt(n: DeviceHub.NowPlaying): Any? = when {
  * TV. While a finger is down ([touch] 0..1) the art dims so the light under it shows.
  */
 @Composable
-internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying, touch: Float, reserveTop: androidx.compose.ui.unit.Dp = 0.dp) {
+internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying, touch: Float, reserveTop: androidx.compose.ui.unit.Dp = 0.dp, room: PadRoom = PadRoom.None) {
     val pos = livePosition(n)
     val named = nowNamed(n)
     val svc = remember(n.app) { nowService(n.app) }
@@ -250,7 +250,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
         if (art == null) PadLitLogo(n.app, svc, touch, "pad-logo", icon, reserveTop)
     }
     Column(
-        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp, bottom = 20.dp, top = reserveTop + 8.dp)
+        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp + room.end, bottom = 20.dp + room.bottom, top = reserveTop + 8.dp)
             .graphicsLayer { alpha = 1f - 0.55f * touch },
     ) {
         // The PAUSED tag pops in with a little spring, and tucks away again on Play.
@@ -522,7 +522,7 @@ private fun SeekBar(pos: Long, dur: Long, canSeek: Boolean, onSeek: (Long) -> Un
     }
 }
 
-private fun clockText(ms: Long): String {
+internal fun clockText(ms: Long): String {
     val s = ms / 1000
     val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
@@ -1360,6 +1360,9 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         val covered = state.slot > 0
         // On the TV pad the small arrows sit in the top corner while something fills the pad.
         val reserve = if (kind == PadKind.TV) MINI_ARROWS + 12.dp else 0.dp
+        // Shuffling: the words make way for its button.
+        val shuffleRun = if (kind == PadKind.REMOTE) shuffleHere(hub) else null
+        val shuffleRoom = shuffleRun?.let { padRoomFor(it) } ?: PadRoom.None
         // The Starting card after Play grows up into the pad from its bottom edge; every other
         // change of kind crossfades.
         androidx.compose.animation.AnimatedContent(
@@ -1410,8 +1413,8 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     is PadState.Problem -> PadProblem(hub, m, glow, compact, reserve)
                     is PadState.Off -> PadOff(hub, m, glow, compact, hold = hold.value)
                     is PadState.Keyboard -> PadKeyboard(hub, m, glow, compact)
-                    is PadState.Playing -> PadNowPlaying(m.n, glow, reserveTop = reserve)
-                    is PadState.InApp -> PadApp(m, glow, compact, reserve)
+                    is PadState.Playing -> PadNowPlaying(m.n, glow, reserveTop = reserve, room = shuffleRoom)
+                    is PadState.InApp -> PadApp(m, glow, compact, reserve, shuffleRoom)
                     else -> Unit
                 }
             }
@@ -1419,6 +1422,8 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         TubeLight(state is PadState.Off, powerMotion)
         // Something on it to carry: a handle at the top of the picture (RoomHouse.kt). The TV pad's Up arrow is there.
         if (house != null && kind == PadKind.REMOTE && (state is PadState.Playing || (state is PadState.InApp && !state.opening))) CarryHandle(house)
+        // Random episodes on: the next one, a press away (ShuffleUi.kt).
+        if (shuffleRun != null && (state is PadState.Playing || (state is PadState.InApp && !state.opening) || state is PadState.Empty)) PadShuffle(hub, shuffleRun)
         // The hints fade with the states too, so nothing pops: the dots only on an empty pad, the
         // ring whenever the pad takes taps as OK (not while off or still waiting for the device).
         val pending = state is PadState.Pending

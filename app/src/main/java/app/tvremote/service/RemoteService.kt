@@ -25,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -54,6 +55,8 @@ class RemoteService : Service() {
         // The TV's now playing as the phone's media player (artwork, seek bar), while something is on.
         val media = NowPlayingMedia(this, hub, scope).also { nowPlayingMedia = it }
         scope.launch { hub.nowPlaying.collect { media.update(it) } }
+        // Shuffle on or off: its button comes and goes on the card.
+        scope.launch { hub.shuffle.run.map { it?.room }.distinctUntilChanged().collect { media.update(hub.nowPlaying.value) } }
 
         @OptIn(kotlinx.coroutines.FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         scope.launch {
