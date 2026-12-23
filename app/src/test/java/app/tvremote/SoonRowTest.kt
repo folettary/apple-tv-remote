@@ -100,6 +100,8 @@ class SoonRowTest {
 
     @Test fun moviesAloneKeepTheirDates() {
         open()
+        compose.onAllNodesWithContentDescription("Titles: Shows & movies").onFirst().performClick()
+        compose.waitForIdle()
         compose.onAllNodesWithText("Movies").onFirst().performClick()
         compose.waitForIdle()
         shot("soon-movies")
