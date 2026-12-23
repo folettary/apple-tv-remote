@@ -70,6 +70,8 @@ object AppIcons {
     val KeyboardArrowUp: ImageVector by lazy { icon("KeyboardArrowUp", false, "m18 15-6-6-6 6") }
     val Mic: ImageVector by lazy { icon("Mic", false, "M12 19v3", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 2h0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h-0a3 3 0 0 1 -3 -3v-7a3 3 0 0 1 3 -3Z") }
     val Movie: ImageVector by lazy { icon("Movie", false, "m12.296 3.464 3.02 3.956", "M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3z", "M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", "m6.18 5.276 3.1 3.899") }
+    /** Two reels and a lens: in theaters. */
+    val Projector: ImageVector by lazy { icon("Projector", false, "M3.5 6.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0Z", "M11.5 6.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0Z", "M5 11.5h9a2 2 0 0 1 2 2v5a2 2 0 0 1 -2 2h-9a2 2 0 0 1 -2 -2v-5a2 2 0 0 1 2 -2Z", "m16 15 5-2.5v7L16 17") }
     val Pause: ImageVector by lazy { icon("Pause", true, "M15 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1Z", "M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1Z") }
     val SkipNext: ImageVector by lazy { icon("SkipNext", true, "M6 5.5a1 1 0 0 1 1.55-.83l9.4 6.5a1 1 0 0 1 0 1.66l-9.4 6.5A1 1 0 0 1 6 18.5z", "M20 5v14") }
     val SkipPrevious: ImageVector by lazy { icon("SkipPrevious", true, "M18 5.5a1 1 0 0 0-1.55-.83l-9.4 6.5a1 1 0 0 0 0 1.66l9.4 6.5A1 1 0 0 0 18 18.5z", "M4 5v14") }

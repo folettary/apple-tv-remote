@@ -420,7 +420,7 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                     val soon = page == 1
                     val filters = BrowseFilters(
                         type = picks.typeOn(soon), genreLabel = picks.genreOn(soon), apps = picks.apps.toSet(),
-                        hideSaved = picks.hideSaved, includePaid = picks.includePaid, soonKind = if (soon) picks.soonKind else "all",
+                        hideSaved = picks.hideSaved, includePaid = picks.includePaid, showsTheaters = picks.showsTheaters, soonKind = if (soon) picks.soonKind else "all",
                     )
                     BrowsePage(
                         hub, if (soon) "soon" else picks.sort, filters, onOpen,
@@ -493,7 +493,7 @@ private fun AnimatedContentTransitionScope<Boolean>.liftMotion(): ContentTransfo
 
 /** What a browse page shows: type ("all", "tv", "movie"), genre, apps, and Coming soon's own choices. */
 private data class BrowseFilters(
-    val type: String, val genreLabel: String?, val apps: Set<String>, val hideSaved: Boolean, val includePaid: Boolean, val soonKind: String,
+    val type: String, val genreLabel: String?, val apps: Set<String>, val hideSaved: Boolean, val includePaid: Boolean, val showsTheaters: Boolean, val soonKind: String,
 )
 
 /** One page of posters (Discover or Coming soon), with its own scroll position and endless loading. */
@@ -528,12 +528,12 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
         switching = false
     }
     // What's left after the filters that don't need the network: saved titles hidden, Coming
-    // soon's new shows / new seasons, and titles coming only to rent or buy (off unless asked for).
+    // soon's new shows / new seasons, and titles coming only to rent or buy (off unless asked for) or to theaters.
     val saved by hub.library.items.collectAsState()
     val list = remember(browse, saved, filters) {
         browse?.filter { h ->
             (!filters.hideSaved || hub.library.find(h.show) == null) &&
-                (mode != "soon" || filters.includePaid || h.included.isNotEmpty()) &&
+                (mode != "soon" || (if (h.theaters) filters.showsTheaters else filters.includePaid || h.included.isNotEmpty())) &&
                 when (filters.soonKind) {
                     "new" -> h.show.isSeries && h.season == null
                     "seasons" -> h.season != null
@@ -846,7 +846,8 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
                                 if (!answered) SkeletonLines(MaterialTheme.typography.bodySmall, Modifier.width(110.dp))
                                 else if (u != null) {
                                     u.option?.let { ServiceBadge(it, 22) }
-                                    Text((u.option?.let { "${it.serviceName} · " } ?: if (u.paidOnly) "Rent or buy · " else "Coming ") + dateBadge(u.date).lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }, style = MaterialTheme.typography.bodySmall, color = Palette.Accent)
+                                    if (u.theaters) Icon(AppIcons.Projector, null, tint = ProjectorLight, modifier = Modifier.size(18.dp))
+                                    Text((u.option?.let { "${it.serviceName} · " } ?: if (u.theaters) "In theaters " else if (u.paidOnly) "Rent or buy · " else "Coming ") + dateBadge(u.date).lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }, style = MaterialTheme.typography.bodySmall, color = if (u.theaters) ProjectorLight else Palette.Accent)
                                 } else Text(if (TvMazeIds.of(show.id) != null) "Coming soon" else "Not streaming", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
                             }
                         }
@@ -983,8 +984,9 @@ private fun ComingOrNot(hub: DeviceHub, show: app.tvremote.core.search.Show) {
             if (!answered) SkeletonLines(MaterialTheme.typography.bodySmall, Modifier.width(90.dp))
             else if (u != null) {
                 u.option?.let { ServiceBadge(it, 18) }
-                Text((u.option?.let { "${it.serviceName} · " } ?: if (u.paidOnly) "Rent or buy · " else "Coming ") + dateBadge(u.date).lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } },
-                    style = MaterialTheme.typography.bodySmall, color = Palette.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (u.theaters) Icon(AppIcons.Projector, null, tint = ProjectorLight, modifier = Modifier.size(16.dp))
+                Text((u.option?.let { "${it.serviceName} · " } ?: if (u.theaters) "In theaters " else if (u.paidOnly) "Rent or buy · " else "Coming ") + dateBadge(u.date).lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } },
+                    style = MaterialTheme.typography.bodySmall, color = if (u.theaters) ProjectorLight else Palette.Accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else Text(if (TvMazeIds.of(show.id) != null) "Coming soon" else "Not streaming", style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
         }
     }

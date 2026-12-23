@@ -411,7 +411,8 @@ class Library(context: Context, private val hub: DeviceHub) {
             checked != null -> checked.firstOrNull()?.toString()
             else -> t.theatersSince
         }
-        val checkedAt = if (checked != null) now else t.theatersCheckedAt
+        // While it's coming there's nothing to check; the day it opens is checked at once.
+        val checkedAt = if (!nowhere) null else if (checked != null) now else t.theatersCheckedAt
         if (runtime == t.runtime && since == t.theatersSince && checkedAt == t.theatersCheckedAt) return
         saveWith { l -> l.map { if (it.id == t.id) it.copy(runtime = runtime, theatersSince = since, theatersCheckedAt = checkedAt) else it } }
     }
@@ -1483,18 +1484,19 @@ private data class MovieSnap(
     /** A coming movie: rent/buy ways out now ([DeviceHub.Availability.Coming.paidNow]). */
     val paid: List<SnapOption> = emptyList(),
     val paidOnly: Boolean = false,
+    val theaters: Boolean = false,
 ) {
     fun toAvailability(): DeviceHub.Availability? = when (kind) {
         "streaming" -> DeviceHub.Availability.Streaming(options.map(SnapOption::toOption))
         "coming" -> date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            ?.let { DeviceHub.Availability.Coming(it, options.firstOrNull()?.toOption(), tvChannel, tvDate?.let { d -> runCatching { LocalDate.parse(d) }.getOrNull() }, paid.map(SnapOption::toOption), paidOnly) }
+            ?.let { DeviceHub.Availability.Coming(it, options.firstOrNull()?.toOption(), tvChannel, tvDate?.let { d -> runCatching { LocalDate.parse(d) }.getOrNull() }, paid.map(SnapOption::toOption), paidOnly, theaters) }
         "unavailable" -> DeviceHub.Availability.Unavailable
         else -> null
     }
     companion object {
         fun of(a: DeviceHub.Availability) = when (a) {
             is DeviceHub.Availability.Streaming -> MovieSnap("streaming", a.options.map(SnapOption::of))
-            is DeviceHub.Availability.Coming -> MovieSnap("coming", listOfNotNull(a.option?.let(SnapOption::of)), a.date.toString(), a.tvChannel, a.tvDate?.toString(), a.paidNow.map(SnapOption::of), a.paidOnly)
+            is DeviceHub.Availability.Coming -> MovieSnap("coming", listOfNotNull(a.option?.let(SnapOption::of)), a.date.toString(), a.tvChannel, a.tvDate?.toString(), a.paidNow.map(SnapOption::of), a.paidOnly, a.theaters)
             DeviceHub.Availability.Unavailable -> MovieSnap("unavailable")
         }
     }

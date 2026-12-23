@@ -85,6 +85,8 @@ import kotlinx.coroutines.delay
  *  - Start watching: still in its wrap, which catches the light as the page moves.
  *  - Shuffles: a light that can't sit still between a mix's shows (MixMaker.kt).
  *  - Coming up: sunrise. Light climbs from behind the card, and is all around it on the day.
+ *    A movie coming to theaters is lit from above instead, by the projector: that's not a day you can
+ *    watch it at home.
  *  - Caught up & watched: lights off.
  *  - In theaters: in the projector's beam.
  *
@@ -102,6 +104,8 @@ internal sealed interface ListLight {
     data object Wrap : ListLight
     /** Coming up behind the poster: [near] is 0 for no date yet, 1 on the day. */
     class Sunrise(val near: Float) : ListLight
+    /** Coming to theaters: white light from above, [near] as for [Sunrise]. */
+    class Projector(val near: Float) : ListLight
     data object None : ListLight
 }
 
@@ -132,6 +136,8 @@ internal fun LitCard(
     next: String? = null, nextShort: String? = null,
     apps: List<WatchOption> = emptyList(),
     paid: Boolean = false,
+    /** Its date is the day it opens in theaters: a projector where the app would be, and its light from above. */
+    theaters: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -140,7 +146,8 @@ internal fun LitCard(
     Column(modifier.then(focus).clickable(onClick = onClick)) {
         val lit = when (light) {
             is ListLight.Sunrise -> Modifier.sunrise(light.near) { color }
-            else -> Modifier
+            is ListLight.Projector -> Modifier.projectorLight { 0.45f + 0.55f * light.near }
+            else -> if (theaters) Modifier.projectorLight { 1f } else Modifier
         }
         // The ring's bottom runs through the middle of a line of words, so the date can sit in it, off the card.
         // Every card has that line, so a row's cards stay level.
@@ -160,7 +167,7 @@ internal fun LitCard(
             ) {
                 PosterLine(
                     left, short = leftShort, more = right, moreShort = rightShort, pair = pair, moreSays = rightSays,
-                    apps = apps, paidKnown = paid, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null,
+                    apps = apps, theaters = theaters, paidKnown = paid, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null,
                 )
             }
             if (light is ListLight.Progress && next != null) BoxWithConstraints(Modifier.align(Alignment.BottomCenter).offset(y = dateLine)) {
@@ -302,6 +309,24 @@ private fun Modifier.sunrise(near: Float, color: () -> Color) = drawWithCache {
         // Sideways it stops short of the next poster in the row; there's more room above and below.
         for ((reach, strength) in Halo) (reach.dp.toPx() * 0.4f).let { glow(it, it * SUN_SIDE, strength * 2.4f) }
         glow(1.dp.toPx(), 1.dp.toPx(), 0.6f)
+    }
+}
+
+/** The projector's light: cool white, never a poster's own color. */
+internal val ProjectorLight = Color(0xFFCFE0FF)
+
+/** Light falling on a card from above, the other way around from [sunrise]: gone before its strip. [strength] is read while drawing. */
+internal fun Modifier.projectorLight(strength: () -> Float) = drawWithCache {
+    val c = lerp(ProjectorLight, Color.White, 0.4f)
+    val beam = Brush.verticalGradient(0f to c, 0.16f to c, 0.42f to c.copy(alpha = 0.4f), 0.66f to c.copy(alpha = 0f), startY = 0f, endY = size.height)
+    val r = Corners.Control.topStart.toPx(size, this)
+    onDrawBehind {
+        val k = strength()
+        if (k <= 0f) return@onDrawBehind
+        fun glow(out: Float, side: Float, a: Float) =
+            drawRoundRect(beam, Offset(-side, -out), Size(size.width + 2 * side, size.height + 2 * out), CornerRadius(r + side, r + out), alpha = (a * k).coerceAtMost(1f))
+        for ((reach, a) in Halo) (reach.dp.toPx() * 0.4f).let { glow(it, it * SUN_SIDE, a * 2.4f) }
+        glow(1.dp.toPx(), 1.dp.toPx(), 0.7f)
     }
 }
 

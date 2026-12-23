@@ -178,6 +178,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     var upcoming by remember(ref.id) {
         mutableStateOf((knownMovie as? DeviceHub.Availability.Coming)?.let { it.copy(option = it.option ?: ref.options.firstOrNull { o -> o.included }) })
     }
+    // A movie that's only in theaters: the day it opened there.
+    var openedOn by remember(ref.id) { mutableStateOf(savedTitle?.theatersSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() }) }
     // The shared title record: poster and description for shows and movies alike. Null until
     // answered; done once answered (a title TMDB doesn't own answers at once with nothing).
     val knownInfo = remember(ref.id) { hub.knownTitleInfo(ref.id) }
@@ -202,6 +204,8 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             // Same answer as Soon, search and My List (free): watchable now, or when and where.
             val a = runCatching { hub.availability(ref.id, ref.imdbId) }.getOrNull()
             if (a is DeviceHub.Availability.Streaming) movieOptions = if (ref.options.isEmpty()) a.options else ref.options
+            if (a == DeviceHub.Availability.Unavailable) runCatching { hub.inTheatersSince(ref.id) }.getOrNull()?.let { openedOn = it.firstOrNull() }
+            else if (a != null) openedOn = null
             if (a !is DeviceHub.Availability.Coming) upcoming = null
             // Not out yet: no Play buttons, just when and where (the app it's coming to, if known).
             if (a is DeviceHub.Availability.Coming) {
@@ -465,7 +469,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                     skeleton = { MovieWatchCardSkeleton() },
                 ) {
                     Box(Modifier.padding(horizontal = 20.dp)) {
-                        if (coming == null) MovieWatchCard(hub, movieOptions, ref.title)
+                        val opened = openedOn
+                        if (coming == null && opened != null && movieOptions.isEmpty()) TheatersCard(opened)
+                        else if (coming == null) MovieWatchCard(hub, movieOptions, ref.title)
                         else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ComingCard(coming)
                             if (movieOptions.isNotEmpty()) {
@@ -1059,9 +1065,39 @@ private class SeasonSlide(private val scope: kotlinx.coroutines.CoroutineScope) 
     private companion object { const val InMs = 620 }
 }
 
+/**
+ * A movie on its way to theaters, or only in theaters: that day ([opens]), lit from above like its
+ * poster in My List, and under it that there's no day to watch it at home yet.
+ */
+@Composable
+internal fun TheatersCard(opens: LocalDate, today: LocalDate = LocalDate.now()) {
+    val days = ChronoUnit.DAYS.between(today, opens)
+    @Composable
+    fun line(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color, look: Modifier, title: String, note: String) = Row(
+        Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).then(look).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(note, color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    Column(Modifier.testTag("theaters-card"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val beam = Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ProjectorLight.copy(alpha = 0.20f), ProjectorLight.copy(alpha = 0.03f))))
+        if (days > 0) line(AppIcons.Projector, ProjectorLight, beam, if (days == 1L) "In theaters tomorrow" else "In theaters ${friendlyDate(opens)}", if (days == 1L) friendlyWeekday(opens) else "In $days days")
+        else line(AppIcons.Projector, ProjectorLight, beam, "In theaters now", if (days == 0L) "Opened today" else "Since ${friendlyDate(opens)}")
+        line(AppIcons.Home, Palette.TextDim, Modifier, "At home", "No date announced yet")
+    }
+}
+
+private fun friendlyWeekday(d: LocalDate) = d.format(dayFormat)
+
 /** "Coming to Netflix · Fri, Dec 18" for a title that isn't out yet. */
 @Composable
 fun ComingCard(up: DeviceHub.Availability.Coming) {
+    if (up.theaters) return TheatersCard(up.date)
     Row(
         Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.Surface).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

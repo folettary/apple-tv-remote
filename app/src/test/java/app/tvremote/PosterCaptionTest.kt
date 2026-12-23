@@ -40,6 +40,11 @@ class PosterCaptionTest {
         assertTrue(posterCaption(SearchHit(movie(), emptyList()), null, PayWay.RENT, today).gold)
     }
 
+    @Test fun theaters() {
+        val hit = SearchHit(movie("Digger", "Comedy"), emptyList(), "2027-01-15", theaters = true)
+        assertEquals("Theaters", posterCaption(hit, bare, PayWay.NONE).words)
+    }
+
     @Test fun postersWithoutAName() {
         assertEquals("Gabriel Iglesias", says(movie("Gabriel Iglesias: Lone Star Fluffy", "Comedy"), facts = bare))
         assertEquals("Paying matters more", "Rent now", says(movie("Digger", "Comedy"), facts = bare, pay = PayWay.RENT))
