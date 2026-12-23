@@ -57,6 +57,7 @@ object AppIcons {
     val Keyboard: ImageVector by lazy { icon("Keyboard", false, "M10 8h.01", "M12 12h.01", "M14 8h.01", "M16 12h.01", "M18 8h.01", "M6 8h.01", "M7 16h10", "M8 12h.01", "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z") }
     val Menu: ImageVector by lazy { icon("Menu", false, "M4 12h16", "M4 18h16", "M4 6h16") }
     val Asterisk: ImageVector by lazy { icon("Asterisk", false, "M12 6v12", "M17.196 9 6.804 15", "m6.804 9 10.392 6") }
+    val Shuffle: ImageVector by lazy { icon("Shuffle", false, "m18 14 4 4-4 4", "m18 2 4 4-4 4", "M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22", "M2 6h1.972a4 4 0 0 1 3.6 2.2", "M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45") }
     val Replay: ImageVector by lazy { icon("Replay", false, "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5") }
     /** A die showing five: pick something for me. */
     val Dice: ImageVector by lazy { icon("Dice", false, "M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4Z", "M8.3 8.3h.01", "M15.7 8.3h.01", "M12 12h.01", "M8.3 15.7h.01", "M15.7 15.7h.01") }

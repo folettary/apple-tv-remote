@@ -113,6 +113,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val googleTv = GoogleTvLink(prefs, discovery, scope) { keepAlive || inForeground }
     /** What happens after Play: the Starting card on the Remote tab (see [Launches]). */
     val launches = Launches(this)
+    /** Random episodes, one after another (see [Shuffle]). */
+    val shuffle by lazy { Shuffle(this, app) }
 
     /** The active room's Fire TV, if it has one (one connection that follows the room). */
     val fireTv = FireTvLink(prefs, discovery, scope) { keepAlive || inForeground }
@@ -472,12 +474,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             }
             // The Apple TV names what's playing: a saved title playing there counts as watched now,
             // even when it was started with the Siri remote. (Other devices don't report titles.)
-            if (np != null && np.device == "Apple TV" && !np.paused) np.title?.let { library.touchByTitle(it) }
+            if (np != null && np.device == "Apple TV" && !np.paused) np.title?.takeUnless { shuffle.isShuffling(it) }?.let { library.touchByTitle(it) }
             // An answer that arrives after a room switch belongs to the old room: never show it.
             emit(if (room == _activeTvId.value) np?.withPending() else null)
             kotlinx.coroutines.withTimeoutOrNull(
                 // Each look makes a Fire TV stick run a command: with only the notification watching, look less often.
-                if (isFireTv && !inForeground) 20_000L else if (isRoku || isFireTv) 4000L else 1000L,
+                if (isFireTv && !inForeground) (if (shuffle.run.value != null) 8_000L else 20_000L) else if (isRoku || isFireTv) 4000L else 1000L,
             ) {
                 kotlinx.coroutines.flow.combine(pokes, _activeTvId) { p, r -> p to r }.first { it != seen to room }
             }
@@ -676,7 +678,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val runtimeLookups = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /** A movie's or episode's running time if known yet; otherwise looked up once (Now Playing redraws when it lands). */
-    private fun runtimeFor(id: String?, imdbId: String?, season: Int? = null, episode: Int? = null): Long? {
+    internal fun runtimeFor(id: String?, imdbId: String?, season: Int? = null, episode: Int? = null): Long? {
         val base = id ?: imdbId ?: return null
         val key = if (season != null && episode != null) "$base:$season:$episode" else base
         runtimes[key]?.let { return it.takeIf { ms -> ms > 0 } }
@@ -1295,7 +1297,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     fun press(button: AtvButton, fromLaunch: Boolean = false) {
-        if (!fromLaunch) launches.onPress(button)
+        if (!fromLaunch) { launches.onPress(button); shuffle.touched() }
         if (button == AtvButton.HOME && !isSmart) appleTv.noteLeft(null)
         act {
             if (!fromLaunch && remoteAsleep()) return@act
@@ -1329,6 +1331,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun playPause() {
         // The TV is off and music is on: there's only one thing Play/Pause can mean.
         if (frontMusic.value != null) { musicToggle(); return }
+        shuffle.touched()
         launches.onPress(AtvButton.PLAY_PAUSE)
         nowPlaying.value?.let { pending = Pending(paused = !it.paused, positionMs = it.positionNow()) }
         act { if (remoteAsleep()) return@act; val st = smart; if (isSmart && st != null) st.playPause() else appleTv.withClient { it.press(AtvButton.PLAY_PAUSE) } }
@@ -1350,6 +1353,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     val glances = Glances(this)
 
     fun skip(seconds: Int) {
+        shuffle.touched()
         val np = nowPlaying.value
         val pos = np?.positionNow()
         if (!isSmart && np != null && np.canSeek && pos != null) {
@@ -1386,6 +1390,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun volume(steps: Int) = volumePulse.run { value = System.currentTimeMillis() to steps }.let { volumeNow(steps) }
 
     private fun volumeNow(steps: Int) = act {
+        shuffle.touched()
         if (dp.sonosIp != null) {
             // Ask first: a volume press could wake an Apple TV that went to sleep on its own.
             if (hasAppleTv && !isSmart) appleTv.refreshAwake()
@@ -1651,7 +1656,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
-    fun allOff() = run { notePowerIntent(false, "all"); act { allOffNow() } }
+    fun allOff() = run { shuffle.end(); notePowerIntent(false, "all"); act { allOffNow() } }
 
     /**
      * A Vizio or LG beside a stick: the TV on over the network, then the stick woken, which also
@@ -1804,12 +1809,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      *  3. opening the app and typing the title into its search (Netflix, which isn't in the
      *     Apple TV app). Apps that take links just open, with a note on what went wrong.
      */
-    /** [ep]: the episode's season and number, when playing one episode of a show. [showId]: the title's id, when known (episode options don't carry it). */
-    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null, showId: String? = null): kotlinx.coroutines.Job {
+    /** [ep]: the episode's season and number, when playing one episode of a show. [showId]: the title's id, when known (episode options don't carry it). [quiet]: started by itself, so the app stays on the page you're on. */
+    fun watch(picked: WatchOption, title: String? = null, series: Boolean? = null, episode: Boolean = false, ep: Pair<Int, Int>? = null, showId: String? = null, quiet: Boolean = false): kotlinx.coroutines.Job {
+        // Playing anything else ends a shuffle.
+        shuffle.onPlay()
         val name = if (picked.viaHulu) "Disney+" else picked.serviceName
         // A saved show or movie you just played moves to the front of Continue watching.
-        title?.let { library.touchByTitle(it) }
-        val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) })
+        title?.takeUnless { shuffle.isShuffling(it) }?.let { library.touchByTitle(it) }
+        val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) }, quiet)
         // Episode options don't carry the title's id; a Hulu one needs it to find its Disney+ page.
         val needsId = picked.viaHulu || picked.url.isBlank()
         val titleId = showId ?: picked.showId ?: if (needsId) savedIdFor(title, series) else null

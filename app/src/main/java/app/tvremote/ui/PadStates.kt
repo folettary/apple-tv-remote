@@ -343,11 +343,12 @@ internal fun BoxScope.PadWords(
     reserveTop: Dp = 0.dp,
     compact: Boolean = false,
     lead: @Composable () -> Unit = {},
+    room: PadRoom = PadRoom.None,
     actions: (@Composable () -> Unit)? = null,
 ) {
     Column(
         Modifier.align(Alignment.BottomStart).fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, bottom = if (compact) 14.dp else 18.dp, top = reserveTop + 12.dp),
+            .padding(start = 20.dp, end = 20.dp + room.end, bottom = (if (compact) 14.dp else 18.dp) + room.bottom, top = reserveTop + 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Column(Modifier.weight(1f, fill = false).graphicsLayer { alpha = 1f - 0.55f * touch }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -678,7 +679,7 @@ internal fun padAppName(front: String?): String? {
  * and tap still goes to the TV.
  */
 @Composable
-internal fun BoxScope.PadApp(s: PadState.InApp, touch: Float, compact: Boolean, reserveTop: Dp = 0.dp) {
+internal fun BoxScope.PadApp(s: PadState.InApp, touch: Float, compact: Boolean, reserveTop: Dp = 0.dp, room: PadRoom = PadRoom.None) {
     val svc = remember(s.app) { nowService(s.app) }
     Box(Modifier.matchParentSize().graphicsLayer { alpha = 1f - 0.5f * touch }.brandWash(svc))
     // The same fade as Now Playing, so an app looks the same whether or not something plays in it.
@@ -694,7 +695,7 @@ internal fun BoxScope.PadApp(s: PadState.InApp, touch: Float, compact: Boolean, 
     )
     // Its logo is still on the way from the neon signs (NeonApps.kt).
     if (!NeonApps.flying.value) PadLitLogo(s.app, svc, touch, "pad-app-logo", reserveTop = reserveTop)
-    PadWords(kicker = if (s.opening) "OPENING" else "ON THE TV", title = s.app, line = null, touch = touch, reserveTop = reserveTop, compact = compact)
+    PadWords(kicker = if (s.opening) "OPENING" else "ON THE TV", title = s.app, line = null, touch = touch, reserveTop = reserveTop, compact = compact, room = room)
 }
 
 /**

@@ -24,6 +24,7 @@ class ActionReceiver : BroadcastReceiver() {
             PLAY_PAUSE -> hub.playPause()
             SKIP_BACK -> hub.skip(-10)
             SKIP_FWD -> hub.skip(10)
+            NEXT_RANDOM -> hub.shuffle.next()
             UP -> hub.press(AtvButton.UP)
             DOWN -> hub.press(AtvButton.DOWN)
             LEFT -> hub.press(AtvButton.LEFT)
@@ -71,6 +72,7 @@ class ActionReceiver : BroadcastReceiver() {
         const val PLAY_PAUSE = "app.tvremote.PLAY_PAUSE"
         const val SKIP_BACK = "app.tvremote.SKIP_BACK"
         const val SKIP_FWD = "app.tvremote.SKIP_FWD"
+        const val NEXT_RANDOM = "app.tvremote.NEXT_RANDOM"
         const val UP = "app.tvremote.UP"
         const val DOWN = "app.tvremote.DOWN"
         const val LEFT = "app.tvremote.LEFT"
