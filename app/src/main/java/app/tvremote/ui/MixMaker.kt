@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -106,6 +107,7 @@ internal fun MixMakerLayer(hub: DeviceHub) {
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun MixPage(hub: DeviceHub, from: Mix?) {
     BackHandler { MixMaker.close() }
@@ -177,7 +179,7 @@ internal fun MixPage(hub: DeviceHub, from: Mix?) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Ask if I'm still watching after", style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(2 to "2 episodes", 4 to "4 episodes", 0 to "Never").forEach { (n, l) -> AppChip(l, checkAfter == n) { checkAfter = n } }
                     }
                     Text(if (checkAfter == 0) "It keeps going until you stop it." else "If nobody answers, the TV turns off 10 minutes later.", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
@@ -218,7 +220,7 @@ internal fun MixPage(hub: DeviceHub, from: Mix?) {
 /** What's in the mix, held like a hand of cards. */
 @Composable
 private fun Fan(shows: List<MixShow>) {
-    BoxWithConstraints(Modifier.fillMaxWidth().height(104.dp), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 104.dp), contentAlignment = Alignment.Center) {
         if (shows.isEmpty()) Text("Tap the shows you want. They can be on different apps.", color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
         val step = minOf(44.dp, (maxWidth - 70.dp) / maxOf(1, shows.size - 1))
         shows.forEachIndexed { i, s ->
