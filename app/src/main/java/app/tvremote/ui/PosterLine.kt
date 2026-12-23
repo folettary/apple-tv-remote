@@ -49,6 +49,7 @@ internal val PosterLineGap = 6.dp
 private val MarkSize = 16.dp
 private val MarkGap = 4.dp
 private val Mark = MarkSize + MarkGap
+private val ArrowSize = 10.dp
 
 /** Always free at the end of the line, on top of the space between the cards. */
 private val EndRoom = 6.dp
@@ -58,8 +59,10 @@ private const val STACK_AT = 1.2f
 
 /**
  * The one line under a poster, so nothing ever covers the art: what it is or where you are
- * ([words]), a quieter second part ([more], "14 left"), and right after them the check when it's in
- * My List, its apps and the $ for rent or buy ([paid]; last, so one that's looked up moves nothing).
+ * ([words]), a quieter second part ([more], "14 left"), and right after them its apps, the check when
+ * it's in My List, and the $ for rent or buy ([paid]; last, so one that's looked up moves nothing).
+ * Words about paying are [gold], with an arrow to the app it comes to later: "Rent now → Peacock".
+ * A $ beside an app means the same, so it goes before the app with the same arrow.
  * It's all kept together and ends a little before the poster does, so the room that's left is
  * between this line and the next card's, never inside it. The words come first: they step down in
  * size when a long pair needs it, then shorten, and a second app only shows when there's room.
@@ -72,16 +75,22 @@ internal fun PosterLine(
     more: String? = null, moreShort: String? = null, pair: Boolean = more != null, moreSays: String? = null,
     apps: List<WatchOption> = emptyList(), inList: Boolean = false,
     /** Draws the $ (or nothing, while that's being looked up); [paidKnown] when it's sure to show. */
-    paid: (@Composable () -> Unit)? = null, paidKnown: Boolean = false,
+    paid: (@Composable () -> Unit)? = null, paidKnown: Boolean = false, gold: Boolean = false,
 ) {
     val stacked = LocalDensity.current.fontScale > STACK_AT
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val options = apps.distinctBy { it.serviceName }
+    val coinFirst = paidKnown && options.isNotEmpty() && more == null
+    val goldFirst = gold && options.isNotEmpty()
+    val ink = if (gold) Palette.Amber else Palette.Text
     val says = if (moreSays != null) Modifier.semantics { contentDescription = moreSays } else Modifier
     BoxWithConstraints(modifier.fillMaxWidth().testTag("caption")) {
         fun wide(t: String, s: Float) = with(density) { measurer.measure(t, PosterWords.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width.toDp() + 1.dp }
-        val taken = Mark * ((if (inList) 1 else 0) + (if (paidKnown) 1 else 0))
+        val coins = Mark * ((if (inList) 1 else 0) + (if (paidKnown) 1 else 0))
+        // On the narrowest posters the $ simply goes before the app; the words need the arrow's room.
+        val arrow = goldFirst || (coinFirst && wide(short, 9f) + ArrowSize + MarkGap <= maxWidth - coins - Mark)
+        val taken = coins + (if (arrow) ArrowSize + MarkGap else 0.dp)
         val base = PosterWords.fontSize.value
         // Both parts at one size, beside at least one app.
         val (line, size) = remember(words, short, more, moreShort, options.size, taken, maxWidth, density) {
@@ -95,18 +104,20 @@ internal fun PosterLine(
         val used = if (stacked) 0.dp else wide(line.first, size) + (line.second?.let { wide(it, size) + MarkGap } ?: 0.dp)
         val shown = options.take(((maxWidth - EndRoom - used - taken) / Mark).toInt().coerceIn(1, 3))
         val marks: @Composable () -> Unit = {
-            if (inList) InListCheck(MarkSize)
+            if (coinFirst) paid?.invoke()
+            if (arrow) Icon(AppIcons.ArrowForward, "then on", tint = Palette.TextDim, modifier = Modifier.size(ArrowSize))
             shown.forEach { ServiceBadge(it, MarkSize.value.toInt()) }
-            paid?.invoke()
+            if (inList) InListCheck(MarkSize)
+            if (!coinFirst) paid?.invoke()
         }
         if (stacked) Column {
-            FitText(words, Modifier.padding(end = EndRoom), style = PosterWords, color = Palette.Text, shorter = short)
+            FitText(words, Modifier.padding(end = EndRoom), style = PosterWords, color = ink, shorter = short)
             if (pair) FitText(more ?: " ", Modifier.padding(end = EndRoom).then(says), style = PosterWords, color = Palette.TextDim, shorter = moreShort)
             Spacer(Modifier.height(3.dp))
-            Row(Modifier.height(MarkSize), horizontalArrangement = Arrangement.spacedBy(MarkGap)) { marks() }
+            Row(Modifier.height(MarkSize), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MarkGap)) { marks() }
         } else Row(Modifier.heightIn(min = maxOf(MarkSize, lineHeightOf(PosterWords))), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MarkGap)) {
             // FitText gives way when a looked-up $ joins the line.
-            if (more == null) FitText(line.first, Modifier.weight(1f, fill = false), style = PosterWords, fontSize = size.sp, color = Palette.Text, shorter = short)
+            if (more == null) FitText(line.first, Modifier.weight(1f, fill = false), style = PosterWords, fontSize = size.sp, color = ink, shorter = short)
             else {
                 Text(line.first, style = PosterWords, fontSize = size.sp, color = Palette.Text, maxLines = 1, softWrap = false)
                 Text(line.second.orEmpty(), Modifier.weight(1f, fill = false).then(says), style = PosterWords, fontSize = size.sp, color = Palette.TextDim, maxLines = 1, softWrap = false)

@@ -17,6 +17,7 @@ import app.tvremote.core.search.HuluPage
 import app.tvremote.core.search.MyApps
 import app.tvremote.core.search.PrimeChannel
 import app.tvremote.core.search.Ranking
+import app.tvremote.core.search.PayWay
 import app.tvremote.core.search.SearchHit
 import app.tvremote.ui.Prefetch
 import kotlinx.coroutines.sync.withPermit
@@ -2709,6 +2710,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             is Availability.Coming -> a.paidOnly || a.paidNow.isNotEmpty()
             Availability.Unavailable -> false
         }
+
+        /** The same, as what you'd do: rent it now, buy it now, or wait for it to come out to rent. */
+        fun payWay(a: Availability): PayWay = when (a) {
+            is Availability.Streaming -> PayWay.of(a.options)
+            is Availability.Coming -> if (a.paidNow.isNotEmpty()) PayWay.of(a.paidNow) else if (a.paidOnly) PayWay.LATER else PayWay.NONE
+            Availability.Unavailable -> PayWay.NONE
+        }
     }
 
     /** A movie's running time in minutes (0 when TMDB has none), or null if TMDB couldn't be reached. */
@@ -3110,7 +3118,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             list.batch++
             tries++
             if (raw == 0 || list.batch >= 25) list.done = true
-            hits.forEach { h -> if (list.seen.add(h.show.id)) list.hits += h }
+            hits.forEach { h -> if (list.seen.add(h.show.id)) { list.hits += h; if (list.hits.size <= before + 24) factsSoon(h.show) } }
         }
         if (before == 0 && list.hits.isNotEmpty()) list.hits.toList().let { first -> kotlinx.coroutines.withContext(Dispatchers.IO) { saveBrowse(key, first) } }
         return postersNow(list.hits)
@@ -3119,7 +3127,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     // Discover and Coming soon as they last looked, kept on the phone, so the pages draw at once
     // (even right after the app starts) while a fresh list loads behind them.
     @kotlinx.serialization.Serializable
-    private data class BrowseSnapHit(val show: app.tvremote.core.search.Show, val options: List<SnapOption> = emptyList(), val releaseDate: String? = null, val season: Int? = null)
+    private data class BrowseSnapHit(val show: app.tvremote.core.search.Show, val options: List<SnapOption> = emptyList(), val releaseDate: String? = null, val season: Int? = null, val pay: PayWay? = null)
     private val browseJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
     private val browseDir by lazy { java.io.File(app.cacheDir, "browse") }
     private fun browseKey(mode: String, type: String, genre: app.tvremote.core.search.Genre?, apps: Set<String> = emptySet()) =
@@ -3139,7 +3147,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return runCatching {
             browseJson.decodeFromString<List<BrowseSnapHit>>(f.readText())
                 .filter { mode != "soon" || (it.releaseDate ?: "") >= today }
-                .map { SearchHit(posterNow(it.show), it.options.map(SnapOption::toOption), it.releaseDate, it.season) }
+                .map { SearchHit(posterNow(it.show), it.options.map(SnapOption::toOption), it.releaseDate, it.season, it.pay) }
         }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 
@@ -3148,7 +3156,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             browseDir.mkdirs()
             val tmp = java.io.File(browseDir, browseFile(key).name + ".tmp")
             tmp.writeText(browseJson.encodeToString(kotlinx.serialization.builtins.ListSerializer(BrowseSnapHit.serializer()),
-                hits.take(60).map { BrowseSnapHit(it.show.copy(seasons = null), it.options.map(SnapOption::of), it.releaseDate, it.season) }))
+                hits.take(60).map { BrowseSnapHit(it.show.copy(seasons = null), it.options.map(SnapOption::of), it.releaseDate, it.season, it.pay) }))
             tmp.renameTo(browseFile(key))
         }
     }
@@ -3255,7 +3263,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     val opts = listOfNotNull(coming.option?.takeIf { it.included })
                     // Only some apps chosen: a movie headed elsewhere (or to rent) isn't one of theirs.
                     if (apps.isNotEmpty() && opts.none { wanted(it) }) return@async null
-                    SearchHit(show, opts, coming.date.toString())
+                    SearchHit(show, opts, coming.date.toString(), pay = payWay(coming))
                 }
             }.awaitAll().filterNotNull()
         }
@@ -3530,6 +3538,31 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     suspend fun posterToday(showId: String): String? {
         if (PosterBook.owns(showId) && posters.due(showId)) freshTitleInfo(showId)
         return posters.url(showId) ?: titleInfo(showId)?.poster
+    }
+
+    // What cards say beyond the list: how many seasons are out, and whether the poster has a name on it.
+    private val facts = CardFacts(java.io.File(app.cacheDir, "card-facts.json"), scope)
+    private val factsLoading = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<CardFacts.Entry?>>()
+
+    /** What's known about this title's card, even if it's old; null when it was never looked at. */
+    fun knownFacts(showId: String): CardFacts.Entry? = facts[showId]
+
+    /** The same, asked again when it's more than a few days old. The last answer when TMDB can't be reached. */
+    suspend fun cardFacts(showId: String): CardFacts.Entry? {
+        val t = tmdb ?: return facts[showId]
+        if (!PosterBook.owns(showId) || !facts.due(showId)) return facts[showId]
+        val job = factsLoading.computeIfAbsent(showId) {
+            // Started below: finishing (and leaving the map) while it's still being added isn't allowed.
+            scope.async(BackgroundWork, kotlinx.coroutines.CoroutineStart.LAZY) { tmdbCall { t.titleFacts(showId) }?.let { facts.put(showId, it) } }
+                .also { d -> d.invokeOnCompletion { factsLoading.remove(showId) } }
+        }
+        job.start()
+        return job.await() ?: facts[showId]
+    }
+
+    /** Asks ahead for a title about to be listed, so its card is usually right the first time you see it. */
+    private fun factsSoon(show: app.tvremote.core.search.Show) {
+        if (PosterBook.owns(show.id) && facts.due(show.id)) scope.launch(BackgroundWork) { cardFacts(show.id) }
     }
 
     private val posterCache = java.util.concurrent.ConcurrentHashMap<String, String>()

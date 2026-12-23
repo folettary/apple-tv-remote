@@ -67,6 +67,8 @@ data class TmdbItem(
             rating = if (voteCount >= 20) (voteAverage * 10).toInt() else null,
             imageSet = posterPath?.let(Tmdb::posterSet),
             country = originCountry.firstOrNull(),
+            kind = if (series) null else Tmdb.movieKind(genreIds, title ?: name ?: ""),
+            premiered = if (series) firstAirDate?.takeIf { it.isNotBlank() } else null,
         )
     }
 }
@@ -183,6 +185,19 @@ data class TmdbImage(
 
 @Serializable
 internal data class TmdbImages(val backdrops: List<TmdbImage> = emptyList(), val stills: List<TmdbImage> = emptyList())
+
+@Serializable
+internal data class TmdbPosters(val posters: List<TmdbImage> = emptyList())
+
+@Serializable
+internal data class TmdbNoteDetails(
+    @SerialName("last_episode_to_air") val lastEpisodeToAir: TmdbEpisodeRef? = null,
+    @SerialName("number_of_seasons") val seasonCount: Int? = null,
+    val images: TmdbPosters = TmdbPosters(),
+)
+
+/** What a title's card says beyond its list entry: how many seasons are out (series), and its posters with no name printed on them. */
+data class TitleFacts(val seasonsOut: Int?, val barePosters: List<String>)
 
 @Serializable
 internal data class TmdbRuntime(val runtime: Int? = null)
@@ -585,6 +600,19 @@ class Tmdb(
         pickWide(backdrops)?.let { "https://image.tmdb.org/t/p/w1280${it.path}" }
     }
 
+    /** [TitleFacts] for a title id like "tv/1399", in one request. */
+    suspend fun titleFacts(showId: String): TitleFacts = withContext(Dispatchers.IO) {
+        parseFacts(get(showId, mapOf("append_to_response" to "images", "include_image_language" to "null")), showId.startsWith("tv/"))
+    }
+
+    internal fun parseFacts(body: String, series: Boolean): TitleFacts {
+        val d = json.decodeFromString<TmdbNoteDetails>(body)
+        return TitleFacts(
+            if (series) (d.lastEpisodeToAir?.season?.takeIf { it > 0 } ?: d.seasonCount)?.takeIf { it > 0 } else null,
+            d.images.posters.filter { it.lang == null }.map { it.path },
+        )
+    }
+
     /** TMDB's id ("tv/1399") for an IMDb id, or null. */
     suspend fun findByImdb(imdbId: String): String? = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbFind>(get("find/$imdbId", mapOf("external_source" to "imdb_id")))
@@ -705,6 +733,26 @@ class Tmdb(
             Genre("Reality", listOf(10764), emptyList()),
             Genre("Family", listOf(10751, 10762), listOf(10751)),
         )
+
+        private val concert = Regex("\\b(live|tour|concert)\\b", RegexOption.IGNORE_CASE)
+        private val movieKinds = mapOf(
+            28 to "Action", 12 to "Adventure", 35 to "Comedy", 80 to "Crime", 14 to "Fantasy", 36 to "History", 9648 to "Mystery",
+            10402 to "Music", 10749 to "Romance", 878 to "Sci-Fi", 53 to "Thriller", 10752 to "War", 37 to "Western",
+        )
+
+        /**
+         * What sort of movie it is, in a word or two, from its genre [ids] (TMDB lists the main one
+         * first). What sets it apart goes first (a documentary, a concert, animation), "Drama" and
+         * "Family" only when there's nothing more to say. Null when TMDB says nothing useful.
+         */
+        fun movieKind(ids: List<Int>, title: String): String? = when {
+            10402 in ids && concert.containsMatchIn(title) -> "Concert"
+            99 in ids -> "Documentary"
+            16 in ids -> "Animation"
+            27 in ids -> "Horror"
+            35 in ids && 10749 in ids -> "Rom-com"
+            else -> ids.firstNotNullOfOrNull { movieKinds[it] } ?: if (10751 in ids) "Family" else if (18 in ids) "Drama" else null
+        }
 
         /** The earliest digital (type 4) release after [today]; null if it's already out digitally. */
         internal fun nextDigital(dates: List<TmdbReleaseDate>, today: java.time.LocalDate): DigitalRelease? {

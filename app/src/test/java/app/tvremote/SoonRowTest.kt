@@ -52,7 +52,8 @@ class SoonRowTest {
     @get:Rule(order = 1) val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
     private val app get() = ApplicationProvider.getApplicationContext<TvRemoteApp>()
 
-    private fun open(scale: Float = 1f) {
+    private fun open(scale: Float = 1f, tall: Boolean = false) {
+        if (tall) org.robolectric.RuntimeEnvironment.setQualifiers("+h3600dp")
         // Without a TMDB key the app has no Coming soon at all.
         org.junit.Assume.assumeTrue(app.hub.hasFreeSearch)
         compose.setContent {
@@ -77,6 +78,31 @@ class SoonRowTest {
         assertTrue("a day with two titles is over both: $one $two", two.width > one.width * 2 && two.width < one.width * 2.3f)
         assertEquals("same row", one.top, two.top, 1f)
         assertTrue(compose.onAllNodesWithText("Tomorrow", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun aDateThatRunsOnIsNamedOnce() {
+        // Four titles on one day: the fourth starts the next row, under the same line but not the same name.
+        val name = soonDay(LocalDate.now().plusDays(22))
+        open(tall = true)
+        shot("soon-tall")
+        val row = boxes("soon:${day(22)}")
+        assertEquals("the day is in two rows", 2, row.size)
+        assertEquals(1, compose.onAllNodesWithText(name, useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test fun cardsSayWhatThePosterDoesNot() {
+        open(tall = true)
+        fun seen(words: String) = compose.onAllNodesWithText(words, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        assertTrue("a new season", seen("Season 6").isNotEmpty())
+        assertTrue("a new show", seen("New show").isNotEmpty())
+        assertTrue("what kind of movie", seen("Animation").isNotEmpty())
+        assertTrue("the name of a poster without one", seen("Gabriel Iglesias").isNotEmpty())
+        assertTrue("no bare Movie or Show", seen("Movie").isEmpty() && seen("Show").isEmpty())
+        // Out to rent now, on its app that day: words, arrow, app, in that order.
+        val rent = seen("Rent now").first()
+        val arrow = compose.onAllNodesWithContentDescription("then on", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.first { it.center.y in rent.top..rent.bottom && it.left >= rent.left }
+        val app = compose.onAllNodesWithTag("app", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.center.y in rent.top..rent.bottom && it.left > rent.left }.minBy { it.left }
+        assertTrue("rent $rent, arrow $arrow, app $app", rent.right <= arrow.left && arrow.right <= app.left)
     }
 
     @Test fun nothingCoversThePosters() {
@@ -175,14 +201,15 @@ class SoonApp : TvRemoteApp() {
         val shows = mutableListOf<SearchHit>()
         val movies = mutableListOf<SearchHit>()
         val saved = mutableListOf<String>()
-        fun add(k: String, title: String, inDays: Long, apps: String, season: Int?, movie: Boolean = false, save: Boolean = false) {
+        fun add(k: String, title: String, inDays: Long, apps: String, season: Int?, movie: Boolean = false, save: Boolean = false, kind: String? = null) {
             val id = (if (movie) "movie/" else "tv/") + k
-            (if (movie) movies else shows) += SearchHit(Show(id = id, title = title, showType = if (movie) "movie" else "series", imageSet = art(k)), apps.split(" ").map(::on), day(inDays).toString(), season)
+            (if (movie) movies else shows) += SearchHit(Show(id = id, title = title, showType = if (movie) "movie" else "series", imageSet = art(k) ?: ImageSet(VerticalImage(w360 = "file:///none/$k.jpg")), kind = kind), apps.split(" ").map(::on), day(inDays).toString(), season)
             if (save) saved += """{"id":"$id","title":"$title","isSeries":${!movie},"numbering":1,"addedAt":${1765000000000L - saved.size}}"""
         }
         add("emily", "Emily in Paris", 1, "netflix", 6)
         add("harry", "Harry Potter", 2, "hbo", null, save = true)
-        add("oppen", "Oppenheimer", 2, "peacock", null, movie = true, save = true)
+        add("oppen", "Oppenheimer", 2, "peacock", null, movie = true, save = true, kind = "History")
+        add("fluffy", "Gabriel Iglesias: Lone Star Fluffy", 3, "netflix", null, movie = true, kind = "Comedy")
         add("manager", "The Night Manager", 4, "prime", 3)
         add("percy", "Percy Jackson", 7, "disney", 3)
         add("landman", "Landman", 12, "paramount", 12, save = true)
@@ -195,12 +222,13 @@ class SoonApp : TvRemoteApp() {
         add("ginny", "Ginny & Georgia", 29, "netflix", 4)
         add("paradise", "Paradise", 29, "disney", 3)
         add("shrinking", "Shrinking", 35, "apple", 4)
-        add("interstellar", "Interstellar", 40, "paramount hbo", null, movie = true)
+        add("interstellar", "Interstellar", 40, "paramount hbo", null, movie = true, kind = "Sci-Fi")
         add("severance", "Severance", 51, "apple", 3, save = true)
         add("silo", "Silo", 58, "apple", 4)
         add("boys", "The Boys", 63, "prime", 6)
-        add("insideout", "Inside Out 2", 66, "disney", null, movie = true)
+        add("insideout", "Inside Out 2", 66, "disney", null, movie = true, kind = "Animation")
         getSharedPreferences("library", Context.MODE_PRIVATE).edit().putString("items", saved.joinToString(",", "[", "]")).commit()
+        java.io.File(cacheDir, "card-facts.json").writeText("""{"movie/fluffy":{"bare":["fluffy.jpg"],"at":${System.currentTimeMillis()}}}""")
         super.onCreate()
         hub.pretendSoon(shows, movies, toRentToo = setOf("movie/oppen", "movie/interstellar"))
     }

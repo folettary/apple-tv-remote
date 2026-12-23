@@ -644,13 +644,15 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
                 }
                 val rows = hitsInGroup.chunked(3)
                 rows.forEachIndexed { i, row ->
+                    // The row above ends on the same date: its line carries on here without the name again.
+                    val goesOn = i > 0 && rows[i - 1].last().releaseDate == row.first().releaseDate
                     val at = rowNo++
                     val rowKey = "browse-${group?.key}-$i"
                     item(key = rowKey) {
                         Revealed(reveal, order = at, modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = tween(160)).then(if (at == 0 && group == null) Modifier.testTag("section:grid") else Modifier)) {
                             if (group != null) Box(Modifier.graphicsLayer { alpha = gridAlpha }) {
                                 SoonRow(
-                                    hub, row, lit = { listState.soonLit(rowKey, lightReach) }, tile = { col, hit -> shuffle.tile(hit.show.id, at * 3 + col) },
+                                    hub, row, goesOn, lit = { listState.soonLit(rowKey, lightReach) }, tile = { col, hit -> shuffle.tile(hit.show.id, at * 3 + col) },
                                     onLongClick = { Haptics.heavy(); quick = it },
                                 ) { onOpen(it.show.toRef(it.options)) }
                             } else Row(Modifier.graphicsLayer { alpha = gridAlpha }, horizontalArrangement = Arrangement.spacedBy(PosterGap)) {
@@ -750,7 +752,7 @@ private fun PeopleRow(people: List<app.tvremote.core.search.Person>, onPerson: (
 }
 
 /** Space between posters side by side (Discover, actor pages): the same 6dp as My List's swipe rows, so the posters are a little bigger. */
-internal val PosterGap = 6.dp
+internal val PosterGap = StripGap
 
 /**
  * The poster, and under it the same line as in My List and Coming soon: show or movie, the check when
@@ -769,12 +771,7 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLon
             PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
         }
         Spacer(Modifier.height(PosterLineGap))
-        // Paying is a way to watch it: the same $ as My List.
-        val paidKnown = if (hit.options.isNotEmpty() && hit.included.isEmpty()) true else if (hit.included.isNotEmpty()) false else null
-        PosterLine(
-            if (hit.show.isSeries) "Show" else "Movie", apps = hit.included, inList = inList, paidKnown = paidKnown == true,
-            paid = if (paidKnown == false) null else ({ PaidStampFor(hub, hit.show.id, hit.show.imdbId, known = paidKnown, inFoot = true) }),
-        )
+        HitLine(hub, hit, inList)
     }
 }
 

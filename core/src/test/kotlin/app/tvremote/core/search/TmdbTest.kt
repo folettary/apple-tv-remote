@@ -155,4 +155,23 @@ class TmdbTest {
         assertEquals(DigitalRelease(java.time.LocalDate.parse("2026-12-20"), "Hallmark Channel"), Tmdb.nextTv(dates, today))
         assertEquals(null, Tmdb.nextTv(dates.filter { it.type == 4 }, today))
     }
+
+    @Test fun movieKindsSayWhatSetsThemApart() {
+        assertEquals("Adventure", Tmdb.movieKind(listOf(12, 53), "Heart of the Beast"))
+        assertEquals("Rom-com", Tmdb.movieKind(listOf(35, 10749), "Adhure Hum Adhure Tum"))
+        assertEquals("Concert", Tmdb.movieKind(listOf(10402, 10770, 99), "The LUX TOUR - Live from Miami"))
+        assertEquals("Documentary", Tmdb.movieKind(listOf(10402, 99), "Miss Americana"))
+        assertEquals("History", Tmdb.movieKind(listOf(18, 36), "Oppenheimer"))
+        assertEquals("Drama", Tmdb.movieKind(listOf(18), "X"))
+        assertEquals(null, Tmdb.movieKind(listOf(10770), "X"))
+    }
+
+    @Test fun titleFactsCountSeasonsOutAndFindPostersWithoutAName() {
+        val body = """{"number_of_seasons":5,"last_episode_to_air":{"season_number":4,"episode_number":2},
+            "images":{"posters":[{"file_path":"/a.jpg","iso_639_1":null},{"file_path":"/b.jpg","iso_639_1":"en"}]}}"""
+        val t = Tmdb("x")
+        assertEquals(TitleFacts(4, listOf("/a.jpg")), t.parseFacts(body, series = true))
+        assertEquals(TitleFacts(null, listOf("/a.jpg")), t.parseFacts(body, series = false))
+        assertEquals(TitleFacts(null, emptyList()), t.parseFacts("{}", series = true))
+    }
 }
