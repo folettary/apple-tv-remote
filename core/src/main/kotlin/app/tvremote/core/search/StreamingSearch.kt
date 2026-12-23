@@ -127,6 +127,10 @@ data class Show(
     val seasons: List<Season>? = null,
     /** Where a series was made, from TMDB ("US", "GB"); null when unknown. */
     val country: String? = null,
+    /** What sort of movie it is in a word or two ("Adventure", "Rom-com"), from TMDB's genres; see [Tmdb.movieKind]. */
+    val kind: String? = null,
+    /** The day a series first aired ("2026-11-04"), from TMDB. */
+    val premiered: String? = null,
 ) {
     val year: Int? get() = releaseYear ?: firstAirYear
     val poster: String? get() = imageSet?.verticalPoster?.let { it.w360 ?: it.w480 ?: it.w240 ?: it.w600 ?: it.w720 }
@@ -178,9 +182,10 @@ data class WatchOption(
 
 /**
  * [season]: on Coming soon, the new season of a running series that premieres on [releaseDate]
- * (null for a brand-new show or a movie).
+ * (null for a brand-new show or a movie). [pay]: how a movie can be paid for before it's on one of
+ * your apps ([PayWay]), when that was already looked up with the list.
  */
-data class SearchHit(val show: Show, val options: List<WatchOption>, val releaseDate: String? = null, val season: Int? = null) {
+data class SearchHit(val show: Show, val options: List<WatchOption>, val releaseDate: String? = null, val season: Int? = null, val pay: PayWay? = null) {
     val included: List<WatchOption> get() = options.filter { it.included }
     val other: List<WatchOption> get() = options.filterNot { it.included }
 }
@@ -494,5 +499,29 @@ object Ranking {
             else -> return null
         }.joinToString(" ") { if (it.equals("and", true)) "&" else it }
         return out.takeIf { it.length >= 2 && !it.equals(query.trim(), true) }
+    }
+}
+
+/** How paying is a way to watch a title that none of your apps has yet. */
+enum class PayWay {
+    /** It isn't, or there's no need: one of your apps has it. */
+    NONE,
+    /** Out to rent now (and usually to buy). */
+    RENT,
+    /** Out to buy now, not to rent. */
+    BUY,
+    /** Not out yet, and coming only to rent or buy. */
+    LATER,
+    /** Another way that costs extra, such as an add-on channel. */
+    OTHER;
+
+    companion object {
+        /** From the ways out now, none of them on your apps. */
+        fun of(options: List<WatchOption>): PayWay = when {
+            options.isEmpty() || options.any { it.included } -> NONE
+            options.any { it.kind == "rent" } -> RENT
+            options.any { it.kind == "buy" } -> BUY
+            else -> OTHER
+        }
     }
 }
