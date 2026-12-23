@@ -48,9 +48,9 @@ class GoogleTvLink(
     @Volatile private var notPaired = false
     override val needsYou: String? get() = if (notPaired) "Needs pairing" else null
 
-    /** Volume as (level, max, muted), when the TV reports it. */
-    private val _volume = MutableStateFlow<Triple<Int, Int, Boolean>?>(null)
-    val volume: StateFlow<Triple<Int, Int, Boolean>?> = _volume
+    /** The volume, when the TV reports it. */
+    private val _volume = MutableStateFlow<RoomVolume?>(null)
+    val volume: StateFlow<RoomVolume?> = _volume
 
     /** Last connection problem, for Settings. */
     @Volatile var lastError: String? = null; private set
@@ -84,7 +84,12 @@ class GoogleTvLink(
         if (entry != null) _status.value = LinkStatus.OFFLINE
     }
 
-    private suspend fun connection(): GoogleTvRemote = lock.withLock {
+    private suspend fun connection(): GoogleTvRemote {
+        while (true) connectOnce()?.let { return it }
+    }
+
+    /** The open connection, or a new one. Null when the room changed meanwhile. */
+    private suspend fun connectOnce(): GoogleTvRemote? = lock.withLock {
         remote?.takeIf { it.alive }?.let { return it }
         val e = entry ?: throw NotSetUpException("The Google TV")
         _status.value = LinkStatus.CONNECTING
@@ -104,6 +109,8 @@ class GoogleTvLink(
             }
             try { open(moved) } catch (io2: IOException) { _isOn.value = false; fail(io2.message); throw io2 }
         }
+        // You went to another room while this one's TV was answering: its presses mustn't go here.
+        if (entry?.id != e.id) { r.close(); return@withLock null }
         remote = r
         backoffMs = 3000L
         lastError = null
@@ -146,7 +153,7 @@ class GoogleTvLink(
         _app.value = r.currentApp?.let { GoogleTvLinks.packages[it] ?: it }
         val level = r.volumeLevel
         val max = r.volumeMax
-        _volume.value = if (level != null && max != null && max > 0) Triple(level, max, r.muted == true) else null
+        _volume.value = if (level != null && max != null && max > 0) RoomVolume(level, r.muted == true, max) else null
     }
 
     /** Finds the TV again by its name after a router hands it a new address. */

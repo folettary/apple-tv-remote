@@ -345,7 +345,6 @@ class MainActivity : ComponentActivity() {
                     // Every room at once, over the Remote (RoomHouse.kt).
                     if (tab == 0 || house.visible) RoomHouse(house, padPort, head, foot, onSettings = { OpenSettings.request.value = true; house.leave() })
                     Box(Modifier.fillMaxSize().padding(top = head)) {
-                        VolumeHud(hub, Modifier.align(Alignment.TopCenter))
                         NoticeHost(hub, Modifier.align(Alignment.TopCenter))
                         // On the Remote tab the Starting card shows the search steps instead.
                         if (tab != 0) SearchAssistSheet(hub, Modifier.align(Alignment.BottomCenter).padding(bottom = under))
@@ -361,6 +360,8 @@ class MainActivity : ComponentActivity() {
                 TonightLayer()
                 // Making a shuffle mix, over the whole app (MixMaker.kt).
                 MixMakerLayer(hub)
+                // The volume, as light beside the phone's volume keys, over every screen (EdgeLight.kt).
+                EdgeLight(hub)
                 // A poster added to My List flies down into its button, over everything.
                 FlightLayer()
             }

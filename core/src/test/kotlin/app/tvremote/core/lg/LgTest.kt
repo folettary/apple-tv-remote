@@ -112,6 +112,23 @@ class LgTest {
         }
     }
 
+    @Test fun saysItsVolumeAndGoesStraightToOne() {
+        val tv = FakeLgTv(answers = mapOf("audio/getVolume" to """{"returnValue":true,"volumeStatus":{"adjustVolume":true,"maxVolume":100,"muteStatus":true,"volume":18}}"""))
+        withTv(tv) { c ->
+            c.connect("abc123key")
+            val seen = mutableListOf<LgVolume?>()
+            c.watchVolume { seen += it }
+            assertEquals(listOf<LgVolume?>(LgVolume(18, true, 100)), seen)
+            c.setVolume(22)
+            assertEquals("22", tv.received.last()["payload"]!!.jsonObject["volume"]!!.jsonPrimitive.content)
+        }
+        fun parse(s: String) = LgClient.parseVolume(kotlinx.serialization.json.Json.parseToJsonElement(s).jsonObject)
+        assertEquals(LgVolume(9, false, 100), parse("""{"returnValue":true,"volume":9,"muted":false,"scenario":"mastervolume_tv_speaker"}"""))
+        // The sound is on a receiver or soundbar: the TV's number isn't what you hear.
+        assertEquals(null, parse("""{"volumeStatus":{"adjustVolume":false,"volume":100}}"""))
+        assertEquals(null, parse("""{"volume":-1}"""))
+    }
+
     @Test fun powerVolumeAndMute() {
         val tv = FakeLgTv(
             answers = mapOf(

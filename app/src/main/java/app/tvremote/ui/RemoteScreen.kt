@@ -1566,10 +1566,9 @@ private fun androidx.compose.foundation.layout.BoxScope.TubeLight(off: Boolean, 
 @Composable
 internal fun Controls(hub: DeviceHub, size: Dp, arrive: List<Modifier> = emptyList(), music: app.tvremote.core.sonos.SonosMusic? = null) {
     fun at(i: Int) = arrive.getOrElse(i) { Modifier }
-    val sonosMuted by hub.sonos.muted.collectAsState()
-    val activeId by hub.activeTvId.collectAsState()
-    // Any room with a Sonos shows its mute state (hub.sonos is the active room's).
-    val muted = sonosMuted && hub.dp.sonosIp != null && activeId.isNotEmpty()
+    // Any room whose Sonos or TV says it's muted.
+    val volume by hub.roomVolume.collectAsState()
+    val muted = volume?.muted == true
     val gap = 14.dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -1622,20 +1621,17 @@ private fun PlayPauseButton(size: Dp, hub: DeviceHub, onClick: () -> Unit) {
 
 // ----------------------------------------------------------------------------- volume
 
-/** Tall +/− pill like the Siri Remote's. Hold to keep changing, or, with a Sonos, to slide to a level. */
+/** Tall +/− pill like the Siri Remote's. Hold to keep changing, or, where the level is known, to slide to it. */
 @Composable
-private fun VolumeRocker(hub: DeviceHub, width: Dp, height: Dp) {
-    val volume by hub.sonos.volume.collectAsState()
-    val activeId by hub.activeTvId.collectAsState()
-    val hasSonos = hub.dp.sonosIp != null && activeId.isNotEmpty()
-    // The exact level is known: hold it and it's a slider (VolumeGlass.kt).
-    val known = volume
-    if (hasSonos && known != null) {
-        VolumeGlass(known, width, height, onStep = { hub.volume(it) }, onLevel = { hub.volumeTo(it) })
+internal fun VolumeRocker(hub: DeviceHub, width: Dp, height: Dp, step: (Int) -> Unit = { hub.volume(it) }) {
+    // The exact level is known: it's on the button, and holding it is a slider (VolumeGlass.kt).
+    val known = hub.roomVolume.collectAsState().value
+    if (known != null) {
+        VolumeGlass(known.level, width, height, onStep = step, onLevel = { hub.volumeTo(it) }, max = known.max, muted = known.muted)
         return
     }
     // Each step feels like a detent.
-    Rocker("Volume", width, height, { hub.volume(+1) }, { hub.volume(-1) }) { RockerLabel("VOL") }
+    Rocker("Volume", width, height, { step(+1) }, { step(-1) }) { RockerLabel("VOL") }
 }
 
 /** Back or forward 10 seconds in the Now Playing sheet: skips as you press, and keeps skipping while held. */

@@ -14,6 +14,8 @@ interface TvPanel {
     /** Whether the TV is on; null until it has answered. */
     val isOn: StateFlow<Boolean?>
     val status: StateFlow<LinkStatus>
+    /** The TV's volume when it says; null until then, or when it isn't the TV's to change (a soundbar has the sound). */
+    val volume: StateFlow<RoomVolume?>
     /** What to change on the TV so the app can turn it on from fully off. */
     val wakeHelp: String
 
@@ -23,6 +25,10 @@ interface TvPanel {
     suspend fun powerOff()
     suspend fun volumeStep(up: Boolean)
     suspend fun mute()
+    /** Goes straight to [level]. False when this TV can only be stepped there. */
+    suspend fun setVolume(level: Int): Boolean = false
+    /** Asks a TV that doesn't announce its volume what it is now. */
+    suspend fun refreshVolume() {}
     /** Asks the TV whether it's on. Null when it can't be reached (then it reads as off). */
     suspend fun refreshPower(): Boolean?
 }

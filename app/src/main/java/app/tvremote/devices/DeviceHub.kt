@@ -47,6 +47,8 @@ import app.tvremote.core.adb.AdbConnection
 import app.tvremote.core.firetv.FireTv
 import app.tvremote.core.roku.RokuClient
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -1164,13 +1166,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         googleTv.ensure()
         fireTv.ensure()
         smart?.let { st -> scope.launch { runCatching { st.refreshState() } } }
+        scope.launch { sonos.refresh() }
         if (isSmart) return
         airplay.ensure()
         // Opening the app: a session that has said nothing for 5 minutes may be showing old news.
         airplay.restartIfQuietSince(System.currentTimeMillis() - 5 * 60_000L)
         appleTv.nudge()
         tv.warmUp()
-        scope.launch { sonos.refresh() }
         refreshPowerStates()
     }
 
@@ -1387,19 +1389,89 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Last volume change made from the app: when and which way. Drives the on-screen indicator. */
     val volumePulse = kotlinx.coroutines.flow.MutableStateFlow(0L to 0)
 
-    fun volume(steps: Int) = volumePulse.run { value = System.currentTimeMillis() to steps }.let { volumeNow(steps) }
+    /** The last volume or mute press, for the edge light. */
+    val volumeMove = kotlinx.coroutines.flow.MutableStateFlow(VolumeMove())
 
-    private fun volumeNow(steps: Int) = act {
+    /**
+     * What the TV itself says its volume is, in a room without a Sonos: a Google TV, or a Vizio or
+     * LG beside a stick. A Roku, a Fire TV, and a TV reached through the Apple TV never say.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val tvSays: kotlinx.coroutines.flow.StateFlow<RoomVolume?> =
+        _activeLinks.flatMapLatest { l ->
+            kotlinx.coroutines.flow.combine(googleTv.volume, vizio.volume, lg.volume) { g, v, w ->
+                when (tvPanel) { vizio -> v; lg -> w; else -> g.takeIf { tvIsGoogle } }.takeIf { l.dp.sonosIp == null }
+            }
+        }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+
+    /**
+     * A level that stayed put while you changed the volume (room to level): a streaming stick or a TV with
+     * the sound on a soundbar names one that isn't what you hear. Believed again once it moves.
+     */
+    private val stuckAt = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, Int>?>(null)
+
+    /** The active room's volume when it's known: the Sonos's, or else the TV's own. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val roomVolume: kotlinx.coroutines.flow.StateFlow<RoomVolume?> =
+        _activeLinks.flatMapLatest { l ->
+            kotlinx.coroutines.flow.combine(l.sonos.volume, l.sonos.muted, tvSays, stuckAt) { level, muted, tv, stuck ->
+                if (l.dp.sonosIp != null) level?.let { RoomVolume(it, muted) }
+                else tv?.takeIf { stuck != l.id to it.level }
+            }
+        }.stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+
+    /** The Sonos after a press that went over HDMI, and a Vizio after any: neither announces a change. */
+    private val volumeLook = VolumeLook(scope) { if (dp.sonosIp != null) sonos.refresh() else tvPanel?.refreshVolume() }
+
+    fun volume(steps: Int) = pressVolume(steps) { sendVolume(steps) }
+
+    private fun pressVolume(steps: Int, send: suspend () -> Unit) {
+        volumePulse.value = System.currentTimeMillis() to steps
+        val move = volumeMove.updateAndGet { it.then(steps, _activeTvId.value, System.currentTimeMillis()) }
+        val before = tvSays.value
+        act {
+            telling(move, send)
+            if (dp.sonosIp == null) { volumeLook.soon(); checkItMoves(steps, before) }
+        }
+    }
+
+    /** Runs what [move] sends, and lets the edge light know whether it got there. */
+    private suspend fun telling(move: VolumeMove, send: suspend () -> Unit) {
+        try {
+            send()
+            volumeMove.update { if (it.missed && it.room == move.room) it.copy(missed = false) else it }
+        } catch (e: Throwable) {
+            if (e !is kotlinx.coroutines.CancellationException) volumeMove.update { if (it.room == move.room) it.copy(missed = true, n = 0, at = System.currentTimeMillis()) else it }
+            throw e
+        }
+    }
+
+    private var moveCheck: kotlinx.coroutines.Job? = null
+
+    /** The TV took the press: a level it names that doesn't move now isn't the one you hear (see [stuckAt]). */
+    private fun checkItMoves(steps: Int, before: RoomVolume?) {
+        // Off, muted, or already at the end: it has every reason to stay.
+        if (before == null || before.muted || activeOn.value == false) return
+        if (if (steps > 0) before.level >= before.max else before.level <= 0) return
+        if (moveCheck?.isActive == true) return
+        val room = _activeTvId.value
+        moveCheck = scope.launch {
+            val moved = kotlinx.coroutines.withTimeoutOrNull(2_500) { tvSays.first { it != before } } != null
+            if (!moved && room == _activeTvId.value) stuckAt.value = room to before.level
+        }
+    }
+
+    private suspend fun sendVolume(steps: Int) {
         shuffle.touched()
         if (dp.sonosIp != null) {
             // Ask first: a volume press could wake an Apple TV that went to sleep on its own.
             if (hasAppleTv && !isSmart) appleTv.refreshAwake()
             // Watching the Apple TV: go over HDMI like the Siri remote (see sonosViaHdmi). Else Wi-Fi.
             if (sonosViaHdmi() && runCatching { appleTvVolume(steps) }.isSuccess) {
-                scope.launch { delay(800); sonos.refresh() }
-                return@act
+                volumeLook.soon()
+                return
             }
-            sonos.change(steps); return@act
+            sonos.change(steps); return
         }
         val n = kotlin.math.abs(steps)
         when {
@@ -1426,6 +1498,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     fun volumeTo(level: Int) {
         val l = activeLinks.value
+        if (l.dp.sonosIp == null) { slideTv(level); return }
         val to = level.coerceIn(0, 100)
         if (!sonosViaHdmi()) {
             l.sonos.set(to)
@@ -1452,6 +1525,40 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 if (now != null && kotlin.math.abs(now - slideTo) > 1) stepSonosOverHdmi(l, slideTo) { }
             }
             if (sent.isFailure) l.sonos.set(slideTo)
+        }
+    }
+
+    /**
+     * The slider on a TV that says its level: straight there on an LG, and by presses on the others. It
+     * goes by what the TV says after each few, so it can't run past where you let go.
+     */
+    private fun slideTv(level: Int) {
+        slideTo = level.coerceIn(0, roomVolume.value?.max ?: return)
+        if (sliding?.isActive == true) return
+        val room = _activeTvId.value
+        sliding = scope.launch {
+            var turns = 0
+            var last = 0
+            while (room == _activeTvId.value) {
+                val now = roomVolume.value ?: break
+                val to = slideTo
+                val gap = to - now.level
+                if (gap == 0) { delay(400); if (slideTo == roomVolume.value?.level) break else { turns = 0; last = 0; continue } }
+                val way = if (gap > 0) 1 else -1
+                if (last == -way) turns++
+                // A TV that moves two at a time can't land on every number: near enough.
+                if (turns > 2) break
+                last = way
+                if (tvPanel?.setVolume(to) != true) {
+                    val st: suspend () -> Unit = { tvPanel?.volumeStep(way > 0) ?: smart?.volumeStep(way > 0) }
+                    repeat(if (turns > 0) 1 else kotlin.math.abs(gap).coerceAtMost(4)) { st() }
+                }
+                volumeLook.soon()
+                kotlinx.coroutines.withTimeoutOrNull(2_000) { roomVolume.first { it?.level != now.level } } ?: break
+                // The rest of those presses, still on their way.
+                while (true) { val v = roomVolume.value; kotlinx.coroutines.withTimeoutOrNull(300) { roomVolume.first { it?.level != v?.level } } ?: break }
+                if (slideTo != to) { turns = 0; last = 0 }
+            }
         }
     }
 
@@ -1571,13 +1678,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private fun clock() = java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US).format(java.util.Date())
     private fun saveStartLog(dp: DevicePrefs, log: CharSequence) { dp.startVolumeLog = log.toString().trimEnd() }
 
-    fun toggleMute() = act {
-        when {
-            dp.sonosIp != null -> sonos.toggleMute()
-            panelTv -> tvPanel?.mute()
-            tvIsSmart -> smart?.mute()
-            dp.tvIp != null -> tv.key("KEY_MUTE")
-            else -> throw IOException("Mute needs a Sonos or a TV set up in this room.")
+    fun toggleMute() {
+        val move = volumeMove.updateAndGet { VolumeMove(it.id + 1, System.currentTimeMillis(), _activeTvId.value, mute = true) }
+        act {
+            telling(move) {
+                when {
+                    dp.sonosIp != null -> sonos.toggleMute()
+                    panelTv -> tvPanel?.mute()
+                    tvIsSmart -> smart?.mute()
+                    dp.tvIp != null -> tv.key("KEY_MUTE")
+                    else -> throw IOException("Mute needs a Sonos or a TV set up in this room.")
+                }
+            }
+            if (panelTv) volumeLook.soon()
         }
     }
 
@@ -1728,15 +1841,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     fun typeOnTv(text: String) = act { if (remoteAsleep()) return@act; smart?.typeText(text) }
 
     /** Volume from the TV remote page: the Sonos if there is one, otherwise the TV's own volume keys. */
-    fun tvVolume(steps: Int) {
-        volumePulse.value = System.currentTimeMillis() to steps
-        act {
+    fun tvVolume(steps: Int) =
+        pressVolume(steps) {
             if (dp.sonosIp != null) sonos.change(steps)
             else if (panelTv) tvPanel?.let { p -> repeat(kotlin.math.abs(steps)) { p.volumeStep(steps > 0) } }
             else if (tvIsSmart) repeat(kotlin.math.abs(steps)) { smart?.volumeStep(steps > 0) }
             else repeat(kotlin.math.abs(steps)) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
         }
-    }
     fun tvPower(on: Boolean) = run { notePowerIntent(on, "tv"); if (on) notePoweringOn(); tvPowerNow(on) }
     private fun tvPowerNow(on: Boolean) = act {
         smart?.takeIf { panelTv }?.let { st -> if (on) panelAndStickOn(st) else panelAndStickOff(st); return@act }

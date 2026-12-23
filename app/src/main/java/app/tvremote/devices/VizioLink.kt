@@ -34,11 +34,14 @@ class VizioLink(private val dpNow: () -> DevicePrefs, private val discovery: Dis
     private val _status = MutableStateFlow(LinkStatus.OFFLINE)
     override val status: StateFlow<LinkStatus> = _status
 
+    private val _volume = MutableStateFlow<RoomVolume?>(null)
+    override val volume: StateFlow<RoomVolume?> = _volume
+
     override val brand = "Vizio"
     override val wakeHelp = "The Vizio isn't answering, so it's fully off. To let the app turn it on, set the TV to Quick Start: Settings > System > Power Mode."
 
     /** The room changed: forget what the last room's TV said. */
-    override fun reset() { _isOn.value = null; _status.value = if (dpNow().vizioToken == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE }
+    override fun reset() { _isOn.value = null; _volume.value = null; _status.value = if (dpNow().vizioToken == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE }
 
     private val name: String get() = dpNow().vizioName ?: "The Vizio TV"
 
@@ -91,6 +94,16 @@ class VizioLink(private val dpNow: () -> DevicePrefs, private val discovery: Dis
     override suspend fun volumeStep(up: Boolean) = call { it.volumeStep(up) }
     override suspend fun mute() = call { it.muteToggle() }
 
+    override suspend fun refreshVolume() {
+        val dp = dpNow()
+        if (dp.vizioToken == null) return
+        val c = client(dp)
+        val level = runCatching { c.volume() }.getOrNull() ?: return
+        val muted = runCatching { c.isMuted() }.getOrNull() ?: false
+        // The room may have changed while the TV answered.
+        if (dpNow() === dp) _volume.value = RoomVolume(level, muted)
+    }
+
     /** Asks the TV whether its screen is on. Null when it can't be reached (a TV without Quick Start drops off the network when off). */
     override suspend fun refreshPower(): Boolean? {
         if (dpNow().vizioToken == null) return null
@@ -99,6 +112,7 @@ class VizioLink(private val dpNow: () -> DevicePrefs, private val discovery: Dis
         _status.value = if (on == null) LinkStatus.OFFLINE else LinkStatus.CONNECTED
         // Unreachable reads as off: with Quick Start off, the TV leaves the network in standby.
         _isOn.value = on ?: false
+        if (on == true) refreshVolume()
         return on
     }
 

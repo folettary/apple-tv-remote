@@ -58,6 +58,9 @@ data class LgPower(val state: String?, val processing: String? = null) {
     }
 }
 
+/** An LG's own volume. */
+data class LgVolume(val level: Int, val muted: Boolean, val max: Int)
+
 /**
  * LG webOS TV's local control API (SSAP): JSON over a WebSocket, wss on port 3001 (newer
  * firmware requires it) or ws on 3000 (older sets). The first connection registers with a
@@ -269,6 +272,11 @@ class LgClient(
 
     suspend fun volumeStep(up: Boolean) { request(if (up) "audio/volumeUp" else "audio/volumeDown") }
 
+    /** The volume now and at every change, also by the TV's own remote. Null while a soundbar or receiver has the sound. */
+    suspend fun watchVolume(onChange: (LgVolume?) -> Unit) = subscribe("audio/getVolume") { onChange(parseVolume(it)) }
+
+    suspend fun setVolume(level: Int) { request("audio/setVolume", buildJsonObject { put("volume", level) }) }
+
     /** Whether the TV is muted now. */
     suspend fun isMuted(): Boolean? = request("audio/getStatus").let { p ->
         (p["mute"] as? JsonPrimitive)?.booleanOrNull ?: ((p["volumeStatus"] as? JsonObject)?.get("muteStatus") as? JsonPrimitive)?.booleanOrNull
@@ -294,6 +302,19 @@ class LgClient(
         const val SSDP_TARGET = "urn:lge-com:service:webos-second-screen:1"
 
         private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.contentOrNull
+
+        /**
+         * audio/getVolume: flat on older TVs ("volume", "muted"), in "volumeStatus" since webOS 5. Null when
+         * the TV has no level of its own to change (sound out over HDMI or optical).
+         */
+        fun parseVolume(p: JsonObject): LgVolume? {
+            val v = p["volumeStatus"] as? JsonObject ?: p
+            fun flag(vararg names: String) = names.firstNotNullOfOrNull { (v[it] as? JsonPrimitive)?.booleanOrNull }
+            if (flag("adjustVolume") == false) return null
+            val level = v["volume"].str()?.toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            val max = v["maxVolume"].str()?.toIntOrNull()?.takeIf { it > 0 } ?: 100
+            return LgVolume(level, flag("muteStatus", "muted", "mute") == true, max)
+        }
 
         /** The payload of an answer, or why the TV said no. */
         fun parseAnswer(msg: JsonObject): JsonObject {
