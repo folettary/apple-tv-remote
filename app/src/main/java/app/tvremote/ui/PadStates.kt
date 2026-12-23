@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tvremote.devices.DeviceHub
+import kotlinx.coroutines.launch
 
 /**
  * Which remote a pad belongs to. [REMOTE]: the Apple TV, Roku, Fire TV or Google TV remote, a
@@ -70,7 +71,7 @@ internal sealed interface PadState {
      * An app is open but nothing says what's in it (a Google TV never does; a Roku or Fire TV
      * between shows): the pad takes the app's color and logo.
      */
-    data class InApp(val app: String) : PadState
+    data class InApp(val app: String, /** You just opened it and the device hasn't said so yet. */ val opening: Boolean = false) : PadState
     data object Empty : PadState
     /** The device's state isn't in yet (just opened, connecting): the pad waits, blank, then fades the state in. */
     data object Pending : PadState
@@ -143,7 +144,30 @@ internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
         fromSmart && st?.tone == Tone.ON -> padAppName(st.detail)?.let { PadState.InApp(it) } ?: PadState.Empty
         else -> PadState.Empty
     }
-    return settled(hub, kind, withRoom(hub, kind, steady(hub, kind, raw, name)))
+    return opening(hub, kind, settled(hub, kind, withRoom(hub, kind, steady(hub, kind, raw, name))))
+}
+
+/**
+ * An app you just picked from the neon signs shows at once, until the device names it itself, the
+ * app says something went wrong, or [NeonApps.OPENING_MS] pass. Off, problems and Starting still win.
+ */
+@Composable
+private fun opening(hub: DeviceHub, kind: PadKind, state: PadState): PadState {
+    val o = NeonApps.opening.value
+    val room by hub.activeTvId.collectAsState()
+    if (o == null || kind != PadKind.REMOTE) return state
+    val arrived = o.isIn((state as? PadState.InApp)?.app ?: (state as? PadState.Playing)?.n?.app)
+    androidx.compose.runtime.LaunchedEffect(o) {
+        launch { hub.messages.collect { NeonApps.done(o) } }
+        kotlinx.coroutines.delay(NeonApps.OPENING_MS)
+        NeonApps.done(o)
+    }
+    androidx.compose.runtime.LaunchedEffect(o, arrived, room) { if (arrived || o.room != room) NeonApps.done(o) }
+    if (arrived || o.room != room) return state
+    return when (state) {
+        is PadState.Playing, is PadState.InApp, PadState.Empty, PadState.Pending -> PadState.InApp(o.name, opening = true)
+        else -> state
+    }
 }
 
 /** How long after you turn things on (or off) the pad holds that direction, at most. */
@@ -656,8 +680,9 @@ internal fun BoxScope.PadApp(s: PadState.InApp, touch: Float, compact: Boolean, 
             ),
         ),
     )
-    PadLitLogo(s.app, svc, touch, "pad-app-logo", reserveTop = reserveTop)
-    PadWords(kicker = "ON THE TV", title = s.app, line = null, touch = touch, reserveTop = reserveTop, compact = compact)
+    // Its logo is still on the way from the neon signs (NeonApps.kt).
+    if (!NeonApps.flying.value) PadLitLogo(s.app, svc, touch, "pad-app-logo", reserveTop = reserveTop)
+    PadWords(kicker = if (s.opening) "OPENING" else "ON THE TV", title = s.app, line = null, touch = touch, reserveTop = reserveTop, compact = compact)
 }
 
 /**

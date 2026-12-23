@@ -151,6 +151,9 @@ class PadPort internal constructor(internal val picture: GraphicsLayer?) {
 
     /** The room has no remote (nothing set up): the bar just fades in and out where it is. */
     internal var none by mutableStateOf(false)
+
+    /** The pad would show an app's lit logo now: one picked from the neon signs can fly there (NeonApps.kt). */
+    internal var takesLogo = false
     internal var away: () -> Float = { 0f }
 }
 

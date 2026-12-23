@@ -1094,6 +1094,10 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     }
 
     val current by androidx.compose.runtime.rememberUpdatedState(state)
+    // Whether an app's logo from the neon signs has a place to land here.
+    val port = LocalPadPort.current
+    val takesLogo = kind == PadKind.REMOTE && (state is PadState.Playing || state is PadState.InApp || state is PadState.Empty)
+    androidx.compose.runtime.SideEffect { port?.takesLogo = takesLogo }
     // What's playing glows softly around the pad in the art's own colors (dimmer while paused).
     val playing = state as? PadState.Playing
     val glowColors = rememberArtGlow(playing?.n?.let { padArt(it) }.takeIf { motionOn })
@@ -1274,7 +1278,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 }
             }
             // Its picture goes along when the pad shrinks into the bar (OtherHalf.kt).
-            .padPort(LocalPadPort.current)
+            .padPort(port)
             .clip(shape)
             .background(Brush.verticalGradient(listOf(Color(0xFF222227), Color(0xFF151518))))
             .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
@@ -1414,7 +1418,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         }
         TubeLight(state is PadState.Off, powerMotion)
         // Something on it to carry: a handle at the top of the picture (RoomHouse.kt). The TV pad's Up arrow is there.
-        if (house != null && kind == PadKind.REMOTE && (state is PadState.Playing || state is PadState.InApp)) CarryHandle(house)
+        if (house != null && kind == PadKind.REMOTE && (state is PadState.Playing || (state is PadState.InApp && !state.opening))) CarryHandle(house)
         // The hints fade with the states too, so nothing pops: the dots only on an empty pad, the
         // ring whenever the pad takes taps as OK (not while off or still waiting for the device).
         val pending = state is PadState.Pending
@@ -1603,82 +1607,9 @@ private fun SkipKey(icon: androidx.compose.ui.graphics.vector.ImageVector, label
 
 // ------------------------------------------------------------------------------- apps
 
-/** "Apps" pill beside power: opens your streaming apps as a big icon grid, plus every Apple TV app. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+/** "Apps" beside power: your streaming apps as neon signs, and every other app on the TV (NeonApps.kt). */
 @Composable
 private fun AppsButton(hub: DeviceHub) {
-    var open by remember { mutableStateOf(false) }
     // Just the icon: the status chips beside it need the room.
-    RemoteButton(AppIcons.Apps, "Apps", size = 40.dp, iconSize = 19.dp, background = Palette.SurfaceHigh) { open = true }
-    Leaving(open) { AppsSheet(hub) { open = false } }
-}
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun AppsSheet(hub: DeviceHub, onClose: () -> Unit) {
-    // Your apps in your order.
-    val mine = hub.myApps.ranked.mapNotNull { app.tvremote.core.search.Services.byApiId(it) }
-    var showAll by remember { mutableStateOf(false) }
-    AppSheet("Open on ${hub.activeName}", onDismiss = onClose) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            // The icons come up in a quick wave.
-            mine.chunked(4).forEachIndexed { y, row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    row.forEachIndexed { x, svc ->
-                        Column(
-                            Modifier.weight(1f).arrives(x + y).clip(Corners.Card).clickable { Haptics.click(); onClose(); Guard.check(hub, "Open ${svc.displayName}") { hub.launchService(svc) } },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            AppIconImage(svc, Corners.Large, Modifier.fillMaxWidth().aspectRatio(1f))
-                            Spacer(Modifier.height(6.dp))
-                            Text(svc.displayName, style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        }
-                    }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-            AppButton(
-                if (showAll) "Hide other apps" else if (hub.isRoku) "All Roku apps" else if (hub.isGoogleTv) "All Google TV apps" else if (hub.isFireTv) "All Fire TV apps" else "All Apple TV apps",
-                style = ButtonStyle.Secondary, small = true,
-            ) { showAll = !showAll }
-            androidx.compose.animation.AnimatedVisibility(showAll, enter = UnfoldIn, exit = FoldOut) {
-                val apps by androidx.compose.runtime.produceState<Map<String, String>?>(null) {
-                    value = runCatching { hub.installedApps(refresh = true) }.getOrDefault(emptyMap())
-                }
-                val list = apps
-                // Loading: a few placeholder rows shaped like the list, not a spinner.
-                if (list == null) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Shaped like the app rows below (icon and name), on the same shimmer as the rest of the app.
-                    repeat(5) { i ->
-                        Row(
-                            Modifier.fillMaxWidth().clip(Corners.Card).background(Palette.SurfaceHigh).padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(34.dp).skeleton(Corners.Small))
-                            Spacer(Modifier.width(12.dp))
-                            SkeletonLines(MaterialTheme.typography.bodyLarge, Modifier.weight(1f), width = listOf(0.45f, 0.3f, 0.55f, 0.38f, 0.5f)[i])
-                        }
-                    }
-                }
-                else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    list.entries.sortedBy { it.value.lowercase() }.forEach { (bundle, name) ->
-                        // One of the known streaming apps gets its real icon; anything else its first letter.
-                        val svc = app.tvremote.core.search.Services.all.firstOrNull { s ->
-                            bundle in s.bundleIds || bundle == "gtv:${s.apiId}" || s.displayName.equals(name, ignoreCase = true)
-                        }
-                        SheetRow(
-                            name,
-                            leading = {
-                                if (svc != null) AppIconImage(svc, Corners.Small, Modifier.size(34.dp), fallbackText = 14.sp)
-                                else Box(Modifier.size(34.dp).clip(Corners.Small).background(Palette.SurfaceHighest), contentAlignment = Alignment.Center) {
-                                    Text(name.take(1).uppercase(), fontWeight = FontWeight.Bold, color = Palette.Text)
-                                }
-                            },
-                        ) { onClose(); Guard.check(hub, "Open $name") { hub.launchBundle(bundle) } }
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-    }
+    RemoteButton(AppIcons.Apps, "Apps", size = 40.dp, iconSize = 19.dp, background = Palette.SurfaceHigh) { NeonApps.up.value = true }
 }
