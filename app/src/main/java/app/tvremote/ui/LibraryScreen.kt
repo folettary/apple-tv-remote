@@ -145,8 +145,10 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     kotlinx.coroutines.withContext(BackgroundWork) { runCatching { hub.library.refreshMovieFacts(t, nowhere) } }
                 }
             }.awaitAll()
-            // Posters and ids for every saved title, shows and movies alike, from the shared record.
-            items.filter { it.poster == null || it.imdbId == null }.map { t -> async { runCatching { hub.library.refreshInfo(t) } } }.awaitAll()
+            // Posters (looked at again once a day) and ids for every saved title, shows and movies alike.
+            items.filter { it.poster == null || it.imdbId == null || hub.posterDue(it.id, it.poster) }.map { t ->
+                async(if (t.poster == null) kotlin.coroutines.EmptyCoroutineContext else BackgroundWork) { runCatching { hub.library.refreshInfo(t) } }
+            }.awaitAll()
         }
         if (items.none { it.isSeries }) refreshing = false
     }
@@ -439,7 +441,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     left = date?.let(::shortDate) ?: "Date TBA", pair = true,
                     // The ring already shows how close it is, so a brand new show says that instead of the days.
                     right = if (brandNew) "New show" else left?.let(::daysLeft), rightShort = if (brandNew) "New" else null,
-                    apps = if (t.isSeries) (if (s != null && date != null) withYttv(showApps(s, s.upcoming), s.upcoming?.tvChannel, yttv) else emptyList())
+                    apps = if (t.isSeries) (if (s != null) withYttv(showApps(s, s.upcoming), s.upcoming?.tvChannel, yttv) else emptyList())
                         else withYttv(listOfNotNull(c?.option), c?.tvChannel, yttv),
                     paid = !t.isSeries && paidOnly(t),
                     onClick = { onOpen(t.toRef()) },
@@ -648,9 +650,9 @@ private fun withYttv(
 fun SavedTitle.toRef() = TitleRef(id, title, imdbId, poster, isSeries, year)
 
 /** A card's one caption for what's next: short enough to never be cut off. */
-/** The apps a show's card shows as logos: the episode's own, else the show's latest or next. */
+/** The apps a show's card shows as logos: the episode's own, else the show's latest or next, else where it's coming. */
 private fun showApps(s: SeriesStatus, ep: app.tvremote.devices.EpisodeItem?): List<app.tvremote.core.search.WatchOption> =
-    listOfNotNull(ep, s.nextUp, s.latest, s.upcoming).firstNotNullOfOrNull { e -> e.options.filter { it.included }.takeIf { it.isNotEmpty() } } ?: emptyList()
+    listOfNotNull(ep, s.nextUp, s.latest, s.upcoming).firstNotNullOfOrNull { e -> e.options.filter { it.included }.takeIf { it.isNotEmpty() } } ?: s.comingOn
 
 private fun nextCaption(s: SeriesStatus, next: app.tvremote.devices.EpisodeItem?): String = when {
     !s.released -> "New show"

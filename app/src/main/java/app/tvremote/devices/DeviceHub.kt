@@ -2685,7 +2685,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private fun tvPremiereAt(date: java.time.LocalDate) = AirTimes.tvAt(date, null, null, false)
 
     /** The title record if it's already loaded (no network), so a page can draw it at once. */
-    fun knownTitleInfo(showId: String): app.tvremote.core.search.Show? = titleCache[showId]
+    fun knownTitleInfo(showId: String): app.tvremote.core.search.Show? = titleCache[showId]?.let(::posterNow)
 
     /** The shared availability answer if one was worked out in the last few hours (no network). */
     fun knownAvailability(showId: String): Availability? =
@@ -3101,7 +3101,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (fresh) browseLists.remove(key)
         var list = browseLists[key]?.takeIf { System.currentTimeMillis() - it.at < 3 * 3600_000L }
         if (list == null) { list = BrowseList(System.currentTimeMillis()); browseLists[key] = list }
-        if (list.hits.isNotEmpty() && !more) return list.hits.toList()
+        if (list.hits.isNotEmpty() && !more) return postersNow(list.hits)
         // Keep loading batches until there's a screenful of new titles (or nothing left).
         val before = list.hits.size
         var tries = 0
@@ -3113,7 +3113,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             hits.forEach { h -> if (list.seen.add(h.show.id)) list.hits += h }
         }
         if (before == 0 && list.hits.isNotEmpty()) list.hits.toList().let { first -> kotlinx.coroutines.withContext(Dispatchers.IO) { saveBrowse(key, first) } }
-        return list.hits.toList()
+        return postersNow(list.hits)
     }
 
     // Discover and Coming soon as they last looked, kept on the phone, so the pages draw at once
@@ -3132,14 +3132,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     fun knownBrowse(mode: String, type: String, genre: app.tvremote.core.search.Genre?, apps: Set<String> = emptySet()): List<SearchHit>? {
         val key = browseKey(mode, type, genre, apps)
-        browseLists[key]?.takeIf { it.hits.isNotEmpty() }?.let { return it.hits.toList() }
+        browseLists[key]?.takeIf { it.hits.isNotEmpty() }?.let { return postersNow(it.hits) }
         val f = browseFile(key)
         if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 3 * 24 * 3600_000L) return null
         val today = java.time.LocalDate.now().toString()
         return runCatching {
             browseJson.decodeFromString<List<BrowseSnapHit>>(f.readText())
                 .filter { mode != "soon" || (it.releaseDate ?: "") >= today }
-                .map { SearchHit(it.show, it.options.map(SnapOption::toOption), it.releaseDate, it.season) }
+                .map { SearchHit(posterNow(it.show), it.options.map(SnapOption::toOption), it.releaseDate, it.season) }
         }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
 
@@ -3180,6 +3180,25 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private suspend fun seasonDates(t: Tmdb, tvId: Int): app.tvremote.core.search.SeasonDates? =
         seasonDatesCache[tvId] ?: seasonLimit.withPermit { seasonDatesCache[tvId] ?: tmdbCall { t.seasonDates(tvId) } }?.also { seasonDatesCache[tvId] = it }
 
+    /** A series on [sid]'s own network, as one of your apps (Hulu opens in Disney+). */
+    private fun networkOption(sid: String, showId: String): WatchOption {
+        val id = if (sid == "hulu") "disney" else sid
+        return WatchOption(
+            serviceId = id, serviceName = Services.byApiId(id)?.displayName ?: id, service = Services.byApiId(id),
+            url = "", kind = "subscription", price = null, included = true, viaHulu = sid == "hulu", showId = showId,
+        )
+    }
+
+    /**
+     * Your apps a series that isn't out yet is coming to, by its networks: the same answer Coming
+     * soon gives, for My List and the title page.
+     */
+    fun comingApps(networkIds: List<Int>, showId: String): List<WatchOption> {
+        val mine = prefs.myServices
+        return Tmdb.servicesOn(networkIds).filter { it in mine || (it == "hulu" && "disney" in mine) }
+            .map { networkOption(it, showId) }.distinctBy { it.serviceId }.sortedBy { myApps.rank(it.serviceId) }
+    }
+
     /** One batch: how many titles TMDB returned (0 = the end), and those on your apps. */
     private suspend fun browseBatch(t: Tmdb, mode: String, type: String, genre: app.tvremote.core.search.Genre?, batch: Int, apps: Set<String> = emptySet()): Pair<Int, List<SearchHit>> {
         val types = if (type == "all") listOf("tv", "movie") else listOf(type)
@@ -3195,7 +3214,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             val hits = coroutineScope {
                 items.map { item ->
                     async {
-                        val show = item.toShow()
+                        val show = posterSeen(item.toShow())
                         val opts = tmdbOptions(show.id)
                         if (opts.any { wanted(it) }) SearchHit(show, opts) else null
                     }
@@ -3229,7 +3248,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val movieHits = coroutineScope {
             soonMovies.filter { it.posterPath != null }.map { item ->
                 async {
-                    val show = item.toShow()
+                    val show = posterSeen(item.toShow())
                     // Same check as series: anything watchable anywhere is out, not soon. If TMDB
                     // can't answer, leave it out rather than risk listing something already out.
                     val coming = availability(show.id) as? Availability.Coming ?: return@async null
@@ -3244,13 +3263,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val merged = LinkedHashMap<String, Pair<app.tvremote.core.search.TmdbItem, MutableList<WatchOption>>>()
         for ((sid, items) in found) for (item in items) {
             if (item.posterPath == null) continue
-            val show = item.toShow()
-            val viaHulu = sid == "hulu"
-            val id = if (viaHulu) "disney" else sid
-            val opt = WatchOption(
-                serviceId = id, serviceName = Services.byApiId(id)?.displayName ?: id, service = Services.byApiId(id),
-                url = "", kind = "subscription", price = null, included = true, viaHulu = viaHulu, showId = show.id,
-            )
+            val show = posterSeen(item.toShow())
+            val opt = networkOption(sid, show.id)
             val entry = merged.getOrPut(show.id) { item to mutableListOf() }
             if (entry.second.none { it.serviceId == opt.serviceId }) entry.second += opt
         }
@@ -3277,14 +3291,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                             val d = seasonDates(t, item.id) ?: return@async null
                             val season = d.nextSeason?.takeIf { it >= 2 } ?: return@async null
                             val date = d.nextDate ?: return@async null
-                            val opts = same.map { (sid, _) ->
-                                val id = if (sid == "hulu") "disney" else sid
-                                WatchOption(
-                                    serviceId = id, serviceName = Services.byApiId(id)?.displayName ?: id, service = Services.byApiId(id),
-                                    url = "", kind = "subscription", price = null, included = true, viaHulu = sid == "hulu", showId = "tv/${item.id}",
-                                )
-                            }.distinctBy { it.serviceId }.sortedBy { myApps.rank(it.serviceId) }
-                            SearchHit(item.toShow(), opts, date, season)
+                            val opts = same.map { (sid, _) -> networkOption(sid, "tv/${item.id}") }.distinctBy { it.serviceId }.sortedBy { myApps.rank(it.serviceId) }
+                            SearchHit(posterSeen(item.toShow()), opts, date, season)
                         }
                     }.awaitAll().filterNotNull()
             }
@@ -3294,7 +3302,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                         // Anything watchable anywhere, or with an episode out, isn't "soon",
                         // whatever its listed premiere date says. Unknown also stays out.
                         val coming = availability("tv/${item.id}") as? Availability.Coming ?: return@async null
-                        SearchHit(item.toShow(), opts.sortedBy { myApps.rank(it.serviceId) }, coming.date.toString())
+                        SearchHit(posterSeen(item.toShow()), opts.sortedBy { myApps.rank(it.serviceId) }, coming.date.toString())
                     }
                 }.awaitAll().filterNotNull()
             }
@@ -3308,7 +3316,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         } else emptyMap()
         val hits = merged.values
             .sortedByDescending { (item, _) -> if (mode == "new") (seasonStart[item.id]?.takeIf { item.isSeries() } ?: item.firstAirDate ?: item.releaseDate ?: "") else "%012.3f".format(item.popularity) }
-            .map { (item, opts) -> SearchHit(item.toShow(), opts.sortedBy { myApps.rank(it.serviceId) }) }
+            .map { (item, opts) -> SearchHit(posterSeen(item.toShow()), opts.sortedBy { myApps.rank(it.serviceId) }) }
         return raw to hits
     }
 
@@ -3421,13 +3429,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val castCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<app.tvremote.core.search.Person>>>()
 
     /** An actor's filmography seen in the last day, so their page draws at once. */
-    fun knownFilmography(personId: Int) = filmographyCache[personId]?.takeIf { System.currentTimeMillis() - it.first < 24 * 3_600_000L }?.second
+    fun knownFilmography(personId: Int) = filmographyCache[personId]?.takeIf { System.currentTimeMillis() - it.first < 24 * 3_600_000L }?.second?.let(::postersNow)
 
     /** An actor's shows and movies from TMDB (kept a day). Null when TMDB can't be reached. */
     suspend fun filmography(personId: Int): app.tvremote.core.search.Filmography? {
         knownFilmography(personId)?.let { return it }
         val t = tmdb ?: return null
-        return tmdbCall { t.filmography(personId) }?.also { filmographyCache[personId] = System.currentTimeMillis() to it }
+        return tmdbCall { t.filmography(personId) }?.also { filmographyCache[personId] = System.currentTimeMillis() to it }?.let(::postersNow)
     }
 
     private val runYearsCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -3478,7 +3486,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                             peopleFirstCache[query.lowercase()] = found.peopleFirst
                         }
                         val hits = found.titles.take(12)
-                            .map { item -> async { item.toShow().let { s -> SearchHit(s, tmdbOptions(s.id)) } } }.awaitAll()
+                            .map { item -> async { posterSeen(item.toShow()).let { s -> SearchHit(s, tmdbOptions(s.id)) } } }.awaitAll()
                         // Near-equal answers: one you can play on your apps moves up a place, never more
                         // (the best match stays first).
                         hits.withIndex().sortedBy { (i, h) -> if (i == 0) -1.0 else i + if (h.included.isEmpty()) 1.1 else 0.0 }.map { it.value }
@@ -3489,6 +3497,39 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
         synchronized(searchCache) { searchCache[query.lowercase()] = System.currentTimeMillis() to hits }
         return hits
+    }
+
+    // ------------------------------------------------------------------------- posters
+    // TMDB changes a title's main poster often before it's out, and its lists, search and title
+    // record can each give a different one. So a title has one poster, looked at again once a day,
+    // and every screen shows that one: whatever TMDB sends in between is set aside.
+    private val posters = PosterBook(java.io.File(app.cacheDir, "posters.json"), scope)
+
+    /** [show] as TMDB just sent it, with the poster every screen shows (this one, if none was seen today). */
+    internal fun posterSeen(show: app.tvremote.core.search.Show): app.tvremote.core.search.Show {
+        val path = PosterBook.path(show) ?: return posterNow(show)
+        if (posters.seen(show.id, path)) library.updatePoster(show.id, show.poster)
+        return posterNow(show)
+    }
+
+    /** [show] from a saved list or record, with the poster every screen shows. */
+    internal fun posterNow(show: app.tvremote.core.search.Show): app.tvremote.core.search.Show = posters.apply(show)
+
+    private fun postersNow(hits: List<SearchHit>): List<SearchHit> = hits.map { h -> posterNow(h.show).let { if (it === h.show) h else h.copy(show = it) } }
+
+    private fun postersNow(f: app.tvremote.core.search.Filmography) = f.copy(credits = f.credits.map { c ->
+        val path = posters.path("${c.item.mediaType}/${c.item.id}")
+        if (path == null || path == c.item.posterPath) c else c.copy(item = c.item.copy(posterPath = path))
+    })
+
+    /** Whether a saved title's poster is due its daily look, or [shown] isn't the one other screens show. */
+    fun posterDue(showId: String, shown: String?): Boolean =
+        PosterBook.owns(showId) && (posters.due(showId) || posters.url(showId) != shown)
+
+    /** The title's poster, asking TMDB again when it wasn't looked at today. The last one known when it can't be reached. */
+    suspend fun posterToday(showId: String): String? {
+        if (PosterBook.owns(showId) && posters.due(showId)) freshTitleInfo(showId)
+        return posters.url(showId) ?: titleInfo(showId)?.poster
     }
 
     private val posterCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -3502,10 +3543,14 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     suspend fun titleInfo(showId: String): app.tvremote.core.search.Show? {
         if (!(showId.startsWith("tv/") || showId.startsWith("movie/"))) return null
-        titleCache[showId]?.let { return it }
+        titleCache[showId]?.let { return posterNow(it) }
+        return freshTitleInfo(showId)
+    }
+
+    private suspend fun freshTitleInfo(showId: String): app.tvremote.core.search.Show? {
         val t = tmdb ?: return null
         val item = tmdbCall { t.details(showId) } ?: return null
-        return item.toShow().also { titleCache[showId] = it; titleAt[showId] = System.currentTimeMillis(); saveTitlesSoon() }
+        return posterSeen(item.toShow()).also { titleCache[showId] = it; titleAt[showId] = System.currentTimeMillis(); saveTitlesSoon() }
     }
 
     // Cast and title records kept on the phone (two weeks), so a title you've opened before draws
@@ -3585,12 +3630,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
 
     init {
         // Read on a background thread as the app starts, well before a title is tapped.
-        scope.launch { runCatching { loadTitles() } }
+        scope.launch { runCatching { loadTitles() }; runCatching { posters.warm() } }
     }
 
     suspend fun posterFor(show: app.tvremote.core.search.Show): String? {
         // Titles with a TMDB id use TMDB's poster everywhere, so a show looks the same on every screen.
-        if (show.id.startsWith("tv/") || show.id.startsWith("movie/")) return show.poster ?: titleInfo(show.id)?.poster
+        if (show.id.startsWith("tv/") || show.id.startsWith("movie/")) return posterNow(show).poster ?: titleInfo(show.id)?.poster
         // Other catalogs' posters for some titles are missing or belong to another title: TMDB's,
         // matched by IMDb id, is reliable. Titles TMDB can't place keep the poster they have.
         val imdb = show.imdbId ?: return show.poster
