@@ -766,23 +766,14 @@ private fun PosterTile(hub: DeviceHub, hit: SearchHit, modifier: Modifier, onLon
     val inList = remember(saved, hit.show.id) { hub.library.find(hit.show) != null }
     WarmWhenShown(hit.show.id, hit.show.isSeries)
     Column(modifier.combinedClickable(onLongClick = onLongClick, onLongClickLabel = "More", onClick = onClick)) {
-        // Press and hold: the poster leans toward your finger and catches the light (pressTilt).
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).pressTilt(Corners.Control).clip(Corners.Control).background(Palette.SurfaceHigh).testTag("art")) {
-            PosterArt(hit.show.poster, hit.show.title, Modifier.fillMaxSize())
-        }
-        Spacer(Modifier.height(PosterLineGap))
-        HitLine(hub, hit, inList)
+        PosterCard(hit.show.poster, hit.show.title) { HitLine(hub, hit, inList) }
     }
 }
 
 /** [PosterTile]'s skeleton: the poster and its line. */
 @Composable
 private fun PosterTileSkeleton(modifier: Modifier) {
-    Column(modifier) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
-        Spacer(Modifier.height(PosterLineGap))
-        PosterLineSkeleton()
-    }
+    PosterCardSkeleton(modifier)
 }
 
 @Composable

@@ -936,13 +936,8 @@ private fun HeaderSkeleton(width: androidx.compose.ui.unit.Dp) {
     }
 }
 
-/** A [LitCard]'s skeleton: the poster (with its [ring]'s room around it) and the one line of words. */
+/** A [LitCard]'s skeleton: the poster and its strip, with its [ring]'s room around them. */
 @Composable
 private fun CardSkeleton(modifier: Modifier, pair: Boolean, ring: Boolean) {
-    Column(modifier) {
-        val around = if (ring) Modifier.padding(RingRoom, RingRoom, RingRoom, ringDateHeight()) else Modifier
-        Box(around.fillMaxWidth().aspectRatio(2f / 3f).skeleton(Corners.Control))
-        Spacer(Modifier.height(if (ring) RingBottomGap else PosterLineGap))
-        PosterLineSkeleton(pair)
-    }
+    PosterCardSkeleton(modifier.then(if (ring) Modifier.padding(RingRoom, RingRoom, RingRoom, ringDateHeight()) else Modifier), pair, inRing = ring)
 }
