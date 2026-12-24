@@ -396,8 +396,8 @@ class Library(context: Context, private val hub: DeviceHub) {
     }
 
     /**
-     * A saved movie's running time (looked up once) and, while it's on none of your apps
-     * ([nowhere]), whether it's in theaters (checked at most once a day). Kept with the title, so
+     * A saved movie's running time (looked up once) and, while it can't be watched
+     * at home yet ([nowhere], see [DeviceHub.maybeInTheaters]), whether it's in theaters (checked at most once a day). Kept with the title, so
      * My List shows both at once next time.
      */
     suspend fun refreshMovieFacts(t: SavedTitle, nowhere: Boolean) {
@@ -411,7 +411,7 @@ class Library(context: Context, private val hub: DeviceHub) {
             checked != null -> checked.firstOrNull()?.toString()
             else -> t.theatersSince
         }
-        // While it's coming there's nothing to check; the day it opens is checked at once.
+        // Before it opens there's nothing to check; the day it opens is checked at once.
         val checkedAt = if (!nowhere) null else if (checked != null) now else t.theatersCheckedAt
         if (runtime == t.runtime && since == t.theatersSince && checkedAt == t.theatersCheckedAt) return
         saveWith { l -> l.map { if (it.id == t.id) it.copy(runtime = runtime, theatersSince = since, theatersCheckedAt = checkedAt) else it } }

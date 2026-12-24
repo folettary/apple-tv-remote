@@ -22,6 +22,14 @@ private const val NEW_SHOW_DAYS = 90L
 private const val NAME_FITS = 16
 private const val NAME_AND_SEASON_FITS = 10
 
+/** How paying reads under a poster, the same on Discover, Coming soon and My List. Null when there's nothing to say, or only the $ says it. */
+internal fun payWords(pay: PayWay): PosterCaption? = when (pay) {
+    PayWay.RENT -> PosterCaption("Rent now", "Rent", gold = true)
+    PayWay.BUY -> PosterCaption("Buy now", "Buy", gold = true)
+    PayWay.LATER -> PosterCaption("Rent or buy", "Rent", gold = true)
+    PayWay.NONE, PayWay.OTHER -> null
+}
+
 /**
  * The thing worth knowing that the poster doesn't show: that you can pay for a movie now, a new
  * season or a new show, how many seasons there are, or what kind of movie it is. When the poster has
@@ -30,12 +38,7 @@ private const val NAME_AND_SEASON_FITS = 10
 internal fun posterCaption(hit: SearchHit, facts: CardFacts.Entry?, pay: PayWay, today: LocalDate = LocalDate.now()): PosterCaption {
     val show = hit.show
     if (hit.theaters) return PosterCaption("Theaters")
-    when (pay) {
-        PayWay.RENT -> return PosterCaption("Rent now", "Rent", gold = true)
-        PayWay.BUY -> return PosterCaption("Buy now", "Buy", gold = true)
-        PayWay.LATER -> return PosterCaption("Rent or buy", "Rent", gold = true)
-        PayWay.NONE, PayWay.OTHER -> {}
-    }
+    payWords(pay)?.let { return it }
     val name = if (facts?.isBare(show.poster) == true) cardName(show.title) else null
     val season = hit.season
     if (name != null && season == null) return PosterCaption(name)

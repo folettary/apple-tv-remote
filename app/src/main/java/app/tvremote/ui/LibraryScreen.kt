@@ -139,9 +139,9 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                     val a = runCatching { hub.library.movieAvailability(t) }.getOrNull()
                     a?.let { movieState[t.id] = it }
                     moviesTried[t.id] = true
-                    // Its running time (once) and, when it's on none of your apps, whether it's in
+                    // Its running time (once) and, when you can't watch it at home yet, whether it's in
                     // theaters. Behind everything else: only a caption and a quiet row wait on it.
-                    val nowhere = (a ?: movieState[t.id]) == DeviceHub.Availability.Unavailable
+                    val nowhere = (a ?: movieState[t.id])?.let(DeviceHub::maybeInTheaters) == true
                     kotlinx.coroutines.withContext(BackgroundWork) { runCatching { hub.library.refreshMovieFacts(t, nowhere) } }
                 }
             }.awaitAll()
@@ -264,6 +264,8 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
     // same rule as Discover, search and title pages.
     fun paidOnly(t: SavedTitle): Boolean = if (t.isSeries) showNotOnApps(t) && data[t.id]?.paidOnly == true
         else movieState[t.id]?.let(DeviceHub::isPaid) == true
+    // How you'd pay for a movie, in the same gold words as Coming soon: "Rent now", "Rent or buy".
+    fun payOf(t: SavedTitle): PosterCaption? = if (t.isSeries) null else movieState[t.id]?.let { payWords(DeviceHub.payWay(it)) }
     fun playable(t: SavedTitle) = (movieState[t.id] as? DeviceHub.Availability.Streaming)?.options?.firstOrNull { it.included }
     fun watchedMovie(t: SavedTitle) = MOVIE_KEY in t.watched
     // When a title just arrived (moved over from This week or Coming up), for putting it first: a show
@@ -278,7 +280,7 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
     )
     val moviesWatched = allMovies.filter { watchedMovie(it) && it !in moviesComing }.sortedBy { it.title.lowercase() }
     val movies = allMovies.filter { it !in moviesComing && it !in moviesReady && it !in moviesWatched }.sortedBy { it.title.lowercase() }
-    // Movies on none of your apps that are only in theaters for now: their own quiet row.
+    // Movies that are only in theaters for now: their own quiet row.
     fun theatersSince(t: SavedTitle): LocalDate? = t.theatersSince?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
     // One section opened as a full grid ("See all"): its page and its key, as "page:key".
     var seeAll by rememberSaveable { mutableStateOf<String?>(null) }
@@ -387,11 +389,14 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 val day = if (LocalInGrid.current) dateOf(t)?.let { dayNameShort(it) } else null
                 if (!t.isSeries) {
                     val c = coming(t)
+                    // A TV premiere names its channel.
+                    val pay = if (c?.tvChannel == null) payOf(t) else null
                     LitCard(
                         t.poster, t.title, light, modifier = m,
-                        // The apps and the $ are marks beside it, so the words say what it is.
-                        left = if (c?.theaters == true) "Theaters" else c?.tvChannel ?: "Movie", theaters = c?.theaters == true, right = day, pair = day != null,
-                        paid = paidOnly(t), apps = withYttv(listOfNotNull(c?.option), c?.tvChannel, yttv),
+                        // The apps are marks beside it, so the words say what it is, or how you'd pay for it.
+                        left = if (c?.theaters == true) "Theaters" else pay?.words ?: c?.tvChannel ?: "Movie", leftShort = if (c?.theaters == true) "Theaters" else pay?.short ?: c?.tvChannel ?: "Movie",
+                        gold = pay != null, theaters = c?.theaters == true, right = day, pair = day != null,
+                        paid = pay == null && paidOnly(t), apps = withYttv(listOfNotNull(c?.option), c?.tvChannel, yttv),
                         onClick = { onOpen(t.toRef()) },
                     )
                     return@weekLit
@@ -438,15 +443,17 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 val brandNew = t.isSeries && s?.released == false
                 // Opens in theaters that day: not one you can watch at home, so it looks different.
                 val theaters = c?.theaters == true
+                val pay = if (c?.tvChannel == null) payOf(t) else null
                 val near = left?.let(::sunAt) ?: 0f
                 LitCard(
                     t.poster, t.title, if (theaters) ListLight.Projector(near) else ListLight.Sunrise(near), modifier = m, theaters = theaters,
                     left = date?.let(::shortDate) ?: "Date TBA", pair = true,
-                    // The light already shows how close it is, so a brand new show says that instead of the days.
-                    right = if (theaters) "Theaters" else if (brandNew) "New show" else left?.let(::daysLeft), rightShort = if (brandNew) "New" else null,
+                    // The light already shows how close it is, so a brand new show, or a movie you'd pay for, says that instead of the days.
+                    right = if (theaters) "Theaters" else pay?.words ?: if (brandNew) "New show" else left?.let(::daysLeft), rightShort = pay?.short ?: if (brandNew) "New" else null,
+                    rightGold = pay != null,
                     apps = if (t.isSeries) (if (s != null) withYttv(showApps(s, s.upcoming), s.upcoming?.tvChannel, yttv) else emptyList())
                         else withYttv(listOfNotNull(c?.option), c?.tvChannel, yttv),
-                    paid = !t.isSeries && paidOnly(t),
+                    paid = pay == null && !t.isSeries && paidOnly(t),
                     onClick = { onOpen(t.toRef()) },
                 )
             }
@@ -455,7 +462,9 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
             // row. Once one of your apps has a date it moves to Coming up (with its $).
             val rentBuy = offApps.filter(::paidOnly)
             val rentCard: @Composable (SavedTitle, Modifier) -> Unit = { t, m ->
-                LitCard(t.poster, t.title, ListLight.None, modifier = m, left = if (t.isSeries) "Show" else "Movie", paid = true, onClick = { onOpen(t.toRef()) })
+                val pay = payOf(t)
+                val says = pay?.words ?: if (t.isSeries) "Show" else "Movie"
+                LitCard(t.poster, t.title, ListLight.None, modifier = m, left = says, leftShort = pay?.short ?: says, gold = pay != null, paid = pay == null, onClick = { onOpen(t.toRef()) })
             }
             val sections = listOf(
                 PageSection("readyNow", "CONTINUE WATCHING", readyNow, readyCard),
@@ -579,14 +588,18 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
                 }
                 // Can't be watched anywhere yet (paid ones are in Rent or buy above), and not in theaters.
                 val nowhere = offApps.filterNot(::paidOnly)
-                val theaters = nowhere.filter { !it.isSeries && theatersSince(it) != null }.sortedByDescending { theatersSince(it) }
-                val notOnApps = nowhere - theaters.toSet()
+                val onlyTheaters = nowhere.filter { !it.isSeries && theatersSince(it) != null }
+                val notOnApps = nowhere - onlyTheaters.toSet()
+                // One with a date at home is in This week or Coming up too, but only while it's likely still
+                // playing: there's often a gap between leaving theaters and coming home.
+                val theaters = (onlyTheaters + (if (showMovies) moviesComing else emptyList()).filter { theatersSince(it)?.let(::likelyStillPlaying) == true && !watchedMovie(it) && coming(it)?.let(DeviceHub::maybeInTheaters) == true })
+                    .sortedByDescending { theatersSince(it) }
                 if (notOnApps.isNotEmpty()) {
                     item { Header("NOT ON YOUR APPS", quiet = true) }
                     item { SmallPosterStrip(notOnApps) { onOpen(it.toRef()) } }
                 }
                 // Only in theaters for now: last, so one turning up never moves the page above it.
-                // It moves to Coming up once one of your apps (or rent or buy) has a date.
+                // It leaves the day it's out at home, to rent or on one of your apps, at the latest.
                 if (theaters.isNotEmpty()) {
                     item { Header("IN THEATERS", quiet = true) }
                     item {
@@ -604,6 +617,12 @@ fun LibraryScreen(hub: DeviceHub, onDiscover: (() -> Unit)? = null, onOpen: (Tit
         }
     }
 }
+
+/**
+ * Whether a movie that opened on [since] is likely still in theaters. Nothing says when one leaves:
+ * most wide releases have theaters to themselves for 30 to 45 days, so after that it's taken as gone.
+ */
+internal fun likelyStillPlaying(since: LocalDate, today: LocalDate = LocalDate.now()): Boolean = ChronoUnit.DAYS.between(since, today) in 0..45
 
 /** One section of a My List page: its key, title, titles in order and card. */
 private class PageSection(

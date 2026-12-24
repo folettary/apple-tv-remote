@@ -67,6 +67,7 @@ private const val STACK_AT = 1.2f
  * ([words]), a quieter second part ([more], "14 left"), and right after them its apps, the check when
  * it's in My List, and the $ for rent or buy ([paid]; last, so one that's looked up moves nothing).
  * Words about paying are [gold], with an arrow to the app it comes to later: "Rent now → Peacock".
+ * When the day comes first, it's [more] that's about paying ([moreGold]): "Jan 12 Rent now → Peacock".
  * A $ beside an app means the same, so it goes before the app with the same arrow.
  * It's all kept together at the start. The words come first, always at the same size: only a line that
  * doesn't fit whole gets smaller, and only one that still doesn't is shortened. A second app only shows
@@ -82,15 +83,16 @@ internal fun PosterLine(
     apps: List<WatchOption> = emptyList(), inList: Boolean = false,
     /** Draws the $ (or nothing, while that's being looked up); [paidKnown] when it's sure to show. */
     paid: (@Composable () -> Unit)? = null, paidKnown: Boolean = false, gold: Boolean = false,
-    theaters: Boolean = false,
+    theaters: Boolean = false, moreGold: Boolean = false,
 ) {
     val stacked = LocalDensity.current.fontScale > STACK_AT
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val options = apps.distinctBy { it.serviceName }
     val coinFirst = paidKnown && options.isNotEmpty() && more == null
-    val goldFirst = gold && options.isNotEmpty()
+    val goldFirst = (gold || moreGold) && options.isNotEmpty()
     val ink = if (gold) Gold else Palette.Text
+    val moreInk = if (moreGold) Gold else Quiet
     val says = if (moreSays != null) Modifier.semantics { contentDescription = moreSays } else Modifier
     BoxWithConstraints(modifier.fillMaxWidth().testTag("caption")) {
         fun wide(t: String, s: Float) = with(density) { measurer.measure(t, PosterWords.copy(fontSize = s.sp), softWrap = false, maxLines = 1).size.width.toDp() + 1.dp }
@@ -122,15 +124,15 @@ internal fun PosterLine(
             // A line that had to get smaller is still as tall, so a row's cards end level.
             val tall = Modifier.heightIn(min = lineHeightOf(PosterWords))
             Box(tall, contentAlignment = Alignment.CenterStart) { FitText(words, style = PosterWords, color = ink, shorter = short) }
-            if (pair) Box(tall, contentAlignment = Alignment.CenterStart) { FitText(more ?: " ", says, style = PosterWords, color = Quiet, shorter = moreShort) }
+            if (pair) Box(tall, contentAlignment = Alignment.CenterStart) { FitText(more ?: " ", says, style = PosterWords, color = moreInk, shorter = moreShort) }
             Spacer(Modifier.height(3.dp))
             Row(Modifier.height(MarkSize), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MarkGap)) { marks() }
         } else Row(Modifier.heightIn(min = maxOf(MarkSize, lineHeightOf(PosterWords))), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MarkGap)) {
             // FitText gives way when a looked-up $ joins the line.
             if (more == null) FitText(line.first, Modifier.weight(1f, fill = false), style = PosterWords, fontSize = size.sp, color = ink, shorter = short)
             else {
-                Text(line.first, style = PosterWords, fontSize = size.sp, color = Palette.Text, maxLines = 1, softWrap = false)
-                Text(line.second.orEmpty(), Modifier.weight(1f, fill = false).then(says), style = PosterWords, fontSize = size.sp, color = Quiet, maxLines = 1, softWrap = false)
+                Text(line.first, style = PosterWords, fontSize = size.sp, color = ink, maxLines = 1, softWrap = false)
+                Text(line.second.orEmpty(), Modifier.weight(1f, fill = false).then(says), style = PosterWords, fontSize = size.sp, color = moreInk, maxLines = 1, softWrap = false)
             }
             marks()
         }

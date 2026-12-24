@@ -136,6 +136,8 @@ internal fun LitCard(
     next: String? = null, nextShort: String? = null,
     apps: List<WatchOption> = emptyList(),
     paid: Boolean = false,
+    /** [left] or [right] is about paying ("Rent now"), so it's gold ([PosterLine]). */
+    gold: Boolean = false, rightGold: Boolean = false,
     /** Its date is the day it opens in theaters: a projector where the app would be, and its light from above. */
     theaters: Boolean = false,
     modifier: Modifier = Modifier,
@@ -167,7 +169,7 @@ internal fun LitCard(
             ) {
                 PosterLine(
                     left, short = leftShort, more = right, moreShort = rightShort, pair = pair, moreSays = rightSays,
-                    apps = apps, theaters = theaters, paidKnown = paid, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null,
+                    apps = apps, gold = gold, moreGold = rightGold, theaters = theaters, paidKnown = paid, paid = if (paid) ({ PaidStamp(inFoot = true) }) else null,
                 )
             }
             if (light is ListLight.Progress && next != null) BoxWithConstraints(Modifier.align(Alignment.BottomCenter).offset(y = dateLine)) {

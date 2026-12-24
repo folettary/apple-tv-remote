@@ -258,10 +258,13 @@ data class TmdbSeries(
 /** A coming release: the date, and the app when TMDB's note names one (movies only). */
 /** [networks]: for a series, where TMDB says it airs (its date is that network's). */
 /**
- * [theatrical]: a movie that opened in theaters and whose digital release names no app, so it
- * comes out to rent or buy (premium on demand), not on a streaming app.
+ * [theatrical]: a movie that comes out to rent or buy (premium on demand), not on a streaming app:
+ * it opened in theaters and its digital release has no note, or the note says so ("VOD").
  */
 data class DigitalRelease(val date: java.time.LocalDate, val note: String?, val networks: List<String> = emptyList(), val theatrical: Boolean = false)
+
+/** A movie at home: the apps it streams on [later], and its latest digital release ([recent], last two weeks). See [Tmdb.homeReleases]. */
+data class HomeReleases(val later: List<DigitalRelease>, val recent: DigitalRelease?)
 
 @Serializable
 internal data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
@@ -536,10 +539,11 @@ class Tmdb(
         Tmdb.nextTv(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
     }
 
-    /** See [laterOnApps]. */
-    suspend fun streamingLater(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): List<DigitalRelease> = withContext(Dispatchers.IO) {
+    /** For a movie that's out to rent or buy: the apps it's coming to ([laterOnApps]), and its latest release at home ([recentDigital]). */
+    suspend fun homeReleases(movieId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): HomeReleases = withContext(Dispatchers.IO) {
         val r = json.decodeFromString<TmdbReleaseDates>(get("movie/$movieId/release_dates"))
-        Tmdb.laterOnApps(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
+        val dates = r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty()
+        HomeReleases(Tmdb.laterOnApps(dates, today), Tmdb.recentDigital(dates, today))
     }
 
     /** See [theatricalSince]: the day a movie opened in theaters here, while it's only in theaters. */
@@ -803,11 +807,17 @@ class Tmdb(
                 d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { it to d.note }
             }
             if (digital.any { !it.first.isAfter(today) }) return null
-            val inTheaters = dates.any { it.type == 2 || it.type == 3 }
-            return digital.minByOrNull { it.first }?.let {
-                val note = it.second?.takeIf { n -> n.isNotBlank() }
-                DigitalRelease(it.first, note, theatrical = note == null && inTheaters)
-            }
+            return digital.minByOrNull { it.first }?.let { (date, note) -> digitalRelease(date, note, dates) }
+        }
+
+        /** Notes that say it's sold, not on a service: "VOD", "PVOD", "Digital", "Rent/Buy". */
+        private val sold = Regex("\\b(p?vod|digital|on demand|rent|rental|buy|purchase)\\b", RegexOption.IGNORE_CASE)
+
+        /** To rent or buy: its note says so, or it had theaters and nothing says which app it's for. */
+        private fun digitalRelease(date: java.time.LocalDate, note: String?, dates: List<TmdbReleaseDate>): DigitalRelease {
+            val says = note?.trim()?.takeIf { it.isNotEmpty() }
+            val paid = if (says == null) dates.any { it.type == 2 || it.type == 3 } else serviceId(says) == null && sold.containsMatchIn(says)
+            return DigitalRelease(date, says, theatrical = paid)
         }
 
         /**
@@ -853,7 +863,7 @@ class Tmdb(
         /** The latest digital (type 4) release on or before [today], within [days] days. */
         internal fun recentDigital(dates: List<TmdbReleaseDate>, today: java.time.LocalDate, days: Long = 14): DigitalRelease? =
             dates.filter { it.type == 4 }.mapNotNull { d ->
-                d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { DigitalRelease(it, d.note?.takeIf { n -> n.isNotBlank() }) }
+                d.releaseDate?.take(10)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }?.let { digitalRelease(it, d.note, dates) }
             }.filter { !it.date.isAfter(today) && !it.date.isBefore(today.minusDays(days)) }.maxByOrNull { it.date }
 
         /** Our service id for a TMDB provider name, or null for services the app doesn't open. */
