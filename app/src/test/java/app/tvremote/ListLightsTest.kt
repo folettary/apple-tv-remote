@@ -29,6 +29,7 @@ import app.tvremote.ui.Palette
 import app.tvremote.ui.TvRemoteTheme
 import app.tvremote.ui.dayName
 import app.tvremote.ui.dayNameShort
+import app.tvremote.ui.likelyStillPlaying
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -96,7 +97,7 @@ class ListLightsTest {
         open()
         assertTrue("today comes first", day(0) != null)
         // Two shows and a movie on one day are one day, as wide as its three posters.
-        compose.onAllNodesWithTag("strip:thisWeekRow").onFirst().performTouchInput { swipeLeft(durationMillis = 120) }
+        compose.onAllNodesWithTag("strip:thisWeekRow").onFirst().performTouchInput { swipeLeft(startX = right, endX = centerX, durationMillis = 400) }
         compose.waitForIdle()
         shot("week-swiped")
         val names = compose.onAllNodesWithText(dayName(LocalDate.now().plusDays(4)), useUnmergedTree = true)
@@ -138,6 +139,41 @@ class ListLightsTest {
         val order = inRow("comingAll", androidx.compose.ui.test.hasTestTag("art")).sortedBy { it.left }
         assertTrue("second and third in the row", marks.minOf { it.left } > order[0].right && marks.minOf { it.left } < order[1].right)
         shot("theaters")
+    }
+
+    /** Movies you'd pay for say so in Coming soon's gold words, in This week, Coming up and Rent or buy, never with a bare $. */
+    @Test fun paidMoviesReadLikeComingSoon() {
+        open()
+        fun inRow(section: String, m: SemanticsMatcher) = compose.onAllNodes(m and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("strip:$section")), useUnmergedTree = true)
+            .fetchSemanticsNodes().count { it.boundsInRoot.width > 0 }
+        assertEquals("Rent or buy", 1, inRow("rentBuy", androidx.compose.ui.test.hasText("Rent now")))
+        // The rest are off to the side in their rows: See all has them, each with its day.
+        fun shown(m: SemanticsMatcher) = compose.onAllNodes(m, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }.filter { it.width > 0 && it.left >= 0 && it.right <= width }.size
+        for (section in listOf("THIS WEEK", "COMING UP")) {
+            compose.onAllNodesWithTag("section:$section").onFirst().performClick()
+            compose.waitForIdle()
+            shot("paid-$section".replace(' ', '-'))
+            // A longer line may be in its short form.
+            assertEquals("$section: one to rent or buy later, one to rent now", 2, listOf("Rent or buy", "Rent now", "Rent").sumOf { shown(androidx.compose.ui.test.hasText(it)) })
+            assertEquals("$section: rent now, then the app", 1, shown(androidx.compose.ui.test.hasContentDescription("then on")))
+            assertEquals("$section: no bare $", 0, shown(androidx.compose.ui.test.hasContentDescription("Rent or buy")))
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitForIdle()
+        }
+    }
+
+    /** Still playing with a date at home (The Hunger Games): in both rows. Long gone from theaters (Digger), out to rent already, or not open yet: not In theaters. */
+    @Test fun inTheatersUntilItsDayAtHome() {
+        open()
+        // Both pages with movies (All and Movies) have the row.
+        fun inRow(title: String) = compose.onAllNodes(androidx.compose.ui.test.hasText(title, substring = true) and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag("strip:theaters")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        assertTrue("Avengers", inRow("Avengers"))
+        assertTrue("The Hunger Games", inRow("Hunger Games"))
+        for (gone in listOf("Digger", "Spider-Man", "Coyote", "Beekeeper")) assertTrue(gone, !inRow(gone))
+        shot("theaters-too")
+        val today = LocalDate.of(2026, 12, 24)
+        assertTrue(likelyStillPlaying(LocalDate.of(2026, 11, 20), today))
+        assertTrue(!likelyStillPlaying(LocalDate.of(2026, 10, 2), today))
     }
 
     @Test fun appLogosNeverCoverThePosters() {
@@ -265,6 +301,7 @@ class ListLightsApp : TvRemoteApp() {
             shows += Triple("tv/$k", title, before + eps)
             save("tv/$k", k, title, true, if (watched.isEmpty()) "" else ",\"watched\":[$watched]")
         }
+        val rent = listOf(on("prime").copy(kind = "rent", included = false))
         fun movie(k: String, title: String, a: Availability, extra: String = "") { movies += "movie/$k" to a; save("movie/$k", k, title, false, extra) }
 
         show("pitt", "The Pitt", "hbo", 2, 15, seen = 8)
@@ -280,11 +317,16 @@ class ListLightsApp : TvRemoteApp() {
         movie("jum", "Jumanji: Open World", Availability.Coming(today.plusDays(2), null, theaters = true))
         show("abbott", "Abbott Elementary", "disney", 6, 7, 20, seen = 7, next = 6)
         movie("dune", "Dune: Part Two", Availability.Streaming(listOf(on("hbo"))), ",\"runtime\":167,\"year\":2024")
+        // To rent or buy that day; out to rent now and on Netflix that day.
+        movie("digger", "Digger", Availability.Coming(today.plusDays(7), null, paidOnly = true), ",\"theatersSince\":\"${today.minusDays(80)}\",\"theatersCheckedAt\":${System.currentTimeMillis()}")
+        movie("spidey", "Spider-Man: Brand New Day", Availability.Coming(today.plusDays(7), on("netflix"), paidNow = rent))
         show("andor", "Andor", "disney", 1, 12)
         movie("interstellar", "Interstellar", Availability.Streaming(listOf(on("paramount"))), ",\"runtime\":169,\"year\":2014")
         show("frm", "From", "netflix", 1, 10, 12, next = 5)
         movie("matrix", "The Matrix", Availability.Streaming(listOf(on("hbo"))), ",\"runtime\":136,\"year\":1999")
         show("landman", "Landman", "paramount", 3, 0, 10, next = 14)
+        movie("hunger", "The Hunger Games: Sunrise on the Reaping", Availability.Coming(today.plusDays(25), null, paidOnly = true), ",\"theatersSince\":\"${today.minusDays(34)}\",\"theatersCheckedAt\":${System.currentTimeMillis()}")
+        movie("coyote", "Coyote vs. Acme", Availability.Coming(today.plusDays(27), on("hbo"), paidNow = rent))
         movie("beek", "The Beekeeper 2", Availability.Coming(today.plusDays(23), null, theaters = true))
         movie("bone", "Children of Blood and Bone", Availability.Coming(today.plusDays(23), null, theaters = true))
         show("snl", "The Tonight Show Starring Jimmy Fallon", "peacock", 52, 0, 10, next = 32)

@@ -2710,6 +2710,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         /** [NowPlaying.device] for music on a Sonos. */
         const val MUSIC_DEVICE = "Sonos"
 
+        /** Days after a movie comes out to rent or buy in which TMDB has surely listed where. */
+        private const val STORES_LISTED_IN = 7L
+
+        /** The apps that also sell movies. */
+        private val STORES = listOf("apple", "prime")
+
         /** How long a title's cast and description are kept (on the phone too): two weeks. */
         const val TitleKeepMs = 14L * 24 * 3_600_000L
 
@@ -2723,7 +2729,17 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             Availability.Unavailable -> false
         }
 
-        /** The same, as what you'd do: rent it now, buy it now, or wait for it to come out to rent. */
+        /**
+         * A movie you can't watch at home yet, so it may be in theaters now: with no date, or with one
+         * for home (to rent, or on an app). Not one that's still to open there.
+         */
+        fun maybeInTheaters(a: Availability): Boolean = when (a) {
+            is Availability.Streaming -> false
+            is Availability.Coming -> !a.theaters && a.paidNow.isEmpty()
+            Availability.Unavailable -> true
+        }
+
+        /** [isPaid], as what you'd do: rent it now, buy it now, or wait for it to come out to rent. */
         fun payWay(a: Availability): PayWay = when (a) {
             is Availability.Streaming -> PayWay.of(a.options)
             is Availability.Coming -> if (a.paidNow.isNotEmpty()) PayWay.of(a.paidNow) else if (a.paidOnly) PayWay.LATER else PayWay.NONE
@@ -2768,7 +2784,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 // Only to rent or buy today, but on its way to one of your apps (a theatrical movie
                 // landing on Peacock): it's coming, on that day, and the paid ways show until then.
                 if (type == "movie" && opts.none { it.included }) {
-                    val later = tmdbCall { t.streamingLater(num) }.orEmpty()
+                    val home = tmdbCall { t.homeReleases(num) }
+                    // The day itself: TMDB can take a day or two to list the app. Not one that's a store
+                    // too: "Prime Video" may only be where it's sold.
+                    val here = home?.recent?.let { r -> serviceFromNote(r.note, tmdbId)?.takeIf { it.included && it.serviceId !in STORES }?.let { arrived(showId, r.date, it, opts) } }
+                    if (here != null) return@run here
+                    val later = home?.later.orEmpty()
                         .firstNotNullOfOrNull { r -> serviceFromNote(r.note, tmdbId)?.takeIf { it.included }?.let { r.date to it } }
                     if (later != null) return@run Availability.Coming(later.first, later.second, paidNow = opts)
                 }
@@ -2786,15 +2807,11 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 // play, falling back to the Apple TV app or the app's search like any other title).
                 val recent = if (type == "movie") tmdbCall { listOfNotNull(t.justReleased(num)) }?.firstOrNull() else null
                 val opt = recent?.let { serviceFromNote(it.note, tmdbId) }
-                // Out today, but not until the app's usual drop time (midnight Eastern for most).
-                val dropsAt = if (recent != null && opt != null) AirTimes.serviceDefault(recent.date, opt.serviceId) else null
                 when {
-                    opt == null || !opt.included -> Availability.Unavailable
-                    dropsAt != null && java.time.Instant.now().isBefore(dropsAt) -> {
-                        availabilityUntil[showId] = dropsAt
-                        Availability.Coming(recent!!.date, opt)
-                    }
-                    else -> Availability.Streaming(listOf(opt))
+                    recent != null && opt?.included == true -> arrived(showId, recent.date, opt)
+                    // Just out to rent or buy, and no store is listed yet: the two that sell nearly everything.
+                    recent != null && recent.theatrical && !recent.date.isBefore(java.time.LocalDate.now().minusDays(STORES_LISTED_IN)) -> Availability.Streaming(stores(tmdbId))
+                    else -> Availability.Unavailable
                 }
             } else {
                 // A series' date: the episode data's (what My Shows and its page show), when loaded.
@@ -2858,6 +2875,26 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             if (recorded || coming == null) library.yttvOption() else coming.option,
             tvChannel = channel, tvDate = tv.date,
             paidNow = coming?.paidNow.orEmpty(), paidOnly = !recorded && coming?.paidOnly == true,
+        )
+    }
+
+    /**
+     * A movie that came to one of your apps ([opt]) on [date], going by its release date alone: playable
+     * from the app's usual drop time (midnight Eastern for most), and coming until then. [paid]: the
+     * ways to rent or buy it, which stay.
+     */
+    private fun arrived(showId: String, date: java.time.LocalDate, opt: WatchOption, paid: List<WatchOption> = emptyList()): Availability {
+        val dropsAt = AirTimes.serviceDefault(date, opt.serviceId)
+        if (dropsAt == null || !java.time.Instant.now().isBefore(dropsAt)) return Availability.Streaming(listOf(opt) + paid)
+        availabilityUntil[showId] = dropsAt
+        return Availability.Coming(date, opt, paidNow = paid)
+    }
+
+    /** Where a movie that just came out to rent or buy is sold, until TMDB lists its stores. */
+    private fun stores(showId: String): List<WatchOption> = STORES.map { sid ->
+        WatchOption(
+            serviceId = sid, serviceName = Services.byApiId(sid)?.displayName ?: sid, service = Services.byApiId(sid),
+            url = "", kind = "rent", price = null, included = false, showId = showId,
         )
     }
 

@@ -86,6 +86,26 @@ class TmdbTest {
         assertEquals(2, Tmdb.rank("the office", items).first().id)
     }
 
+    /** From theaters to home: which releases are for sale, before and after the day. */
+    @Test
+    fun digitalReleasesThatAreSold() {
+        val today = java.time.LocalDate.parse("2026-12-24")
+        val opened = TmdbReleaseDate(3, "2026-10-02T00:00:00.000Z")
+        fun next(note: String?, vararg more: TmdbReleaseDate) = Tmdb.nextDigital(listOf(TmdbReleaseDate(4, "2026-12-29T00:00:00.000Z", note), *more), today)?.theatrical
+        assertEquals(true, next(null, opened))
+        assertEquals(true, next("", opened))
+        for (n in listOf("VOD", "PVOD", "Digital", "Rent/Buy", "Premium on demand")) assertEquals(true, next(n, opened), n)
+        assertEquals(true, next("VOD"), "sold without theaters")
+        assertEquals(false, next("Netflix", opened))
+        assertEquals(false, next("MUBI", opened), "a service we can't open isn't a store")
+        assertEquals(false, next(null), "never in theaters, nothing known")
+        // On the day it's still known to be for sale.
+        val out = listOf(opened, TmdbReleaseDate(4, "2026-12-24T00:00:00.000Z"))
+        assertEquals(DigitalRelease(today, null, theatrical = true), Tmdb.recentDigital(out, today))
+        // Sold first, then on an app: the app is the latest.
+        assertEquals("Netflix", Tmdb.recentDigital(out.dropLast(1) + TmdbReleaseDate(4, "2026-12-15", "VOD") + TmdbReleaseDate(4, "2026-12-24", "Netflix"), today)?.note)
+    }
+
     @Test
     fun nextDigitalReleaseSkipsTitlesAlreadyOut() {
         val today = java.time.LocalDate.parse("2026-12-08")
