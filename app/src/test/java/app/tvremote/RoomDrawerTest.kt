@@ -122,6 +122,13 @@ class RoomDrawerTest {
         assertEquals("only looking", "bed", active)
     }
 
+    /** The app's own look for the house starts with the app, and on a slow machine can end after the test said where it is. */
+    @Test fun aLateHouseCheckDoesNotMoveTheTest() {
+        kotlinx.coroutines.runBlocking { hub.findHouseHere() }
+        assertEquals("home", hub.hereHouse.value)
+        assertEquals(true, hub.playReady.value)
+    }
+
     @Test fun words() {
         fun w(room: String?, rooms: Int, away: Boolean = false, ok: Boolean = true) = roomDrawerWords("Home", room, rooms, away, ok).let { it.title to it.line }
         assertEquals("Play upstairs" to "Tap a room to change it", w("Upstairs", 4))
