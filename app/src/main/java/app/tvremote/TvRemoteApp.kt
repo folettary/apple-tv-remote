@@ -34,6 +34,12 @@ open class TvRemoteApp : Application(), coil.ImageLoaderFactory {
     /** True while any screen of the app is visible; errors then show in the app instead of a toast. */
     @Volatile var inForeground = false
 
+    /** Out of sight and the phone wants memory: the house's paintings can be painted again. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) app.tvremote.ui.HouseStudio.clear()
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this

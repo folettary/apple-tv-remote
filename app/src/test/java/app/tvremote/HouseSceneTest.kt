@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import app.tvremote.ui.HouseLook
 import app.tvremote.ui.HouseMoment
+import app.tvremote.ui.HousePace
+import app.tvremote.ui.HouseStudio
 import app.tvremote.ui.Lawn
 import app.tvremote.ui.RoomLight
 import app.tvremote.ui.drawDecorations
@@ -41,9 +43,10 @@ class HouseSceneTest {
         val image = ImageBitmap((w * u).toInt(), (h * u).toInt())
         CanvasDrawScope().draw(Density(u), LayoutDirection.Ltr, Canvas(image), Size(w * u, h * u)) {
             val plan = housePlan(names.take(rooms), size.width, size.height, u, 32 * u)
-            drawSurroundings(plan, m, s)
-            drawHouse(plan, plan.rooms.mapIndexed { i, r -> RoomLight(r, Color(0xFF4FA3C7), if (i % 2 == 0) 1f else 0f) }, m)
-            if (decorated) drawDecorations(plan, m, s, lawn)
+            val paints = HouseStudio.paint(plan, m, u)
+            drawSurroundings(paints, m, s)
+            drawHouse(paints, plan.rooms.mapIndexed { i, r -> RoomLight(r, Color(0xFF4FA3C7), if (i % 2 == 0) 1f else 0f) }, m)
+            if (decorated) drawDecorations(paints, m, s, lawn)
         }
         return image.asAndroidBitmap()
     }
@@ -89,5 +92,38 @@ class HouseSceneTest {
 
     @Test fun itMoves() {
         for (look in HouseLook.entries) assertTrue(look.label, !draw(at(date(look), 21, look), s = 9f).sameAs(draw(at(date(look), 21, look), s = 9.4f)))
+    }
+
+    /** The wind bends the trees, but their trunks stay where they grow. */
+    @Test fun trunksStandStill() {
+        val m = at(LocalDate.of(2027, 7, 10), 12, HouseLook.SUMMER)
+        fun strip(b: Bitmap, y: Int) = (0 until 15).map { b.getPixel(it, y) }
+        val a = draw(m, s = 9f, decorated = false); val b = draw(m, s = 11.6f, decorated = false)
+        val ground = 860 - 128
+        assertEquals("at the ground", strip(a, ground - 8), strip(b, ground - 8))
+        assertTrue("in the crown", (300 until 340).any { strip(a, it) != strip(b, it) })
+    }
+
+    /** Painting takes long and placing doesn't, so everything a look can show is painted before it's shown. */
+    @Test fun nothingIsPaintedWhileYouWatch() {
+        val plan = housePlan(names.take(4), 411f, 860f, 1f, 32f)
+        for (look in HouseLook.entries) for (hour in listOf(10, 21)) {
+            val m = at(date(look), hour, look)
+            val pieces = HouseStudio.paint(plan, m, 1f).pieces.all
+            val before = pieces.keys.toSet()
+            for (i in 0 until 16) draw(m, s = 8f + i * 1.77f)
+            assertEquals(look.label, emptySet<String>(), pieces.keys - before)
+        }
+    }
+
+    @Test fun aSlowPhoneGetsAnEvenThirty() {
+        fun steps(gap: Long, frames: Int): Pair<HousePace, Int> { val p = HousePace(); var n = 0; for (i in 1..frames) if (p.moves(i * gap)) n++; return p to n }
+        steps(8_333_333, 240).let { (p, n) -> assertTrue("120 a second: $n", !p.slow && n in 115..125) }
+        steps(16_666_667, 120).let { (p, n) -> assertTrue("60 a second: $n", !p.slow && n in 118..120) }
+        val p = HousePace(); var t = 0L
+        repeat(62) { t += if (it % 2 == 0) 16_666_667 else 33_333_333; p.moves(t) }
+        assertTrue(p.slow)
+        var n = 0; repeat(60) { t += 16_666_667; if (p.moves(t)) n++ }
+        assertTrue("then every other frame: $n", n in 29..31)
     }
 }
