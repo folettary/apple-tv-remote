@@ -390,7 +390,9 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                         item(key = "people") { Revealed(reveal, order = peopleTop) { PeopleRow(people) { keepRecent(typed); onPerson(it) } } }
                     }
                     if (best != null) item(key = "best-${best.show.id}") {
-                        Revealed(reveal, order = bestAt) { ResultCard(hub, best) { keepRecent(typed); onOpen(it) } }
+                        Revealed(reveal, order = bestAt) {
+                            androidx.compose.runtime.CompositionLocalProvider(LocalPlayLight provides rememberPosterLight(best.show.poster)) { ResultCard(hub, best) { keepRecent(typed); onOpen(it) } }
+                        }
                     }
                     if (peopleBelow >= 0) {
                         item(key = "people-label") { Text("PEOPLE", style = SectionLabel, modifier = Modifier.padding(top = 4.dp)) }
@@ -884,13 +886,13 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
         when {
             show.isSeries && next != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallAction("Episodes", Modifier.weight(1f)) { onOpen(ref) }
-                SmallAction("Play ${next.code}", Modifier.weight(1f).playDim(), filled = true) {
+                PlayButton("Play ${next.code}", Modifier.weight(1f).playDim(), small = true) {
                     if (playChoices(next).size == 2) choosing = true else playNext(next.options.first())
                 }
             }
             show.isSeries -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallAction("Episodes", Modifier.weight(1f)) { onOpen(ref) }
-                if (best != null) SmallAction("Play on ${best.serviceName}", Modifier.weight(1f).playDim(), filled = true) { Guard.play(hub, "Play ${show.title}", show.poster) { hub.watch(best, show.title, series = true) } }
+                if (best != null) PlayButton("Play on ${best.serviceName}", Modifier.weight(1f).playDim(), small = true) { Guard.play(hub, "Play ${show.title}", show.poster) { hub.watch(best, show.title, series = true) } }
             }
             best != null -> PlayPill(best) { Guard.play(hub, "Play ${show.title}", show.poster) { hub.watch(best, show.title, series = show.isSeries) } }
             cheapest != null -> SmallAction("${cheapest.label} on ${cheapest.serviceName}", Modifier.fillMaxWidth()) { onOpen(ref) }
@@ -902,12 +904,12 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
 private const val PosterPending = "\u0000pending"
 
 @Composable
-private fun SmallAction(text: String, modifier: Modifier, filled: Boolean = false, onClick: () -> Unit) {
+private fun SmallAction(text: String, modifier: Modifier, onClick: () -> Unit) {
     Box(
-        modifier.tactile(Corners.Card, onClick = onClick).height(44.dp).background(if (filled) Palette.Text else Palette.SurfaceHigh),
+        modifier.tactile(Corners.Card, onClick = onClick).height(44.dp).background(Palette.SurfaceHigh),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = if (filled) Palette.Background else Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
+        Text(text, color = Palette.Text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
     }
 }
 
@@ -957,7 +959,7 @@ private fun ResultRow(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Unit
         ) { if (savedEntry != null) hub.library.removeWithUndo(savedEntry.id) else hub.library.add(show) }
         if (best != null) {
             Spacer(Modifier.width(8.dp))
-            AppIconButton(AppIcons.PlayArrow, "Play on ${best.serviceName}", Modifier.playDim(), size = 34.dp, iconSize = 17.dp, tint = Palette.Background, background = Palette.Text) {
+            PlayLamp(rememberPosterLight(show.poster), 34.dp, "Play on ${best.serviceName}", Modifier.playDim()) {
                 Guard.play(hub, "Play ${show.title}", show.poster) { hub.watch(best, show.title, series = show.isSeries) }
             }
         }
@@ -1017,7 +1019,10 @@ private fun MyListMatchRow(hub: DeviceHub, t: app.tvremote.devices.SavedTitle, o
     }
     var choosing by remember(t.id) { mutableStateOf(false) }
     fun playNext(opt: WatchOption) { val ep = next ?: return; Guard.play(hub, "Play ${t.title}", t.poster) { hub.library.play(t.id, t.title, ep, opt) } }
-    Leaving(next.takeIf { choosing }) { ep -> PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; playNext(it) } }
+    val light = rememberPosterLight(t.poster)
+    Leaving(next.takeIf { choosing }) { ep ->
+        androidx.compose.runtime.CompositionLocalProvider(LocalPlayLight provides light) { PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; playNext(it) } }
+    }
     Row(
         Modifier.fillMaxWidth().tactile(Corners.Card) { onOpen() }.padding(vertical = 6.dp).testTag("mylist-match"),
         verticalAlignment = Alignment.CenterVertically,
@@ -1032,7 +1037,7 @@ private fun MyListMatchRow(hub: DeviceHub, t: app.tvremote.devices.SavedTitle, o
                 style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
-        if (next != null) AppIconButton(AppIcons.PlayArrow, "Play ${next.code}", Modifier.playDim(), size = 34.dp, iconSize = 17.dp, tint = Palette.Background, background = Palette.Text) {
+        if (next != null) PlayLamp(light, 34.dp, "Play ${next.code}", Modifier.playDim()) {
             if (playChoices(next).size == 2) choosing = true else playNext(next.options.first())
         }
         else Icon(AppIcons.ChevronRight, null, tint = Palette.TextDim)

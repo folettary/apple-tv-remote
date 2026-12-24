@@ -477,7 +477,7 @@ internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, comp
                 actions = when {
                     s.busy && room != null && devices.isNotEmpty() -> ({ devices.forEach { (n, st) -> WakeTick(n, st) } })
                     last != null && saved != null -> ({
-                        AppButton("Turn on & resume", style = ButtonStyle.Primary, pill = true, small = compact, icon = AppIcons.PlayArrow) {
+                        PlayButton("Turn on & resume", light = rememberPosterLight(saved.poster), pill = true, small = compact) {
                             Haptics.powerOn(); hub.resume(last)
                         }
                     })

@@ -440,7 +440,7 @@ private fun HouseDrawer(hub: DeviceHub, p: Guard.Pending, port: PadPort?, onRemo
             // Grows for longer words, but doesn't shrink back: the house would jump as you look from room to room.
             DrawerWords(words, Modifier.align(Alignment.TopCenter).onSizeChanged { if (it.height > wordsH) wordsH = it.height })
             AppIconButton(AppIcons.Close, "Close", Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 14.dp), size = 40.dp, iconSize = 20.dp, background = Color(0x59081028)) { close() }
-            Buttons(words, Modifier.align(Alignment.BottomCenter).onSizeChanged { if (it.height > footH) footH = it.height }, onNo = { if (live) close() }) { confirm() }
+            Buttons(words, if (play) rememberPosterLight(posters.firstOrNull()) else null, Modifier.align(Alignment.BottomCenter).onSizeChanged { if (it.height > footH) footH = it.height }, onNo = { if (live) close() }) { confirm() }
         }
 
         // ---- what you pressed, over the TV it would play on
@@ -564,22 +564,25 @@ internal fun DrawerWords(words: AskWords, modifier: Modifier) {
     }
 }
 
-/** On the lawn, always above the phone's own buttons. Side by side while both fit. */
+/** On the lawn, always above the phone's own buttons. Side by side while both fit. [light]: yes plays something, whose light this is. */
 @Composable
-private fun Buttons(words: AskWords, modifier: Modifier, onNo: () -> Unit, onYes: () -> Unit) {
+private fun Buttons(words: AskWords, light: Color?, modifier: Modifier, onNo: () -> Unit, onYes: () -> Unit) {
     val no = words.secondary
     val room = Modifier.heightIn(min = 54.dp)
     val stack = no != null && (LocalDensity.current.fontScale > 1.15f || maxOf(words.primary.length, no.length) > 15)
+    @Composable fun yes(m: Modifier) =
+        if (light != null) PlayButton(words.primary, m.then(room), light, icon = words.icon ?: AppIcons.PlayArrow, onClick = onYes)
+        else AppButton(words.primary, m.then(room), icon = words.icon, onClick = onYes)
     Box(modifier.fillMaxWidth().padding(top = 20.dp, start = 20.dp, end = 20.dp).navigationBarsPadding().padding(bottom = 12.dp)) {
         when {
-            no == null -> AppButton(words.primary, Modifier.fillMaxWidth().then(room), icon = words.icon, onClick = onYes)
+            no == null -> yes(Modifier.fillMaxWidth())
             stack -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppButton(words.primary, Modifier.fillMaxWidth().then(room), icon = words.icon, onClick = onYes)
+                yes(Modifier.fillMaxWidth())
                 AppButton(no, Modifier.fillMaxWidth().then(room), style = ButtonStyle.Secondary, onClick = onNo)
             }
             else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 AppButton(no, Modifier.weight(1f).then(room), style = ButtonStyle.Secondary, onClick = onNo)
-                AppButton(words.primary, Modifier.weight(1f).then(room), icon = words.icon, onClick = onYes)
+                yes(Modifier.weight(1f))
             }
         }
     }
