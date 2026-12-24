@@ -19,6 +19,7 @@ import app.tvremote.core.search.PrimeChannel
 import app.tvremote.core.search.Ranking
 import app.tvremote.core.search.PayWay
 import app.tvremote.core.search.SearchHit
+import app.tvremote.ui.bigPictureFor
 import app.tvremote.ui.Prefetch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
@@ -3483,9 +3484,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return tmdbCall { t.cast(showId) }?.also { castCache[showId] = System.currentTimeMillis() to it; saveTitlesSoon() }.orEmpty()
     }
 
-    /** A show's sharp, word-free wide pictures from TMDB, for its season spines. null: couldn't ask. */
+    /** A title's sharp, word-free wide pictures from TMDB, best rated first. null: couldn't ask. */
     suspend fun widePictures(showId: String): List<String>? {
-        if (!showId.startsWith("tv/")) return emptyList()
+        if (!showId.startsWith("tv/") && !showId.startsWith("movie/")) return emptyList()
         val t = tmdb ?: return emptyList()
         return tmdbCall { t.widePictures(showId) }
     }
@@ -3613,7 +3614,20 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     @kotlinx.serialization.Serializable
     private data class CastSnap(val id: Int, val name: String, val photo: String? = null, val character: String = "")
     @kotlinx.serialization.Serializable
-    private data class TitleSnap(val info: app.tvremote.core.search.Show? = null, val infoAt: Long = 0, val cast: List<CastSnap>? = null, val castAt: Long = 0, val v: Int = 0)
+    private data class TitleSnap(val info: app.tvremote.core.search.Show? = null, val infoAt: Long = 0, val cast: List<CastSnap>? = null, val castAt: Long = 0, val v: Int = 0, val pick: WidePick? = null)
+    /** The wide picture chosen for a title's page ([pick]), and what it was chosen for: that poster, and TMDB's first wide picture. */
+    @kotlinx.serialization.Serializable
+    private data class WidePick(val poster: String, val wide: String, val pick: String)
+    private val widePicks = java.util.concurrent.ConcurrentHashMap<String, WidePick>()
+
+    /** The page's wide picture, if it was already chosen for this [poster] and [wide]. */
+    fun knownWide(showId: String, poster: String?, wide: String?): String? =
+        widePicks[showId]?.takeIf { it.poster == poster?.substringAfterLast('/') && it.wide == wide }?.pick
+
+    fun keepWide(showId: String, poster: String, wide: String, pick: String) {
+        widePicks[showId] = WidePick(poster.substringAfterLast('/'), wide, pick)
+        saveTitlesSoon()
+    }
     /** Goes up when a title's record or cast is read another way (2: wide pictures, and SNL's cast), so old ones are asked for again. */
     private val titleSnapV = 2
     private val titleAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -3629,7 +3643,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }.getOrNull() ?: return
         for ((id, s) in got) {
             if (s.v != titleSnapV) continue
-            if (s.info != null && now - s.infoAt < TitleKeepMs) { titleCache.putIfAbsent(id, s.info); titleAt.putIfAbsent(id, s.infoAt) }
+            if (s.info != null && now - s.infoAt < TitleKeepMs) { titleCache.putIfAbsent(id, s.info); titleAt.putIfAbsent(id, s.infoAt); s.pick?.let { widePicks.putIfAbsent(id, it) } }
             if (s.cast != null && now - s.castAt < TitleKeepMs) castCache.putIfAbsent(id, s.castAt to s.cast.map { CastPerson(it.id, it.name, it.photo, it.character) })
         }
     }
@@ -3648,7 +3662,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     val c = castCache[id]?.takeIf { now - it.first < TitleKeepMs }
                     if (info == null && c == null) null
                     else id to TitleSnap(info?.copy(seasons = null, streamingOptions = emptyMap()), titleAt[id] ?: now,
-                        c?.second?.map { CastSnap(it.id, it.name, it.photo, it.character) }, c?.first ?: 0, titleSnapV)
+                        c?.second?.map { CastSnap(it.id, it.name, it.photo, it.character) }, c?.first ?: 0, titleSnapV, widePicks[id])
                 }.sortedByDescending { maxOf(it.second.infoAt, it.second.castAt) }.take(600).toMap()
                 val tmp = java.io.File(app.cacheDir, "titles.json.tmp")
                 tmp.writeText(browseJson.encodeToString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), TitleSnap.serializer()), all))
@@ -3661,7 +3675,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private val warmLimit = kotlinx.coroutines.sync.Semaphore(2)
 
     /**
-     * Fetches what a title's page waits on, ahead of a tap on its poster: description, cast and
+     * Fetches what a title's page waits on, ahead of a tap on its poster: description, its big picture, cast and
      * the first few headshots, a movie's where to watch, a show's episode list from TMDB (unless
      * My List already has it). TMDB only (free, never the paid catalog), in the background lane,
      * two titles at a time, each at most once in ten minutes.
@@ -3676,7 +3690,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         scope.launch(BackgroundWork) {
             warmLimit.withPermit {
                 kotlinx.coroutines.coroutineScope {
-                    launch { runCatching { titleInfo(id) } }
+                    launch { runCatching { titleInfo(id)?.let { bigPictureFor(app, this@DeviceHub, id, it.poster, it.wide) } } }
                     launch { runCatching { cast(id) }.getOrNull()?.let { c -> Prefetch.images(app, c.take(6).map { it.photo }) } }
                     if (!isSeries) launch { runCatching { availability(id) } }
                     else if (library.cached(id) == null) launch { runCatching { tmdbSeries(id) } }
