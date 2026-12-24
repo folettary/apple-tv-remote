@@ -2,7 +2,7 @@ package app.tvremote.core.search
 
 import app.tvremote.core.shuffle.Christmas
 import kotlinx.coroutines.runBlocking
-import org.junit.Test
+import kotlin.test.Test
 import java.io.File
 import java.time.LocalDate
 
