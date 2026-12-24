@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -24,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,15 +94,18 @@ internal fun MoveInScene(rooms: List<Pair<String, String>>, roomId: String, fres
     val floors = floorsFor((rooms.size - 1).coerceAtLeast(1)).size
     val tall = 176 + floors * when (floors) { 1 -> 106; 2 -> 94; else -> 60 }
     val name = rooms.first { it.first == roomId }.second
-    Canvas(
-        Modifier.fillMaxWidth().height(tall.dp).clip(Corners.Large).testTag("move-in").semantics { contentDescription = "$name, in your house" },
-    ) {
+    // A quiet summer night, whatever the date: only the lamp matters here.
+    val night = remember { HouseMoment(java.time.LocalDate.of(2026, 6, 24).atTime(23, 0).atZone(java.time.ZoneId.systemDefault()), HouseLook.SUMMER) }
+    BoxWithConstraints(Modifier.fillMaxWidth().height(tall.dp).clip(Corners.Large).testTag("move-in").semantics { contentDescription = "$name, in your house" }) {
+      val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat(); val px = LocalDensity.current.density
+      // The street scene leaves room for a status bar above and buttons below; a card needs neither.
+      val plan = remember(rooms, w, h, px) { housePlan(rooms, w, h + (128 - 24) * px, px, head = -78 * px) }
+      fun lit() = lamp(part(t.value, Hung, 1f))
+      HouseScenery(plan, night, { 8f }, { null }) { plan.rooms.map { r -> if (r.id == roomId) RoomLight(r, Welcome, lit()) else RoomLight(r, Color(0xFF8794C8), 0.22f) } }
+      Canvas(Modifier.fillMaxSize()) {
         val u = density
-        // The street scene leaves room for a status bar above and buttons below; a card needs neither.
-        val plan = housePlan(rooms, size.width, size.height + (128 - 24) * u, u, head = -78 * u)
         val here = plan.room(roomId) ?: return@Canvas
-        val light = lamp(part(t.value, Hung, 1f))
-        drawHouse(plan, plan.rooms.map { r -> if (r.id == roomId) RoomLight(r, Welcome, light) else RoomLight(r, Color(0xFF8794C8), 0.22f) })
+        val light = lit()
         plan.rooms.forEach { if (it.id != roomId) tvSet(it.tv, Color(0xFF8794C8), 0.12f) }
         val shape = Path().apply {
             if (here.attic) { moveTo(plan.atticTop.x, plan.atticTop.y); lineTo(plan.atticRight.x, plan.atticRight.y); lineTo(plan.atticLeft.x, plan.atticLeft.y); close() }
@@ -117,6 +123,7 @@ internal fun MoveInScene(rooms: List<Pair<String, String>>, roomId: String, fres
         // Lamplight spills out of the finished room.
         if (light > 0f) drawCircle(Brush.radialGradient(listOf(Welcome.copy(alpha = 0.1f * light), Color.Transparent), here.tv.center, size.width * 0.6f), size.width * 0.6f, here.tv.center)
     }
+  }
 }
 
 /** The part of the room that isn't there yet: a dark gap with a chalk outline, and dust along the course being laid. */

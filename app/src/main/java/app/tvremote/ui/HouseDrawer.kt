@@ -482,19 +482,19 @@ internal fun BoxScope.HouseRooms(
         val level by animateFloatAsState(if (!g.lit()) 0f else if (g?.playing?.paused == true) 0.55f else 1f, tween(420), label = "lit")
         Triple(r, { color }, { level })
     }
-    Box(Modifier.matchParentSize().graphicsLayer().drawBehind { drawSurroundings(plan, moment, time.floatValue) })
-    Box(Modifier.matchParentSize().graphicsLayer().drawBehind {
-        drawHouse(plan, lights.map { (r, c, l) ->
-            val on = if (r.id == picked) power() else 0f
-            when {
-                on <= 0f -> RoomLight(r, c(), l())
-                play -> RoomLight(r, glow ?: Palette.Accent, maxOf(l() * (1f - on), on))
-                off -> RoomLight(r, c(), l() * (1f - on))
-                else -> RoomLight(r, c(), l())
+    Box(Modifier.matchParentSize()) {
+        HouseScenery(plan, moment, { time.floatValue }, { null }) {
+            lights.map { (r, c, l) ->
+                val on = if (r.id == picked) power() else 0f
+                when {
+                    on <= 0f -> RoomLight(r, c(), l())
+                    play -> RoomLight(r, glow ?: Palette.Accent, maxOf(l() * (1f - on), on))
+                    off -> RoomLight(r, c(), l() * (1f - on))
+                    else -> RoomLight(r, c(), l())
+                }
             }
-        }, moment)
-    })
-    Box(Modifier.matchParentSize().graphicsLayer().drawBehind { drawDecorations(plan, moment, time.floatValue, null) })
+        }
+    }
     val d = LocalDensity.current
     val small = remember(d) { Density(d.density, d.fontScale.coerceIn(0.9f, 1.15f)) }
     CompositionLocalProvider(LocalDensity provides small) {
@@ -502,7 +502,7 @@ internal fun BoxScope.HouseRooms(
             val g = glances[r.id]
             val mine = r.id == picked
             val switching = mine && power() > 0f
-            Box(Modifier.at(r.tv).clip(RoundedCornerShape(3.dp)).background(Color(0xFF05060B)).padding(1.dp).clip(RoundedCornerShape(2.dp))) {
+            Box(Modifier.at(r.tv).clip(RoundedCornerShape(3.dp)).background(Color(0xFF05060B)).padding(1.dp).clip(RoundedCornerShape(2.dp)).glass()) {
                 if (!switching) TvFace(g)
                 // There from the start, so the picture has loaded by the time it's asked for.
                 if (mine && (play || switching)) Box(Modifier.matchParentSize().graphicsLayer {

@@ -1,133 +1,145 @@
 package app.tvremote.ui
 
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** The light in one room: its color, and how bright (0 is dark). */
 internal class RoomLight(val room: PlacedRoom, val color: Color, val level: Float)
 
-private val Wall = Color(0xFF363C63)
-private val Trim = Color(0xFF525A8C)
-private val Inside = Color(0xFF1B1F33)
-private val Floorboards = Color(0xFF2C2F4A)
-private val Wood = Color(0xFF343A5C)
-private val Cloth = Color(0xFF424A73)
-private val Edge = Color(0xFF8A93C9)
-private val Leaf = Color(0xFF2F6B62)
-
-/** Stars, as parts of the width and of the sky. */
-private val Stars = listOf(0.10f to 0.36f, 0.22f to 0.20f, 0.15f to 0.09f, 0.62f to 0.25f, 0.92f to 0.06f, 0.90f to 0.46f, 0.06f to 0.58f, 0.29f to 0.42f, 0.94f to 0.24f, 0.67f to 0.34f)
-
-/** The rooms' walls by daylight, one after another. By night they're all [Inside]. */
-private val DayWalls = intArrayOf(0x46618a, 0x486878, 0x5d5584, 0x4a5a87)
-
-/** The house's colors in one light: by day its own paint, by night the blue of the moon. */
-private class Paints(val m: HouseMoment?) {
-    val day = m?.day ?: 0f
-    val dark = 1f - day
-    fun of(day: Int, night: Color): Color = if (m == null) night else Color(0xFF000000.toInt() or m.tone(day, night.toArgb() and 0xFFFFFF))
-}
-
-/** The street on a plain night, for a picture of the house that keeps no clock (see [MoveIn]). */
-private fun DrawScope.drawNightStreet(plan: HousePlan) {
-    val w = size.width
-    val g = plan.ground
-    // Drawn past the edges, for the moment the camera is still moving.
-    drawRect(Brush.verticalGradient(listOf(Color(0xFF0A0E22), Color(0xFF2A3157)), startY = 0f, endY = g), Offset(-w, -size.height), Size(w * 3, size.height + g))
-    Stars.forEachIndexed { i, (x, y) -> drawCircle(Color.White.copy(alpha = 0.7f), (if (i % 3 == 0) 1.5f else 0.9f).dp.toPx(), Offset(w * x, g * y * 0.72f)) }
-    val moon = Offset(w * 0.86f, plan.ridge.y + 4.dp.toPx())
-    val disc = Path().apply { addOval(Rect(moon, 19.dp.toPx())) }
-    val shade = Path().apply { addOval(Rect(moon + Offset(8.dp.toPx(), -6.dp.toPx()), 17.dp.toPx())) }
-    drawPath(Path.combine(androidx.compose.ui.graphics.PathOperation.Difference, disc, shade), Color(0xFFF3EFDC))
-    val hills = Path().apply {
-        moveTo(-w, g); lineTo(-w, g - 60.dp.toPx())
-        quadraticTo(0f, g - 110.dp.toPx(), w * 0.4f, g - 56.dp.toPx())
-        quadraticTo(w * 0.9f, g - 92.dp.toPx(), w * 2, g - 60.dp.toPx())
-        lineTo(w * 2, g); close()
-    }
-    drawPath(hills, Color(0xFF171C38))
-    drawRect(Color(0xFF0D1020), Offset(-w, g), Size(w * 3, size.height * 2))
-    drawLine(Color(0xFF39426F), Offset(-w, g), Offset(w * 2, g), 2.dp.toPx())
-}
-
 /**
- * The house with its rooms cut open. With a moment, it stands in that light and only the house is
- * drawn (its surroundings are [drawSurroundings]); without one it's night, sky and street included.
+ * The house where it stands: the scene behind it, its rooms in their [lights], and the decorations.
+ * Each is its own layer, so the house itself is drawn again only when its lights change. For the
+ * moment it takes to paint a house that hasn't been shown yet, there's a plain one.
  */
-internal fun DrawScope.drawHouse(plan: HousePlan, lights: List<RoomLight>, m: HouseMoment? = null) {
-    val p = Paints(m)
-    val snow = m?.snow == true
-    if (m == null) drawNightStreet(plan)
-    val walls = plan.walls
-    // Chimney, then the shell: walls and roof in one color, a lighter line along the slopes.
-    val cx = walls.center.x + walls.width * 0.27f
-    val cy = plan.ridge.y + (walls.top - plan.ridge.y) * 0.22f
-    drawRect(p.of(0x96604f, Color(0xFF1D2140)), Offset(cx, cy), Size(24.dp.toPx(), walls.top - cy))
-    if (m != null) drawRect(p.of(0x7b4c40, Color(0xFF181B36)), Offset(cx, cy), Size(8.dp.toPx(), walls.top - cy))
-    drawRoundRect(p.of(0xb9806b, Color(0xFF2B3159)), Offset(cx - 4.dp.toPx(), cy - 4.dp.toPx()), Size(32.dp.toPx(), 8.dp.toPx()), CornerRadius(2.dp.toPx()))
-    if (snow) drawRoundRect(p.of(0xffffff, SnowNight), Offset(cx - 5.dp.toPx(), cy - 10.dp.toPx()), Size(34.dp.toPx(), 7.dp.toPx()), CornerRadius(3.5.dp.toPx()))
-    val wall = p.of(0xece3d2, Wall)
+@Composable
+internal fun HouseScenery(plan: HousePlan, moment: HouseMoment, time: () -> Float, lawn: DrawScope.() -> Lawn?, lights: () -> List<RoomLight>) {
+    val paints = rememberHousePaints(plan, moment)
+    val shown = remember { Animatable(if (paints != null) 1f else 0f) }
+    LaunchedEffect(paints != null) { if (paints != null) shown.animateTo(1f, tween(260)) else shown.snapTo(0f) }
+    if (shown.value < 1f || paints == null) Box(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawSketch(plan, moment); drawLights(plan, lights(), moment) })
+    if (paints != null) Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }) {
+        Box(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawSurroundings(paints, moment, time()) })
+        Box(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawHouse(paints, lights(), moment) })
+        Box(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawDecorations(paints, moment, time(), lawn()) })
+    }
+}
+
+/** The paintings for a house in this look, or null until they're done. A new look replaces the last one when it's ready. */
+@Composable
+internal fun rememberHousePaints(plan: HousePlan, moment: HouseMoment): HousePaints? {
+    val u = LocalDensity.current.density
+    val last = remember { arrayOf<HousePaints?>(null) }
+    var paints by remember(plan, moment.look, moment.season, u) { mutableStateOf(HouseStudio.ready(plan, moment, u) ?: if (HouseStudio.atOnce) HouseStudio.paint(plan, moment, u) else null) }
+    LaunchedEffect(plan, moment.look, moment.season, u) {
+        if (paints != null) return@LaunchedEffect
+        delay(40) // a drawer finds its size in its first frames
+        paints = withContext(Dispatchers.Default) { HouseStudio.paint(plan, moment, u) }
+    }
+    paints?.let { last[0] = it }
+    return paints ?: last[0]?.takeIf { it.u == u && it.shows(plan) }
+}
+
+/** The house with its rooms cut open, in the light of the moment. */
+internal fun DrawScope.drawHouse(p: HousePaints, lights: List<RoomLight>, m: HouseMoment) {
+    onStage(p, m, -1f) { pen.c.drawRect(-20f, l.ridge - 18, size.width / p.u + 20, l.g + 62, light.home) }
+    drawLights(p.lines.plan, lights, m)
+}
+
+/** A house in a few flat shapes, in the same place and the same light. */
+private fun DrawScope.drawSketch(plan: HousePlan, m: HouseMoment) {
+    fun of(day: Int, night: Int) = Color(argb(m.tone(day, night)))
+    val sky = m.sky(); val w = size.width; val u = density; val walls = plan.walls
+    drawRect(Brush.verticalGradient(sky.map { Color(argb(it)) }, 0f, plan.ground), Offset(-w, -plan.ground), androidx.compose.ui.geometry.Size(w * 3, plan.ground * 2))
+    val ground = when (m.season) { Season.WINTER -> of(0xe8effb, 0x66749f); Season.FALL -> of(0x9a8c4c, 0x2c3245); else -> of(0x67a94f, 0x1f3a40) }
+    drawRect(ground, Offset(-w, plan.ground), androidx.compose.ui.geometry.Size(w * 3, size.height * 2))
+    val wall = of(0xe6dac4, 0x53597f)
     drawRect(wall, walls.topLeft, walls.size)
-    val eave = 8.dp.toPx()
-    drawPath(Path().apply { moveTo(plan.ridge.x, plan.ridge.y); lineTo(walls.right, walls.top + 1f); lineTo(walls.left, walls.top + 1f); close() }, wall)
-    drawPath(
-        Path().apply { moveTo(walls.left - eave, walls.top + 5.dp.toPx()); lineTo(plan.ridge.x, plan.ridge.y); lineTo(walls.right + eave, walls.top + 5.dp.toPx()) },
-        p.of(0xb4553e, Trim), style = Stroke(10.dp.toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round),
-    )
-    if (snow) drawRoofSnow(plan, eave, p)
-
-    val attic = atticPath(plan)
-    if (plan.rooms.none { it.attic }) {
-        // Nobody up there: a dark loft with a small window.
-        drawPath(attic, p.of(0x4a5a87, Color(0xFF14172A)))
-        val c = Offset(plan.atticTop.x, plan.atticTop.y + (plan.atticLeft.y - plan.atticTop.y) * 0.62f)
-        drawCircle(p.of(0x9cc7e6, Color(0xFF2C3560)), 15.dp.toPx(), c)
-        drawLine(wall, c - Offset(15.dp.toPx(), 0f), c + Offset(15.dp.toPx(), 0f), 2.dp.toPx())
-        drawLine(wall, c - Offset(0f, 15.dp.toPx()), c + Offset(0f, 15.dp.toPx()), 2.dp.toPx())
-    }
-    // One tree, in the first room with space for it.
-    val tree = if (m?.look == HouseLook.CHRISTMAS) plan.rooms.firstOrNull { lampSpot(it, density) != null } else null
-    lights.forEachIndexed { i, l ->
-        val path = if (l.room.attic) attic else Path().apply { addRect(l.room.room) }
-        clipPath(path) { drawRoom(l, p, DayWalls[i % DayWalls.size], tree === l.room) }
-    }
+    drawPath(Path().apply { moveTo(plan.ridge.x, plan.ridge.y); lineTo(walls.right, walls.top + 1); lineTo(walls.left, walls.top + 1); close() }, wall)
+    drawPath(Path().apply { moveTo(walls.left - 8 * u, walls.top + 5 * u); lineTo(plan.ridge.x, plan.ridge.y); lineTo(walls.right + 8 * u, walls.top + 5 * u) }, if (m.snow) of(0xf4f7ff, 0x8390c0) else of(0x9c4a38, 0x453a5a), style = Stroke(10 * u))
+    val room = of(0x56698a, 0x242a48)
+    drawPath(atticPath(plan), room)
+    plan.rooms.forEach { if (!it.attic) drawRect(room, it.room.topLeft, it.room.size) }
 }
 
-private fun atticPath(plan: HousePlan) = Path().apply {
-    moveTo(plan.atticTop.x, plan.atticTop.y); lineTo(plan.atticRight.x, plan.atticRight.y); lineTo(plan.atticLeft.x, plan.atticLeft.y); close()
-}
+private fun atticPath(plan: HousePlan) = Path().apply { moveTo(plan.atticTop.x, plan.atticTop.y); lineTo(plan.atticRight.x, plan.atticRight.y); lineTo(plan.atticLeft.x, plan.atticLeft.y); close() }
 
-private val SnowNight = Color(0xFF93A1D3)
-
-/** Snow along the slopes, and icicles under them. */
-private fun DrawScope.drawRoofSnow(plan: HousePlan, eave: Float, p: Paints) {
-    val u = 1.dp.toPx()
-    val top = plan.ridge
-    val foot = plan.walls.top + 5 * u
-    val out = plan.walls.right + eave - top.x
-    drawPath(
-        Path().apply { moveTo(top.x - out + u, foot - 7 * u); lineTo(top.x, top.y - 6 * u); lineTo(top.x + out - u, foot - 7 * u) },
-        p.of(0xffffff, SnowNight), style = Stroke(7 * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-    val ice = p.of(0xe5f3ff, Color(0xFFAEBBE8)).copy(alpha = 0.85f)
-    repeat(10) { i ->
-        val t = (i + 0.5f) / 10
-        val x = top.x + (if (i % 2 == 0) -out else out) * t
-        val y = top.y + (foot - top.y) * t
-        drawPath(Path().apply { moveTo(x - 2.5f * u, y + 5 * u); lineTo(x + 2.5f * u, y + 5 * u); lineTo(x, y + (12 + (i * 5) % 7) * u); close() }, ice)
+/** What falls into the rooms: sun from outside, the TVs' light, and the dark. */
+private fun DrawScope.drawLights(plan: HousePlan, lights: List<RoomLight>, m: HouseMoment) {
+    val c = drawContext.canvas.nativeCanvas
+    val pen = Pen(c); val u = density
+    val round = Paint(Paint.ANTI_ALIAS_FLAG)
+    c.save(); c.scale(u, u)
+    for (l in lights) {
+        val r = l.room.room.let { android.graphics.RectF(it.left / u, it.top / u, it.right / u, it.bottom / u) }
+        val tv = l.room.tv.let { android.graphics.RectF(it.left / u, it.top / u, it.right / u, it.bottom / u) }
+        val v = l.color.toArgb() and 0xffffff
+        c.save()
+        if (l.room.attic) c.clipPath(android.graphics.Path().apply { moveTo(plan.atticTop.x / u, plan.atticTop.y / u); lineTo(plan.atticRight.x / u, plan.atticRight.y / u); lineTo(plan.atticLeft.x / u, plan.atticLeft.y / u); close() }) else c.clipRect(r)
+        if (m.sunUp && m.day > 0.25f) {
+            // Two panes of sun on the wall, from the sun's side.
+            val e = if (m.morning) 1f else -1f; val from = if (m.morning) r.left else r.right; val w = r.width(); val a = 0.16f * m.day + 0.2f * m.warm; val sun = mix(0xfff0c8, 0xff9d58, m.warm)
+            val s = pen.ramp(from, r.top, from + e * w * 0.8f, r.bottom, floatArrayOf(0f, 1f), argb(sun, a * 1.25f), argb(sun, a * 0.4f))
+            for (q in floatArrayOf(0.1f, 0.29f)) pen.path(android.graphics.Path().apply { moveTo(from + e * w * q, r.top); lineTo(from + e * w * (q + 0.16f), r.top); lineTo(from + e * w * (q + 0.5f), r.bottom); lineTo(from + e * w * (q + 0.34f), r.bottom); close() }, s)
+        }
+        // A lit room keeps its colors; a dark one waits for its TV.
+        pen.rect(r.left, r.top, r.width(), r.height(), 0x070a1e, between(between(0.42f, 0.16f, m.day), 0.1f, l.level))
+        // The TV colors a dark room, and barely shows on a sunny wall.
+        val level = l.level * between(1f, 0.5f, m.day)
+        if (level > 0f) {
+            val x = tv.centerX(); val y = tv.centerY()
+            for ((size, tone, a) in listOf(Triple(1.7f, v, 0.8f), Triple(1.05f, mix(v, Snow, 0.3f), 0.45f))) {
+                val far = tv.width() * size
+                round.shader = RadialGradient(x, y, far, intArrayOf(argb(tone, a * level), argb(tone, a * level * 0.36f), argb(tone, a * level * 0.09f), argb(tone, 0f)), floatArrayOf(0f, 0.33f, 0.62f, 1f), Shader.TileMode.CLAMP)
+                round.blendMode(); c.drawCircle(x, y, far, round)
+            }
+            // and shines on the floor in front of it
+            val floor = r.bottom; val s = pen.ramp(0f, floor - 14, 0f, floor, floatArrayOf(0f, 1f), argb(v, 0.08f * level), argb(v, 0.4f * level)); val w = tv.width()
+            if (floor - tv.bottom > 10) pen.path(android.graphics.Path().apply { moveTo(tv.left + 6, floor - 12); lineTo(tv.right - 6, floor - 12); lineTo(tv.right + w * 0.25f, floor); lineTo(tv.left - w * 0.25f, floor); close() }, s)
+        }
+        // A little shade behind the words, whatever the hour.
+        val words = l.room.label
+        if (!l.room.attic) pen.contact(words.left / u + 26, words.top / u + 12, minOf(110f, r.width() * 0.8f), 44f, 0.5f, 0x080b20)
+        c.restore()
     }
+    c.restore()
+}
+/** Light adds up. */
+private fun Paint.blendMode() { xfermode = LightAdds }
+private val LightAdds = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.ADD)
+
+/** The shine on a TV's glass. */
+internal fun Modifier.glass(): Modifier = drawWithCache {
+    val shine = Brush.linearGradient(0f to Color(0x20CFDCFF), 0.5f to Color(0x08CFDCFF), 0.52f to Color(0x00CFDCFF), start = Offset.Zero, end = Offset(size.width * 0.6f, size.height))
+    onDrawWithContent { drawContent(); drawRect(shine) }
 }
 
 /** Where a room's floor lamp stands, if it has space for one: under the roof, or beside a small TV, it doesn't. */
@@ -136,118 +148,6 @@ internal fun lampSpot(r: PlacedRoom, dp: Float): Offset? {
     if (r.attic || room.height < 96 * dp) return null
     val side = minOf(r.tv.left - room.left, room.right - r.tv.right) - r.tv.width * 0.08f
     return if (side - 18 * dp > 48 * dp) Offset(room.right - 52 * dp, room.bottom - 7 * dp) else null
-}
-
-/** One room, already clipped to its walls: the TV's light on the wall, the furniture against it, and the dark. */
-private fun DrawScope.drawRoom(l: RoomLight, p: Paints, paint: Int, tree: Boolean) {
-    val r = l.room.room
-    val tv = l.room.tv
-    drawRect(p.of(paint, Inside), r.topLeft, r.size)
-    val m = p.m
-    if (m != null && m.sunUp && m.day > 0.25f) {
-        // Daylight falls in from the sun's side.
-        val from = if (m.morning) r.left else r.right
-        val way = if (m.morning) r.width else -r.width
-        drawPath(
-            Path().apply { moveTo(from, r.top); lineTo(from + way * 0.34f, r.top); lineTo(from + way * 0.8f, r.bottom); lineTo(from + way * 0.25f, r.bottom); close() },
-            Color(0xFF000000.toInt() or mix(0xfff6d8, 0xffb070, m.warm)).copy(alpha = 0.13f * m.day + 0.12f * m.warm),
-        )
-    }
-    // A lit TV colors a dark room, and barely shows on a sunny wall.
-    val level = l.level * (1f - 0.5f * p.day)
-    if (level > 0f) {
-        val radius = tv.width * 1.55f
-        drawCircle(
-            Brush.radialGradient(
-                0f to l.color.copy(alpha = 0.78f * level), 0.45f to l.color.copy(alpha = 0.36f * level), 1f to l.color.copy(alpha = 0f),
-                center = tv.center, radius = radius,
-            ),
-            radius, tv.center,
-        )
-    }
-    val u = 1.dp.toPx()
-    val floor = r.bottom - 7 * u
-    val wood = p.of(0x7d5338, Wood)
-    drawRect(p.of(0xa8764e, Floorboards), Offset(r.left, floor), Size(r.width, 7 * u))
-    val stand = floor - tv.bottom
-    // Beside its words (many floors), the TV hangs on the wall.
-    val hung = !l.room.attic && r.height < 80 * u
-    if (stand > 8 * u && !hung) {
-        // What the TV stands on.
-        val sw = tv.width * 1.16f
-        val top = tv.bottom + 3 * u
-        drawRect(wood, Offset(tv.center.x - 5 * u, tv.bottom), Size(10 * u, 4 * u))
-        drawRoundRect(wood, Offset(tv.center.x - sw / 2, top), Size(sw, 5 * u), CornerRadius(2 * u))
-        if (floor - top > 9 * u) for (x in listOf(-1, 1)) drawLine(wood, Offset(tv.center.x + x * (sw / 2 - 8 * u), top), Offset(tv.center.x + x * (sw / 2 - 8 * u), floor), 3 * u)
-    }
-    // Room for furniture beside the TV's stand, on the left and on the right.
-    val side = minOf(tv.left - r.left, r.right - tv.right) - tv.width * 0.08f
-    val low = !l.room.attic && r.height < 96 * u
-    if (!low) {
-        val inset = if (l.room.attic) side * 0.42f else 12 * u
-        val room = side - inset - 6 * u
-        if (room > 22 * u) {
-            furniture(l.room.furniture, r.left + inset, floor, room.coerceAtMost(64 * u), u, p)
-            plant(r.right - inset - 12 * u, floor, u, p)
-            lampSpot(l.room, u)?.let { if (tree) christmasTree(it.x, floor, u, p) else lamp(it.x, floor, u, p) }
-        }
-    }
-    if (l.level > 0f) drawRect(l.color.copy(alpha = 0.16f * level), r.topLeft, r.size)
-    if (l.level < 1f) drawRect(Color(0xFF0B0F24).copy(alpha = (0.1f + 0.34f * p.dark) * (1f - l.level)), r.topLeft, r.size)
-}
-
-private fun DrawScope.furniture(kind: Furniture, x: Float, floor: Float, w: Float, u: Float, p: Paints) {
-    val wood = p.of(0x7d5338, Wood); val cloth = p.of(0xc06a4e, Cloth); val edge = p.of(0xe59a7e, Edge)
-    when (kind) {
-        Furniture.SOFA -> {
-            drawRoundRect(cloth, Offset(x, floor - 34 * u), Size(16 * u, 34 * u), CornerRadius(8 * u))
-            drawRoundRect(cloth, Offset(x, floor - 19 * u), Size(minOf(w, 48 * u), 19 * u), CornerRadius(5 * u))
-            drawLine(edge.copy(alpha = 0.7f), Offset(x + 6 * u, floor - 34 * u), Offset(x + 12 * u, floor - 34 * u), 1.5f * u, StrokeCap.Round)
-        }
-        Furniture.BED -> {
-            drawRoundRect(wood, Offset(x - 3 * u, floor - 36 * u), Size(6 * u, 36 * u), CornerRadius(3 * u))
-            drawRoundRect(cloth, Offset(x, floor - 18 * u), Size(minOf(w, 60 * u), 18 * u), CornerRadius(4 * u))
-            drawRoundRect(p.of(0xf3e6d6, Color(0xFF7B82AD)), Offset(x + 4 * u, floor - 24 * u), Size(15 * u, 8 * u), CornerRadius(4 * u))
-        }
-        Furniture.DESK -> {
-            val dw = minOf(w, 46 * u)
-            drawRect(wood, Offset(x, floor - 28 * u), Size(dw, 4 * u))
-            for (e in listOf(4 * u, dw - 4 * u)) drawLine(wood, Offset(x + e, floor - 26 * u), Offset(x + e, floor), 3 * u)
-            drawLine(edge.copy(alpha = 0.7f), Offset(x + 10 * u, floor - 28 * u), Offset(x + 15 * u, floor - 42 * u), 2 * u)
-            drawCircle(p.of(0xf1e2bd, Color(0xFFC3C9EA)), 4 * u, Offset(x + 16 * u, floor - 43 * u))
-        }
-    }
-}
-
-/** At Christmas, where the lamp was. Its lights twinkle in [drawDecorations]. */
-private fun DrawScope.christmasTree(x: Float, floor: Float, u: Float, p: Paints) {
-    drawRect(p.of(0x7a4c31, Color(0xFF3B3346)), Offset(x - 3 * u, floor - 13 * u), Size(6 * u, 13 * u))
-    for (i in 0 until 3) drawPath(
-        Path().apply { moveTo(x, floor + (-88 + i * 18) * u); lineTo(x - (13 + i * 6) * u, floor + (-52 + i * 20) * u); lineTo(x + (13 + i * 6) * u, floor + (-52 + i * 20) * u); close() },
-        when (i) { 0 -> p.of(0x3f9155, Color(0xFF2B6B56)); 1 -> p.of(0x35814a, Color(0xFF25604D)); else -> p.of(0x2c7040, Color(0xFF205444)) },
-    )
-}
-
-private fun DrawScope.lamp(x: Float, floor: Float, u: Float, p: Paints) {
-    drawLine(p.of(0x6f6a62, Color(0xFF3A566A)), Offset(x, floor), Offset(x, floor - 56 * u), 2.5f * u)
-    drawPath(
-        Path().apply { moveTo(x - 7 * u, floor - 70 * u); lineTo(x + 7 * u, floor - 70 * u); lineTo(x + 12 * u, floor - 53 * u); lineTo(x - 12 * u, floor - 53 * u); close() },
-        p.of(0xf1e2bd, Color(0xFFB9C4DA)),
-    )
-}
-
-private fun DrawScope.plant(x: Float, floor: Float, u: Float, p: Paints) {
-    drawPath(Path().apply { moveTo(x - 8 * u, floor - 13 * u); lineTo(x + 8 * u, floor - 13 * u); lineTo(x + 6 * u, floor); lineTo(x - 6 * u, floor); close() }, p.of(0xd8895c, Color(0xFF375469)))
-    fun leaf(dx: Float, h: Float, bend: Float) = drawPath(
-        Path().apply {
-            moveTo(x, floor - 12 * u)
-            quadraticTo(x + dx * 0.2f - bend, floor - h * 0.7f, x + dx, floor - h)
-            quadraticTo(x + dx * 0.9f + bend, floor - h * 0.55f, x, floor - 12 * u)
-            close()
-        },
-        p.of(0x57a35c, Leaf),
-    )
-    leaf(-11 * u, 34 * u, 4 * u); leaf(1 * u, 41 * u, 5 * u); leaf(11 * u, 32 * u, 4 * u)
 }
 
 /** A bright line around the room under your finger. */
@@ -262,20 +162,24 @@ internal fun DrawScope.drawRoomEdge(plan: HousePlan, r: PlacedRoom, color: Color
     )
 }
 
-/** Another of your houses, down the street, in the same light. */
-internal fun DrawScope.drawLittleHouse(lit: Boolean, m: HouseMoment? = null) {
-    val p = Paints(m)
-    val w = size.width; val h = size.height
-    val window = if (lit) Color(0xFFFFD98A) else p.of(0x6d87a8, Color(0xFF151930))
-    drawPath(Path().apply { moveTo(w * 0.14f, h); lineTo(w * 0.14f, h * 0.44f); lineTo(w * 0.5f, h * 0.1f); lineTo(w * 0.86f, h * 0.44f); lineTo(w * 0.86f, h); close() }, p.of(0xd9cfbf, Color(0xFF2B3258)))
-    drawPath(
-        Path().apply { moveTo(w * 0.04f, h * 0.5f); lineTo(w * 0.5f, h * 0.07f); lineTo(w * 0.96f, h * 0.5f) },
-        p.of(0xb4553e, Trim), style = Stroke(3.dp.toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round),
-    )
-    if (m?.snow == true) drawPath(
-        Path().apply { moveTo(w * 0.07f, h * 0.43f); lineTo(w * 0.5f, h * 0.03f); lineTo(w * 0.93f, h * 0.43f) },
-        p.of(0xffffff, SnowNight), style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-    drawRect(p.of(0x6d5548, Color(0xFF151930)), Offset(w * 0.41f, h * 0.62f), Size(w * 0.18f, h * 0.38f))
-    for (x in listOf(0.22f, 0.66f)) drawRect(window, Offset(w * x, h * 0.56f), Size(w * 0.13f, h * 0.15f))
+/** Another of your houses, down the street, in the same light. Drawn 46 by 44. */
+internal fun DrawScope.drawLittleHouse(lit: Boolean, m: HouseMoment) {
+    val c = drawContext.canvas.nativeCanvas
+    val pen = Pen(c)
+    fun t(v: Int) = m.tone(v, mix(0, v, 0.42f).let { mix(it, 0x2b3c80, 0.25f) })
+    c.save(); c.scale(size.width / 48, size.height / 48)
+    pen.contact(24f, 47f, 28f, 5f, 0.45f)
+    val wall = t(0xeadfcb); pen.box(33f, 3f, 5f, 14f, t(0x96604f)); pen.poly(wall, 6f, 47f, 6f, 21f, 24f, 5f, 42f, 21f, 42f, 47f)
+    for (i in 0 until 9) pen.rect(6f, 21f + i * 3, 36f, 0.5f, darker(wall), 0.35f)
+    val roof = t(0xa34a38); fun slope(v: Int, w: Float, up: Float) = pen.seg(v, w, 1.5f, 24 - up, 24f, 4 - up, 46.5f, 24 - up)
+    slope(darker(roof, 0.3f), 4f, 0f); slope(roof, 2.6f, 1f)
+    if (m.snow) { slope(t(0xc3d2ee), 3.8f, 2.4f); slope(t(Snow), 2.4f, 3f); pen.line(t(Snow), 2.4f, 33.5f, 2.4f, 37.5f, 2.4f) }
+    val glass = if (lit) 0xffd98a else t(0x6d87a8); val frame = t(0xfff7e8)
+    pen.box(19.5f, 30f, 9f, 17f, t(0x7a4a38), 1f); pen.flat(26.5f, 39f, 0.7f, t(0xf0c25a))
+    for (x in floatArrayOf(9.5f, 31.5f)) {
+        if (lit) pen.glow(x + 3.5f, 31f, 14f, 0xffc45a, 0.5f)
+        pen.rect(x - 0.8f, 26.2f, 8.6f, 9.6f, frame); pen.rect(x, 27f, 7f, 8f, glass); pen.line(frame, 0.7f, x + 3.5f, 27f, x + 3.5f, 35f); pen.line(frame, 0.7f, x, 31f, x + 7, 31f)
+    }
+    pen.flat(24f, 16f, 3f, glass)
+    c.restore()
 }

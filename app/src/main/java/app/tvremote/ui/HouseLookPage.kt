@@ -2,6 +2,7 @@ package app.tvremote.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -88,18 +88,16 @@ private fun birthdayWords(d: MonthDay) = "${d.month.getDisplayName(TextStyle.FUL
 private fun LookPreview(hub: DeviceHub, moment: HouseMoment) {
     val rooms = remember { hub.roomsIn(hub.houseOf(hub.activeTvId.value)) }
     val time = rememberHouseTime()
-    Box(
-        Modifier.fillMaxWidth().height(380.dp).clip(Corners.Large).testTag("look-preview").semantics { contentDescription = "Your house, ${moment.look.label}" },
-    ) {
-        // The whole house in a shorter picture: drawn smaller, and with less sky since no words hang in it.
-        val d = LocalDensity.current
-        CompositionLocalProvider(LocalDensity provides Density(d.density * 0.72f, d.fontScale)) { Box(Modifier.fillMaxSize().graphicsLayer().drawBehind {
-            val plan = housePlan(rooms, size.width, size.height, density, head = -58 * density)
-            drawSurroundings(plan, moment, time.floatValue)
-            drawHouse(plan, plan.rooms.map { RoomLight(it, Color(0xFF8794C8), 0f) }, moment)
-            plan.rooms.forEach { drawRect(Color(0xFF0C0D15), it.tv.topLeft, it.tv.size) }
-            drawDecorations(plan, moment, time.floatValue, Lawn(20f, size.width / density - 20))
-        }) }
+    // The whole house in a shorter picture: drawn smaller, and with less sky since no words hang in it.
+    val d = LocalDensity.current
+    Box(Modifier.fillMaxWidth().height(380.dp).clip(Corners.Large).testTag("look-preview").semantics { contentDescription = "Your house, ${moment.look.label}" }) {
+        CompositionLocalProvider(LocalDensity provides Density(d.density * 0.72f, d.fontScale)) { BoxWithConstraints(Modifier.fillMaxSize()) {
+            val u = LocalDensity.current.density
+            val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
+            val plan = remember(rooms, w, h, u) { housePlan(rooms, w, h, u, head = -58 * u) }
+            HouseScenery(plan, moment, { time.floatValue }, { Lawn(20f, size.width / density - 20) }) { plan.rooms.map { RoomLight(it, Color(0xFF8794C8), 0f) } }
+            Box(Modifier.fillMaxSize().drawBehind { plan.rooms.forEach { drawRect(Color(0xFF0C0D15), it.tv.topLeft, it.tv.size) } })
+        } }
     }
 }
 

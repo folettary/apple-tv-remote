@@ -84,6 +84,9 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -472,6 +475,7 @@ internal fun BoxScope.RoomHouse(house: HouseView, port: PadPort, head: Dp, foot:
         size = Size(it.size.width.toFloat(), it.size.height.toFloat())
     })
     Leaving(house.asking) { p -> MoveChoicesDialog(hub, p, onDismiss = { house.giveUp() }) { house.go(it) } }
+    if (plan != null) WarmHouse(hub, plan, changes)
     if (!seen || plan == null) return
 
     // Asked once as the house comes into view, and now and then while you look at it.
@@ -547,6 +551,24 @@ internal fun rememberHouseMoment(birthday: java.time.MonthDay?, held: HouseLook?
     return remember(now, birthday, held) { HouseMoment(now, held ?: houseLook(now.toLocalDate(), birthday)) }
 }
 
+/** Paints the house while you're still on the remote, so it's there the moment you pull it down. */
+@Composable
+private fun WarmHouse(hub: DeviceHub, plan: HousePlan, changes: Int) {
+    val u = LocalDensity.current.density
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(plan, changes, u) {
+        if (HouseStudio.atOnce || context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice) return@LaunchedEffect
+        // Again when the app comes back: its paintings may have been let go of (see TvRemoteApp).
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            delay(1_500)
+            val now = HouseClock.now()
+            val m = HouseMoment(now, HouseLook.byId(hub.prefs.houseLook) ?: houseLook(now.toLocalDate(), hub.prefs.birthday))
+            withContext(Dispatchers.Default) { HouseStudio.paint(plan, m, u) }
+        }
+    }
+}
+
 /** Seconds going by, for what moves around the house; standing still when the phone's animations are off. */
 @Composable
 internal fun rememberHouseTime(): androidx.compose.runtime.FloatState {
@@ -555,14 +577,40 @@ internal fun rememberHouseTime(): androidx.compose.runtime.FloatState {
     LaunchedEffect(moving) {
         if (!moving) return@LaunchedEffect
         var first = 0L
-        // No faster than 60 a second, on any screen: nothing here is that quick.
+        val pace = HousePace()
         while (true) androidx.compose.animation.core.withInfiniteAnimationFrameNanos { t ->
             if (first == 0L) first = t - 8_000_000_000L
-            val s = (t - first) / 1e9f
-            if (s - time.floatValue > 0.015f) time.floatValue = s
+            if (pace.moves(t)) time.floatValue = (t - first) / 1e9f
         }
     }
     return time
+}
+
+/**
+ * When the house takes its next step: no faster than 60 a second on any screen, since nothing here
+ * is that quick, and an even 30 on a phone that can't keep that up, which looks better than a
+ * number that jumps around.
+ */
+internal class HousePace {
+    var slow = false
+        private set
+    private var last = 0L
+    private var stepped = 0L
+    private var frames = 0
+    private var late = 0
+    fun moves(t: Long): Boolean {
+        val gap = t - last
+        // A second's worth at a time; a pause (the app was away) says nothing.
+        if (last != 0L && !slow && gap < 200_000_000L) {
+            frames++
+            if (gap > 21_000_000L) late++
+            if (frames == 60) { slow = late > 24; frames = 0; late = 0 }
+        }
+        last = t
+        if (t - stepped < if (slow) 30_000_000L else 15_000_000L) return false
+        stepped = t
+        return true
+    }
 }
 
 /** What's drawn at the house's own size, and brought closer or farther by the camera. */
@@ -595,22 +643,16 @@ private fun World(house: HouseView, plan: HousePlan, moment: HouseMoment, away: 
             translationY = c.center.y - c.tv.center.y * c.scale
         },
     ) {
-        // Each its own layer: the house itself is drawn again only when its lights change.
         val time = rememberHouseTime()
-        Box(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawSurroundings(plan, moment, time.floatValue) })
-        Box(Modifier.fillMaxSize().graphicsLayer().drawBehind { drawHouse(plan, states.map { (r, c, l) -> RoomLight(r, c(), l()) }, moment) })
-        Box(Modifier.fillMaxSize().graphicsLayer().drawBehind {
-            // Between the buttons and the next house, or on to the edge when there's none.
-            val to = if (house.neighbors) house.lawnEnd / density - 6 else size.width / density - 14
-            drawDecorations(plan, moment, time.floatValue, Lawn(132f, to))
-        })
+        // Between the buttons and the next house, or on to the edge when there's none.
+        HouseScenery(plan, moment, { time.floatValue }, { Lawn(132f, if (house.neighbors) house.lawnEnd / density - 6 else size.width / density - 14) }) { states.map { (r, c, l) -> RoomLight(r, c(), l()) } }
         CompositionLocalProvider(LocalDensity provides small) {
             for (r in plan.rooms) {
                 val g = if (away) null else house.glance(r.id)
                 val hot by animateFloatAsState(if (over == r.id && (lifted == null || lifted != r.id)) 1f else 0f, tween(160), label = "hot")
                 val setUp = remember(r.id) { hub.devicesIn(r.id).isNotEmpty() }
                 val words = if (away) "" else glanceWords(g, setUp)
-                Box(Modifier.at(r.tv).clip(RoundedCornerShape(3.dp)).background(Color(0xFF05060B)).padding(1.dp).clip(RoundedCornerShape(2.dp))) {
+                Box(Modifier.at(r.tv).clip(RoundedCornerShape(3.dp)).background(Color(0xFF05060B)).padding(1.dp).clip(RoundedCornerShape(2.dp)).glass()) {
                     TvFace(if (away || lifted == r.id) RoomGlance(on = false) else g)
                 }
                 // Close up, the TV fills the view; its words come in as the room does.
