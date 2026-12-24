@@ -188,7 +188,7 @@ internal fun rememberSpineArt(showId: String, count: Int, wides: suspend () -> L
     return art
 }
 
-private suspend fun bitmapOf(context: Context, url: String, w: Int, h: Int, keep: Boolean = false): Bitmap? {
+internal suspend fun bitmapOf(context: Context, url: String, w: Int, h: Int, keep: Boolean = false): Bitmap? {
     val request = ImageRequest.Builder(context).data(url).size(w, h).scale(Scale.FILL).precision(Precision.INEXACT).allowHardware(false)
         .apply { if (!keep) memoryCachePolicy(CachePolicy.DISABLED) }.build()
     return ((context.imageLoader.execute(request) as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap

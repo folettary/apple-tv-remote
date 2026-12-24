@@ -285,16 +285,23 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     val coreDone = dataDone && infoDone && castAnswer != null
     var imagesDone by remember(ref.id) { mutableStateOf(false) }
     var badStills by remember(ref.id) { mutableStateOf(emptySet<String>()) }
+    // The page's wide picture, chosen once so it isn't the poster over again (WidePick.kt). Known: at once.
+    var wide by remember(ref.id) { mutableStateOf(hub.knownWide(ref.id, posterUrl, info?.wide)) }
+    var wideDone by remember(ref.id) { mutableStateOf(wide != null) }
     LaunchedEffect(ref.id, coreDone) {
         if (!coreDone || imagesDone) return@LaunchedEffect
-        val failed = Prefetch.warm(context, listOf(posterUrl, info?.wide) + cast.take(6).map { it.photo } + listOf(hero?.still))
+        // Meanwhile the rest is on its way too, TMDB's first wide picture included: it's nearly always the one.
+        val early = launch { Prefetch.warm(context, listOf(posterUrl, wide ?: info?.wide) + cast.take(6).map { it.photo } + listOf(hero?.still)) }
+        if (!wideDone) { wide = bigPictureFor(context, hub, ref.id, posterUrl, info?.wide); wideDone = true }
+        early.join()
+        val failed = Prefetch.warm(context, listOf(posterUrl, wide) + cast.take(6).map { it.photo } + listOf(hero?.still))
         badStills = failed
         imagesDone = true
     }
     val reveal = rememberReveal(ref.id, ready = coreDone && imagesDone, instant = dataDone, stage = Triple(dataDone, infoDone, castAnswer != null))
     val open = reveal.open
-    // Behind Play when there's no episode's own picture: the title's wide one, or else its poster.
-    val picture = if (!infoDone) null else info?.wide?.takeIf { it !in badStills } ?: posterUrl
+    // Behind Play when there's no episode's own picture: the title's wide one ([bigPictureFor]), or else its poster.
+    val picture = if (!wideDone) null else wide?.takeIf { it !in badStills } ?: posterUrl
 
     // The picture across the season spines, on its way before you scroll down to them.
     val seasonCount = remember(eps) { eps?.distinctBy { it.season }?.size ?: 0 }
