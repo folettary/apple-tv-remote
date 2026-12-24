@@ -97,13 +97,7 @@ fun SearchAssistSheet(hub: DeviceHub, modifier: Modifier = Modifier) {
             }
 
             if (s.stage == Stage.RESULT) {
-                AppButton(
-                    onClick = { hub.assistPlayResult() },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Palette.Text, contentColor = Palette.Background),
-                ) {
-                    Icon(AppIcons.PlayArrow, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Press Play", fontWeight = FontWeight.SemiBold)
-                }
+                PlayButton("Press Play", Modifier.fillMaxWidth(), rememberPosterLight(androidx.compose.runtime.remember(s.text) { hub.launchPoster(s.text) })) { hub.assistPlayResult() }
                 AppButton("Wrong title? Back to results", style = ButtonStyle.Secondary, small = true, onClick = { hub.assistBackToResults() })
             } else if (s.stage == Stage.WRONG) {
                 AppButton(onClick = { hub.assistBackToResults() }, Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Palette.Text, contentColor = Palette.Background)) { Text("Back to results", fontWeight = FontWeight.SemiBold) }

@@ -318,7 +318,7 @@ private fun Wheel(picks: List<TonightPick>, leaving: Boolean, onGone: () -> Unit
                 val live = won != null && !leaving
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     // Closed first, so anything Play has to ask is asked over the app.
-                    AppButton("Play", Modifier.weight(1f), icon = AppIcons.PlayArrow, enabled = live) { Tonight.close(); p.play() }
+                    PlayButton("Play", Modifier.weight(1f), rememberPosterLight(p.poster), enabled = live) { Tonight.close(); p.play() }
                     AppButton("Spin again", Modifier.weight(1f), style = ButtonStyle.Secondary, enabled = live) { again() }
                 }
                 AppButton("See the page", Modifier.padding(top = 10.dp), style = ButtonStyle.Quiet, small = true, enabled = live) { Tonight.close(); p.open() }

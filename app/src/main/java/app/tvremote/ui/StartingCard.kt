@@ -161,6 +161,10 @@ private fun statusText(l: app.tvremote.devices.Launches.Launch?, a: SearchAssist
 private fun Actions(hub: DeviceHub, l: app.tvremote.devices.Launches.Launch?, a: SearchAssist?, onPad: Boolean, mainOnly: Boolean = false) {
     @Composable fun main(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
         AppButton(label, style = ButtonStyle.Primary, small = !onPad || mainOnly, pill = true, enabled = enabled, icon = icon, onClick = onClick)
+    @Composable fun press(onClick: () -> Unit) {
+        val title = l?.title ?: a?.text
+        PlayButton("Press Play", light = rememberPosterLight(l?.poster ?: remember(title) { title?.let { hub.launchPoster(it) } }), small = !onPad || mainOnly, pill = true, onClick = onClick)
+    }
     // The quick remote keeps only the main button; Open again and Search stay on the full remote.
     @Composable fun second(label: String, icon: ImageVector? = null, onClick: () -> Unit) {
         if (!mainOnly) AppButton(label, style = ButtonStyle.Secondary, small = !onPad, pill = true, icon = icon, onClick = onClick)
@@ -168,7 +172,7 @@ private fun Actions(hub: DeviceHub, l: app.tvremote.devices.Launches.Launch?, a:
     when {
         a != null -> when {
             a.stage == SearchAssist.Stage.RESULT -> {
-                main("Press Play", AppIcons.PlayArrow) { Haptics.click(); hub.assistPlayResult() }
+                press { Haptics.click(); hub.assistPlayResult() }
                 second("Wrong title? Back") { hub.assistBackToResults() }
             }
             a.stage == SearchAssist.Stage.WRONG -> main("Back to results", AppIcons.ArrowBack) { hub.assistBackToResults() }
@@ -181,7 +185,7 @@ private fun Actions(hub: DeviceHub, l: app.tvremote.devices.Launches.Launch?, a:
         // Always shown, the quick remote too: it's the only way to stop the countdown.
         l.stage == Stage.AUTO_PLAY -> AppButton("Don't press Play", style = ButtonStyle.Secondary, small = !onPad || mainOnly, pill = true, icon = AppIcons.Close) { hub.launches.cancelAuto() }
         l.stage == Stage.TITLE_PAGE -> {
-            main("Press Play", AppIcons.PlayArrow) { Haptics.click(); hub.launches.pressPlay() }
+            press { Haptics.click(); hub.launches.pressPlay() }
             if (l.canOpenAgain) second("Open again") { hub.launches.openAgain() }
             if (l.canSearch) second("Search in ${l.service}") { hub.launches.startSearch() }
         }

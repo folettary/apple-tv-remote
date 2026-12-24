@@ -117,9 +117,9 @@ internal fun BoxScope.PadShuffle(hub: DeviceHub, r: Shuffle.Run) {
         },
         label = "nextRandom",
     ) { w ->
-        if (w) AppButton(
+        if (w) PlayButton(
             when (r.doing) { Doing.ASIDE -> "Back to ${r.mix.name}"; Doing.KEPT -> "Back to random"; else -> "Next random" },
-            Modifier.fillMaxWidth().testTag("next-random"), icon = AppIcons.Shuffle,
+            Modifier.fillMaxWidth().testTag("next-random"), rememberPosterLight(r.show.poster), icon = AppIcons.Shuffle,
         ) { hub.shuffle.next() }
         else RoundNext(r) { hub.shuffle.next() }
     }
@@ -212,7 +212,7 @@ private fun StillThere(hub: DeviceHub, r: Shuffle.Run) {
         r.offAt?.let { "The TV turns off in ${((it - now + 59_999) / 60_000).coerceAtLeast(1)} min" } ?: "Keep going whenever you like.",
     ) {
         AppButton("Turn off now", Modifier.weight(1f), style = ButtonStyle.Secondary, small = true) { hub.shuffle.turnOff() }
-        AppButton("Keep going", Modifier.weight(1f).testTag("keep-going"), small = true) { hub.shuffle.next() }
+        PlayButton("Keep going", Modifier.weight(1f).testTag("keep-going"), rememberPosterLight(r.show.poster), small = true) { hub.shuffle.next() }
     }
 }
 

@@ -20,8 +20,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * The page's accent color. The app's blue everywhere, except on a title page, which takes the
- * main color of its poster (see [rememberShowAccent]) for its glow, progress bar, counts and the
- * light across Play. Device-agnostic: it only colors the page.
+ * main color of its poster (see [rememberShowAccent]) for its glow, progress bar and counts
+ * (Play takes its light, [LocalPlayLight]). Device-agnostic: it only colors the page.
  */
 val LocalAccent = compositionLocalOf { Palette.Accent }
 

@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import app.tvremote.core.search.WatchOption
 import app.tvremote.devices.DeviceHub
 import app.tvremote.devices.EpisodeItem
@@ -200,11 +201,11 @@ internal fun EpisodeRow(
                 )
                 // Closed: a small picture that plays it. Open, the big one below does.
                 if (best != null) {
-                    if (art == null) PlayDot(42.dp, best.included, Modifier.playDim(), play)
+                    if (art == null) PlayDot(42.dp, best.included, light, Modifier.playDim(), play)
                     else androidx.compose.animation.AnimatedVisibility(
                         !expanded, enter = fadeIn(tween(240, delayMillis = 80)) + expandHorizontally(tween(300, easing = Motion.Glide)),
                         exit = fadeOut(tween(120)) + shrinkHorizontally(tween(300, easing = Motion.Glide)),
-                    ) { EpisodeThumb(art, if (bigText) 88.dp else 112.dp, dim = watched == true, onBroken = { broken = true }, onPlay = play) }
+                    ) { EpisodeThumb(art, light, if (bigText) 88.dp else 112.dp, dim = watched == true, onBroken = { broken = true }, onPlay = play) }
                 }
             }
         }
@@ -277,18 +278,16 @@ private fun EpisodeNumber(ep: EpisodeItem, watched: Boolean?, upNext: Boolean, l
     }
 }
 
+/** Play where there's no picture: a lamp, or gray for a paid way. */
 @Composable
-private fun PlayDot(size: Dp, included: Boolean, modifier: Modifier = Modifier, onPlay: () -> Unit) {
-    val p = rememberPress()
-    Box(
-        modifier.press(p).size(size).clip(CircleShape).background(if (included) Palette.Text else Palette.SurfaceHighest).pressClick(p, onClick = onPlay),
-        contentAlignment = Alignment.Center,
-    ) { Icon(AppIcons.PlayArrow, "Play", Modifier.size(size * 0.5f), tint = if (included) Palette.Background else Palette.Text) }
+private fun PlayDot(size: Dp, included: Boolean, light: Color, modifier: Modifier = Modifier, onPlay: () -> Unit) {
+    if (included) PlayLamp(light, size, "Play", modifier, onClick = onPlay)
+    else AppIconButton(AppIcons.PlayArrow, "Play", modifier, size = size, iconSize = size * 0.5f, background = Palette.SurfaceHighest, onClick = onPlay)
 }
 
 /** The small picture at the end of a closed row. Tapping it plays the episode. */
 @Composable
-private fun EpisodeThumb(url: String, width: Dp, dim: Boolean, onBroken: () -> Unit, onPlay: () -> Unit) {
+private fun EpisodeThumb(url: String, light: Color, width: Dp, dim: Boolean, onBroken: () -> Unit, onPlay: () -> Unit) {
     val p = rememberPress()
     val shade by animateFloatAsState(if (dim) 0.5f else 0f, tween(420), label = "dim")
     Box(
@@ -298,7 +297,7 @@ private fun EpisodeThumb(url: String, width: Dp, dim: Boolean, onBroken: () -> U
         FadeImage(url.replace("/t/p/w780/", "/t/p/w300/"), null, Modifier.fillMaxSize()) { SideEffect(onBroken) }
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = shade) }.border(1.dp, Color.White.copy(alpha = 0.12f), Corners.Control))
         Box(Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
-            Icon(AppIcons.PlayArrow, "Play", Modifier.size(16.dp), tint = Palette.Text)
+            Icon(AppIcons.PlayArrow, "Play", Modifier.size(16.dp), tint = litLine(light))
         }
     }
 }
@@ -318,9 +317,7 @@ private fun EpisodePicture(url: String, light: Color, glow: Boolean, plays: Bool
     ) {
         FadeImage(url, null, Modifier.fillMaxSize()) { SideEffect(onBroken) }
         Box(Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.14f), Corners.Card))
-        if (plays) Box(Modifier.playDim().size(54.dp).clip(CircleShape).background(Palette.Text), contentAlignment = Alignment.Center) {
-            Icon(AppIcons.PlayArrow, "Play", Modifier.size(26.dp), tint = Palette.Background)
-        }
+        if (plays) LampMark(light, 54.dp, 0.dp, modifier = Modifier.playDim().zIndex(2f).semantics { contentDescription = "Play" })
     }
 }
 

@@ -202,17 +202,19 @@ internal fun MixPage(hub: DeviceHub, from: Mix?) {
         val many = if (total > 0) " ${"%,d".format(shownTotal)} episodes" else ""
         Row(Modifier.fillMaxWidth().background(Palette.Surface).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!on) AppButton("Save", Modifier.testTag("mix-save"), style = ButtonStyle.Secondary, enabled = picked.isNotEmpty()) { hub.shuffle.save(result()); MixMaker.close() }
-            AppButton(
-                when { picked.isEmpty() -> "Pick some shows"; on -> "Done"; !counting && total == 0 -> "Nothing to shuffle here"; else -> "Shuffle$many" },
-                Modifier.weight(1f).testTag("mix-go"), icon = if (on || picked.isEmpty()) null else AppIcons.Shuffle,
-                enabled = picked.isNotEmpty() && (on || counting || total > 0),
-            ) {
+            fun go() {
                 val m = result()
                 hub.shuffle.save(m)
                 if (on) hub.shuffle.adopt(m)
                 MixMaker.close()
                 if (!on) Guard.play(hub, "Shuffle ${m.name}", m.shows.map { it.poster }) { hub.shuffle.start(m) }
             }
+            val room = Modifier.weight(1f).testTag("mix-go")
+            // Lit once there's something to shuffle.
+            if (on || picked.isEmpty() || (!counting && total == 0)) AppButton(
+                when { picked.isEmpty() -> "Pick some shows"; on -> "Done"; else -> "Nothing to shuffle here" }, room, enabled = on && picked.isNotEmpty(),
+            ) { go() }
+            else PlayButton("Shuffle$many", room, rememberPosterLight(picked.first().poster), icon = AppIcons.Shuffle) { go() }
         }
     }
     Leaving(deleting) {
@@ -373,9 +375,8 @@ private fun MixTile(hub: DeviceHub, m: Mix, onEdit: () -> Unit, onPlay: () -> Un
             Spacer(Modifier.width(4.dp))
             AppIconButton(AppIcons.Edit, "Change ${m.name}", size = 28.dp, iconSize = 13.dp, tint = Palette.TextDim, onClick = onEdit)
             Spacer(Modifier.width(6.dp))
-            Box(Modifier.playDim().alpha(if (racing) 0.5f else 1f).size(34.dp).clip(CircleShape).background(Palette.Text), contentAlignment = Alignment.Center) {
-                Icon(AppIcons.Shuffle, null, Modifier.size(16.dp), tint = Palette.Background)
-            }
+            // In the light of the show it landed on, or its first one's.
+            LampMark(rememberPosterLight((landed?.show ?: m.shows.firstOrNull())?.poster), 34.dp, 0.dp, icon = AppIcons.Shuffle, modifier = Modifier.playDim().alpha(if (racing) 0.5f else 1f))
         }
     }
 }

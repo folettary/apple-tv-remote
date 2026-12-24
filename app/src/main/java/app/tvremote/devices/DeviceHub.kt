@@ -830,7 +830,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         houseCheckedAt = System.currentTimeMillis()
         val houses = prefs.houses
         val print = HomeNetwork.currentFingerprint(app)
-        if (print == null) { _hereHouse.value = null; _playReady.value = false; return@withLock null }
+        if (print == null) return@withLock setHere(null, false)
         val known = houses.firstOrNull { print in it.networks }?.id
         val current = houseOf(_activeTvId.value)
         val order = houses.sortedBy { when (it.id) { known -> 0; current -> 1; else -> 2 } }
@@ -843,12 +843,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 if (h.id == found) h.copy(networks = (h.networks + print).toList().takeLast(5).toSet()) else h.copy(networks = h.networks - print)
             }
         }
-        _playReady.value = found != null
-        (found ?: known).also { _hereHouse.value = it }
+        setHere(found ?: known, found != null)
     }
 
-    /** For layout tests: as if the phone were at [house], its devices answering or not. */
-    internal fun pretendAt(house: String?, ready: Boolean?) { _hereHouse.value = house; _playReady.value = ready; houseCheckedAt = System.currentTimeMillis() + 3_600_000 }
+    private var pretending = false
+
+    /** What a check found, unless a test said where the phone is: a check already on its way then doesn't undo that. */
+    @Synchronized private fun setHere(house: String?, ready: Boolean?): String? {
+        if (!pretending) { _hereHouse.value = house; _playReady.value = ready }
+        return _hereHouse.value
+    }
+
+    /** For tests: as if the phone were at [house], its devices answering or not, from now on. */
+    @Synchronized internal fun pretendAt(house: String?, ready: Boolean?) { pretending = true; _hereHouse.value = house; _playReady.value = ready; houseCheckedAt = System.currentTimeMillis() + 3_600_000 }
 
     /** Re-checks [playReady] in the background, at most every few seconds. */
     fun refreshHouse(force: Boolean = false) {

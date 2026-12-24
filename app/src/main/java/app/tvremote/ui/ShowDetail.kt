@@ -47,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.togetherWith
@@ -309,15 +308,15 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
 
     // Pull down, or Try again on an error: check again now.
     fun retry() { if (!refreshing) { refreshing = true; error = null; refreshTick++ } }
-    // The page takes its poster's color (glow, progress, counts, the light across Play).
+    // The page takes its poster's color (glow, progress, counts).
     val accent by androidx.compose.animation.animateColorAsState(rememberShowAccent(posterUrl), androidx.compose.animation.core.tween(500), label = "showAccent")
-    // The light down the episode list, the same as this poster's lights in My List.
+    // The light down the episode list and in the Play buttons, the same as this poster's lights in My List.
     val light by androidx.compose.animation.animateColorAsState(rememberPosterLight(posterUrl), androidx.compose.animation.core.tween(500), label = "episodeLight")
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // The top bar that frosts in once the header has scrolled away (see CollapsedTitleBar).
     val topFrost = rememberFrost()
     val motionOn = rememberMotionOn()
-    androidx.compose.runtime.CompositionLocalProvider(LocalAccent provides accent) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalAccent provides accent, LocalPlayLight provides light) {
     Box(Modifier.fillMaxSize()) {
     PullRefresh(refreshing, { retry() }, Modifier.fillMaxSize().frostSource(topFrost).background(Palette.Background)) {
     LazyColumn(Modifier.fillMaxSize().testTag(if (open) "reveal:open" else "reveal:hold"), state = listState, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -646,15 +645,16 @@ private fun asShow(ref: TitleRef, show: Show?): Show =
         ?: Show(id = ref.id, title = ref.title, imdbId = ref.imdbId, showType = if (ref.isSeries) "series" else "movie", releaseYear = ref.year)
             .let { it }
 
+/** Dark either way, so Play is the one lit thing on the page. */
 @Composable
 fun SaveButton(saved: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.tactile(RoundedCornerShape(50), onClick = onClick).background(if (saved) Palette.SurfaceHigh else Palette.Text).padding(horizontal = 14.dp, vertical = 8.dp),
+        Modifier.tactile(RoundedCornerShape(50), onClick = onClick).background(if (saved) Palette.SurfaceHigh else Palette.SurfaceHighest).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SaveIcon(saved, tint = if (saved) Palette.Text else Palette.Background, size = 18.dp)
+        SaveIcon(saved, tint = Palette.Text, size = 18.dp)
         Spacer(Modifier.width(6.dp))
-        Text(if (saved) "In My List" else "My List", color = if (saved) Palette.Text else Palette.Background, style = MaterialTheme.typography.labelLarge)
+        Text(if (saved) "In My List" else "My List", color = Palette.Text, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -755,7 +755,7 @@ internal fun PlayChoiceDialog(ep: EpisodeItem, onDismiss: () -> Unit, onPick: (W
         onDismissRequest = onDismiss,
         title = { Text("Watch ${ep.code} on") },
         text = { Text("Your YouTube TV recording, or ${name(if (a.serviceId == "youtubetv") b else a)}.", color = Palette.TextDim) },
-        confirmButton = { AppButton(name(a)) { onPick(a) } },
+        confirmButton = { PlayButton(name(a), Modifier.fillMaxWidth()) { onPick(a) } },
         dismissButton = { AppButton(name(b), style = ButtonStyle.Secondary) { onPick(b) } },
     )
 }
@@ -770,42 +770,22 @@ fun Badge(text: String) {
     )
 }
 
-/** Wide white play button with the service icon: the obvious thing to tap. */
+/** The wide Play button: the app's logo, and at its end the lamp whose light falls across it ([LampMark]). Paid ways are gray. */
 @Composable
 fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
     val p = rememberPress()
-    // Pressing Play sends a band of light across the button as it hands off to the TV.
-    val sweep = remember { androidx.compose.animation.core.Animatable(1f) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val motionOn = rememberMotionOn()
-    val accent = LocalAccent.current
+    val flood = rememberFlood()
+    val mine = opt.included
     Row(
         // At least 52dp, taller when large text wraps "Play on Paramount+" to a second line.
-        Modifier.playDim().press(p).fillMaxWidth().heightIn(min = 52.dp).clip(Corners.Card)
-            .background(if (opt.included) Palette.Text else Palette.SurfaceHighest)
-            .drawWithContent {
-                drawContent()
-                val v = sweep.value
-                if (v < 1f) {
-                    val band = size.width * 0.45f
-                    val x = -band + (size.width + band * 2f) * v
-                    drawRect(
-                        androidx.compose.ui.graphics.Brush.horizontalGradient(
-                            listOf(androidx.compose.ui.graphics.Color.Transparent, accent.copy(alpha = 0.35f), androidx.compose.ui.graphics.Color.Transparent),
-                            startX = x - band, endX = x + band,
-                        ),
-                    )
-                }
-            }
-            .pressClick(p) {
-                if (motionOn) scope.launch { sweep.snapTo(0f); sweep.animateTo(1f, androidx.compose.animation.core.tween(520, easing = Motion.Glide)) }
-                onClick()
-            }.padding(horizontal = 10.dp, vertical = 6.dp),
+        Modifier.playDim().press(p).fillMaxWidth().heightIn(min = 52.dp)
+            .then(if (mine) Modifier.lampFace(Corners.Card) else Modifier.clip(Corners.Card).background(Palette.SurfaceHighest))
+            .pressClick(p) { if (mine) flood.go(); onClick() }.padding(start = 10.dp, end = if (mine) 8.dp else 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ServiceBadge(opt, 32)
         Spacer(Modifier.width(10.dp))
-        val fg = if (opt.included) Palette.Background else Palette.Text
+        val fg = if (mine) lampInk(flood) else Palette.Text
         Column(Modifier.weight(1f)) {
             // Paying says so on the button: "Buy on Prime Video" with its price, never "Play on".
             val verb = when (opt.kind) { "buy" -> "Buy"; "rent" -> "Rent"; else -> "Play" }
@@ -813,9 +793,10 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
             // None of your apps has it (SpongeBob's newest season, only to buy): the button says so,
             // in its second line, kept tight (14sp) so the pill stays 52dp like a one-line one.
             val sub = if (opt.kind == "buy" || opt.kind == "rent") listOfNotNull("Not on your apps", opt.price?.let(::priceText)).joinToString(" · ") else opt.label
-            if ((!opt.included || opt.viaHulu || opt.channel != null) && sub != null) Text(sub, color = fg.copy(alpha = 0.65f), fontSize = 12.sp, lineHeight = 14.sp)
+            if ((!mine || opt.viaHulu || opt.channel != null) && sub != null) Text(sub, color = fg.copy(alpha = 0.7f), fontSize = 12.sp, lineHeight = 14.sp)
         }
-        Icon(AppIcons.PlayArrow, null, tint = fg)
+        Spacer(Modifier.width(8.dp))
+        if (mine) LampMark(LocalPlayLight.current, 38.dp, 400.dp, flood) else Icon(AppIcons.PlayArrow, null, tint = fg)
     }
 }
 
@@ -977,7 +958,7 @@ private fun YttvAction(hub: DeviceHub, ref: TitleRef, next: EpisodeItem?, tvDay:
         started = true
     }
     when {
-        recorded && started -> AppButton("Play", m.playDim(), small = true, icon = AppIcons.PlayArrow) {
+        recorded && started -> PlayButton("Play", m.playDim(), small = true) {
             val yttv = hub.library.yttvOption()
             Guard.play(hub, "Play ${ref.title}", ref.poster) {
                 if (next != null) hub.library.play(ref.id, ref.title, next, yttv) else hub.watch(yttv, ref.title, series = ref.isSeries)
