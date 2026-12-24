@@ -122,7 +122,7 @@ internal fun sharedSpots(poster: Gray, wide: Gray): Int {
 
 internal const val SameArt = 5
 
-/** Too dark or too empty to be a page's big picture (a skyline at night), judged above where the words go. */
+/** Too dark, too white or too empty to be a page's big picture (a skyline at night, a drawing on blank paper), judged above where the words go. */
 internal fun dull(wide: Gray): Boolean {
     val g = wide.at(96, 54)
     var light = 0f; var change = 0f
@@ -131,7 +131,7 @@ internal fun dull(wide: Gray): Boolean {
         light += g.v[i]
         change += (abs(g.v[i + 1] - g.v[i]) + abs(g.v[i + 96] - g.v[i])) / 2
     }
-    return light / (32 * 95) < 34f || change / (32 * 95) < 7f
+    return light / (32 * 95) !in 34f..190f || change / (32 * 95) < 7f
 }
 
 private val sizeInUrl = Regex("/t/p/w\\d+/")

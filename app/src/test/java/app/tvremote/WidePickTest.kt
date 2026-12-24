@@ -41,6 +41,7 @@ class WidePickTest {
     @Test fun emptyOrDarkIsDull() {
         assertTrue(dull(Gray(300, 169, FloatArray(300 * 169) { 120f })))
         assertTrue(dull(scene(300, 169, 3, light = 0.15f)))
+        assertTrue("a drawing on blank paper", dull(scene(300, 169, 3).let { Gray(it.w, it.h, FloatArray(it.v.size) { n -> 205f + it.v[n] / 6 }) }))
         assertTrue(!dull(scene(300, 169, 3)))
     }
 

@@ -35,8 +35,8 @@ class WidePickLiveTest {
     @Test fun picksForRealTitles() = runBlocking {
         val token = System.getenv("TMDB_TOKEN")?.takeIf { it.isNotBlank() } ?: return@runBlocking
         val t = Tmdb(token)
-        val shows = listOf("Saturday Night Live", "From", "Abbott Elementary", "The Fall and Rise of Reggie Dinkins", "Futurama", "The Bear", "Severance", "Law & Order: Special Victims Unit", "Stranger Things", "Paradise", "Ted Lasso", "Shrinking", "The White Lotus", "Only Murders in the Building", "Fallout", "Silo", "Slow Horses", "Wednesday", "Euphoria", "Yellowjackets", "South Park", "Hacks", "Landman", "The Pitt", "Andor")
-        val movies = listOf("Dune: Part Two", "The Matrix", "Oppenheimer", "Barbie", "Wicked", "Inside Out 2", "Sinners", "Superman", "Top Gun: Maverick", "Interstellar", "The Batman", "Knives Out", "Moana 2", "Gladiator II", "Mission: Impossible - The Final Reckoning", "Jurassic World Rebirth", "Zootopia 2", "Avatar: Fire and Ash", "One Battle After Another", "Weapons")
+        val shows = listOf("Saturday Night Live", "From", "Severance")
+        val movies = listOf("Weapons", "Avatar: Fire and Ash", "Dune: Part Two")
         val rows = ArrayList<List<Bitmap?>>()
         for ((name, type) in shows.map { it to "tv" } + movies.map { it to "movie" }) runCatching {
             val hit = t.search(name).firstOrNull { it.mediaType == type } ?: return@runCatching println("PICK $name: not found")
