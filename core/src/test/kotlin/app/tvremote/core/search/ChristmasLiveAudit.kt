@@ -18,9 +18,8 @@ class ChristmasLiveAudit {
             out.appendLine("== $n (${s.episodes.size})")
             for (e in s.episodes) {
                 val d = e.airDate?.takeIf { it.isNotBlank() }?.let(LocalDate::parse)
-                val yes = Christmas.isIt(e.name.orEmpty(), e.overview, d)
-                val near = d != null && (d.monthValue == 12 || d.monthValue == 11 && d.dayOfMonth > 23)
-                if (yes || near) out.appendLine("${if (yes) "YES" else " no"} S${e.season}E${e.number} $d ${e.name} | ${e.overview?.replace('\n', ' ')?.take(260)}")
+                val yes = Christmas.isIt(n, e.name.orEmpty(), e.overview, d)
+                    if (yes) out.appendLine("YES S${e.season}E${e.number} $d ${e.name} | ${e.overview?.replace('\n', ' ')?.take(260)}")
             }
         }
         File("build/christmas-audit.txt").apply { parentFile.mkdirs() }.writeText(out.toString())

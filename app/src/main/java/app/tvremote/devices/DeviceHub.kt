@@ -3609,6 +3609,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return freshTitleInfo(showId)
     }
 
+    /** Whether a show is animated (TMDB's genre); null when that can't be found out now. */
+    suspend fun isCartoon(showId: String, imdbId: String?): Boolean? {
+        cartoons[showId]?.let { return it }
+        val t = tmdb ?: return null
+        val id = runCatching { tmdbSeriesId(showId, imdbId) }.getOrNull() ?: return null
+        return tmdbCall { t.details(id) }?.isCartoon?.also { cartoons[showId] = it }
+    }
+    internal val cartoons = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
     private suspend fun freshTitleInfo(showId: String): app.tvremote.core.search.Show? {
         val t = tmdb ?: return null
         val item = tmdbCall { t.details(showId) } ?: return null

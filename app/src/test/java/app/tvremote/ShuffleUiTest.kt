@@ -14,6 +14,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.core.search.Services
@@ -134,6 +136,25 @@ class ShuffleUiTest {
         if (scale == 1f) compose.onNodeWithText("Not on this TV").assertExists()
         compose.onNodeWithTag("mix-new").assertExists()
         if (scale > 1f) hub.shuffle.delete(mix.id).also { compose.waitForIdle(); shot("mix-none"); compose.onNodeWithText("Random episodes of the shows you pick").assertExists() }
+    }
+
+    @Test fun aChristmasMix() {
+        val hub = ApplicationProvider.getApplicationContext<TvRemoteApp>().hub
+        val disney = option.copy(viaHulu = false, url = "https://www.disneyplus.com/play/1", serviceId = "disney")
+        mix.shows.forEachIndexed { i, s -> hub.library.pretendEpisodes(s.id, s.title, (1..20).map { n -> ep.copy(season = 1, number = n, title = if (n <= i) "Christmas $n" else "Other $n", airDate = java.time.LocalDate.of(2020, 1, 1), options = listOf(disney)) }) }
+        val c = Shuffle.Mix("mix:christmas", "Christmas cartoons", mix.shows, theme = Shuffle.CHRISTMAS, from = mix.id)
+        hub.shuffle.save(mix); hub.shuffle.save(c)
+        compose.setContent { TvRemoteTheme { Column(Modifier.background(Palette.Background)) { Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) { MixRow(hub) }; MixPage(hub, c) } } }
+        compose.waitUntil(10_000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); compose.onAllNodesWithText("Shuffle 6 episodes").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        shot("christmas-1")
+        compose.onNodeWithText("None to play").assertExists()
+        compose.onNodeWithText("1 episode").assertExists()
+        compose.onNodeWithTag("mix-choices").performScrollToNode(androidx.compose.ui.test.hasText("Christmas ones"))
+        compose.waitForIdle()
+        shot("christmas-2")
+        compose.onNodeWithText("All of them").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Shuffle 80 episodes").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test fun besidePlayAndTheSheet() {
