@@ -139,4 +139,12 @@ class EpisodeWatchTest {
         seen.zipWithNext().forEach { (a, b) -> assertNotEquals(a, b) }
         assertEquals("S9E9", ShufflePick.next(listOf(ShufflePick.Ep("S9E9", "Only")), listOf("S9E9"))!!.key)
     }
+
+    /** Next, pressed as soon as an episode starts: both begin near zero, so only time tells them apart. */
+    @Test fun nextPressedRightAfterAStart() {
+        val w = EpisodeWatch(100_000, EpisodeWatch.Look(100_000, "Netflix", positionMs = 2_000, durationMs = 1_300_000))
+        val stages = (1..20L).map { s -> w.see(EpisodeWatch.Look(100_000 + s * 1000, "Netflix", positionMs = s * 1000, durationMs = 1_300_000), 100_000 + s * 1000).stage }
+        assertEquals(EpisodeWatch.Stage.OPENING, stages.first(), "the link needs a moment to land")
+        assertEquals(EpisodeWatch.Stage.PLAYING, stages[9])
+    }
 }

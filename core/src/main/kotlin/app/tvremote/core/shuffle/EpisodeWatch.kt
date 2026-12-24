@@ -133,8 +133,8 @@ class EpisodeWatch(
         if (b.app != null && look.app != null && !b.app.equals(look.app, ignoreCase = true)) return false
         if (!sameName(b.name, look.name)) return false
         val was = b.positionMs; val at = look.positionMs
-        // Nothing to tell them apart by: give the link time to land.
-        if (was == null || at == null) return look.at - sentAt < BLIND_WAIT_MS
+        // Nothing to tell them apart by (or the old one had only just begun as well): give the link time to land.
+        if (was == null || at == null || was < SAME_PLACE_MS) return look.at - sentAt < BLIND_WAIT_MS
         val expected = was + if (b.paused) 0 else look.at - b.at
         return abs(at - expected) < SAME_PLACE_MS || abs(at - was) < SAME_PLACE_MS
     }
