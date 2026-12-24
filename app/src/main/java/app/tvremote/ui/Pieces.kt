@@ -292,20 +292,19 @@ fun StepBar(progress: Float, segments: Int, modifier: Modifier = Modifier) {
  * [GlideRow] the white is one highlight that slides from chip to chip.
  */
 @Composable
-fun AppChip(label: String, on: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, onClick: () -> Unit) {
+fun AppChip(label: String, on: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, icon: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     val bg by androidx.compose.animation.animateColorAsState(if (on) Palette.Text else Palette.SurfaceHigh, label = "chip")
     val fg by androidx.compose.animation.animateColorAsState(if (on) Palette.Background else Palette.Text, label = "chipText")
     val glide = LocalGlide.current
     val ground = if (glide != null) Modifier.glideItem(glide, label, on) else Modifier
-    Text(
-        label,
-        color = fg,
-        style = MaterialTheme.typography.labelLarge,
-        maxLines = 1,
-        modifier = modifier.then(ground).tactile(RoundedCornerShape(50)) { Haptics.tick(); onClick() }
-            .then(if (glide == null) Modifier.background(bg) else Modifier)
-            .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp),
-    )
+    val shape = modifier.then(ground).tactile(RoundedCornerShape(50)) { Haptics.tick(); onClick() }
+        .then(if (glide == null) Modifier.background(bg) else Modifier)
+        .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp)
+    if (icon == null) Text(label, color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = shape)
+    else Row(shape, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        icon()
+        Text(label, color = fg, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    }
 }
 
 /**

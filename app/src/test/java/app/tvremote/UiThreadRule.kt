@@ -21,9 +21,13 @@ import org.robolectric.Shadows.shadowOf
  * first and the queue after it, so a background thread still running from the last test can ask for a
  * frame in between and have its message thrown away. The next screen is then never laid out, and opening
  * it fails with a NullPointerException in ActivityController.windowFocusChanged.
+ *
+ * It's also an ordinary day in every test, whatever the date, so no holiday changes what's on
+ * Discover (or on the house). A test about one sets [app.tvremote.ui.HouseClock] itself.
  */
 class UiThreadRule : ExternalResource() {
     override fun before() {
+        app.tvremote.ui.HouseClock.now = { java.time.LocalDate.of(2026, 9, 15).atTime(13, 0).atZone(java.time.ZoneId.systemDefault()) }
         val main = AndroidUiDispatcher.Main[ContinuationInterceptor] as CoroutineDispatcher
         shadowOf(Looper.getMainLooper()).idle()
         for (flag in listOf("scheduledTrampolineDispatch", "scheduledFrameDispatch")) {
