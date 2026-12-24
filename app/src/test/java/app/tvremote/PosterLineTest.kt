@@ -46,7 +46,7 @@ class PosterLineTest {
         Services.all.firstOrNull { it.apiId == id }?.let { WatchOption(id, it.displayName, it, "", "subscription", null, included = true) }
     }
 
-    private class Case(val words: String, val short: String = words, val more: String? = null, val moreShort: String? = null, val inList: Boolean = false, val paid: Boolean = false, val apps: Int = 1, val gold: Boolean = false,
+    private class Case(val words: String, val short: String = words, val more: String? = null, val moreShort: String? = null, val inList: Boolean = false, val paid: Boolean = false, val apps: Int = 1, val gold: Boolean = false, val moreGold: Boolean = false,
         /** In Continue watching the ring takes 4dp on each side. */
         val ring: Boolean = false)
 
@@ -55,7 +55,8 @@ class PosterLineTest {
         Case("Jan 24", more = "32 days"), Case("Date TBA", more = "New show", moreShort = "New"),
         Case("10 episodes", "10 eps", "Tomorrow", "Thu"), Case("S12 premiere"), Case("Season 12", "S12", inList = true, apps = 3),
         Case("New show", "New", inList = true), Case("Movie", inList = true, paid = true, apps = 3), Case("2017–2022", "2017–22", inList = true, paid = true), Case("Movie", paid = true, apps = 0),
-        Case("Rent now", "Rent", gold = true), Case("Rent now", "Rent", gold = true, inList = true), Case("Rent or buy", "Rent", gold = true, apps = 0), Case("Adventure", inList = true), Case("Gabriel Iglesias"),
+        Case("Rent now", "Rent", gold = true), Case("Rent now", "Rent", gold = true, inList = true), Case("Rent or buy", "Rent", gold = true, apps = 0), Case("Adventure", inList = true),
+        Case("Jan 24", more = "Rent now", moreShort = "Rent", moreGold = true), Case("Jan 24", more = "Rent or buy", moreShort = "Rent", moreGold = true, apps = 0), Case("Rent now", "Rent", more = "Tue", gold = true), Case("Gabriel Iglesias"),
     )
 
     private fun render(scale: Float) {
@@ -67,7 +68,7 @@ class PosterLineTest {
                         cases.forEachIndexed { i, c ->
                             PosterLine(
                                 c.words, Modifier.width(if (c.ring) 83.dp else 91.dp).testTag("line-$i"), short = c.short, more = c.more, moreShort = c.moreShort, apps = apps.take(c.apps),
-                                gold = c.gold, inList = c.inList, paidKnown = c.paid, paid = if (c.paid) ({ PaidStamp(inFoot = true) }) else null,
+                                gold = c.gold, moreGold = c.moreGold, inList = c.inList, paidKnown = c.paid, paid = if (c.paid) ({ PaidStamp(inFoot = true) }) else null,
                             )
                         }
                     }
@@ -85,7 +86,7 @@ class PosterLineTest {
         assertEquals(cases.count { it.paid }, coins.size)
         // Pay now, then the app: the arrow is between them, only where there's an app to go to.
         val arrows = boxes("then on")
-        assertTrue("arrows at $scale: ${arrows.size}", arrows.size in cases.count { it.apps > 0 && it.gold }..cases.count { it.apps > 0 && (it.gold || it.paid) })
+        assertTrue("arrows at $scale: ${arrows.size}", arrows.size in cases.count { it.apps > 0 && (it.gold || it.moreGold) }..cases.count { it.apps > 0 && (it.gold || it.moreGold || it.paid) })
         for (a in arrows) assertTrue("no app after the arrow at $scale", logos.any { it.left >= a.right && it.center.y in a.top..a.bottom })
         // The icon inside the green dot is 70% of 16dp.
         for (b in checks) assertTrue("the check is shrunk at $scale: ${b.width / dp}dp", b.width / dp > 10.5f)
