@@ -678,7 +678,7 @@ private fun MovieWatch(hub: DeviceHub, options: List<WatchOption>, coming: Devic
         val paid = shown.filterNot { it.included }
         if (mine.isNotEmpty() || paid.isNotEmpty()) Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (coming != null) Text("Until then, to rent or buy", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            mine.forEach { opt -> PlayPill(opt) { pick(opt) } }
+            PlayAndAlso(mine) { pick(it) }
             PayTickets(paid, light) { pick(it) }
         }
     }
@@ -842,7 +842,7 @@ fun notOnYourAppsNote(options: List<WatchOption>): String {
 fun priceText(price: String): String =
     Regex("""^\s*([0-9]+(?:[.,][0-9]{1,2})?)\s*USD\s*$""", RegexOption.IGNORE_CASE).find(price)?.let { "$" + it.groupValues[1] } ?: price
 
-/** Included options as play buttons; paid options in a tidy price list. */
+/** Your first app as the play button, your others as logos under it; paid options in a tidy price list. */
 @Composable
 fun WatchOptions(
     hub: DeviceHub, options: List<WatchOption>, title: String, onPlayed: (WatchOption) -> Unit = {},
@@ -862,7 +862,7 @@ fun WatchOptions(
         if (options.isEmpty()) Text("Not available to stream right now", color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
         // Only paid ways: say none of your apps has it, so a price list doesn't read as the norm.
         else if (included.isEmpty() && paid.isNotEmpty()) Text(notOnYourAppsNote(paid), color = Palette.TextDim, style = MaterialTheme.typography.bodySmall)
-        included.forEach { opt -> PlayPill(opt) { pick(opt) } }
+        PlayAndAlso(included) { pick(it) }
         if (paid.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().clip(Corners.Card).background(if (inCard) Palette.SurfaceHigh else Palette.Surface)) {
                 paid.forEachIndexed { i, opt ->

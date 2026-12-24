@@ -83,6 +83,9 @@ class BigPictureTest {
     private fun says(vararg texts: String) = texts.forEach { assertTrue("'$it' is on the page", shown(it).isNotEmpty()) }
     private fun tickets() = compose.onAllNodesWithTag("section:next", useUnmergedTree = true).fetchSemanticsNodes().flatMap { all(it) }
         .mapNotNull { n -> n.config.getOrNull(SemanticsProperties.TestTag)?.takeIf { it.startsWith("ticket:") }?.removePrefix("ticket:")?.let { it to n.boundsInRoot } }
+    /** The other apps under the first Play button. */
+    private fun alsoOn() = compose.onAllNodesWithTag("alsoOn", useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.let(::all).orEmpty()
+        .mapNotNull { n -> n.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull { it.startsWith("Play on ") }?.removePrefix("Play on ") }
     private fun all(n: androidx.compose.ui.semantics.SemanticsNode): List<androidx.compose.ui.semantics.SemanticsNode> = listOf(n) + n.children.flatMap(::all)
 
     @Test fun midwayHasPlayYourPlaceAndATicketForEachApp() {
@@ -90,6 +93,7 @@ class BigPictureTest {
         shot("reggie", 24)
         says("Rusty and Miguel", "S1 E4 · 21\u00A0min", "3 of 5 watched", "2 to watch, newest is S1 E5", "Play on Peacock", "Record", "Times", "Tracy Morgan", "Reggie Dinkins")
         assertTrue(shown("Next S1 E6 · Now We're Doing This").isNotEmpty())
+        assertEquals("one Play button, your other app as a logo", listOf("Netflix"), alsoOn())
         val t = tickets()
         assertEquals("the first one out is first", listOf("NBC", "Peacock"), t.map { it.first })
         assertEquals("side by side", t[0].second.top, t[1].second.top, 1f)
@@ -127,6 +131,8 @@ class BigPictureTest {
     @Test fun moviesReadyToPayForAndComing() {
         open("ready"); shot("ready", 24)
         says("Ready to watch", "2h\u00A046m", "Play on HBO Max")
+        assertEquals("one Play button", 1, compose.onAllNodesWithText("Play on", substring = true, useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals("the rest as logos, in order", listOf("Apple TV", "Prime Video", "YouTube TV", "Netflix"), alsoOn())
         open("pay"); shot("pay", 24)
         says("Rent or buy", "Rent", "Buy", "$3.99", "$14.99", "Prime Video", "Apple TV")
         open("coming"); shot("coming")
@@ -211,7 +217,7 @@ class BigPictureApp : TvRemoteApp() {
         }
         hub.prefs.myServices = setOf("netflix", "hbo", "peacock", "youtubetv", "disney")
         val lib = hub.library
-        lib.pretendEpisodes("tv/reggie", titles.getValue("reggie"), listOf("Pilot", "The Documentary", "Old Friends", "Rusty and Miguel", "The Hall").mapIndexed { i, t -> ep(1, i + 1, t, -60L + i * 7, on("peacock"), still = "re4") } +
+        lib.pretendEpisodes("tv/reggie", titles.getValue("reggie"), listOf("Pilot", "The Documentary", "Old Friends", "Rusty and Miguel", "The Hall").mapIndexed { i, t -> ep(1, i + 1, t, -60L + i * 7, on("peacock"), on("netflix"), still = "re4") } +
             soon(ep(1, 6, "Now We're Doing This", 12), 12, 13), recordChannel = "NBC", streamApp = "Peacock", outlet = "NBC")
         val monthDay = java.time.format.DateTimeFormatter.ofPattern("MMMM d", java.util.Locale.US)
         lib.pretendEpisodes("tv/snl", titles.getValue("snl"), (1..9).map { ep(52, it, if (it == 9) "${today.minusDays(4).format(monthDay)} - Timothée Chalamet" else "Host $it", -4L - (9 - it) * 7, on("peacock")) } +
@@ -222,7 +228,7 @@ class BigPictureApp : TvRemoteApp() {
             ep(1, 1, "One", -20, on("netflix")), ep(1, 2, "Supercalifragilisticexpialidocious and the Return of the King of the Hill Country", -13, on("prime").copy(channel = "MGM+")), ep(1, 3, "Three", -6, on("prime")),
             soon(ep(1, 4, "Chapter Four: The Vanishing of Everybody We Have Ever Known", 1), 1, 1),
         ), recordChannel = "Nickelodeon", streamApp = "Paramount+")
-        lib.pretendMovie("movie/ready", Availability.Streaming(listOf(on("hbo"))))
+        lib.pretendMovie("movie/ready", Availability.Streaming(listOf(on("hbo"), on("apple"), on("prime"), on("youtubetv"), on("netflix"))))
         val paid = listOf(on("apple", "rent", "3.99 USD"), on("prime", "rent", "3.99 USD"), on("apple", "buy", "14.99 USD"), on("prime", "buy", "14.99 USD"), on("youtubetv", "addon"))
         lib.pretendMovie("movie/pay", Availability.Streaming(paid))
         lib.pretendMovie("movie/coming", Availability.Coming(today.plusDays(12), on("hbo"), paidNow = listOf(on("apple", "rent", "5.99 USD"))))

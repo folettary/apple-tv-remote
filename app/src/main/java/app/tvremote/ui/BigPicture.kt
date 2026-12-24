@@ -263,6 +263,7 @@ fun HeroEpisode(
             Box(Modifier.weight(1f)) { PlayPill(best) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) } }
             shuffle?.invoke()
         }
+        if (best.included) AlsoOn(ep.options.filter { it.included }.drop(1), onPick = onPlay)
         Leaving(choosing) { PlayChoiceDialog(ep, onDismiss = { choosing = false }) { choosing = false; onPlay(it) } }
     }
 }
@@ -452,7 +453,38 @@ private fun PayButton(way: WatchOption, modifier: Modifier = Modifier, onClick: 
     ) { Text(way.price?.let(::priceText).orEmpty(), Modifier.padding(start = 7.dp), color = Gold, maxLines = 1, softWrap = false) }
 }
 
-/** What the picture says of a movie out now, and its Play buttons. Paid ways are [PayTickets] under it. */
+/**
+ * [mine] are your apps that have it, in your order: the first is the Play button, the rest are
+ * their logos under it, so it's clear which one Play uses.
+ */
+@Composable
+internal fun PlayAndAlso(mine: List<WatchOption>, modifier: Modifier = Modifier, onPick: (WatchOption) -> Unit) {
+    val first = mine.firstOrNull() ?: return
+    Column(modifier) {
+        PlayPill(first) { onPick(first) }
+        AlsoOn(mine.drop(1), onPick = onPick)
+    }
+}
+
+/** "Also on" and the logos of your other apps that have it. A tap plays it there instead. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun AlsoOn(options: List<WatchOption>, onPick: (WatchOption) -> Unit) {
+    if (options.isEmpty()) return
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("alsoOn"), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Box(Modifier.heightIn(min = 48.dp).padding(end = 6.dp), contentAlignment = Alignment.CenterStart) { PictureNote("Also on") }
+        options.forEach { opt ->
+            val where = listOfNotNull(opt.serviceName, opt.channel).joinToString(", ")
+            // A small logo with room around it for a finger.
+            Box(
+                Modifier.playDim().size(48.dp).tactile(Corners.Small) { onPick(opt) }.semantics { contentDescription = "Play on $where" },
+                contentAlignment = Alignment.Center,
+            ) { ServiceBadge(opt, 34) }
+        }
+    }
+}
+
+/** What the picture says of a movie out now, and its Play button. Paid ways are [PayTickets] under it. */
 @Composable
 internal fun MoviePictureCard(options: List<WatchOption>, minutes: Int?, picture: String?, light: Color, onPick: (WatchOption) -> Unit) {
     val mine = options.filter { it.included }
@@ -464,8 +496,6 @@ internal fun MoviePictureCard(options: List<WatchOption>, minutes: Int?, picture
             if (mine.isEmpty() && options.isNotEmpty()) "Not on any of your apps right now" else null,
         ).joinToString(" · ")
         if (note.isNotEmpty()) PictureNote(note, Modifier.padding(top = 4.dp))
-        if (mine.isNotEmpty()) Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            mine.forEach { opt -> PlayPill(opt) { onPick(opt) } }
-        }
+        if (mine.isNotEmpty()) PlayAndAlso(mine, Modifier.padding(top = 12.dp), onPick)
     }
 }
