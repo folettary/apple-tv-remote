@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.tvremote.core.search.Holiday
 import app.tvremote.core.search.StreamingService
 import app.tvremote.core.search.Tmdb
 import kotlin.math.roundToInt
@@ -91,6 +92,8 @@ internal data class FilterPicks(
     val includePaid: Boolean = false,
     /** Coming soon only: movies opening in theaters. */
     val theaters: Boolean = true,
+    /** Discover only: just what's for this holiday. */
+    val season: Holiday? = null,
 ) {
     /** The catalog a page asks for: "all", "tv" or "movie". */
     fun typeOn(soon: Boolean): String = if (!soon) type else when (soonKind) { "movie" -> "movie"; "new", "seasons" -> "tv"; else -> "all" }
@@ -103,11 +106,11 @@ internal data class FilterPicks(
     fun genreOn(soon: Boolean): String? = genre?.takeIf { it in genresFor(typeOn(soon)) }
 
     fun changedOn(soon: Boolean): Boolean =
-        genreOn(soon) != null || apps.isNotEmpty() || hideSaved || (if (soon) soonKind != "all" || includePaid || !theaters else type != "all" || sort != "trending")
+        genreOn(soon) != null || apps.isNotEmpty() || hideSaved || (if (soon) soonKind != "all" || includePaid || !theaters else type != "all" || sort != "trending" || season != null)
 
     /** Back to everything on this page; the other page keeps what's only its own. */
     fun clearedOn(soon: Boolean): FilterPicks =
-        copy(genre = null, apps = emptyList(), hideSaved = false).let { if (soon) it.copy(soonKind = "all", includePaid = false, theaters = true) else it.copy(type = "all", sort = "trending") }
+        copy(genre = null, apps = emptyList(), hideSaved = false).let { if (soon) it.copy(soonKind = "all", includePaid = false, theaters = true) else it.copy(type = "all", sort = "trending", season = null) }
 
     /** What you're looking at, in words: "crime shows", "new seasons", "shows & movies". */
     fun titlesOn(soon: Boolean): String {
@@ -124,8 +127,15 @@ internal data class FilterPicks(
     companion object {
         /** Kept while you're on another tab. */
         val Saver = androidx.compose.runtime.saveable.listSaver<FilterPicks, Any?>(
-            save = { listOf(it.type, it.soonKind, it.sort, it.genre, it.hideSaved, it.includePaid) + it.apps + it.theaters },
-            restore = { FilterPicks(it[0] as String, it[1] as String, it[2] as String, it[3] as String?, it.drop(6).filterIsInstance<String>(), it[4] as Boolean, it[5] as Boolean, it.getOrNull(6 + it.drop(6).count { a -> a is String }) as? Boolean ?: true) },
+            save = { listOf(it.type, it.soonKind, it.sort, it.genre, it.hideSaved, it.includePaid) + it.apps + it.theaters + it.season?.id },
+            restore = {
+                // The apps are as many words as there are, up to the yes or no of theaters.
+                val apps = it.drop(6).takeWhile { a -> a is String }.map { a -> a as String }
+                FilterPicks(
+                    it[0] as String, it[1] as String, it[2] as String, it[3] as String?, apps, it[4] as Boolean, it[5] as Boolean,
+                    it.getOrNull(6 + apps.size) as? Boolean ?: true, Holiday.byId(it.getOrNull(7 + apps.size) as? String),
+                )
+            },
         )
     }
 }
@@ -206,6 +216,7 @@ internal fun FilterLine(soon: Boolean, picks: FilterPicks, services: List<Pair<S
             val titles = picks.titlesOn(soon)
             val titlesChanged = picks.genreOn(soon) != null || (if (soon) picks.soonKind else picks.type) != "all"
             if (!soon) SentenceWord(Sorts.first { it.first == picks.sort }.second, FilterWord.Sort, "Sort", tray, changed = picks.sort != "trending")
+            if (!soon) picks.season?.let { SentenceWord(it.label, FilterWord.Titles, "Season", tray, changed = true, holiday = it) }
             SentenceWord(if (soon) titles.replaceFirstChar { it.uppercase() } else titles, FilterWord.Titles, "Titles", tray, changed = titlesChanged)
             Plain(if (soon) "coming to" else "on")
             val theaters = soon && picks.showsTheaters
@@ -244,14 +255,14 @@ private val WordPad = 6.dp
 @Composable
 private fun Plain(text: String) = Text(text, style = SentenceText, color = Palette.TextDim, modifier = Modifier.padding(vertical = WordPad))
 
-/** A part you can change: underlined, brighter once it's changed, and lit while its choices are open. */
+/** A part you can change: underlined, brighter once it's changed, and lit while its choices are open. A [holiday]'s has its own things hung along the line. */
 @Composable
-private fun SentenceWord(text: String, word: FilterWord, what: String, tray: FilterTray, changed: Boolean, comma: Boolean = false) {
+private fun SentenceWord(text: String, word: FilterWord, what: String, tray: FilterTray, changed: Boolean, comma: Boolean = false, holiday: Holiday? = null) {
     val open = tray.open == word
     var lines by remember { mutableStateOf<TextLayoutResult?>(null) }
     Row(verticalAlignment = Alignment.Bottom) {
         Box(
-            Modifier.wordLine(open, changed) { lines }
+            Modifier.then(if (holiday != null) Modifier.holidayLine(holiday, open) else Modifier.wordLine(open, changed) { lines })
                 .tactile(Corners.Tag) { Haptics.tick(); tray.toggle(word) }
                 .semantics { role = Role.Button; contentDescription = "$what: $text"; stateDescription = if (open) "Choices open" else "" },
         ) {
@@ -284,7 +295,7 @@ private fun SentenceApps(apps: List<StreamingService>, tray: FilterTray, comma: 
     }
 }
 
-private val LineLight = Color(0xFF8EC5FF)
+internal val LineLight = Color(0xFF8EC5FF)
 
 /** The line under a word, under each line of it when it wraps. */
 private fun Modifier.wordLine(open: Boolean, changed: Boolean, lines: () -> TextLayoutResult?): Modifier = composed {
@@ -356,11 +367,25 @@ private fun Chips(choices: List<Pair<String, String>>, picked: String, onPick: (
 private fun ColumnScope.TitleChoices(soon: Boolean, picks: FilterPicks, onPick: (FilterPicks) -> Unit) {
     if (soon) Chips(SoonKinds, picks.soonKind) { onPick(picks.copy(soonKind = it)) }
     else Chips(Types, picks.type) { onPick(picks.copy(type = it)) }
+    if (!soon) SeasonChoices(picks.season) { onPick(picks.copy(season = it)) }
     SheetLabel("Genre")
     val genre = picks.genreOn(soon)
     // A second tap on the picked genre takes it off, like Any.
     Chips(listOf("" to "Any") + genresFor(picks.typeOn(soon)).map { it to it }, genre ?: "") { g -> onPick(picks.copy(genre = g.takeIf { it.isNotEmpty() && it != genre })) }
     Toggle("Hide what's in My List", picks.hideSaved, inset = false) { onPick(picks.copy(hideSaved = it)) }
+}
+
+/** Every holiday, the one that's near first and then as they come round. A second tap takes it off. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SeasonChoices(picked: Holiday?, onPick: (Holiday?) -> Unit) {
+    val today = remember { HouseClock.now().toLocalDate() }
+    SheetLabel("Season")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        remember(today) { Holiday.inOrder(today) }.forEach { h ->
+            AppChip(h.label, picked == h, Modifier.semantics { selected = picked == h }, compact = true, icon = { HolidayIcon(h) }) { onPick(h.takeIf { picked != h }) }
+        }
+    }
 }
 
 @Composable

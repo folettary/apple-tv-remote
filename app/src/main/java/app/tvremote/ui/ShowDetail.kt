@@ -86,7 +86,13 @@ data class TitleRef(
     val year: Int?,
     val overview: String = "",
     val options: List<WatchOption> = emptyList(),
+    /** The one episode it was opened for, and what makes it that ("Christmas episode"); the page opens on it. */
+    val episode: app.tvremote.core.search.EpisodeAt? = null,
+    val episodeWhy: String? = null,
 )
+
+fun app.tvremote.core.search.SearchHit.toRef(season: app.tvremote.core.search.Holiday? = null) =
+    show.toRef(options).copy(episode = episode, episodeWhy = if (episode != null) season?.let { "${it.label} episode" } else null)
 
 fun Show.toRef(options: List<WatchOption>) = TitleRef(id, title, imdbId, poster, isSeries, year, overview, options)
 
@@ -156,7 +162,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     var show by remember(ref.id) { mutableStateOf(known?.show) }
     var error by remember(ref.id) { mutableStateOf<String?>(null) }
     var season by remember(ref.id) {
-        mutableIntStateOf(known?.let { d -> hub.library.status(savedTitle, d).let { st -> (st.start ?: st.nextUp ?: st.latest ?: st.upcoming)?.season } ?: d.episodes.lastOrNull()?.season } ?: -1)
+        mutableIntStateOf(known?.let { d -> ref.episode?.season?.takeIf { s -> d.episodes.any { it.season == s } } ?: hub.library.status(savedTitle, d).let { st -> (st.start ?: st.nextUp ?: st.latest ?: st.upcoming)?.season } ?: d.episodes.lastOrNull()?.season } ?: -1)
     }
     var askCaughtUp by remember { mutableStateOf(false) }
     val wasBehind = remember(ref.id) { mutableStateOf(false) }
@@ -224,7 +230,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
             // Stay on the season you're looking at when a fresher list arrives.
             if (season < 0 || d.episodes.none { it.season == season }) {
                 val st = hub.library.status(savedTitle, d)
-                season = (st.start ?: st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
+                season = ref.episode?.season?.takeIf { s -> d.episodes.any { it.season == s } } ?: (st.start ?: st.nextUp ?: st.latest ?: st.upcoming)?.season ?: d.episodes.lastOrNull()?.season ?: 1
             }
             show = d.show
             data = d
@@ -275,7 +281,9 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
     androidx.compose.runtime.SideEffect { if (posterLatch.value == null && posterCandidate != null) posterLatch.value = posterCandidate }
     // The episode the page opens on (its row starts expanded, with its still). Not started yet
     // (in My List or not): episode 1, not the newest one.
-    val hero = status?.let { st -> st.start ?: if (savedTitle != null) st.nextUp ?: st.latest else st.latest }
+    // Opened for one episode: that one.
+    val asked = ref.episode?.let { at -> eps?.firstOrNull { it.season == at.season && it.number == at.number && it.aired } }?.takeIf { it.playable }
+    val hero = asked ?: status?.let { st -> st.start ?: if (savedTitle != null) st.nextUp ?: st.latest else st.latest }
 
     // Loading: one skeleton shaped like the page, held until the episodes (or where to watch),
     // description, cast and their pictures are in, at most about 0.6s; then one reveal, top to
@@ -522,7 +530,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                 // The card below is always "Coming up". A show not out yet has its premiere card first.
                 val notStarted = st.start != null
                 val behind = savedTitle != null && st.nextUp != null && !notStarted
-                val caughtUp = savedTitle != null && !behind && !notStarted && st.latest != null
+                val caughtUp = asked == null && savedTitle != null && !behind && !notStarted && st.latest != null
                 // Seen behind on this visit: becoming caught up now earns the drawn seal.
                 if (behind) wasBehind.value = true
                 if (!st.released || caughtUp || hero != null) item(key = "play") {
@@ -536,11 +544,11 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             )
                             if (caughtUp) CaughtUpPicture(st.latest!!, watched = st.latest.key in savedTitle!!.watched, next = st.upcoming, picture = picture, light = light, celebrate = wasBehind.value, shuffle = shuffle)
                             else if (hero != null) HeroEpisode(
-                                label = if (notStarted) "Start watching" else if (behind) null else "Latest episode",
+                                label = if (asked != null) ref.episodeWhy ?: asked.code else if (notStarted) "Start watching" else if (behind) null else "Latest episode",
                                 ep = hero,
-                                left = if (behind) st.unwatched.size else 0,
-                                progress = if (behind) st else null,
-                                note = if (notStarted) startNote(hero, st.latest) else null,
+                                left = if (behind && asked == null) st.unwatched.size else 0,
+                                progress = if (behind && asked == null) st else null,
+                                note = if (notStarted && asked == null) startNote(hero, st.latest) else null,
                                 shuffle = shuffle,
                                 picture = hero.still?.takeIf { it !in badStills } ?: picture, light = light,
                             ) { opt -> Guard.play(hub, "Play ${ref.title}", posterUrl) { hub.library.play(ref.id, ref.title, hero, opt) } }
@@ -595,7 +603,7 @@ private fun ShowDetailPage(hub: DeviceHub, ref: TitleRef, savedTitle: SavedTitle
                             title = ref.title,
                             // A still that failed to load isn't offered (no empty box, no row that shrinks).
                             still = ep.still?.takeIf { it !in badStills },
-                            upNext = behind && ep.key == hero?.key,
+                            upNext = behind && asked == null && ep.key == hero?.key,
                         )
                         // Slides out from under its row, and folds back up once it's answered.
                         val offer = markEarlier?.takeIf { it.first == ep.key }

@@ -5,6 +5,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.printToString
 import androidx.test.core.app.ApplicationProvider
+import app.tvremote.core.search.EpisodeAt
 import app.tvremote.core.search.Show
 import app.tvremote.devices.SavedTitle
 import app.tvremote.ui.ShowDetail
@@ -82,6 +83,13 @@ class TitlePageSmokeTest {
     @Test fun streamingShow() {
         save("tv/66732", "Stranger Things", true)
         open(TitleRef("tv/66732", "Stranger Things", null, null, true, 2016), "Season")
+    }
+
+    /** Opened from a holiday filter, a show's page opens on its holiday episode, not on the next or newest one. */
+    @Test fun showOpenedForItsChristmasEpisode() {
+        open(TitleRef("tv/2316", "The Office", null, null, true, 2005, episode = EpisodeAt(2, 10), episodeWhy = "Christmas episode"), "Christmas episode")
+        assertTrue(compose.onAllNodesWithText("Christmas Party", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodesWithText("Latest episode", substring = true).fetchSemanticsNodes().isEmpty())
     }
 
     @Test fun broadcastShowOnHulu() {

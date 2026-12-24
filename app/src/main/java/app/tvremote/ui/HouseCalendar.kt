@@ -49,13 +49,7 @@ internal fun seasonOn(date: LocalDate): Season = when (date.monthValue) {
     else -> Season.FALL
 }
 
-internal fun easter(year: Int): LocalDate {
-    val a = year % 19; val b = year / 100; val c = year % 100
-    val h = (19 * a + b - b / 4 - (8 * b + 13) / 25 + 15) % 30
-    val l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7
-    val n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114
-    return LocalDate.of(year, n / 31, n % 31 + 1)
-}
+internal fun easter(year: Int): LocalDate = app.tvremote.core.search.Holiday.easter(year)
 
 private fun nth(year: Int, month: Int, day: DayOfWeek, n: Int) = LocalDate.of(year, month, 1).with(TemporalAdjusters.dayOfWeekInMonth(n, day))
 

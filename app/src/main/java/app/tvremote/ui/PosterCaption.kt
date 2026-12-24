@@ -39,6 +39,8 @@ internal fun posterCaption(hit: SearchHit, facts: CardFacts.Entry?, pay: PayWay,
     val show = hit.show
     if (hit.theaters) return PosterCaption("Theaters")
     payWords(pay)?.let { return it }
+    // Here for one episode: which one says more than how many seasons there are.
+    hit.episode?.let { return PosterCaption(it.code) }
     val name = if (facts?.isBare(show.poster) == true) cardName(show.title) else null
     val season = hit.season
     if (name != null && season == null) return PosterCaption(name)

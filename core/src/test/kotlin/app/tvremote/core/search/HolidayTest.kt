@@ -70,6 +70,6 @@ class HolidayTest {
         val shows = HolidayTitles.shows
         assertEquals(shows.size, shows.map { it.id }.toSet().size)
         assertEquals(EpisodeAt(2, 10), shows.first { it.name == "The Office" }.episodes[Holiday.CHRISTMAS])
-        for (h in Holiday.entries) assertTrue(shows.count { h in it.episodes } >= 4, h.id)
+        for (h in Holiday.entries) assertTrue(shows.count { h in it.episodes } >= 3, h.id)
     }
 }

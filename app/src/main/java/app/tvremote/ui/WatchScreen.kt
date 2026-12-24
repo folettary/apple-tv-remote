@@ -415,6 +415,8 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
             }
         } else if (hub.hasFreeSearch) {
             // Swiping literally slides the next page in; each page keeps its own place and posters.
+            // The holiday shelf is a row, and takes the sideways swipes that start on it.
+            androidx.compose.runtime.CompositionLocalProvider(LocalPageSwipes provides swipes) {
             androidx.compose.foundation.pager.HorizontalPager(
                 pager, Modifier.fillMaxSize().pageSwipes(swipes).then(swipes.edge), beyondViewportPageCount = 1, key = { it }, userScrollEnabled = false,
             ) { page ->
@@ -423,12 +425,15 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                     val filters = BrowseFilters(
                         type = picks.typeOn(soon), genreLabel = picks.genreOn(soon), apps = picks.apps.toSet(),
                         hideSaved = picks.hideSaved, includePaid = picks.includePaid, showsTheaters = picks.showsTheaters, soonKind = if (soon) picks.soonKind else "all",
+                        season = if (soon) null else picks.season,
                     )
                     BrowsePage(
                         hub, if (soon) "soon" else picks.sort, filters, onOpen,
                         onShowAll = if (picks.changedOn(soon)) ({ picks = picks.clearedOn(soon) }) else null, onScroll = hideKeyboard,
+                        shown = pager.currentPage == page, onSeason = { h -> tray.close(); picks = picks.copy(season = h) },
                     )
                 }
+            }
             }
         }
         } }
@@ -495,36 +500,37 @@ private fun AnimatedContentTransitionScope<Boolean>.liftMotion(): ContentTransfo
 
 /** What a browse page shows: type ("all", "tv", "movie"), genre, apps, and Coming soon's own choices. */
 private data class BrowseFilters(
-    val type: String, val genreLabel: String?, val apps: Set<String>, val hideSaved: Boolean, val includePaid: Boolean, val showsTheaters: Boolean, val soonKind: String,
+    val type: String, val genreLabel: String?, val apps: Set<String>, val hideSaved: Boolean, val includePaid: Boolean, val showsTheaters: Boolean, val soonKind: String, val season: app.tvremote.core.search.Holiday? = null,
 )
 
 /** One page of posters (Discover or Coming soon), with its own scroll position and endless loading. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onOpen: (TitleRef) -> Unit, onShowAll: (() -> Unit)?, onScroll: () -> Unit) {
+private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onOpen: (TitleRef) -> Unit, onShowAll: (() -> Unit)?, onScroll: () -> Unit, shown: Boolean, onSeason: (app.tvremote.core.search.Holiday) -> Unit) {
     val trendType = filters.type
     val genreLabel = filters.genreLabel
     val apps = filters.apps
+    val season = filters.season
     val genre = app.tvremote.core.search.Tmdb.genres.firstOrNull { it.label == genreLabel }
     val scope = rememberCoroutineScope()
     // Starts from the list as it last looked (kept on the phone), so the page draws at once; the
     // fresh list replaces it when it's in.
-    var browse by remember { mutableStateOf(hub.knownBrowse(mode, trendType, genre, apps)) }
+    var browse by remember { mutableStateOf(hub.knownBrowse(mode, trendType, genre, apps, season)) }
     var loadingMore by remember { mutableStateOf(false) }
     // True once [browse] is this run's own list for the current filters (more can load after it).
     var live by remember { mutableStateOf(false) }
     // Switching filters keeps the current posters on screen (softly dimmed) until the new ones
     // are ready, then fades them in: no blank flash, no jump.
     var switching by remember { mutableStateOf(false) }
-    val filterKey = "$mode|$trendType|$genreLabel|${apps.sorted()}"
+    val filterKey = "$mode|$trendType|$genreLabel|${apps.sorted()}|${season?.id}"
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(filterKey) {
         live = false
         loadingMore = false
-        val known = hub.knownBrowse(mode, trendType, genre, apps)
+        val known = hub.knownBrowse(mode, trendType, genre, apps, season)
         if (known != null) browse = known
         switching = known == null && browse != null
-        val fresh = runCatching { hub.browse(mode, trendType, genre, apps = apps) }.getOrNull()
+        val fresh = runCatching { hub.browse(mode, trendType, genre, apps = apps, season = season) }.getOrNull()
         browse = fresh ?: known ?: emptyList()
         live = fresh != null
         switching = false
@@ -543,6 +549,18 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
                 }
         }?.let { l -> if (mode == "soon") l.sortedBy { it.releaseDate ?: "9999" } else l } // a date's titles sit together under it
     }
+    // The holiday that's near has a shelf of its own on top, until you pick one yourself. It goes by
+    // the rest of the line (only shows, only some apps), and is gone when that leaves too few.
+    val today = remember(shown) { HouseClock.now().toLocalDate() }
+    val near = if (mode == "soon" || season != null || !hub.hasFreeSearch) null else remember(today) { app.tvremote.core.search.Holiday.near(today) }
+    val shelfKey = "$trendType|$genreLabel|${apps.sorted()}|${near?.id}"
+    fun forShelf() = near?.let { hub.knownBrowse("trending", trendType, genre, apps, it) }
+    var shelf by remember(shelfKey) { mutableStateOf(forShelf()) }
+    LaunchedEffect(shelfKey, live) {
+        // After the page's own list, which matters more.
+        if (near != null && (live || shelf == null && browse != null)) shelf = runCatching { hub.browse("trending", trendType, genre, apps = apps, season = near) }.getOrNull() ?: shelf ?: emptyList()
+    }
+    val shelfHits = remember(shelf, saved, filters.hideSaved) { shelf?.filter { !filters.hideSaved || hub.library.find(it.show) == null }?.take(DeviceHub.HOLIDAY_SHELF) }
     // Posters a little below the screen, fetched ahead so they're there when you scroll to them.
     LaunchedEffect(list) { list?.let { l -> Prefetch.images(context, l.take(36).map { it.show.poster }) } }
     val gridAlpha by androidx.compose.animation.core.animateFloatAsState(if (switching) 0.35f else 1f, label = "grid")
@@ -553,11 +571,11 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
     // First load: tile skeletons, then the grid fades in row by row (at once when it was kept from last time).
     val reveal = rememberReveal(mode, ready = browse != null, instant = browse != null, stage = shuffle.stage)
     fun loadMore() {
-        if (loadingMore || !live || browse == null || !hub.browseHasMore(mode, trendType, genre, apps)) return
+        if (loadingMore || !live || browse == null || !hub.browseHasMore(mode, trendType, genre, apps, season)) return
         val forKey = filterKey
         loadingMore = true
         scope.launch {
-            val more = runCatching { hub.browse(mode, trendType, genre, more = true, apps = apps) }.getOrNull()
+            val more = runCatching { hub.browse(mode, trendType, genre, more = true, apps = apps, season = season) }.getOrNull()
             if (forKey == filterKey && more != null) browse = more
             loadingMore = false
         }
@@ -569,7 +587,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
         val forKey = filterKey
         refreshing = true
         scope.launch {
-            val fresh = runCatching { hub.browse(mode, trendType, genre, fresh = true, apps = apps) }.getOrNull()
+            val fresh = runCatching { hub.browse(mode, trendType, genre, fresh = true, apps = apps, season = season) }.getOrNull()
             if (forKey == filterKey && fresh != null) { browse = fresh; live = true }
             refreshing = false
         }
@@ -596,7 +614,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
     val lightReach = with(androidx.compose.ui.platform.LocalDensity.current) { 260.dp.toPx() }
     // Long press on a poster: add it or play it without opening its page.
     var quick by remember { mutableStateOf<SearchHit?>(null) }
-    Leaving(quick) { h -> QuickActions(hub, h, onOpen = { quick = null; onOpen(h.show.toRef(h.options)) }) { quick = null } }
+    Leaving(quick) { h -> QuickActions(hub, h, onOpen = { quick = null; onOpen(h.toRef(season ?: near)) }) { quick = null } }
     PullRefresh(refreshing, { refresh() }, Modifier.fillMaxSize()) {
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag(if (reveal.open && browse != null) "reveal:open" else "reveal:hold"),
@@ -613,11 +631,16 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
                     repeat(3) { PosterTileSkeleton(Modifier.weight(1f)) }
                 }
             }
-        } else if (list.isEmpty() && !(loadingMore || (live && hub.browseHasMore(mode, trendType, genre, apps) && browse.orEmpty().isNotEmpty()))) item {
+        } else if (list.isEmpty() && !(loadingMore || (live && hub.browseHasMore(mode, trendType, genre, apps, season) && browse.orEmpty().isNotEmpty()))) item {
             val hint = if (onShowAll != null) "Change a word in the line above, or start over." else "Pull down to check again."
             if (mode == "soon") EmptyState("Nothing coming up here yet", hint, icon = AppIcons.Schedule, action = onShowAll?.let { "Show everything" }, onAction = onShowAll)
             else EmptyState("Nothing here on your apps right now", hint, icon = AppIcons.Movie, action = onShowAll?.let { "Show everything" }, onAction = onShowAll)
         } else {
+            if (near != null && (shelfHits == null || shelfHits.size >= 3)) item(key = "holiday") {
+                Revealed(reveal, order = 0, modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = tween(160)).padding(bottom = 8.dp)) {
+                    HolidayShelf(hub, near, shelfHits, today, moving = shown, onSeeAll = { onSeason(near) }, onLongClick = { Haptics.heavy(); quick = it }) { onOpen(it.toRef(near)) }
+                }
+            }
             // Coming soon in date groups: This week, Next week, then each month.
             val groups: List<Pair<SoonGroup?, List<SearchHit>>> =
                 if (mode == "soon") list.groupBy { soonGroup(it.releaseDate) }.toList() else listOf(null to list)
@@ -647,7 +670,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
                                     PosterTile(
                                         hub, hit, Modifier.weight(1f).then(shuffle.tile(hit.show.id, at * 3 + col)),
                                         onLongClick = { Haptics.heavy(); quick = hit },
-                                    ) { onOpen(hit.show.toRef(hit.options)) }
+                                    ) { onOpen(hit.toRef(season)) }
                                 } }
                                 repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
@@ -1054,7 +1077,8 @@ private fun QuickActions(hub: DeviceHub, hit: SearchHit, onOpen: () -> Unit, onD
     AppSheet(show.title, onDismiss = onDismiss) {
         if (entry != null) SheetRow("Remove from My List", icon = AppIcons.Check) { hub.library.removeWithUndo(entry.id); onDismiss() }
         else SheetRow("Add to My List", if (hit.releaseDate != null) "You'll see it in Coming up" else null, icon = AppIcons.Add) { hub.library.add(show); onDismiss() }
-        if (best != null) SheetRow("Play on ${best.serviceName}", icon = AppIcons.PlayArrow) {
+        // Listed for one episode: its page plays that one; playing the show would go on from wherever you were.
+        if (best != null && hit.episode == null) SheetRow("Play on ${best.serviceName}", icon = AppIcons.PlayArrow) {
             onDismiss(); Guard.play(hub, "Play ${show.title}", show.poster) { hub.watch(best, show.title, series = show.isSeries) }
         }
         SheetRow(if (show.isSeries) "Episodes and details" else "Details", icon = AppIcons.Info) { onOpen() }
