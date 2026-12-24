@@ -35,7 +35,11 @@ data class TmdbItem(
     @SerialName("backdrop_path") val backdropPath: String? = null,
     /** Movie details only: how long it runs, in minutes. */
     val runtime: Int? = null,
+    /** Details only; lists give [genreIds]. */
+    val genres: List<TmdbGenre> = emptyList(),
 ) {
+    val isCartoon: Boolean get() = genres.any { it.id == ANIMATION } || ANIMATION in genreIds
+
     fun isSeries(fallbackType: String? = null) = (mediaType ?: fallbackType) == "tv"
 
     /**
@@ -77,6 +81,12 @@ data class TmdbItem(
         )
     }
 }
+
+/** TMDB's genre id for animation, for shows and movies alike. */
+private const val ANIMATION = 16
+
+@Serializable
+data class TmdbGenre(val id: Int = 0, val name: String = "")
 
 @Serializable
 internal data class TmdbPage(val results: List<TmdbItem> = emptyList())

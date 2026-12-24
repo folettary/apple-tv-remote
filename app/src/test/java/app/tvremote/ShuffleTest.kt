@@ -134,6 +134,54 @@ class ShuffleTest {
         assertEquals(listOf(mix), hub.shuffle.mixes.value)
     }
 
+    /** Two of the made-up show's are Christmas ones; the other show has one. */
+    private fun christmas() {
+        hub.library.pretendEpisodes("tv/66732", "Stranger Things", eps.map { if (it.number == 3) it.copy(title = "A Strange Christmas") else it })
+        hub.library.pretendEpisodes("tv/2", "Made-up Show", eps.map { e -> e.copy(title = "Other ${e.number}", summary = "Santa is missing.".takeIf { e.number in 5..6 }, airDate = LocalDate.of(2020, 12, e.number), options = e.options.map { it.copy(url = it.url.replace("8000000", "9000000")) }) })
+        hub.cartoons["tv/66732"] = true; hub.cartoons["tv/2"] = true
+    }
+    private fun made() = kotlinx.coroutines.runBlocking { hub.shuffle.makeChristmasMix() }
+
+    @Test fun aChristmasMixIsMadeFromTheCartoonsInYours() {
+        christmas()
+        compose.waitForIdle()
+        val live = Shuffle.MixShow("tv/3", null, "Not a Cartoon")
+        val unknown = Shuffle.MixShow("made-up/4", null, "Who Knows")
+        hub.shuffle.save(mix.copy(shows = mix.shows + live + unknown))
+        hub.cartoons["tv/3"] = false
+        made()
+        assertEquals("not until every show is looked up", 1, hub.shuffle.mixes.value.size)
+        hub.cartoons["made-up/4"] = false
+        made()
+        val c = hub.shuffle.mixes.value.first { it.theme == Shuffle.CHRISTMAS }
+        assertEquals(mix.shows, c.shows)
+        assertEquals(listOf(1, 2), kotlinx.coroutines.runBlocking { c.shows.map { hub.shuffle.count(it, c.theme) } })
+        // It follows yours.
+        hub.cartoons["tv/5"] = true
+        val more = Shuffle.MixShow("tv/5", null, "Another Cartoon")
+        hub.shuffle.save(mix.copy(shows = listOf(mix.shows[1], live, more)))
+        wait("the same shows change") { hub.shuffle.mixes.value.first { it.id == c.id }.shows == listOf(mix.shows[1], more) }
+        hub.shuffle.delete(c.id)
+        made()
+        assertTrue("deleted, it stays deleted", hub.shuffle.mixes.value.none { it.theme != null })
+    }
+
+    @Test fun onlyChristmasEpisodesComeOnAndAllOfThemBeforeOneAgain() {
+        christmas()
+        compose.waitForIdle()
+        hub.shuffle.save(mix)
+        made()
+        hub.shuffle.start(hub.shuffle.mixes.value.first { it.theme == Shuffle.CHRISTMAS })
+        val seen = mutableListOf<String>()
+        for (n in 1..3) {
+            wait("number $n plays") { launches.size == n && run?.doing == Doing.PLAYING }
+            seen += run!!.show.id + run!!.episode.key
+            Thread.sleep(1300)
+            if (n < 3) hub.shuffle.next()
+        }
+        assertEquals(setOf("tv/66732S1E3", "tv/2S1E5", "tv/2S1E6"), seen.toSet())
+    }
+
     @Test fun keepingWhatsOnLeavesItAlone() {
         startAndPlay()
         tv.nearEnd(20_000)

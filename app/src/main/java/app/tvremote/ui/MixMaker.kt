@@ -95,7 +95,7 @@ internal object MixMaker {
 }
 
 /** A name for a mix you didn't name: what's in it, short enough to read on a tile. */
-internal fun mixName(shows: List<MixShow>): String = when (shows.size) {
+internal fun mixName(shows: List<MixShow>, theme: String? = null): String = if (theme == Shuffle.CHRISTMAS) "Christmas mix" else when (shows.size) {
     0 -> "New mix"
     1 -> shows[0].title
     2 -> "${shows[0].title} & ${shows[1].title}"
@@ -131,12 +131,13 @@ internal fun MixPage(hub: DeviceHub, from: Mix?) {
     var picked by remember { mutableStateOf(from?.shows.orEmpty()) }
     var name by remember { mutableStateOf(if (saved) from!!.name else "") }
     var checkAfter by remember { mutableIntStateOf(from?.checkAfter ?: Shuffle.CHECK_AFTER) }
+    var theme by remember { mutableStateOf(from?.theme) }
     var asked by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<List<MixShow>?>(null) }
     var searching by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     // How many episodes of each can come on in this room; -1 when it couldn't be looked up.
-    val counts = remember(room) { mutableStateMapOf<String, Int>() }
+    val counts = remember(room, theme) { mutableStateMapOf<String, Int>() }
 
     LaunchedEffect(asked) {
         val q = asked.trim()
@@ -147,8 +148,8 @@ internal fun MixPage(hub: DeviceHub, from: Mix?) {
             .map { MixShow(it.show.id, it.show.imdbId, it.show.title, it.show.poster) }.distinctBy { it.id }
         searching = false
     }
-    for (s in picked) key(s.id, room) {
-        LaunchedEffect(Unit) { if (s.id !in counts) counts[s.id] = runCatching { hub.shuffle.count(s) }.getOrDefault(-1) }
+    for (s in picked) key(s.id, room, theme) {
+        LaunchedEffect(Unit) { if (s.id !in counts) counts[s.id] = runCatching { hub.shuffle.count(s, theme) }.getOrDefault(-1) }
     }
     // Yours, with the ones already picked first; or what you searched for.
     val shows = remember(library, found) {
@@ -156,7 +157,7 @@ internal fun MixPage(hub: DeviceHub, from: Mix?) {
     }
     fun result() = Mix(
         id = from?.id?.takeIf { saved } ?: "mix:${System.currentTimeMillis()}",
-        name = name.trim().ifBlank { mixName(picked) }, shows = picked, checkAfter = checkAfter,
+        name = name.trim().ifBlank { mixName(picked, theme) }, shows = picked, checkAfter = checkAfter, theme = theme, from = from?.from,
     )
     fun flip(s: MixShow) {
         Haptics.tick()
@@ -172,11 +173,11 @@ internal fun MixPage(hub: DeviceHub, from: Mix?) {
             AppIconButton(AppIcons.Close, "Close") { MixMaker.close() }
         }
         LazyVerticalGrid(
-            GridCells.Fixed(3), Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            GridCells.Fixed(3), Modifier.weight(1f).testTag("mix-choices"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) { Fan(picked) }
-            item(span = { GridItemSpan(maxLineSpan) }) { AppTextField(name, { name = it }, label = "Name", placeholder = mixName(picked)) }
+            item(span = { GridItemSpan(maxLineSpan) }) { AppTextField(name, { name = it }, label = "Name", placeholder = mixName(picked, theme)) }
             item(span = { GridItemSpan(maxLineSpan) }) { AppTextField(asked, { asked = it }, Modifier.testTag("mix-search"), label = "Add any show", placeholder = "Family Guy, South Park…") }
             if (searching && found == null || found?.isEmpty() == true || shows.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
@@ -184,9 +185,13 @@ internal fun MixPage(hub: DeviceHub, from: Mix?) {
                     color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            items(shows, key = { it.id }) { s -> ShowTile(s, picked.any { it.id == s.id }, counts[s.id]) { flip(s) } }
+            items(shows, key = { it.id }) { s -> ShowTile(s, picked.any { it.id == s.id }, counts[s.id], theme) { flip(s) } }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Which episodes", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(null to "All of them", Shuffle.CHRISTMAS to "Christmas ones").forEach { (t, l) -> AppChip(l, theme == t) { theme = t } }
+                    }
                     Text("Ask if I'm still watching after", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(2 to "2 episodes", 4 to "4 episodes", 0 to "Never").forEach { (n, l) -> AppChip(l, checkAfter == n) { checkAfter = n } }
@@ -199,7 +204,7 @@ internal fun MixPage(hub: DeviceHub, from: Mix?) {
         val total = picked.sumOf { (counts[it.id] ?: 0).coerceAtLeast(0) }
         val counting = picked.any { it.id !in counts }
         val shownTotal by androidx.compose.animation.core.animateIntAsState(total, tween(if (rememberMotionOn()) 450 else 0), label = "episodes")
-        val many = if (total > 0) " ${"%,d".format(shownTotal)} episodes" else ""
+        val many = if (total > 0) " ${"%,d".format(shownTotal)} ${if (total == 1) "episode" else "episodes"}" else ""
         Row(Modifier.fillMaxWidth().background(Palette.Surface).navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!on) AppButton("Save", Modifier.testTag("mix-save"), style = ButtonStyle.Secondary, enabled = picked.isNotEmpty()) { hub.shuffle.save(result()); MixMaker.close() }
             fun go() {
@@ -248,7 +253,7 @@ private fun Fan(shows: List<MixShow>) {
 }
 
 @Composable
-private fun ShowTile(s: MixShow, on: Boolean, count: Int?, onClick: () -> Unit) {
+private fun ShowTile(s: MixShow, on: Boolean, count: Int?, theme: String?, onClick: () -> Unit) {
     val none = on && count == 0
     Column(Modifier.tactile(Corners.Control, onClick = onClick).testTag("mix-show-${s.id}").semantics { contentDescription = s.title; selected = on; role = Role.Checkbox }) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(Corners.Control).then(if (on) Modifier.border(2.5.dp, LocalAccent.current, Corners.Control) else Modifier)) {
@@ -259,7 +264,7 @@ private fun ShowTile(s: MixShow, on: Boolean, count: Int?, onClick: () -> Unit) 
         }
         // One line kept for every tile, so picking one never moves the rest.
         Text(
-            when { !on -> ""; count == null -> "Looking…"; count < 0 -> "Couldn't check"; count == 0 -> "Not on this TV"; else -> "$count episodes" },
+            when { !on -> ""; count == null -> "Looking…"; count < 0 -> "Couldn't check"; count == 0 -> if (theme == null) "Not on this TV" else "None to play"; count == 1 -> "1 episode"; else -> "$count episodes" },
             color = if (none) Palette.Amber else Palette.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.mayShorten().padding(top = 4.dp),
         )
@@ -280,6 +285,7 @@ private fun hopMs(n: Int) = 55L + minOf(n, HOPS) * minOf(n, HOPS) * 19L / 10L
 @Composable
 internal fun MixRow(hub: DeviceHub) {
     val mixes by hub.shuffle.mixes.collectAsState()
+    LaunchedEffect(mixes) { hub.shuffle.makeChristmasMix() }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val row = rememberLazyListState()
         LazyRow(
@@ -368,7 +374,7 @@ private fun MixTile(hub: DeviceHub, m: Mix, onEdit: () -> Unit, onPlay: () -> Un
                 val on = landed
                 Text(on?.show?.title ?: m.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten())
                 Text(
-                    when { on != null -> "${on.episode.code}, starting now"; racing -> "Picking one"; m.shows.size == 1 -> "1 show"; else -> "${m.shows.size} shows" },
+                    when { on != null -> "${on.episode.code}, starting now"; racing -> "Picking one"; m.theme == Shuffle.CHRISTMAS -> "Christmas episodes"; m.shows.size == 1 -> "1 show"; else -> "${m.shows.size} shows" },
                     style = CaptionText, color = if (on != null) Palette.Text else Palette.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.mayShorten(),
                 )
             }

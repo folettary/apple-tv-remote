@@ -3,6 +3,7 @@ package app.tvremote.devices
 import android.content.Context
 import android.os.PowerManager
 import app.tvremote.core.search.WatchOption
+import app.tvremote.core.shuffle.Christmas
 import app.tvremote.core.shuffle.EpisodeWatch
 import app.tvremote.core.shuffle.EpisodeWatch.Stage
 import app.tvremote.core.shuffle.EpisodeWatch.Why
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -50,9 +53,15 @@ class Shuffle(private val hub: DeviceHub, private val context: Context) {
     @Serializable
     data class MixShow(val id: String, val imdbId: String? = null, val title: String, val poster: String? = null)
 
-    /** Shows shuffled together. [checkAfter]: jumps with nobody touching anything before it asks if you're there; 0 never does. */
+    /**
+     * Shows shuffled together. [checkAfter]: jumps with nobody touching anything before it asks if you're there; 0 never does.
+     * [theme]: only episodes of this kind ([CHRISTMAS]); null for all of them. [from]: the mix whose cartoons this one follows.
+     */
     @Serializable
-    data class Mix(val id: String, val name: String, val shows: List<MixShow>, val checkAfter: Int = CHECK_AFTER)
+    data class Mix(
+        val id: String, val name: String, val shows: List<MixShow>, val checkAfter: Int = CHECK_AFTER,
+        val theme: String? = null, val from: String? = null,
+    )
 
     /** An episode and the show it's from. [part]: 2 when it carries on the story that's on. */
     data class Pick(val show: MixShow, val episode: EpisodeItem, val part: Int? = null)
@@ -157,30 +166,57 @@ class Shuffle(private val hub: DeviceHub, private val context: Context) {
     /** Whether [eps] has enough to shuffle in this room. */
     fun canShuffle(eps: List<EpisodeItem>): Boolean = playable(eps).take(2).count() == 2
 
-    /** How many episodes of [show] can come on in this room. */
-    suspend fun count(show: MixShow): Int = episodesOf(show).size
+    /** How many episodes of [show] can come on in this room, of those that fit [theme]. */
+    suspend fun count(show: MixShow, theme: String? = null): Int = episodesOf(show, theme).size
 
-    private suspend fun episodesOf(show: MixShow): List<EpisodeItem> =
-        playable(hub.library.episodes(show.id, show.imdbId, show.title).episodes).distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number })).toList()
+    private suspend fun episodesOf(show: MixShow, theme: String?): List<EpisodeItem> =
+        playable(hub.library.episodes(show.id, show.imdbId, show.title).episodes)
+            .filter { theme != CHRISTMAS || Christmas.isIt(show.title, it.title, it.summary, it.tvDate ?: it.airDate) }.distinctBy { it.key }.sortedWith(compareBy({ it.season }, { it.number })).toList()
 
     // ---------------------------------------------------------------- saved mixes
 
     /** Saves a new mix, or your changes to one. One that's on takes them from the next episode. */
     fun save(mix: Mix) {
         val l = _mixes.value
+        val was = l.firstOrNull { it.id == mix.id }
         keepMixes(if (l.any { it.id == mix.id }) l.map { if (it.id == mix.id) mix else it } else listOf(mix) + l)
-        val on = _run.value ?: return
-        if (on.mix.id == mix.id) adopt(mix)
+        if (_run.value?.mix?.id == mix.id) adopt(mix)
+        if (was != null && l.any { it.from == mix.id }) hub.act { passOn(was, mix) }
     }
+
+    /** Shows you add to a mix, or take out, change the Christmas one made from it too. */
+    private suspend fun passOn(was: Mix, now: Mix) {
+        val gone = was.shows.map { it.id }.toSet() - now.shows.map { it.id }.toSet()
+        val new = now.shows.filter { s -> was.shows.none { it.id == s.id } && hub.isCartoon(s.id, s.imdbId) == true }
+        val theirs = _mixes.value.firstOrNull { it.from == now.id } ?: return
+        val shows = (theirs.shows.filterNot { it.id in gone } + new).distinctBy { it.id }
+        if (shows.isNotEmpty() && shows != theirs.shows) save(theirs.copy(shows = shows))
+    }
+
+    /**
+     * Makes a mix of the Christmas episodes of the cartoons in your latest mix, once: deleted, it
+     * stays deleted. Waits for another time when a show can't be looked up now.
+     */
+    suspend fun makeChristmasMix() = making.withLock {
+        if (hub.prefs.getStr(CHRISTMAS_MADE) != null) return@withLock
+        val from = _mixes.value.firstOrNull { it.theme == null } ?: return@withLock
+        val cartoons = from.shows.filter { s -> hub.isCartoon(s.id, s.imdbId) ?: return@withLock }
+        // You may have changed it, or deleted it, in the meantime.
+        if (cartoons.isEmpty() || _mixes.value.none { it == from }) return@withLock
+        hub.prefs.putStr(CHRISTMAS_MADE, "yes")
+        save(Mix("mix:christmas", "Christmas mix", cartoons, from.checkAfter, CHRISTMAS, from.id))
+    }
+    private val making = Mutex()
 
     /** The shuffle that's on goes on with [mix], from the next episode. */
     fun adopt(mix: Mix) {
         val ids = mix.shows.map { it.id }.toSet()
-        _run.update { r -> r?.copy(mix = mix, next = r.next?.takeIf { it.show.id in ids }) }
+        val retold = _run.value?.mix?.theme != mix.theme
+        _run.update { r -> r?.copy(mix = mix, next = r.next?.takeIf { it.show.id in ids && !retold }) }
         hub.act {
             for (show in mix.shows) {
-                val eps = if (pools.containsKey(show.id)) null else runCatching { episodesOf(show) }.getOrDefault(emptyList())
-                withContext(lane) { if (eps != null && _run.value?.mix?.id == mix.id) pools = pools + (show.id to eps) }
+                val eps = if (pools.containsKey(show.id) && !retold) null else runCatching { episodesOf(show, mix.theme) }.getOrDefault(emptyList())
+                withContext(lane) { if (eps != null && _run.value?.mix?.let { it.id == mix.id && it.theme == mix.theme } == true) pools = pools + (show.id to eps) }
             }
         }
     }
@@ -204,13 +240,14 @@ class Shuffle(private val hub: DeviceHub, private val context: Context) {
                 val room = hub.activeTvId.value
                 val found = java.util.concurrent.ConcurrentHashMap<String, List<EpisodeItem>>()
                 // Every show gets a moment to answer; a slow one joins in when it does.
-                val asks = mix.shows.map { show -> hub.scope.launch { runCatching { found[show.id] = episodesOf(show) } } }
+                val asks = mix.shows.map { show -> hub.scope.launch { runCatching { found[show.id] = episodesOf(show, mix.theme) } } }
                 withTimeoutOrNull(FIND_MS) { asks.forEach { it.join() } }
                 while (found.values.none { it.isNotEmpty() } && asks.any { it.isActive }) delay(100)
                 if (hub.activeTvId.value != room) return@launch
                 if (found.values.sumOf { it.size } < 2) {
                     hub.say(
-                        if (mix.shows.size > 1) "None of ${mix.name} can be shuffled on ${hub.activeName}: their apps don't open single episodes there."
+                        if (mix.theme == CHRISTMAS) "No Christmas episodes to shuffle in ${mix.name} on ${hub.activeName}."
+                        else if (mix.shows.size > 1) "None of ${mix.name} can be shuffled on ${hub.activeName}: their apps don't open single episodes there."
                         else "${mix.name} can't be shuffled on ${hub.activeName}: its app doesn't open single episodes there.",
                     )
                     return@launch
@@ -270,7 +307,9 @@ class Shuffle(private val hub: DeviceHub, private val context: Context) {
         _run.update { r -> if (r?.offAt != null) r.copy(offAt = null) else r }
     }
 
-    private fun recentOf(showId: String) = hub.prefs.getStr("shuffled_$showId")?.split(',').orEmpty()
+    /** What came on lately of a show, or of a whole mix. */
+    private fun recentOf(id: String) = hub.prefs.getStr("shuffled_$id")?.split(',').orEmpty()
+    private fun remember(id: String, key: String) = hub.prefs.putStr("shuffled_$id", (recentOf(id) - key + key).takeLast(ShufflePick.NO_REPEAT + 1).joinToString(","))
 
     /** What comes after [now]: its next part, or a random episode of a random show of [mix]. */
     private fun pick(mix: Mix, now: Run?, parts: Boolean = true): Pick? {
@@ -279,12 +318,21 @@ class Shuffle(private val hub: DeviceHub, private val context: Context) {
         if (parts && now != null && !now.adopted) ShufflePick.nextPart(named(now.show.id), now.episode.key)?.let { p ->
             return Pick(now.show, eps(now.show.id).first { it.key == p.key }, ShufflePick.part(p.title))
         }
+        // A few episodes a show: any of them alike, or a show with only one would keep bringing it back.
+        if (mix.theme != null) {
+            val all = mix.shows.flatMap { s -> eps(s.id).map { Triple("${s.id}|${it.key}", s, it) } }
+            val ep = ShufflePick.next(all.map { ShufflePick.Ep(it.first, it.third.title) }, recentOf(mix.id), parts = false) ?: return null
+            return all.first { it.first == ep.key }.let { Pick(it.second, it.third) }
+        }
         val id = ShufflePick.show(mix.shows.map { it.id }.filter { eps(it).isNotEmpty() }, now?.show?.id) ?: return null
         val ep = ShufflePick.next(named(id), recentOf(id), parts = false) ?: return null
         return Pick(mix.shows.first { it.id == id }, eps(id).first { it.key == ep.key })
     }
 
-    private fun played(p: Pick) = hub.prefs.putStr("shuffled_${p.show.id}", (recentOf(p.show.id) - p.episode.key + p.episode.key).takeLast(ShufflePick.NO_REPEAT + 1).joinToString(","))
+    private fun played(mix: Mix, p: Pick) {
+        remember(p.show.id, p.episode.key)
+        if (mix.theme != null) remember(mix.id, "${p.show.id}|${p.episode.key}")
+    }
 
     private fun look(now: Long): EpisodeWatch.Look? = hub.nowPlaying.value?.takeUnless { it.live }?.let { n ->
         EpisodeWatch.Look(
@@ -303,7 +351,7 @@ class Shuffle(private val hub: DeviceHub, private val context: Context) {
         val ep = to.episode
         val option = wayToPlay(ep) ?: return
         val old = r.episode.takeIf { why != "start" && !r.adopted }
-        played(to)
+        played(r.mix, to)
         val w = watch
         val now = System.currentTimeMillis()
         // Asked again before the last one got going: what was on before that is still the old one.
@@ -473,6 +521,9 @@ class Shuffle(private val hub: DeviceHub, private val context: Context) {
     private fun amend(change: (Jump) -> Jump) { val l = _jumps.value; if (l.isNotEmpty()) save(listOf(change(l[0])) + l.drop(1)) }
 
     companion object {
+        /** [Mix.theme]: only Christmas episodes. */
+        const val CHRISTMAS = "christmas"
+        private const val CHRISTMAS_MADE = "shuffle_christmas_made"
         private const val MIXES = "shuffle_mixes"
         private const val FIND_MS = 4_000L
         /** Not playing this long after the link went: it isn't going to. Longer when somebody is choosing a profile. */
