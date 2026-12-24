@@ -204,7 +204,7 @@ class Shuffle(private val hub: DeviceHub, private val context: Context) {
         // You may have changed it, or deleted it, in the meantime.
         if (cartoons.isEmpty() || _mixes.value.none { it == from }) return@withLock
         hub.prefs.putStr(CHRISTMAS_MADE, "yes")
-        save(Mix("mix:christmas", "Christmas cartoons", cartoons, from.checkAfter, CHRISTMAS, from.id))
+        save(Mix("mix:christmas", "Christmas mix", cartoons, from.checkAfter, CHRISTMAS, from.id))
     }
     private val making = Mutex()
 

@@ -142,7 +142,7 @@ class ShuffleUiTest {
         val hub = ApplicationProvider.getApplicationContext<TvRemoteApp>().hub
         val disney = option.copy(viaHulu = false, url = "https://www.disneyplus.com/play/1", serviceId = "disney")
         mix.shows.forEachIndexed { i, s -> hub.library.pretendEpisodes(s.id, s.title, (1..20).map { n -> ep.copy(season = 1, number = n, title = if (n <= i) "Christmas $n" else "Other $n", airDate = java.time.LocalDate.of(2020, 1, 1), options = listOf(disney)) }) }
-        val c = Shuffle.Mix("mix:christmas", "Christmas cartoons", mix.shows, theme = Shuffle.CHRISTMAS, from = mix.id)
+        val c = Shuffle.Mix("mix:christmas", "Christmas mix", mix.shows, theme = Shuffle.CHRISTMAS, from = mix.id)
         hub.shuffle.save(mix); hub.shuffle.save(c)
         compose.setContent { TvRemoteTheme { Column(Modifier.background(Palette.Background)) { Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) { MixRow(hub) }; MixPage(hub, c) } } }
         compose.waitUntil(10_000) { org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); compose.onAllNodesWithText("Shuffle 6 episodes").fetchSemanticsNodes().isNotEmpty() }
