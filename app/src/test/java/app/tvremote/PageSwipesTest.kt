@@ -14,8 +14,11 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -47,11 +50,14 @@ class PageSwipesTest {
     private lateinit var list: LazyListState
     private var taps = 0
 
-    private fun show(start: Int = 1) {
+    private fun show(start: Int = 1, keepsAll: Boolean = false) {
         compose.setContent {
             pager = rememberPagerState(initialPage = start, pageCount = { 3 })
             val swipes = rememberPageSwipes(pager)
-            CompositionLocalProvider(LocalPageSwipes provides swipes) {
+            // Phones notice a drag after 8dp; Robolectric only after 16, which hides what a light touch does.
+            val stock = LocalViewConfiguration.current
+            val phone = remember(stock) { object : ViewConfiguration by stock { override val touchSlop = 8f * compose.density.density } }
+            CompositionLocalProvider(LocalPageSwipes provides swipes, LocalViewConfiguration provides phone) {
                 HorizontalPager(
                     pager, Modifier.pageSwipes(swipes).then(swipes.edge).fillMaxSize().testTag("pages"),
                     userScrollEnabled = false,
@@ -63,7 +69,7 @@ class PageSwipesTest {
                             item { Box(Modifier.fillMaxWidth().height(80.dp).testTag("header$page")) }
                             item {
                                 LazyRow(
-                                    Modifier.fillMaxWidth().height(200.dp).pageRow(r).testTag("row$page"),
+                                    Modifier.fillMaxWidth().height(200.dp).pageRow(r, keepsAll = keepsAll).testTag("row$page"),
                                     state = r, userScrollEnabled = false,
                                 ) { items(12) { Box(Modifier.width(110.dp).height(200.dp).clickable { taps++ }) } }
                             }
@@ -273,13 +279,61 @@ class PageSwipesTest {
 
     @Test fun leaningSwipeStillTurnsThePage() {
         show()
-        trace(-15f to -9f, -40f to -23f, -80f to -45f, -120f to -66f)
+        trace(-15f to -6f, -40f to -16f, -80f to -35f, -120f to -55f)
         settledOn(2, "a sideways swipe at a slant was lost")
     }
 
     @Test fun shortClearFlickStillTurnsThePage() {
         show()
-        trace(-15f to -1f, -35f to -3f, -60f to -5f)
+        trace(-20f to -1f, -45f to -3f, -75f to -5f)
         settledOn(2, "a short clear flick was lost")
+    }
+
+    @Test fun thumbArcScrollStaysOnThePage() {
+        show()
+        // A thumb swings around its base: off to the side first, then up.
+        trace(-14f to -5f, -30f to -13f, -45f to -25f, -57f to -40f, -64f to -56f)
+        settledOn(1, "a thumb's arc turned the page")
+        assertTrue("a thumb's arc didn't scroll", listAt() > 0)
+    }
+
+    @Test fun shortFlickStaysOnThePage() {
+        show()
+        trace(-18f to -3f, -38f to -6f, -56f to -9f)
+        settledOn(1, "a short flick turned the page")
+    }
+
+    @Test fun slantedTouchInTheMiddleOfScrollingStaysOnThePage() {
+        show()
+        // Flick after flick down the list; one of them comes out slanted.
+        compose.mainClock.autoAdvance = false
+        swipe("pages", -10f, -200f, steps = 6, ms = 8, wait = false)
+        compose.mainClock.advanceTimeBy(200)
+        swipe("pages", -110f, -45f, steps = 6, ms = 12, wait = false)
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        settledOn(1, "a slanted touch while scrolling turned the page")
+    }
+
+    @Test fun touchTheSystemTakesAwayStaysOnThePage() {
+        show()
+        val px = compose.density.density
+        compose.onNodeWithTag("header1").performTouchInput {
+            down(center)
+            repeat(8) { moveBy(Offset(-15f * px, 0f)) }
+            cancel()
+        }
+        compose.waitForIdle()
+        settledOn(1, "a touch the system took away turned the page")
+    }
+
+    @Test fun rowThatKeepsAllNeverTurnsThePage() {
+        show(keepsAll = true)
+        compose.runOnIdle { row.requestScrollToItem(11) }
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.waitForIdle()
+        assertTrue("the row isn't at its end", !row.canScrollForward)
+        swipe("row1", -200f, 0f)
+        settledOn(1, "a swipe on the row's end turned the page")
     }
 }

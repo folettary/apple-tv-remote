@@ -142,8 +142,9 @@ internal fun HolidayShelf(hub: DeviceHub, holiday: Holiday, hits: List<SearchHit
                 ) { drawContext.canvas.save(); drawContext.canvas.translate(0f, HeadRoom.dp.toPx()); draw(); drawContext.canvas.restore() }
                 Layer("hanging") { inDp(pen) { hanging.stillBack(this, count, wide) } }
                 Layer("hanging-back") { val t = time.floatValue; inDp(pen) { hanging.back(this, count, wide, t) } }
+                // Discover is mostly for browsing: flicking to the shelf's end and once more stays here.
                 LazyRow(
-                    Modifier.fillMaxWidth().pageRow(row).testTag("strip:holiday"), state = row, userScrollEnabled = false,
+                    Modifier.fillMaxWidth().pageRow(row, keepsAll = true).testTag("strip:holiday"), state = row, userScrollEnabled = false,
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = (hanging.top + HeadRoom).dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy((PosterStep - PosterWide).dp),
                 ) {
