@@ -381,9 +381,10 @@ class Tmdb(
 
     /**
      * Popular or new titles of [type] ("tv" or "movie") streaming on [providerIds], optionally in
-     * [genreIds]. [sort] is "popular" or "new".
+     * [genreIds]. [sort] is "popular" or "new" (or, for [keywords], "known": the best known of all time).
+     * [keywords]: only titles tagged with one of these.
      */
-    suspend fun discover(type: String, providerIds: List<Int>, genreIds: List<Int>, sort: String, page: Int = 1): List<TmdbItem> =
+    suspend fun discover(type: String, providerIds: List<Int>, genreIds: List<Int>, sort: String, page: Int = 1, keywords: List<Int> = emptyList()): List<TmdbItem> =
         withContext(Dispatchers.IO) {
             val today = java.time.LocalDate.now().toString()
             val dateField = if (type == "tv") "first_air_date" else "primary_release_date"
@@ -395,7 +396,13 @@ class Tmdb(
                 put("page", "$page")
                 put("include_adult", "false")
                 if (genreIds.isNotEmpty()) put("with_genres", genreIds.joinToString("|"))
-                if (sort == "new" && type == "tv") {
+                if (keywords.isNotEmpty()) {
+                    // Tagged titles are few and old: how long ago a show last aired says nothing here.
+                    put("with_keywords", keywords.joinToString("|"))
+                    put("$dateField.lte", today)
+                    put("vote_count.gte", "5")
+                    put("sort_by", when (sort) { "new" -> "$dateField.desc"; "known" -> "vote_count.desc"; else -> "popularity.desc" })
+                } else if (sort == "new" && type == "tv") {
                     // Shows with an episode out in the last six weeks (a new season counts, not just
                     // a premiere); the caller orders them by when their latest season began.
                     put("air_date.gte", java.time.LocalDate.now().minusDays(42).toString())
