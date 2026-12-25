@@ -128,6 +128,54 @@ class HolidayShelfTest {
         assertFalse(says("Season: Halloween"))
     }
 
+    @Test fun theHolidaysAreOneRowWithThePickedOneInView() {
+        open("2026-09-15")
+        tap("Titles: shows & movies")
+        fun chip(t: String) = compose.onAllNodesWithText(t).fetchSemanticsNodes().first()
+        val wide = compose.onRoot().fetchSemanticsNode().size.width
+        assertEquals("one row", 1, Holiday.entries.map { chip(it.label).positionInRoot.y }.distinct().size)
+        // Slide it along: it moves, and the page and the choices stay.
+        val row = boxes("season-row").single()
+        repeat(3) { compose.onRoot().performTouchInput { down(row.center + Offset(200f, 0f)); repeat(12) { moveBy(Offset(-40f, 0f), 16) }; up() }; compose.waitForIdle() }
+        assertTrue("still choosing on Discover", says("Sort: Trending") && boxes("filter-choices").isNotEmpty())
+        fun lastInView() = Holiday.inOrder(LocalDate.parse("2026-09-15")).last().let { chip(it.label) }.let { it.positionInRoot.x >= 0 && it.positionInRoot.x + it.size.width <= wide }
+        assertTrue(lastInView())
+        val last = Holiday.inOrder(LocalDate.parse("2026-09-15")).last().label
+        compose.onAllNodesWithText(last).onFirst().performClick(); compose.waitForIdle()
+        compose.onAllNodesWithText("Movies").onFirst().performClick(); compose.waitForIdle()
+        assertTrue(reads("See $last movies"))
+        compose.onAllNodesWithTag("see-filtered").onFirst().performClick(); compose.waitForIdle()
+        assertTrue(boxes("filter-choices").isEmpty() && says("Season: $last"))
+        tap("Titles: movies")
+        assertTrue("opened again, the picked one is in view", lastInView())
+        shot("row-picked")
+    }
+
+    @Test fun withNothingToSeeTheButtonStartsOver() {
+        open("2026-12-24")
+        app.hub.pretendHoliday(Holiday.NEW_YEAR, emptyList(), type = "movie")
+        tap("Titles: shows & movies")
+        compose.onAllNodesWithText(Holiday.NEW_YEAR.label).onFirst().performClick(); compose.waitForIdle()
+        compose.onAllNodesWithText("Movies").onFirst().performClick(); compose.waitForIdle()
+        compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); reads("Nothing matches. Start over") }
+        assertTrue(reads("Nothing here on your apps right now"))
+        shot("see-nothing")
+        compose.onAllNodesWithTag("see-filtered").onFirst().performClick(); compose.waitForIdle()
+        assertTrue("everything is back, and you're still choosing", says("Titles: shows & movies") && !says("Season: ${Holiday.NEW_YEAR.label}") && boxes("filter-choices").isNotEmpty() && reads("See shows & movies"))
+    }
+
+    @Test fun christmasMoviesPickedAndStillOpen() {
+        open("2026-12-24")
+        tap("See all Christmas titles"); tap("Titles: shows & movies")
+        compose.onAllNodesWithText("Movies").onFirst().performClick(); compose.waitForIdle()
+        shot("christmas-movies-open")
+        assertTrue(reads("See Christmas movies"))
+        val tray = boxes("filter-choices").single(); val see = boxes("see-filtered").single()
+        assertTrue("a whole row of posters shows between the choices and the button", boxes("art").count { it.top >= tray.bottom && it.bottom <= see.top } >= 3)
+        compose.onAllNodesWithTag("see-filtered").onFirst().performClick(); compose.waitForIdle()
+        shot("christmas-movies-closed")
+    }
+
     @Test fun anEpisodesPosterOpensOnThatEpisode() {
         open("2026-12-24")
         compose.onAllNodesWithText("S2 E10").onFirst().performClick()
@@ -223,7 +271,7 @@ class HolidayApp : TvRemoteApp() {
             )
         }
         hub.pretendSoon(emptyList(), emptyList(), trending = hits("*severance|Severance|apple\n*landman|Landman|paramount\noppen|Oppenheimer|peacock\n*fallout|Fallout|prime\n*pitt|The Pitt|hbo\n*silo|Silo|apple\ndune|Dune|hbo\ninsideout|Inside Out 2|disney\n*tlou|The Last of Us|hbo"))
-        for ((h, l) in Lists) hub.pretendHoliday(h, hits(l))
+        for ((h, l) in Lists) { hub.pretendHoliday(h, hits(l)); hub.pretendHoliday(h, hits(l).filter { !it.show.isSeries }, type = "movie") }
     }
 
     private companion object {

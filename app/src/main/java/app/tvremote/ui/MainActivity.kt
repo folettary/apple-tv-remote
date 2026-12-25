@@ -334,7 +334,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                         OtherHalf(
-                            hub, halves, padPort, frost, foot, tab, browse,
+                            hub, halves, padPort, frost, foot, tab, browse, aside = BarAside.on && tab == DISCOVER_TAB && pages.isEmpty(),
                             // The posters are My List's, whatever you last browsed.
                             onReach = { if (tab == 0) browse = MY_LIST_TAB },
                             onBrowse = { tab = MY_LIST_TAB; pages = emptyList(); returnTo = null },

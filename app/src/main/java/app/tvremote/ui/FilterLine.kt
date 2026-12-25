@@ -1,6 +1,7 @@
 package app.tvremote.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
@@ -8,8 +9,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -28,9 +34,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -42,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -50,9 +59,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -71,6 +87,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.tvremote.core.search.Holiday
@@ -151,8 +168,8 @@ private val Sorts = listOf("trending" to "Trending", "popular" to "Popular", "ne
 internal enum class FilterWord { Sort, Titles, Apps }
 
 /**
- * The choices under the sentence: which part's are open, and how much of them shows. Scrolling the
- * posters folds them away under your finger, so there's nothing to close.
+ * The choices under the sentence: which part's are open, and how much of them shows. The button at
+ * the foot of the page ([SeeFiltered]) puts them away, and so does a swipe up, on them or on the posters.
  */
 internal class FilterTray {
     var open by mutableStateOf<FilterWord?>(null)
@@ -160,6 +177,9 @@ internal class FilterTray {
     /** How much shows, 0 to 1, of [full] pixels. */
     internal val shown = mutableFloatStateOf(0f)
     internal val full = mutableFloatStateOf(0f)
+    /** Where the choices start and the button under them does, on the screen. */
+    internal var top by mutableFloatStateOf(0f)
+    internal var buttonTop by mutableFloatStateOf(0f)
     /** A finger is folding it: nothing else moves it. */
     internal var folding by mutableStateOf(false)
 
@@ -327,9 +347,15 @@ internal fun FilterChoices(soon: Boolean, picks: FilterPicks, services: List<Pai
     }
     val there by remember { androidx.compose.runtime.derivedStateOf { tray.shown.floatValue > 0f } }
     if (open == null && !there) return
-    val most = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
+    // Never on down behind the button: with large text they scroll in what's left above it.
+    val most = with(LocalDensity.current) {
+        val half = (LocalConfiguration.current.screenHeightDp * 0.55f).dp
+        if (tray.buttonTop <= 0f) half else (tray.buttonTop - tray.top).toDp().minus(8.dp).coerceIn(minOf(120.dp, half), half)
+    }
+    val scroll = rememberScrollState()
+    val swipeUp = remember(tray, scroll) { FoldSwipe(tray, scroll) }
     Box(
-        Modifier.fillMaxWidth().clip(GlowSides).deafWhile(open == null)
+        Modifier.fillMaxWidth().onGloballyPositioned { tray.top = it.positionInRoot().y }.clip(GlowSides).deafWhile(open == null).nestedScroll(swipeUp)
             .layout { m, c ->
                 val p = m.measure(c)
                 tray.full.floatValue = p.height.toFloat()
@@ -344,7 +370,7 @@ internal fun FilterChoices(soon: Boolean, picks: FilterPicks, services: List<Pai
             label = "choices",
         ) { word ->
             // Only a phone with very large text needs to scroll these.
-            Column(Modifier.fillMaxWidth().heightIn(max = most).clip(GlowSides).verticalScroll(rememberScrollState()).padding(top = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = most).clip(GlowSides).verticalScroll(scroll).padding(top = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (word) {
                     FilterWord.Sort -> Chips(Sorts, picks.sort) { onPick(picks.copy(sort = it)) }
                     FilterWord.Titles -> TitleChoices(soon, picks, onPick)
@@ -352,6 +378,22 @@ internal fun FilterChoices(soon: Boolean, picks: FilterPicks, services: List<Pai
                 }
             }
         }
+    }
+}
+
+/** A swipe up on the choices folds them away under the finger. Ones too tall to show at once scroll first: only a swipe that starts at their end folds them. */
+private class FoldSwipe(private val tray: FilterTray, private val choices: ScrollState) : NestedScrollConnection {
+    private var folds: Boolean? = null
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput && available.y != 0f && folds == null) folds = available.y < 0f && !choices.canScrollForward
+        return Offset.Zero
+    }
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+        if (source == NestedScrollSource.UserInput && folds == true && available.y < 0f) Offset(0f, -tray.fold(-available.y)) else Offset.Zero
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        folds = null
+        tray.release()
+        return Velocity.Zero
     }
 }
 
@@ -375,15 +417,28 @@ private fun ColumnScope.TitleChoices(soon: Boolean, picks: FilterPicks, onPick: 
     Toggle("Hide what's in My List", picks.hideSaved, inset = false) { onPick(picks.copy(hideSaved = it)) }
 }
 
-/** Every holiday, the one that's near first and then as they come round. A second tap takes it off. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Every holiday in one row, the one that's near first and then as they come round. A second tap takes it off. */
 @Composable
 private fun SeasonChoices(picked: Holiday?, onPick: (Holiday?) -> Unit) {
     val today = remember { HouseClock.now().toLocalDate() }
     SheetLabel("Season")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Runs on to both edges of the screen, and opens with the picked one in view.
+    val row = rememberScrollState()
+    val margin = with(LocalDensity.current) { PageMargin.roundToPx() }
+    var pickedAt by remember { mutableStateOf<IntRange?>(null) }
+    LaunchedEffect(pickedAt != null) {
+        val at = pickedAt ?: return@LaunchedEffect
+        if (at.last > row.value + row.viewportSize - margin) row.scrollTo(at.last - row.viewportSize + margin)
+    }
+    Row(
+        Modifier.layout { m, c ->
+            val p = m.measure(c.copy(minWidth = c.maxWidth + 2 * margin, maxWidth = c.maxWidth + 2 * margin))
+            layout(c.maxWidth, p.height) { p.place(-margin, 0) }
+        }.testTag("season-row").horizontalScroll(row).padding(horizontal = PageMargin),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         remember(today) { Holiday.inOrder(today) }.forEach { h ->
-            AppChip(h.label, picked == h, Modifier.semantics { selected = picked == h }, compact = true, icon = { HolidayIcon(h) }) { onPick(h.takeIf { picked != h }) }
+            AppChip(h.label, picked == h, (if (picked == h) Modifier.onPlaced { val x = margin + it.positionInParent().x.roundToInt(); pickedAt = x..x + it.size.width } else Modifier).semantics { selected = picked == h }, compact = true, icon = { HolidayIcon(h) }) { onPick(h.takeIf { picked != h }) }
         }
     }
 }
@@ -443,3 +498,62 @@ private fun AppLight(svc: StreamingService, on: Boolean, dark: Boolean, modifier
         )
     }
 }
+
+/** The space beside everything on Discover, which the holidays' row runs through. */
+private val PageMargin = 20.dp
+
+/** While you're choosing, the bar at the foot of the page (OtherHalf.kt) steps aside for [SeeFiltered]. */
+object BarAside {
+    var on by mutableStateOf(false)
+        internal set
+}
+
+/**
+ * The way out of the choices, in the bar's place while they're open: "See Christmas movies" goes to
+ * the posters. With [nothing] to see it starts over instead.
+ */
+@Composable
+internal fun SeeFiltered(soon: Boolean, picks: FilterPicks, services: List<Pair<String, StreamingService>>, tray: FilterTray, nothing: Boolean, modifier: Modifier = Modifier, onReset: () -> Unit) {
+    val open = tray.open != null
+    DisposableEffect(open) {
+        BarAside.on = open
+        onDispose { BarAside.on = false }
+    }
+    // On its way out it keeps saying what it said.
+    val words = remember { arrayOf(Triple(soon, picks, nothing)) }
+    if (open) words[0] = Triple(soon, picks, nothing)
+    AnimatedVisibility(
+        open, modifier.onGloballyPositioned { tray.buttonTop = it.positionInRoot().y },
+        enter = slideInVertically(tween(320, easing = Motion.Glide)) { it } + fadeIn(tween(180)),
+        exit = slideOutVertically(tween(240, easing = Motion.Glide)) { it } + fadeOut(tween(160)),
+    ) {
+        val (onSoon, now, none) = words[0]
+        val press = rememberPress()
+        Row(
+            Modifier.fillMaxWidth().press(press).drawWithContent {
+                drawContent()
+                // The same light as under the open word.
+                val side = 24.dp.toPx()
+                glowLine(Brush.horizontalGradient(listOf(LineLight, Palette.Accent), side, size.width - side), side, size.width - side, 0f, 1f)
+            }.clip(Corners.Card).background(SeeGround).border(1.dp, LineLight.copy(alpha = 0.4f), Corners.Card)
+                .testTag("see-filtered").semantics(mergeDescendants = true) { role = Role.Button }
+                .pressClick(press) { if (none) onReset() else tray.close() }
+                .heightIn(min = 58.dp).padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            val season = now.season?.takeIf { !onSoon }?.let { it.label + " " } ?: ""
+            WordText(
+                if (none) "Nothing matches. Start over" else "See $season${now.titlesOn(onSoon)}", style = SentenceText, color = Palette.Text,
+                textAlign = TextAlign.Center, modifier = Modifier.weight(1f, fill = false),
+            )
+            if (!none) {
+                val on = services.filter { it.first in now.apps }.map { it.second }
+                on.take(3).forEach { s -> androidx.compose.runtime.key(s.apiId) { AppIconImage(s, Corners.Tag, Modifier.size(24.dp)) } }
+                if (on.size > 3) Text("+${on.size - 3}", style = SentenceText, color = Palette.Text)
+                Icon(AppIcons.KeyboardArrowUp, null, tint = LineLight, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+private val SeeGround = Color(0xFF1D2733)

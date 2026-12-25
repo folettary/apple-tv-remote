@@ -1,7 +1,9 @@
 package app.tvremote.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -209,9 +211,9 @@ fun Modifier.browseHalf(h: Halves, foot: Dp): Modifier = graphicsLayer {
 
 /** Darkens the page's foot, so the bar and the phone's buttons read over any poster. */
 @Composable
-private fun BoxScope.BarShade(halves: Halves, foot: Dp) {
+private fun BoxScope.BarShade(foot: Dp, alpha: () -> Float) {
     Box(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(foot + BarRoom + 16.dp).graphicsLayer { alpha = halves.at.value }.background(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(foot + BarRoom + 16.dp).graphicsLayer { this.alpha = alpha() }.background(
             Brush.verticalGradient(0f to Color.Transparent, 0.7f to Palette.Background.copy(alpha = 0.78f), 1f to Palette.Background.copy(alpha = 0.96f)),
         ),
     )
@@ -221,11 +223,12 @@ private fun BoxScope.BarShade(halves: Halves, foot: Dp) {
  * Everything at the bottom edge: the peeking posters, the bar the pad turns into, and the round
  * button. Lies over both halves and fills the stage; [foot] is the phone's own buttons.
  * [tab] is the page that's open (0 on the Remote), [shown] the one the browsing half has.
+ * [aside]: something on the page has the bar's place for now, so the bar and the button drop away.
  * [onBrowse] and [onRemote] make the switch; the halves settle by themselves after it.
  */
 @Composable
 fun BoxScope.OtherHalf(
-    hub: DeviceHub, halves: Halves, port: PadPort, frost: Frost, foot: Dp, tab: Int, shown: Int,
+    hub: DeviceHub, halves: Halves, port: PadPort, frost: Frost, foot: Dp, tab: Int, shown: Int, aside: Boolean = false,
     onReach: () -> Unit, onBrowse: () -> Unit, onRemote: () -> Unit, onTab: (Int) -> Unit,
 ) {
     // Which half it rests on, for a pull that's let go of too early.
@@ -241,10 +244,12 @@ fun BoxScope.OtherHalf(
 
         if (notThere) PeekPosters(hub, halves, foot)
         if (between) {
-            BarShade(halves, foot)
-            MorphBar(hub, halves, port, foot)
+            val gone by animateFloatAsState(if (aside) 1f else 0f, tween(300, easing = Motion.Glide), label = "aside")
+            BarShade(foot) { halves.at.value * (1f - gone) }
+            val drop = Modifier.matchParentSize().graphicsLayer { translationY = gone * (foot + BarRoom).toPx(); alpha = 1f - gone }
+            Box(drop) { MorphBar(hub, halves, port, foot) }
             val to = if (shown == MY_LIST_TAB) DISCOVER_TAB else MY_LIST_TAB
-            RoundTab(to, halves, frost, foot) { onTab(to) }
+            if (gone < 1f) Box(drop) { RoundTab(to, halves, frost, foot) { onTab(to) } }
         }
 
         // The touch areas stay still while the things drawn under them move, so a pull never fights itself.
@@ -270,7 +275,7 @@ fun BoxScope.OtherHalf(
                     .semantics { contentDescription = "My List" },
             )
         }
-        if ((!low || halves.pullingBar) && !halves.pullingPosters) {
+        if ((!low || halves.pullingBar) && !halves.pullingPosters && !aside) {
             val pull = rememberDraggableState { dy -> scope.launch { halves.at.snapTo((halves.at.value + dy / reach).coerceIn(0f, 1f)) } }
             Box(
                 Modifier.align(Alignment.BottomStart).padding(start = BarSide, end = BarSide + BarHeight + BarGap, bottom = foot + BarFoot)
