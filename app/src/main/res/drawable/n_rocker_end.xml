@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android" android:exitFadeDuration="420">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <gradient android:type="radial" android:gradientRadius="30dp" android:startColor="#995AB0FF" android:endColor="#005AB0FF" />
+        </shape>
+    </item>
+    <item><color android:color="@android:color/transparent" /></item>
+</selector>

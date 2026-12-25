@@ -19,16 +19,16 @@ import app.tvremote.devices.DeviceHub
  * In order: the device's own picture if it's wide and sharp, TMDB's wide backdrop or episode
  * still, the device's picture from its address. A small or tall picture (a poster, an app icon)
  * becomes a soft wash of its colors instead of a stretched blur, and with no picture at all the
- * card gets a gradient in the app's color.
+ * card gets a gradient in the app's color. The remote's touchpad below it asks for its own [aspect] (ShadeRemote).
  */
 object CardArt {
     private const val ASPECT = 2.4f
     /** Narrower than this and the card would have to stretch it. */
     private const val SHARP_W = 640
 
-    fun build(context: Context, np: DeviceHub.NowPlaying): Bitmap {
+    fun build(context: Context, np: DeviceHub.NowPlaying, aspect: Float = ASPECT): Bitmap {
         val w = (320 * context.resources.displayMetrics.density).toInt().coerceIn(480, 1280)
-        val h = (w / ASPECT).toInt()
+        val h = (w / aspect).toInt()
         var fallback: Bitmap? = null
         fun consider(load: (Int) -> Bitmap?): Bitmap? {
             val b = runCatching { load(w) }.getOrNull() ?: return null

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -87,7 +88,7 @@ internal fun washColor(svc: StreamingService?): Color = when (svc?.apiId) {
 }
 
 /** Peacock's feather colors, spread softly across the top of the pad. */
-internal fun Modifier.peacockWash(): Modifier = drawBehind {
+internal fun DrawScope.peacockWash() {
     drawRect(Color(0xFF151518))
     // A soft oval of [c], centered at ([x], [y]) and reaching ([rx], [ry]), all as parts of the pad.
     fun spot(c: Color, alpha: Float, x: Float, y: Float, rx: Float, ry: Float) {
