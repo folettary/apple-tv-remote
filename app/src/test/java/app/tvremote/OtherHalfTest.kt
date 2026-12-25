@@ -89,6 +89,21 @@ class OtherHalfTest {
         onBrowse("Discover")
     }
 
+    @Test fun theBarStepsAsideWhileYouChooseFilters() {
+        compose.waitForIdle()
+        compose.onNodeWithTag("peek").performClick(); compose.waitForIdle()
+        compose.onNodeWithTag("round-tab").performClick(); compose.waitForIdle()
+        onBrowse("My List")
+        org.junit.Assume.assumeTrue(compose.onAllNodes(hasTestTag("filter-line")).fetchSemanticsNodes().isNotEmpty())
+        fun open() { compose.onAllNodes(hasContentDescription("Sort: Trending"))[0].performClick(); compose.waitForIdle() }
+        open()
+        assertTrue("the way out is where the bar was", shows("see-filtered") && !shows("remote-bar") && !shows("round-tab"))
+        compose.onNodeWithTag("see-filtered").performClick(); compose.waitForIdle()
+        onBrowse("My List"); assertFalse(shows("see-filtered"))
+        open(); back()
+        onBrowse("My List")
+    }
+
     @Test fun settingsComesBackToWhereItWasOpened() {
         compose.waitForIdle()
         compose.onNodeWithTag("peek").performClick(); compose.waitForIdle()

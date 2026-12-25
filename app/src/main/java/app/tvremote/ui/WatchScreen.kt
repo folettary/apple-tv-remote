@@ -269,6 +269,9 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
         if (typed.isEmpty()) recents
         else recents.filter { it.startsWith(typed, ignoreCase = true) && !it.equals(typed, ignoreCase = true) }.take(2)
     }
+    // Each page says when its filters leave it nothing to show.
+    val nothing = remember { androidx.compose.runtime.mutableStateMapOf<Boolean, Boolean>() }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().followFinger(finger) { takeScroll(it) }) {
         Column(Modifier.padding(horizontal = 20.dp)) {
             // The page titles double as the switch, and follow your finger as you swipe. While you
@@ -431,12 +434,25 @@ fun WatchScreen(hub: DeviceHub, onPerson: (app.tvremote.core.search.Person) -> U
                         hub, if (soon) "soon" else picks.sort, filters, onOpen,
                         onShowAll = if (picks.changedOn(soon)) ({ picks = picks.clearedOn(soon) }) else null, onScroll = hideKeyboard,
                         shown = pager.currentPage == page, onSeason = { h -> tray.close(); picks = picks.copy(season = h) },
+                        onNothing = { nothing[soon] = it },
                     )
                 }
             }
             }
         }
         } }
+    }
+    // Where the bar was: straight to what you picked. The bar's shade is over the page, so this has its own.
+    val shade by androidx.compose.animation.core.animateFloatAsState(if (tray.open != null) 1f else 0f, tween(300), label = "seeShade")
+    if (shade > 0f) Box(
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(LocalUnderBar.current + 16.dp).graphicsLayer { alpha = shade }.background(
+            androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 0.7f to Palette.Background.copy(alpha = 0.78f), 1f to Palette.Background.copy(alpha = 0.96f)),
+        ),
+    )
+    SeeFiltered(
+        soonOnly, picks, catalog, tray, nothing = nothing[soonOnly] == true && picks.changedOn(soonOnly),
+        Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp).padding(bottom = (LocalUnderBar.current - BarRoom).coerceAtLeast(0.dp) + 16.dp),
+    ) { Haptics.tick(); picks = picks.clearedOn(soonOnly) }
     }
 }
 
@@ -506,7 +522,7 @@ private data class BrowseFilters(
 /** One page of posters (Discover or Coming soon), with its own scroll position and endless loading. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onOpen: (TitleRef) -> Unit, onShowAll: (() -> Unit)?, onScroll: () -> Unit, shown: Boolean, onSeason: (app.tvremote.core.search.Holiday) -> Unit) {
+private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onOpen: (TitleRef) -> Unit, onShowAll: (() -> Unit)?, onScroll: () -> Unit, shown: Boolean, onSeason: (app.tvremote.core.search.Holiday) -> Unit, onNothing: (Boolean) -> Unit) {
     val trendType = filters.type
     val genreLabel = filters.genreLabel
     val apps = filters.apps
@@ -549,6 +565,9 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
                 }
         }?.let { l -> if (mode == "soon") l.sortedBy { it.releaseDate ?: "9999" } else l } // a date's titles sit together under it
     }
+    // Really nothing: not while it's still looking, or while more is on its way.
+    val empty = list != null && list.isEmpty() && !(loadingMore || (live && hub.browseHasMore(mode, trendType, genre, apps, season) && browse.orEmpty().isNotEmpty()))
+    LaunchedEffect(empty && !switching) { onNothing(empty && !switching) }
     // The holiday that's near has a shelf of its own on top, until you pick one yourself. It goes by
     // the rest of the line (only shows, only some apps), and is gone when that leaves too few.
     val today = remember(shown) { HouseClock.now().toLocalDate() }
@@ -631,7 +650,7 @@ private fun BrowsePage(hub: DeviceHub, mode: String, filters: BrowseFilters, onO
                     repeat(3) { PosterTileSkeleton(Modifier.weight(1f)) }
                 }
             }
-        } else if (list.isEmpty() && !(loadingMore || (live && hub.browseHasMore(mode, trendType, genre, apps, season) && browse.orEmpty().isNotEmpty()))) item {
+        } else if (empty) item {
             val hint = if (onShowAll != null) "Change a word in the line above, or start over." else "Pull down to check again."
             if (mode == "soon") EmptyState("Nothing coming up here yet", hint, icon = AppIcons.Schedule, action = onShowAll?.let { "Show everything" }, onAction = onShowAll)
             else EmptyState("Nothing here on your apps right now", hint, icon = AppIcons.Movie, action = onShowAll?.let { "Show everything" }, onAction = onShowAll)

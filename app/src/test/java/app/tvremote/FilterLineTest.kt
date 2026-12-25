@@ -64,6 +64,8 @@ class FilterLineTest {
     private fun says(what: String) = compose.onAllNodesWithContentDescription(what).fetchSemanticsNodes().isNotEmpty()
     private fun tap(what: String) { compose.onAllNodesWithContentDescription(what).onFirst().performClick(); compose.waitForIdle() }
     private fun pick(text: String) { compose.onAllNodesWithText(text).onFirst().performClick(); compose.waitForIdle() }
+    private fun reads(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+    private fun pressSee() { compose.onAllNodesWithTag("see-filtered").onFirst().performClick(); compose.waitForIdle() }
     private fun choices() = boxes("filter-choices").sumOf { it.height.toDouble() } > 0
 
     @Test fun pickingChangesTheSentenceAndThePostersInPlace() {
@@ -93,6 +95,53 @@ class FilterLineTest {
         compose.onRoot().performTouchInput { down(again.center); advanceEventTime(40); up() }
         compose.waitForIdle()
         assertTrue("the next tap opens a title as usual", opened != null)
+    }
+
+    @Test fun theButtonSaysWhereItGoesAndGoesThere() {
+        open()
+        assertTrue("only while choosing", boxes("see-filtered").isEmpty())
+        tap("Titles: Shows & movies")
+        assertTrue(reads("See shows & movies"))
+        pick("New seasons"); pick("Drama")
+        assertTrue("it follows what you pick", reads("See new drama seasons"))
+        val root = compose.onRoot().fetchSemanticsNode().size
+        val see = boxes("see-filtered").single()
+        assertTrue("at the foot of the page", see.top > root.height * 0.8f && see.bottom <= root.height)
+        shot("see")
+        pressSee()
+        assertTrue("the choices are away, what you picked stays, and no title opened", !choices() && says("Titles: New drama seasons") && opened == null)
+        assertTrue("the button went with them", boxes("see-filtered").isEmpty())
+    }
+
+    @Test fun aSwipeUpOnTheChoicesFoldsThem() {
+        open()
+        tap("Titles: Shows & movies")
+        val px = compose.density.density
+        val tray = boxes("filter-choices").single()
+        // A small one, down and back: nothing happens.
+        compose.onRoot().performTouchInput { down(tray.center); repeat(6) { moveBy(Offset(0f, 12f * px), 30) }; repeat(6) { advanceEventTime(30); move() }; up() }
+        compose.waitForIdle()
+        assertTrue("down leaves them open", choices())
+        compose.onRoot().performTouchInput { down(tray.center); repeat(3) { moveBy(Offset(0f, -20f * px), 30) } }
+        compose.waitForIdle()
+        val before = boxes("filter-choices").single().height
+        compose.onRoot().performTouchInput { moveBy(Offset(0f, -20f * px), 30) }
+        compose.waitForIdle()
+        assertEquals("they fold as far as the finger goes", 20f * px, before - boxes("filter-choices").single().height, 2f)
+        compose.onRoot().performTouchInput { repeat(6) { advanceEventTime(30); move() }; up() }
+        compose.waitForIdle()
+        assertTrue("let go: they're away, with nothing picked", !choices() && says("Titles: Shows & movies"))
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp-xhdpi") fun choicesTooTallToShowScrollBeforeTheyFold() {
+        open(2f, soon = false)
+        tap("Titles: shows & movies")
+        val tray = boxes("filter-choices").single()
+        fun swipe() { compose.onRoot().performTouchInput { down(tray.center); repeat(8) { moveBy(Offset(0f, -20f), 30) }; repeat(6) { advanceEventTime(30); move() }; up() }; compose.waitForIdle() }
+        swipe()
+        assertTrue("the first swipe only scrolls them", choices())
+        repeat(20) { if (choices()) swipe() }
+        assertFalse("from their end it folds them", choices())
     }
 
     @Test fun scrollingFoldsTheChoicesUnderTheFinger() {
@@ -164,7 +213,8 @@ class FilterLineTest {
             tap(w)
             shot("text-$scale-${w.substringBefore(':')}")
             assertEquals("", compose.cutText("$w@$scale").joinToString("\n"))
-            for (tag in listOf("filter-line", "filter-choices")) assertTrue("$tag is off the side", boxes(tag).all { it.left >= 0 && it.right <= wide })
+            assertTrue("the choices run behind the button", boxes("filter-choices").single().bottom <= boxes("see-filtered").single().top)
+            for (tag in listOf("filter-line", "filter-choices", "see-filtered")) assertTrue("$tag is off the side", boxes(tag).all { it.left >= 0 && it.right <= wide })
         }
     }
 
