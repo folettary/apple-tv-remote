@@ -348,18 +348,19 @@ internal fun nowService(appName: String?): app.tvremote.core.search.StreamingSer
         ?.let { app.tvremote.core.search.Services.byApiId(it) }
 
 /** The app's color glowing from the upper middle into the pad's dark; [other] for an app without one, or a quiet grey. */
-internal fun Modifier.brandWash(svc: app.tvremote.core.search.StreamingService?, other: Color? = null): Modifier {
+internal fun Modifier.brandWash(svc: app.tvremote.core.search.StreamingService?, other: Color? = null): Modifier = drawBehind { brandWash(svc, other) }
+
+/** [brandWash], glowing from ([x], [y]) as parts of the pad (the notification's small pad glows behind its logo). */
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.brandWash(svc: app.tvremote.core.search.StreamingService?, other: Color? = null, x: Float = 0.5f, y: Float = 0.28f) {
     if (svc?.apiId == "peacock") return peacockWash()
     val c = if (svc == null && other != null) other else washColor(svc)
-    return drawBehind {
-        drawRect(Color(0xFF151518))
-        drawRect(
-            Brush.radialGradient(
-                0f to c.copy(alpha = 0.75f), 0.5f to c.copy(alpha = 0.30f), 1f to Color.Transparent,
-                center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height * 0.28f), radius = size.maxDimension,
-            ),
-        )
-    }
+    drawRect(Color(0xFF151518))
+    drawRect(
+        Brush.radialGradient(
+            0f to c.copy(alpha = 0.75f), 0.5f to c.copy(alpha = 0.30f), 1f to Color.Transparent,
+            center = androidx.compose.ui.geometry.Offset(size.width * x, size.height * y), radius = size.maxDimension,
+        ),
+    )
 }
 
 /** "❚❚ PAUSED" over the title while paused. */
