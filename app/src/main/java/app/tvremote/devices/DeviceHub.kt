@@ -15,6 +15,7 @@ import app.tvremote.core.atv.AtvButton
 import app.tvremote.core.atv.AtvMediaCommand
 import app.tvremote.core.atv.SearchPick
 import app.tvremote.core.search.AirTimes
+import app.tvremote.core.search.ApplePages
 import app.tvremote.core.search.DisneyLinks
 import app.tvremote.core.search.HuluPage
 import app.tvremote.core.search.MyApps
@@ -89,6 +90,9 @@ private val ROUTES = mapOf(
  * app, which hands it to Disney+.
  */
 internal fun routeFor(o: WatchOption) = if (o.viaHulu) Route.APPLE_TV_APP else ROUTES[o.serviceId] ?: Route.DIRECT
+
+/** How long finding a title's Apple TV page may take before Play goes on without it. */
+private const val APPLE_PAGE_MS = 10_000L
 
 class DeviceHub(context: Context, val prefs: Prefs) {
     private val app = context.applicationContext
@@ -1928,7 +1932,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /**
      * Plays a title on the Apple TV by the route known to work for its app ([ROUTES]):
      *  1. the app's own link to the title (most apps);
-     *  2. the title's page in the Apple TV app (Paramount+, Hulu titles whose Disney+ page isn't found),
+     *  2. the title's page in the Apple TV app (Paramount+, Hulu titles whose Disney+ page isn't found;
+     *     looked up in Apple's own search when the catalog lists none, see [applePage]),
      *     which is also the first backup when a direct link fails;
      *  3. opening the app and typing the title into its search (Netflix, which isn't in the
      *     Apple TV app). Apps that take links just open, with a note on what went wrong.
@@ -1943,7 +1948,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val id = launches.begin(title ?: name, name, if (picked.viaHulu) "disney" else picked.serviceId, title?.let { launchPoster(it) }, quiet)
         // Episode options don't carry the title's id; a Hulu one needs it to find its Disney+ page.
         val needsId = picked.viaHulu || picked.url.isBlank()
-        val titleId = showId ?: picked.showId ?: if (needsId) savedIdFor(title, series) else null
+        // So does one that plays through its Apple TV app page, when its episode came without that page.
+        val needsPage = routeFor(picked) == Route.APPLE_TV_APP && picked.appleTvUrl == null
+        val titleId = showId ?: picked.showId ?: if (needsId || needsPage) savedIdFor(title, series) else null
         launches.noteSent(id, if (needsId) picked.copy(showId = titleId) else picked, series, ep)
         val asked = picked
         return scope.launch {
@@ -1956,7 +1963,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                     isRoku -> watchOnRoku(picked, title, series, episode, id, titleId)
                     isGoogleTv -> watchOnGoogleTv(picked, title, id, ep, titleId)
                     isFireTv -> watchOnFireTv(picked, title, id, ep, titleId)
-                    else -> watchOnAppleTv(picked, title, id, titleId)
+                    else -> watchOnAppleTv(picked, title, id, titleId, series, ep)
                 }
             }.onFailure { launches.failed(id); if (it is kotlinx.coroutines.CancellationException) throw it; report(it) }
         }
@@ -1996,15 +2003,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     internal fun launchPoster(title: String): String? =
         library.items.value.firstOrNull { it.title.equals(title, ignoreCase = true) }?.poster ?: posterForPlaying(title)
 
-    private suspend fun watchOnAppleTv(picked: WatchOption, title: String?, id: Long, showId: String? = null) {
+    private suspend fun watchOnAppleTv(picked: WatchOption, title: String?, id: Long, showId: String? = null, series: Boolean? = null, ep: Pair<Int, Int>? = null) {
         // A TMDB option gets its link here; if the catalog has none, the later steps still work.
         val looked = if (picked.url.isNotBlank()) null else runCatching { resolve(picked) }
         val option = huluInDisney(looked?.getOrNull() ?: picked, showId)
-        val appleUrl = option.appleTvUrl ?: picked.showId?.let { id -> cachedDetails(id) }?.let { watchOptions(it.streamingOptions).firstNotNullOfOrNull { o -> o.appleTvUrl } }
+        val route = routeFor(option)
+        val titleId = showId ?: picked.showId
+        val savedPage = option.appleTvUrl ?: titleId?.let { id -> cachedDetails(id) }?.let(::pageIn)
+        // An app that only plays through that page: found while the TV comes on, so it costs no time.
+        val page = if (route == Route.APPLE_TV_APP) scope.async { applePage(savedPage, titleId, title, series, ep) } else null
         ensureWatching()
         val bundle = option.service?.let { Services.resolveBundle(it, installedApps()) }
+        val appleUrl = if (page != null) page.await() else savedPage
 
-        val route = routeFor(option)
         // 1. Direct link, for apps known to honor it.
         val t0 = System.currentTimeMillis()
         if (route == Route.DIRECT && option.url.isNotBlank() && runCatching { appleTv.openUrl(option.url) }.isSuccess) {
@@ -2016,7 +2027,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         // 2. The Apple TV app's page for it, which hands off to the service at the right title.
         val t1 = System.currentTimeMillis()
         if (route != Route.SEARCH && option.serviceId != "apple" && appleUrl != null &&
-            runCatching { appleTv.openUrl(appleUrl) }.isSuccess
+            openPage(appleUrl)
         ) {
             // The Apple TV app's page: its Play button hands off to the service. Learned apart from
             // the service's own links, since it's a different screen.
@@ -2038,6 +2049,56 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             _messages.tryEmit("Opened ${option.serviceName}, but couldn't go straight to ${title ?: "the title"}: $why")
             launches.sent(id, Launches.Landing.APP)
         }
+    }
+
+    private fun pageIn(s: app.tvremote.core.search.Show): String? = watchOptions(s.streamingOptions).firstNotNullOfOrNull { it.appleTvUrl }
+
+    private val appleLinks by lazy { app.getSharedPreferences("apple_links", android.content.Context.MODE_PRIVATE) }
+    /** Reads Apple's pages; a test puts its own in. */
+    internal var applePages = ApplePages { url ->
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                huluHttp.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body!!.string() else null }
+            }.getOrNull()
+        }
+    }
+
+    /**
+     * The Apple TV app page to open for a title: [saved] from the catalog when it's already the
+     * right one, else from Apple's own search ([ApplePages]; free, no quota), kept on the phone.
+     * For an episode ([ep]) its own page, or its show's when that can't be told for sure.
+     */
+    internal suspend fun applePage(saved: String?, titleId: String?, title: String?, series: Boolean?, ep: Pair<Int, Int>?): String? {
+        if (saved != null && (ep == null || !ApplePages.isShowPage(saved))) return saved
+        var best = saved
+        val found = kotlinx.coroutines.withTimeoutOrNull(APPLE_PAGE_MS) {
+            val epKey = ep?.let { "$titleId:S${it.first}E${it.second}" }.takeIf { titleId != null }
+            epKey?.let { appleLinks.getString(it, null) }?.let { return@withTimeoutOrNull it }
+            if (best == null) {
+                best = titleId?.let { appleLinks.getString(it, null) } ?: run {
+                    val info = titleId?.let { id -> knownTitleInfo(id) ?: runCatching { titleInfo(id) }.getOrNull() }
+                    val name = title ?: info?.title ?: return@withTimeoutOrNull null
+                    val isSeries = series ?: info?.isSeries ?: titleId?.startsWith("tv/") ?: (ep != null)
+                    val year = info?.year ?: titleId?.let { id -> library.byId(id)?.year }
+                    applePages.titlePage(name, year, isSeries)
+                        ?.also { p -> if (titleId != null) appleLinks.edit().putString(titleId, p).apply() }
+                }
+            }
+            val show = best?.takeIf(ApplePages::isShowPage) ?: return@withTimeoutOrNull null
+            if (ep == null || titleId == null) return@withTimeoutOrNull null
+            val name = library.cached(titleId)?.episodes?.firstOrNull { it.season == ep.first && it.number == ep.second }?.title
+            applePages.episodePage(show, ep.first, ep.second, name)?.also { p -> appleLinks.edit().putString(epKey, p).apply() }
+        }
+        return found ?: best
+    }
+
+    /** Opens a page on the Apple TV, once more after a moment: one that has just woken can miss the first. */
+    private suspend fun openPage(url: String): Boolean {
+        repeat(2) { attempt ->
+            if (attempt > 0) delay(1500)
+            try { appleTv.openUrl(url); return true } catch (e: IOException) { /* once more */ }
+        }
+        return false
     }
 
     /** The "find it in Netflix" helper shown over any screen while it's working. */
