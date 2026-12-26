@@ -77,6 +77,8 @@ class Launches(private val hub: DeviceHub) {
     @Volatile private var again: (suspend () -> Unit)? = null
     @Volatile private var search: (() -> Unit)? = null
     @Volatile private var lastSelectAt = 0L
+    @Volatile private var handsOff = false
+    @Volatile private var mayPress = true
     @Volatile private var selectStage: Stage? = null
     @Volatile private var touchedAt = 0L
     @Volatile private var resent = false
@@ -147,18 +149,22 @@ class Launches(private val hub: DeviceHub) {
      * The link (or the app) went to the TV. [again] sends the same link once more; [search] starts
      * the search helper for links that may not land on the title. [coldStart]: the app wasn't on
      * screen when the link went, and this device's apps can drop a link while starting up, so once
-     * the app is up and nothing plays, the link is sent once more by itself.
+     * the app is up and nothing plays, the link is sent once more by itself. [handsOff]: the link
+     * went to the Apple TV app's page, whose Play button starts the title in its own app: Play is
+     * pressed there for you from the first time. [mayPress]: false for a title you'd pay for, where
+     * a press could be on a Buy or Subscribe button, so it's always yours.
      */
     fun sent(
         id: Long, landing: Landing, target: Target = Target(), serviceKey: String = serviceId,
         again: (suspend () -> Unit)? = null, search: (() -> Unit)? = null, sentAtMs: Long = System.currentTimeMillis(),
-        coldStart: Boolean = false,
+        coldStart: Boolean = false, handsOff: Boolean = false, mayPress: Boolean = true,
     ) {
         if (current != id) return
         target.appId?.let { app -> recent = recent?.copy(appId = app) }
         this.coldStart = coldStart && again != null && landing == Landing.TITLE
         this.target = target; this.again = again; this.search = search; sentAt = sentAtMs; firstSentAt = sentAtMs
         serviceId = serviceKey
+        this.handsOff = handsOff; this.mayPress = mayPress
         val blind = !hub.launchCanSeePlaying()
         update(id) {
             it.copy(
@@ -241,7 +247,10 @@ class Launches(private val hub: DeviceHub) {
     private val learnKey get() = "$deviceKey|$serviceId"
 
     /** Netflix (and any app on its profile screen) must never get a blind Select. */
-    private val mayAutoPress get() = serviceId != "netflix"
+    private val mayAutoPress get() = serviceId != "netflix" && mayPress
+
+    /** How long a press may take to start the title: longer when it has to open another app first. */
+    private val pressMs get() = if (handsOff) 60_000L else 15_000L
 
     /**
      * How long to wait before deciding nothing will start by itself: what this app has taken to
@@ -280,7 +289,7 @@ class Launches(private val hub: DeviceHub) {
             if (p.playing == true) {
                 if (landing == Landing.TITLE) learnSelfStart(now)
                 // A press from the title page started it: next time Play is pressed for you.
-                if (selectStage == Stage.TITLE_PAGE && now - lastSelectAt < 15_000 && mayAutoPress && landing == Landing.TITLE) {
+                if (selectStage == Stage.TITLE_PAGE && now - lastSelectAt < pressMs && mayAutoPress && landing == Landing.TITLE) {
                     hub.prefs.setPressPlayLearned(learnKey, true)
                 }
                 // The search helper opened a result for you: if Now Playing names another title,
@@ -297,7 +306,7 @@ class Launches(private val hub: DeviceHub) {
             val sinceSelect = now - lastSelectAt
 
             // Pressed Play for you and nothing started: forget it for this app and device.
-            if (autoPressedAt > 0 && now - autoPressedAt > 12_000 && p.playing == false) {
+            if (autoPressedAt > 0 && now - autoPressedAt > (if (handsOff) pressMs else 12_000L) && p.playing == false) {
                 hub.prefs.setPressPlayLearned(learnKey, false)
                 autoPressedAt = 0
             }
@@ -361,7 +370,7 @@ class Launches(private val hub: DeviceHub) {
                 }
                 Stage.CHECKING -> {
                     // After a press: give it time to start, then go back to offering Play.
-                    if (sinceSelect > 10_000) update(id) { it.copy(stage = Stage.TITLE_PAGE, status = titlePageText(it)) }
+                    if (sinceSelect > (if (handsOff) 25_000L else 10_000L)) update(id) { it.copy(stage = Stage.TITLE_PAGE, status = titlePageText(it)) }
                 }
                 Stage.TITLE_PAGE -> {
                     // Offer the search fallback when a link may not have landed on the title.
@@ -380,7 +389,7 @@ class Launches(private val hub: DeviceHub) {
     }
 
     private fun toTitlePage(id: Long, p: Probe) {
-        val learned = hub.prefs.pressPlayLearned(learnKey)
+        val learned = hub.prefs.pressPlayLearned(learnKey, default = handsOff)
         val auto = learned && mayAutoPress && p.playing == false && touchedAt < sentAt
         update(id) { it.copy(stage = Stage.TITLE_PAGE, status = titlePageText(it), canOpenAgain = again != null) }
         if (!auto) return
