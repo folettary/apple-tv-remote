@@ -1659,7 +1659,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         saveStartLog(l.dp, log)
     }
 
-    private val START_GUARD_MS = 45_000L
+    // Long enough to cover Play from off, where the app's sound only starts well after power-on.
+    private val START_GUARD_MS = 120_000L
 
     /**
      * Moves the Sonos to [target] with volume presses through the Apple TV over HDMI, reading the
@@ -1673,6 +1674,27 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     private suspend fun stepSonosOverHdmi(l: RoomLinks, target: Int, note: (String) -> Unit): Int? {
         var now = l.sonos.levelNow() ?: return null
+        // First make sure the TV is taking HDMI volume presses and the Sonos shows the TV's value.
+        // Without this, a Sonos already at the target (left there by last time) got no presses at
+        // all, so the TV stayed at its silent 0 while the app showed the right number; the next
+        // press then snapped the Sonos to 0 (Ryan, Dec 27: showed 28, no sound, then 0). One
+        // volume-down press is sent until the Sonos level changes, which proves the TV took it.
+        val pre = now
+        var synced = false
+        for (attempt in 1..8) {
+            l.appleTv.withClient { it.press(AtvButton.VOLUME_DOWN) }
+            val until = System.currentTimeMillis() + 3000
+            while (System.currentTimeMillis() < until) {
+                delay(300)
+                val r = l.sonos.levelNow() ?: return null
+                if (r != pre) { now = r; synced = true; break }
+            }
+            if (synced) break
+        }
+        if (!synced) { note("The TV isn't taking HDMI volume presses yet (Sonos stays at $pre)"); return null }
+        delay(600)
+        now = l.sonos.levelNow() ?: return null
+        note("TV and Sonos in step at $now")
         var presses = 0
         var stuck = 0
         var lastDir = 0
