@@ -235,7 +235,7 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("remote_after_play", true)
         set(v) = edit { putBoolean("remote_after_play", v) }
     /** Apps seen landing on their title page on a device (key "device|service"): Play is pressed for you there. */
-    fun pressPlayLearned(key: String): Boolean = sp.getBoolean("autoplay_$key", false)
+    fun pressPlayLearned(key: String, default: Boolean = false): Boolean = sp.getBoolean("autoplay_$key", default)
     fun setPressPlayLearned(key: String, learned: Boolean) = sp.edit().putBoolean("autoplay_$key", learned).apply()
     /** How long the app usually takes to start playing by itself on a device (ms), or null. */
     fun launchMs(key: String): Int? = sp.getInt("launchms_$key", -1).takeIf { it > 0 }

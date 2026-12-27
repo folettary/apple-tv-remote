@@ -2030,8 +2030,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             openPage(appleUrl)
         ) {
             // The Apple TV app's page: its Play button hands off to the service. Learned apart from
-            // the service's own links, since it's a different screen.
-            launches.sent(id, Launches.Landing.TITLE, serviceKey = "tvapp", sentAtMs = t1)
+            // the service's own links, since it's a different screen, and app by app: each starts at its own pace.
+            launches.sent(id, Launches.Landing.TITLE, serviceKey = "tvapp:${option.serviceId}", sentAtMs = t1, handsOff = true, mayPress = option.included)
             return
         }
 
