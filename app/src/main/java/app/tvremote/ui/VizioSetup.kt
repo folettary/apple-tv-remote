@@ -102,7 +102,7 @@ internal fun VizioStep(hub: DeviceHub, onDone: (added: Boolean) -> Unit) {
         busy -> Working("Asking the TV for a PIN…")
         found == null -> Working("Looking for Vizio TVs…")
         else -> {
-            if (found!!.isEmpty()) Problem("No Vizio TV found on this Wi-Fi. Turn the TV on, or type its address below.")
+            if (found!!.isEmpty()) Problem("No Vizio that can be paired on this Wi-Fi. Turn the TV on, or type its address below. Vizios from before about 2016 (no SmartCast) can't be paired.")
             found!!.forEachIndexed { i, f -> Choice(f.info.name ?: "Vizio TV", listOfNotNull(f.info.model, f.ip).joinToString(" · "), order = i) { pick(f) } }
             Spacer(Modifier.height(4.dp))
             Text("Or type its address (on the TV: Settings > Network > Network Information)")
@@ -112,7 +112,7 @@ internal fun VizioStep(hub: DeviceHub, onDone: (added: Boolean) -> Unit) {
                 scope.launch {
                     val f = hub.vizio.at(ip)
                     busy = false
-                    if (f == null) error = "Nothing at $ip answers like a Vizio TV. Check the address and that the TV is on."
+                    if (f == null) error = "$ip can't be paired. If the address is right and the TV is on, it's most likely a Vizio from before SmartCast (about 2016). Its power can still follow the stick: on the TV, turn on Menu > System > CEC. For volume, use the TV's own remote."
                     else pick(f)
                 }
             }

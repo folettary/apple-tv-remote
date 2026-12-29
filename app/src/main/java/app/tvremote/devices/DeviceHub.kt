@@ -140,7 +140,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     inner class RoomLinks(val id: String) {
         val dp: DevicePrefs = prefs.devices(id)
         val appleTv = AppleTvLink(dp, discovery, scope)
-        val tv = SamsungLink(dp, scope)
+        val tv = SamsungLink(dp, discovery, scope)
         val sonos = SonosLink(dp, discovery, scope)
         val airplay = AirPlayLink(dp, scope) { appleTv.keepAlive || appleTv.inForeground }
     }
@@ -879,6 +879,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (id != leaving) {
             // What the room you're leaving shows now is what the house and the round button say about it.
             glances.leave(leaving, nowPlaying.value, activeOn.value)
+            // A power press still waiting for its answer was about that room.
+            powerTurn.incrementAndGet(); _poweringOn.value = false; _poweringOff.value = false
+            looksInVain = 0; lookedAt = 0L
         }
         assistDismiss()
         prefs.activeTvId = id
@@ -1179,6 +1182,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Called when the app or notification becomes visible. */
     fun wake() {
         refreshHouse()
+        lookSoon()
         _musicPokes.value++
         googleTv.ensure()
         fireTv.ensure()
@@ -1216,7 +1220,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                 delay(15_000)
                 if (keepAlive || inForeground || tvIsRoku) refreshPowerStates()
                 // Devices come and go (a TV unplugged, leaving the house): keep Play's state true.
-                if (inForeground) refreshHouse()
+                if (inForeground) { refreshHouse(); lookIfGone() }
             }
         }
     }
@@ -1255,6 +1259,8 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             override fun onAvailable(network: Network) {
                 scope.launch {
                     delay(500) // let routes settle
+                    // A Wi-Fi joined: a device that isn't where it was may just have a new address here.
+                    lookedAt = 0L; looksInVain = 0; joinedWifi = true
                     wake()
                 }
             }
@@ -1280,12 +1286,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      */
     private suspend fun remoteAsleep(): Boolean {
         val st = smart
+        // Said only when it really is off (below): on its way on, off and not answering read differently.
+        fun sayAsleep() = say(when {
+            _poweringOn.value -> "${activeName} is still turning on."
+            notAnswering() && !gone(ignoreOff = false) -> "${activeName} is off. Press the power button to turn it on."
+            notAnswering() -> "${activeName} isn't answering. Press the power button to try turning it on."
+            else -> "${activeName} is off. Press the power button to turn it on."
+        })
         tvPanel?.let { p ->
             // The Vizio or LG knows whether the TV is on, which a stick can't tell.
             if (p.isOn.value != false) return false
             p.refreshPower()
             if (p.isOn.value != false) return false
-            Presses.missed(); say("${activeName} is off. Press the power button to turn it on.")
+            Presses.missed(); sayAsleep()
             return true
         }
         if (isSmart && st != null) {
@@ -1293,7 +1306,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             // Asking again also catches a Roku player that was woken since (it says PowerOn after asleep).
             runCatching { st.refreshPower() }
             if (st.isOn.value != false) return false
-            Presses.missed(); say("${activeName} is off. Press the power button to turn it on.")
+            Presses.missed(); sayAsleep()
             return true
         }
         if (!hasAppleTv) return false
@@ -1742,6 +1755,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             tvIsFire && hasAppleTv -> return
             tvIsSmart -> { ensureSmartOn(); smart?.goTo(input) }
             dp.tvIp != null -> {
+                settleAfterOff(_activeTvId.value)
                 if (tv.refreshPower() != true) {
                     tv.powerOn()
                     if (!tv.waitUntilAwake()) {
@@ -1770,30 +1784,163 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     private fun notePowerIntent(on: Boolean, scope: String) { _powerIntent.value = PowerIntent(on, _activeTvId.value, scope) }
 
     private val _poweringOn = kotlinx.coroutines.flow.MutableStateFlow(false)
-    /**
-     * The app just asked the room's devices to turn on: true until the room says it's on (or 20 s),
-     * so status chips say "Waking…" / "Turning on…" instead of a stale "Off".
-     */
+    /** Turning on from here: true until the devices themselves say they're on, or it's clear they won't. */
     val poweringOn: kotlinx.coroutines.flow.StateFlow<Boolean> = _poweringOn
-    private var poweringJob: kotlinx.coroutines.Job? = null
+    private val _poweringOff = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** The same for turning off. */
+    val poweringOff: kotlinx.coroutines.flow.StateFlow<Boolean> = _poweringOff
+    /** Bumped by every power press: an older one still waiting for its answer then gives way. */
+    private val powerTurn = java.util.concurrent.atomic.AtomicInteger()
+    /** When each room was last told to turn off, until it's told to turn on again. */
+    private val offSentAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Play is turning the room on (Turn on & resume): "Turning on…" until the devices say they're on, or 30 s. */
     private fun notePoweringOn() {
-        _poweringOn.value = true
-        poweringJob?.cancel()
+        val turn = powerTurn.incrementAndGet()
+        _poweringOn.value = true; _poweringOff.value = false
         val room = _activeTvId.value
-        poweringJob = scope.launch {
-            kotlinx.coroutines.withTimeoutOrNull(20_000) {
+        scope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(30_000) {
                 kotlinx.coroutines.flow.combine(activeOn, appleTv.awake, _activeTvId) { on, atv, r -> on == true && (!hasAppleTv || atv == true) || r != room }.first { it }
             }
-            _poweringOn.value = false
+            if (powerTurn.get() == turn) _poweringOn.value = false
         }
     }
 
-    /** Everything on: the Apple TV (if any) and the TV, switched to the Apple TV's input. */
-    fun allOn(): Unit = run { notePowerIntent(true, "all"); notePoweringOn(); allOnNow() }
-    private fun allOnNow() = act {
+    /** Whether [scope] ("tv" or "atv") is being turned off right now. */
+    fun turningOff(scope: String): Boolean = _poweringOff.value && _powerIntent.value.let { it != null && (it.scope == "all" || it.scope == scope) }
+
+    /**
+     * The room's player is a stick or box that can't see its TV, and no Vizio or LG is paired to
+     * say. The app then knows only whether the stick is awake, and must not claim more.
+     */
+    val tvUnseen: Boolean get() = isSmart && tvPanel == null && smart?.cantSeeTv == true
+
+    /**
+     * One way on or off for every device: send it, then believe only what the device answers. Until
+     * then the remote says "Turning on…" (or off); no answer to that effect and it's sent once
+     * more; still nothing and it says so, and the status goes back to what the device last said.
+     */
+    private fun power(on: Boolean, what: String, quietly: Boolean = false, send: suspend () -> Unit) {
+        val room = _activeTvId.value
+        val turn = powerTurn.incrementAndGet()
+        notePowerIntent(on, what)
+        _poweringOn.value = on; _poweringOff.value = !on
+        fun mine() = powerTurn.get() == turn && _activeTvId.value == room
+        act {
+            try {
+                val quick = on && settleAfterOff(room)
+                if (!mine()) return@act
+                send()
+                if (!sawPower(on, what, FIRST_POWER_MS, ::mine)) {
+                    if (!mine()) return@act
+                    send()
+                    if (!sawPower(on, what, SECOND_POWER_MS, ::mine)) {
+                        if (!mine()) return@act
+                        throw IOException(powerFailed(on, what))
+                    }
+                }
+                if (on && what != "atv" && tvUnseen && mine()) scope.launch { afterStickOn(System.currentTimeMillis(), quick, quietly, ::mine) }
+            } catch (e: Throwable) {
+                // It didn't happen: the pad mustn't hold on to it.
+                if (mine()) _powerIntent.value = null
+                throw e
+            } finally {
+                if (powerTurn.get() == turn) { _poweringOn.value = false; _poweringOff.value = false }
+            }
+        }
+    }
+
+    private fun powerFailed(on: Boolean, what: String): String {
+        val name = when { what == "atv" -> "The Apple TV"; what == "tv" && hasAppleTv -> "The TV"
+            hasAppleTv && hasTv && activeOn.value == on -> "The Apple TV"; else -> activeName }
+        return if (on) "$name didn't turn on. Tried twice. Check that it's plugged in and on this Wi-Fi."
+            else "$name didn't turn off. Tried twice."
+    }
+
+    /** Asks the devices until they say they're [on] (or off), for up to [ms]. Switching rooms or another press ends it. */
+    private suspend fun sawPower(on: Boolean, what: String, ms: Long, mine: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + ms
+        while (mine()) {
+            // The last look can't be an answer kept from before: it's asked on a fresh connection.
+            val last = System.currentTimeMillis() >= end
+            if (saysPower(on, what, fresh = last)) return true
+            if (last) return false
+            delay(700)
+        }
+        return true
+    }
+
+    /** Whether what was turned on (or off) now says it's [on]. A TV that left the network after "off" is off. */
+    private suspend fun saysPower(on: Boolean, what: String, fresh: Boolean): Boolean {
         val st = smart
-        if (panelTv && st != null) { panelAndStickOn(st); return@act }
-        if (isSmart && st != null) { st.powerOn(); scope.launch { delay(4000); runCatching { st.refreshState() } }; return@act }
+        val p = tvPanel
+        // Turning on beside an Apple TV, a Fire TV is left alone (see tvOnAndTo).
+        val skipTv = what == "atv" || (what == "all" && on && tvIsFire && hasAppleTv)
+        val tvSays: Boolean? = when {
+            skipTv -> on
+            p != null -> { runCatching { st?.refreshState() }; runCatching { p.refreshPower() }.getOrNull() ?: false }
+            st != null -> runCatching { if (fresh) st.askPower() else st.refreshPower() }.getOrNull() ?: false
+            dp.tvIp != null -> runCatching { tv.refreshPower() }.getOrNull() ?: false
+            else -> on
+        }
+        if (tvSays != on) return false
+        if (what == "tv" || !hasAppleTv) return true
+        appleTv.refreshAwake()
+        // An Apple TV that can't say doesn't hold it up.
+        return appleTv.awake.value != !on
+    }
+
+    /** Lets the Apple TV itself say it's awake: asked until it does (a woken one takes a second or two). */
+    private fun appleTvSays(on: Boolean) {
+        val atv = appleTv
+        scope.launch {
+            val end = System.currentTimeMillis() + 8000
+            do { atv.refreshAwake(); if (atv.awake.value == on) return@launch; delay(700) } while (System.currentTimeMillis() < end)
+        }
+    }
+
+    /**
+     * Turned off a moment ago: a TV still shutting down misses a wake sent over HDMI-CEC, and one
+     * sent over the network can be undone by the rest of the shutdown. So wait until it has said
+     * it's off and had time to finish. True when it had to wait.
+     */
+    private suspend fun settleAfterOff(room: String): Boolean {
+        val at = offSentAt.remove(room) ?: return false
+        fun since() = System.currentTimeMillis() - at
+        if (since() > SETTLE_CAP_MS) return false
+        val stick = isSmart && smart?.cantSeeTv == true
+        val least = if (stick || (hasAppleTv && !tvIsSmart && dp.tvIp == null)) CEC_SETTLE_MS else SETTLE_MS
+        while (since() < SETTLE_CAP_MS && _activeTvId.value == room) {
+            if (since() >= least && saysPower(false, if (hasTv) "tv" else "atv", fresh = false)) break
+            delay(300)
+        }
+        return true
+    }
+
+    /**
+     * A stick is awake, but only you can see whether its TV came on. After a quick off and on it's
+     * woken once more, in case the TV was still shutting down (never over something you did
+     * meanwhile). Then the question, with a way to turn the TV on without turning anything off first.
+     */
+    private suspend fun afterStickOn(wokenAt: Long, quick: Boolean, quietly: Boolean, mine: () -> Boolean) {
+        val st = smart ?: return
+        fun untouched() = mine() && st.usedAt <= wokenAt && nowPlaying.value?.paused != false
+        delay(STICK_AGAIN_MS)
+        if (!untouched()) return
+        if (quick) { runCatching { st.wakeAgain(byHand = false) }; delay(1500) }
+        if (mine() && !quietly && inForeground && nowPlaying.value?.paused != false) offer(Offer("TV still off?", "Turn on again") { wakeTvAgain() })
+    }
+
+    /** You say the TV behind the stick is still off: wake it again, without turning anything off first. */
+    fun wakeTvAgain() = power(true, "all") { smart?.wakeAgain(byHand = true) }
+
+    /** Everything on: the Apple TV (if any) and the TV, switched to the Apple TV's input. */
+    fun allOn(): Unit = power(true, "all") { allOnNow() }
+    private suspend fun allOnNow() {
+        val st = smart
+        if (panelTv && st != null) { panelAndStickOn(st); return }
+        if (isSmart && st != null) { st.powerOn(); return }
         val wasOn = activeOn.value == true
         // TV first, then the Apple TV (see wakeAppleTvAfterTv for why the order matters).
         val tvResult = runCatching { tvOnAndTo(dp.appleTvInput, throwIfOff = true) }
@@ -1808,7 +1955,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         }
     }
 
-    fun allOff() = run { shuffle.end(); notePowerIntent(false, "all"); act { allOffNow() } }
+    fun allOff() { shuffle.end(); power(false, "all") { allOffNow() } }
 
     /**
      * A Vizio or LG beside a stick: the TV on over the network, then the stick woken, which also
@@ -1819,7 +1966,6 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val p = tvPanel ?: return st.powerOn()
         val tvOn = runCatching { p.powerOn() }
         st.powerOn()
-        scope.launch { delay(4000); runCatching { st.refreshState() }; p.refreshPower() }
         tvOn.getOrThrow()
     }
 
@@ -1828,20 +1974,19 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         val p = tvPanel ?: return st.powerOff()
         runCatching { st.powerOff() }
         p.powerOff()
-        scope.launch { delay(3000); runCatching { st.refreshState() }; p.refreshPower() }
     }
 
     /** [allOff], waited for (a move to another room turns the old room off before going on). */
     internal suspend fun allOffNow() {
         val st = smart
+        offSentAt[_activeTvId.value] = System.currentTimeMillis()
         if (panelTv && st != null) { panelAndStickOff(st); return }
-        if (isSmart && st != null) { st.powerOff(); scope.launch { delay(3000); runCatching { st.refreshState() } }; return }
+        if (isSmart && st != null) { st.powerOff(); return }
         atvOffAt = System.currentTimeMillis()
         val atv = runCatching { appleTv.withClient { it.sleep() } }
-        if (atv.isSuccess) appleTv.setAwake(false)
         when {
-            st != null -> { st.powerOff(); scope.launch { delay(3000); runCatching { st.refreshState() } } }
-            dp.tvIp != null -> { tv.powerOff(); scope.launch { delay(4000); runCatching { tv.refreshPower() } } }
+            st != null -> st.powerOff()
+            dp.tvIp != null -> tv.powerOff()
         }
         atv.getOrThrow()
     }
@@ -1849,7 +1994,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Turns the TV on (if needed) and goes to [input]. Wakes the Apple TV too if that's its input. */
     fun tvOnTo(input: String) = act {
         noteInput(_activeTvId.value, input)
-        if (hasAppleTv && input == dp.appleTvInput) scope.launch { if (runCatching { appleTv.withClient { it.wake() } }.isSuccess) appleTv.setAwake(true) }
+        if (hasAppleTv && input == dp.appleTvInput) scope.launch { if (runCatching { appleTv.withClient { it.wake() } }.isSuccess) appleTvSays(true) }
         smart?.let { st ->
             ensureSmartOn()
             st.goTo(input)
@@ -1887,15 +2032,104 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             else if (tvIsSmart) repeat(kotlin.math.abs(steps)) { smart?.volumeStep(steps > 0) }
             else repeat(kotlin.math.abs(steps)) { tv.key(if (steps > 0) "KEY_VOLUP" else "KEY_VOLDOWN") }
         }
-    fun tvPower(on: Boolean) = run { notePowerIntent(on, "tv"); if (on) notePoweringOn(); tvPowerNow(on) }
-    private fun tvPowerNow(on: Boolean) = act {
-        smart?.takeIf { panelTv }?.let { st -> if (on) panelAndStickOn(st) else panelAndStickOff(st); return@act }
-        smart?.let { st -> if (on) st.powerOn() else st.powerOff(); delay(3000); runCatching { st.refreshState() }; return@act }
-        if (on) tv.powerOn() else tv.powerOff(); delay(3000); runCatching { tv.refreshPower() } }
-    fun appleTvPower(on: Boolean) = run { notePowerIntent(on, "atv"); if (on) notePoweringOn(); appleTvPowerNow(on) }
-    private fun appleTvPowerNow(on: Boolean) = act {
+    fun tvPower(on: Boolean) = power(on, "tv") {
+        if (!on) offSentAt[_activeTvId.value] = System.currentTimeMillis()
+        val st = smart
+        when {
+            st != null && panelTv -> if (on) panelAndStickOn(st) else panelAndStickOff(st)
+            st != null -> if (on) st.powerOn() else st.powerOff()
+            else -> if (on) tv.powerOn() else tv.powerOff()
+        }
+    }
+    fun appleTvPower(on: Boolean) = power(on, "atv") {
         if (!on) atvOffAt = System.currentTimeMillis()
-        appleTv.withClient { if (on) it.wake() else it.sleep() }; appleTv.setAwake(on)
+        appleTv.withClient { if (on) it.wake() else it.sleep() }
+    }
+
+    // ------------------------------------------------------- finding devices
+
+    private val _looking = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** The app is looking through the Wi-Fi for this room's devices. */
+    val looking: kotlinx.coroutines.flow.StateFlow<Boolean> = _looking
+    @Volatile private var lookedAt = 0L
+    @Volatile private var looksInVain = 0
+    @Volatile private var joinedWifi = false
+
+    /** The room's Roku, Google TV, Fire TV, Vizio, LG or Samsung doesn't answer at its last address. */
+    fun notAnswering(): Boolean = gone(ignoreOff = true)
+
+    /** [notAnswering]; unless [ignoreOff], a TV that said it was off first doesn't count: it left the network as it should. */
+    private fun gone(ignoreOff: Boolean): Boolean {
+        val off = !ignoreOff && dp.tvSaidOff
+        val st = smart
+        if (st != null && st.status.value == LinkStatus.OFFLINE && !(off && !st.cantSeeTv)) return true
+        if (tvPanel?.status?.value == LinkStatus.OFFLINE && !off) return true
+        return st == null && dp.tvIp != null && tv.answers.value == false && !off
+    }
+
+    /** Once the room has had time to answer, looks for what didn't. */
+    private fun lookSoon() { scope.launch { delay(4000); lookIfGone() } }
+
+    /**
+     * Looks for this room's devices when one isn't answering: at once the first time and on
+     * joining a Wi-Fi, then less and less often, and only while the app is on screen.
+     */
+    private suspend fun lookIfGone() {
+        if (!inForeground || _poweringOn.value || _poweringOff.value) return
+        if (!gone(ignoreOff = joinedWifi)) { if (!notAnswering()) looksInVain = 0; joinedWifi = false; return }
+        val rest = listOf(0L, 60_000L, 120_000L, 300_000L).let { it[looksInVain.coerceAtMost(it.lastIndex)] }
+        if (System.currentTimeMillis() - lookedAt < rest) return
+        joinedWifi = false
+        lookForDevices(byHand = false)
+    }
+
+    /** Look again: searches the Wi-Fi for everything in this room, and says what it found. */
+    fun lookAgain() { scope.launch { lookForDevices(byHand = true) } }
+
+    internal suspend fun lookForDevices(byHand: Boolean) {
+        if (!_looking.compareAndSet(expect = false, update = true)) return
+        val room = _activeTvId.value
+        val seen: List<Pair<String, Boolean>>
+        try {
+            val st = smart; val p = tvPanel; val l = _activeLinks.value
+            seen = coroutineScope {
+                val others = async { runCatching { findOtherRooms(room) } }
+                listOfNotNull(
+                    st?.let { async { it.kindName to it.look(byHand) } },
+                    p?.let { async { it.brand to it.look() } },
+                    if (st == null && dp.tvIp != null) async { "TV" to l.tv.look() } else null,
+                    if (hasAppleTv) async { l.appleTv.refreshAwake(); "Apple TV" to (l.appleTv.status.value == LinkStatus.CONNECTED) } else null,
+                    if (dp.sonosIp != null) async { l.sonos.refresh(); "Sonos" to (l.sonos.status.value == LinkStatus.CONNECTED) } else null,
+                ).awaitAll().also { others.await() }
+            }
+            runCatching { findHouseHere() }
+        } finally {
+            lookedAt = System.currentTimeMillis()
+            _looking.value = false
+        }
+        looksInVain = if (seen.all { it.second }) 0 else looksInVain + 1
+        if (byHand && _activeTvId.value == room) {
+            val (msg, bad) = lookWords(seen)
+            if (bad) errorTexts += msg
+            _messages.tryEmit(msg)
+        }
+    }
+
+    /**
+     * The other rooms' Rokus and Samsungs that moved too (a router that gave one a new address
+     * usually did it to all): found by serial number or MAC, so never another house's TV.
+     */
+    private suspend fun findOtherRooms(active: String) = coroutineScope {
+        val rokus = prefs.extraTvs.filter { it.id != active && it.kind == "roku" && it.serial != null }
+        val samsungs = allTvs().map { it.first }.filter { it != active }.map { prefs.devices(it) }.filter { it.tvIp != null && it.tvMac != null }
+        if (rokus.isNotEmpty()) launch {
+            val found = runCatching { discovery.rokus() }.getOrDefault(emptyList())
+            for (e in rokus) found.firstOrNull { it.info.serial == e.serial && it.ip != e.ip }?.let { f -> prefs.updateTv(e.id) { it.copy(ip = f.ip) } }
+        }
+        if (samsungs.isNotEmpty()) launch {
+            val found = runCatching { discovery.samsungTvs() }.getOrDefault(emptyList())
+            for (d in samsungs) found.firstOrNull { it.mac.equals(d.tvMac, ignoreCase = true) && it.ip != d.tvIp }?.let { d.tvIp = it.ip }
+        }
     }
 
     // ---------------------------------------------------------- watching
@@ -2308,6 +2542,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     /** Turns the room's smart TV on if it's off and waits for it, so an app opens on a lit screen. */
     private suspend fun ensureSmartOn() {
         val st = smart ?: return
+        settleAfterOff(_activeTvId.value)
         // Beside a stick, the Vizio or LG comes on first (the stick then switches it over HDMI-CEC).
         tvPanel?.let { p -> if (p.refreshPower() != true) runCatching { p.powerOn() } }
         // A Roku player says PowerOn even in standby, so one the app turned off (or saw asleep)
@@ -2728,7 +2963,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         var last: Throwable? = null
         while (System.currentTimeMillis() < end) {
             val r = runCatching { appleTv.withClient { it.wake() } }
-            if (r.isSuccess) { appleTv.setAwake(true); return }
+            if (r.isSuccess) { appleTvSays(true); return }
             last = r.exceptionOrNull()
             if (last is NotSetUpException) throw last
             delay(2000)
@@ -3975,3 +4210,26 @@ internal const val STALE_PAUSE_MS = 20 * 60_000L
 
 /** How long AirPlay gets to confirm a resume Companion reported before its paused item is set aside. */
 private const val OTHER_APP_GRACE_MS = 3_000L
+
+/** How long a device has to say it turned on or off before the app sends it again, and then before it gives up. */
+private const val FIRST_POWER_MS = 10_000L
+private const val SECOND_POWER_MS = 15_000L
+/** After "off", how long a TV gets to finish before "on": over the network, over HDMI-CEC, and at most. */
+private const val SETTLE_MS = 2_500L
+private const val CEC_SETTLE_MS = 6_000L
+private const val SETTLE_CAP_MS = 12_000L
+/** How long after waking a stick it's woken again (after a quick off and on), or you're asked about the TV. */
+private const val STICK_AGAIN_MS = 4_500L
+
+/** What Look again found, and whether something is still missing. */
+internal fun lookWords(seen: List<Pair<String, Boolean>>): Pair<String, Boolean> {
+    fun list(l: List<String>) = when (l.size) { 1 -> "the ${l[0]}"; else -> "the " + l.dropLast(1).joinToString(", ") + " and " + l.last() }
+    val here = seen.filter { it.second }.map { it.first }
+    val gone = seen.filterNot { it.second }.map { it.first }
+    return when {
+        seen.isEmpty() -> "Nothing is set up in this room yet." to false
+        gone.isEmpty() -> "Found ${list(here)}." to false
+        here.isEmpty() -> "Searched the Wi-Fi. No answer from ${list(gone)}." to true
+        else -> "Found ${list(here)}. No answer from ${list(gone)}." to true
+    }
+}

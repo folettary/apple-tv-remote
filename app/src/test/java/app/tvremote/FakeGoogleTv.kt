@@ -14,6 +14,10 @@ import kotlin.concurrent.thread
  */
 class FakeGoogleTv(val ip: String, @Volatile var level: Int, private val app: String, private val fixed: Boolean = false, private val step: Int = 1) : AutoCloseable {
     val keys = CopyOnWriteArrayList<Int>()
+    /** Its screen; the power key (26) toggles it. */
+    @Volatile var on = true
+    /** Changes its screen without telling the phones that are connected (a lost update). */
+    @Volatile var silent = false
     @Volatile var muted = false
     /** What went wrong on its side, for a failing test to say. */
     @Volatile var trouble: String? = null
@@ -37,6 +41,7 @@ class FakeGoogleTv(val ip: String, @Volatile var level: Int, private val app: St
 
     private fun key(code: Int) {
         keys += code
+        if (code == 26) { on = !on; if (!silent) open.forEach { s -> runCatching { s.say(bytes(40, num(1, if (on) 1 else 0))) } } }
         if (fixed) return
         Thread.sleep(30)
         when (code) { 24 -> { level = (level + step).coerceAtMost(100); muted = false }; 25 -> level = (level - step).coerceAtLeast(0); 164 -> muted = !muted; else -> return }
@@ -55,7 +60,7 @@ class FakeGoogleTv(val ip: String, @Volatile var level: Int, private val app: St
                             val m = s.inputStream.readNBytes(s.inputStream.varint())
                             when {
                                 m[0].toInt() == 0x0A -> s.say(bytes(2, num(1, 0x3FF)))
-                                m[0].toInt() == 0x12 -> { open += s; s.say(volume()); s.say(bytes(20, bytes(1, bytes(12, app.toByteArray())))); s.say(bytes(40, num(1, 1))) }
+                                m[0].toInt() == 0x12 -> { open += s; s.say(volume()); s.say(bytes(20, bytes(1, bytes(12, app.toByteArray())))); s.say(bytes(40, num(1, if (on) 1 else 0))) }
                                 m[0].toInt() == 0x52 -> m.inputStream().apply { skip(2); varint() }.let { key(it.varint()) }
                             }
                         }

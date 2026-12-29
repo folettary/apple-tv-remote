@@ -33,7 +33,8 @@ import app.tvremote.devices.LinkStatus
  *  - Asleep / Standby: it answers, and power wakes it
  *  - Off: it isn't answering, but that's normal for it (a Roku TV in deep standby)
  *  - Waking… / Turning on… / Connecting…: something's under way
- *  - Can't reach / Needs pairing / Needs approval: you have to do something (tap for why)
+ *  - Awake: a stick is on; whether its TV is, it can't tell
+ *  - Not answering / Needs pairing / Needs approval: you have to do something (tap for why)
  * Each kind reads only its own device's checks, so one device's words never change another's.
  */
 enum class Tone { ON, IDLE, ASLEEP, OFF, BUSY, PROBLEM }
@@ -55,7 +56,7 @@ data class DeviceState(val tone: Tone, val word: String, val detail: String? = n
 @Composable
 fun appleTvState(hub: DeviceHub): DeviceState? {
     hub.appleTv.status.collectAsState().value; hub.appleTv.awake.collectAsState().value
-    hub.poweringOn.collectAsState().value; hub.nowPlaying.collectAsState().value
+    hub.poweringOn.collectAsState().value; hub.poweringOff.collectAsState().value; hub.nowPlaying.collectAsState().value
     return appleTvStateNow(hub)
 }
 
@@ -64,13 +65,13 @@ fun appleTvStateNow(hub: DeviceHub): DeviceState? {
     val powering = hub.poweringOn.value
     return when (hub.appleTv.status.value) {
         LinkStatus.NOT_SET_UP -> null
-        LinkStatus.CONNECTING -> DeviceState(Tone.BUSY, if (powering) "Waking…" else "Connecting…")
+        LinkStatus.CONNECTING -> DeviceState(Tone.BUSY, if (powering) "Waking…" else if (hub.turningOff("atv")) "Turning off…" else "Connecting…")
         LinkStatus.OFFLINE -> if (powering) DeviceState(Tone.BUSY, "Waking…") else DeviceState(
-            Tone.PROBLEM, "Can't reach",
+            Tone.PROBLEM, NOT_ANSWERING,
             why = "The Apple TV didn't answer. Check that it's plugged in and on this Wi-Fi. If it was just unplugged, give it a minute to start.",
         )
         LinkStatus.CONNECTED -> when (hub.appleTv.awake.value) {
-            true -> DeviceState(Tone.ON, "On", detail = hub.nowPlaying.value?.takeIf { it.device == "Apple TV" }?.app)
+            true -> if (hub.turningOff("atv")) DeviceState(Tone.BUSY, "Turning off…") else DeviceState(Tone.ON, "On", detail = hub.nowPlaying.value?.takeIf { it.device == "Apple TV" }?.app)
             false -> if (powering) DeviceState(Tone.BUSY, "Waking…") else DeviceState(Tone.ASLEEP, "Asleep")
             null -> DeviceState(Tone.ON, "Connected")
         }
@@ -81,6 +82,7 @@ fun appleTvStateNow(hub: DeviceHub): DeviceState? {
 @Composable
 fun samsungState(hub: DeviceHub): DeviceState? {
     hub.tv.isOn.collectAsState().value; hub.tv.answers.collectAsState().value
+    hub.poweringOff.collectAsState().value; hub.prefs.changes.collectAsState().value
     hub.poweringOn.collectAsState().value; hub.roomInput.collectAsState().value; hub.activeTvId.collectAsState().value
     return samsungStateNow(hub)
 }
@@ -91,10 +93,12 @@ fun samsungStateNow(hub: DeviceHub): DeviceState? {
     val isOn = tv.isOn.value
     val input = hub.roomInput.value[hub.activeTvId.value]?.let { i -> hub.roomInputs().firstOrNull { it.first == i }?.second }
     return when {
+        isOn == true && hub.turningOff("tv") -> DeviceState(Tone.BUSY, "Turning off…")
         isOn == true -> DeviceState(Tone.ON, "On", detail = input)
         hub.poweringOn.value -> DeviceState(Tone.BUSY, "Turning on…")
         isOn == false && tv.answers.value == true -> DeviceState(Tone.ASLEEP, "Standby")
-        isOn == false && tv.canWake -> DeviceState(Tone.OFF, "Off")
+        isOn == false && tv.canWake && hub.dp.tvSaidOff -> DeviceState(Tone.OFF, "Off")
+        isOn == false && tv.canWake -> tvQuiet("TV")
         isOn == false -> DeviceState(
             Tone.PROBLEM, "Can't turn on",
             why = "The TV is off and the app has no way to wake it yet. On the TV, turn on IP Remote (Settings > General > External Device Manager), or turn the TV on once with its own remote while the app is open so the app learns its address.",
@@ -109,6 +113,7 @@ fun smartState(hub: DeviceHub): DeviceState? {
     val st = hub.smart ?: return null
     st.isOn.collectAsState().value; st.status.collectAsState().value; st.frontApp.collectAsState().value
     st.screensaver.collectAsState().value; hub.poweringOn.collectAsState().value; hub.vizio.isOn.collectAsState().value; hub.lg.isOn.collectAsState().value
+    hub.poweringOff.collectAsState().value; hub.nowPlaying.collectAsState().value; hub.prefs.changes.collectAsState().value
     return smartStateNow(hub)
 }
 
@@ -128,21 +133,26 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
         )
     }
     if (hub.poweringOn.value && isOn != true) return DeviceState(Tone.BUSY, if (fire) "Waking…" else "Turning on…")
+    if (hub.turningOff("tv") && isOn != false && status != LinkStatus.OFFLINE) return DeviceState(Tone.BUSY, "Turning off…")
     // Beside a Vizio or LG, the TV knows whether it's on and a stick can't: the TV off is the room off,
     // whatever app the stick last had in front. The chip and the pad both read this.
     if (hub.tvPanel?.isOn?.value == false && status != LinkStatus.OFFLINE && !hub.poweringOn.value) return DeviceState(Tone.ASLEEP, "TV off")
     if (status == LinkStatus.CONNECTING && isOn != true) return DeviceState(Tone.BUSY, "Connecting…")
-    // A Roku player can't see the TV: it's on whenever it answers; what's in front says the rest.
+    // A stick can't see its TV: awake is all it can say, until something really plays (or the
+    // Vizio or LG beside it says the TV is on).
+    val seen = !st.cantSeeTv || hub.tvPanel?.isOn?.value == true || hub.nowPlaying.value.let { it != null && !it.paused && !it.isMusic }
+    val onWord = if (seen) "On" else AWAKE
+    val unseen = if (seen) null else "A ${if (fire) "Fire TV" else "Roku"} plugged into a TV knows only that it's awake itself. It can't tell whether the TV is on."
     if (rokuPlayer) return when {
         status == LinkStatus.OFFLINE -> cantReach("Roku")
         // Asleep (turned off from the app or its own remote): the TV went off with it.
         isOn == false -> DeviceState(Tone.ASLEEP, "Asleep")
-        front != null -> DeviceState(Tone.ON, "On", detail = front)
-        hub.roku.frontKnown -> DeviceState(Tone.IDLE, "Home screen")
-        else -> DeviceState(Tone.IDLE, "Ready")
+        front != null -> DeviceState(Tone.ON, onWord, detail = front, why = unseen)
+        hub.roku.frontKnown -> DeviceState(Tone.IDLE, onWord, detail = "Home screen", why = unseen)
+        else -> DeviceState(Tone.IDLE, onWord, why = unseen)
     }
     return when (isOn) {
-        true -> if (st.screensaver.value) DeviceState(Tone.IDLE, "Screensaver") else DeviceState(Tone.ON, "On", detail = front)
+        true -> if (st.screensaver.value) DeviceState(Tone.IDLE, "Screensaver", why = unseen) else DeviceState(Tone.ON, onWord, detail = front, why = unseen)
         false -> when {
             // Answering with its screen off: power wakes it at once.
             status == LinkStatus.CONNECTED -> DeviceState(
@@ -152,6 +162,8 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
             )
             // A sleeping Fire TV still answers, so silence means a real problem.
             fire -> cantReach("Fire TV", hub.fireTv.whyOffline)
+            // Gone without having said it was off: that could be the Wi-Fi as well.
+            !hub.dp.tvSaidOff -> tvQuiet(st.kindName)
             google -> DeviceState(
                 Tone.OFF, "Off",
                 why = "The TV is fully off, so it isn't on the network. To let the app turn it on, turn on network standby on the TV (often Settings > System > Power, called Wake on Wi-Fi or Network standby).",
@@ -168,6 +180,7 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
 fun panelState(hub: DeviceHub): DeviceState? {
     hub.vizio.isOn.collectAsState().value; hub.vizio.status.collectAsState().value
     hub.lg.isOn.collectAsState().value; hub.lg.status.collectAsState().value
+    hub.poweringOff.collectAsState().value; hub.prefs.changes.collectAsState().value
     hub.poweringOn.collectAsState().value; hub.activeTvId.collectAsState().value
     return panelStateNow(hub)
 }
@@ -176,10 +189,12 @@ fun panelStateNow(hub: DeviceHub): DeviceState? {
     val p = hub.tvPanel ?: return null
     val isOn = p.isOn.value
     return when {
+        isOn == true && hub.turningOff("tv") -> DeviceState(Tone.BUSY, "Turning off…")
         isOn == true -> DeviceState(Tone.ON, "On")
         hub.poweringOn.value -> DeviceState(Tone.BUSY, "Turning on…")
         isOn == false && p.status.value == LinkStatus.CONNECTED -> DeviceState(Tone.ASLEEP, "Standby")
-        isOn == false -> DeviceState(Tone.OFF, "Off", why = p.wakeHelp)
+        isOn == false && hub.dp.tvSaidOff -> DeviceState(Tone.OFF, "Off", why = p.wakeHelp)
+        isOn == false -> tvQuiet(p.brand)
         else -> DeviceState(Tone.BUSY, "Checking…")
     }
 }
@@ -189,18 +204,31 @@ fun roomStateNow(hub: DeviceHub): DeviceState? =
     panelStateNow(hub) ?: (if (hub.hasTv) (if (hub.smart != null) smartStateNow(hub) else samsungStateNow(hub)) else null) ?: appleTvStateNow(hub)
 
 private fun cantReach(what: String, known: String? = null) = DeviceState(
-    Tone.PROBLEM, "Can't reach",
-    why = known ?: "The $what didn't answer. Check that it's plugged in and on this Wi-Fi. If its address changed, the app looks for it again on its own.",
+    Tone.PROBLEM, NOT_ANSWERING,
+    why = known ?: "The $what didn't answer. Check that it's plugged in and on this Wi-Fi.",
 )
+
+/** A TV that went quiet without saying it was off. It may be: some leave the network then. */
+private fun tvQuiet(what: String) = DeviceState(
+    Tone.PROBLEM, NOT_ANSWERING, why = "The $what may be fully off, unplugged, or on another Wi-Fi.",
+)
+
+/** What a device that should answer and doesn't is called, everywhere. Never "Off": that's only for one that said so. */
+internal const val NOT_ANSWERING = "Not answering"
+/** A stick that's on, behind a TV it can't see. */
+internal const val AWAKE = "Awake"
 
 /**
  * A device's status chip: a dot (a moon while asleep) and its name and state. When there's
- * something to explain (Can't reach, Off with a fix), a tap says why and offers Try again.
+ * something to explain (Not answering, Off with a fix, a stick that can't see its TV), a tap says
+ * why and offers to look again, or to turn the TV on again.
  */
 @Composable
 fun DeviceStatusChip(hub: DeviceHub, device: String, state: DeviceState) {
     var explain by remember { mutableStateOf(false) }
     val why = state.why
+    val looking by hub.looking.collectAsState()
+    val unseen = hub.tvUnseen && (state.tone == Tone.ON || state.tone == Tone.IDLE)
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(Palette.Surface)
             .then(if (why != null) Modifier.clickable { Haptics.click(); explain = true } else Modifier)
@@ -212,7 +240,7 @@ fun DeviceStatusChip(hub: DeviceHub, device: String, state: DeviceState) {
         Spacer(Modifier.width(6.dp))
         Text(device, style = MaterialTheme.typography.labelMedium, color = Palette.Text)
         Spacer(Modifier.width(5.dp))
-        Text(state.text, style = MaterialTheme.typography.labelMedium, color = if (state.tone == Tone.ON) Palette.Green else if (state.tone == Tone.PROBLEM) Palette.Red else Palette.TextDim, maxLines = 1)
+        Text(if (looking && state.tone == Tone.PROBLEM) "Looking…" else state.text, style = MaterialTheme.typography.labelMedium, color = if (state.tone == Tone.ON) Palette.Green else if (state.tone == Tone.PROBLEM) Palette.Red else Palette.TextDim, maxLines = 1)
     }
     Leaving(why.takeIf { explain }) { reason ->
         AppDialog(
@@ -222,8 +250,8 @@ fun DeviceStatusChip(hub: DeviceHub, device: String, state: DeviceState) {
             confirmButton = {
                 AppButton(style = ButtonStyle.Primary, onClick = {
                     explain = false
-                    hub.act { runCatching { refreshActivePower() }; if (hasAppleTv) runCatching { appleTv.refreshAwake() } }
-                }) { Text("Try again") }
+                    if (unseen) hub.wakeTvAgain() else hub.lookAgain()
+                }) { Text(if (unseen) "Turn TV on again" else "Look again") }
             },
             dismissButton = { AppButton(style = ButtonStyle.Quiet, onClick = { explain = false }) { Text("OK") } },
         )

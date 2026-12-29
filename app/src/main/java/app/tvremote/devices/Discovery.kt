@@ -201,13 +201,21 @@ class Discovery(private val context: Context) {
         }
     }
 
+    /** For tests: the addresses the Roku search finds, instead of searching. */
+    @Volatile internal var pretendRokus: List<String>? = null
+
     /** Roku players and TVs answer SSDP for "roku:ecp". */
-    suspend fun rokus(timeoutMs: Int = 2500): List<FoundRoku> = withMulticast {
+    suspend fun rokus(timeoutMs: Int = 2500): List<FoundRoku> = pretendRokus?.map { FoundRoku(it, app.tvremote.core.roku.RokuClient(it).deviceInfo()) } ?: withMulticast {
         coroutineScope {
             Ssdp.search("roku:ecp", timeoutMs).map { dev ->
                 async { runCatching { FoundRoku(dev.ip, app.tvremote.core.roku.RokuClient(dev.ip).deviceInfo()) }.getOrNull() }
             }.awaitAll().filterNotNull()
         }
+    }
+
+    /** Rokus found by asking every address on this Wi-Fi, for routers that don't pass the search above on. */
+    suspend fun rokusByAddress(): List<FoundRoku> = coroutineScope {
+        scanPort(8060).map { ip -> async { runCatching { FoundRoku(ip, app.tvremote.core.roku.RokuClient(ip).deviceInfo()) }.getOrNull() } }.awaitAll().filterNotNull()
     }
 
     private suspend fun <T> withMulticast(block: suspend () -> T): T {

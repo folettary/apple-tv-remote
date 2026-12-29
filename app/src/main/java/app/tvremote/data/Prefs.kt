@@ -312,6 +312,14 @@ class DevicePrefs internal constructor(val global: Prefs, private val prefix: St
     val identity: ClientIdentity get() = global.identity
     val volumeStep: Int get() = global.volumeStep
 
+    /**
+     * The room's TV last said it was off, or was told to turn off from here. A TV that then stops
+     * answering is off; one that goes quiet without that is only "not answering".
+     */
+    var tvSaidOff: Boolean
+        get() = global.getInt(prefix + "tv_said_off", 0) == 1
+        set(v) { if (v != tvSaidOff) global.putInt(prefix + "tv_said_off", if (v) 1 else 0) }
+
     // ------------------------------------------------------------ Apple TV
     var atvName: String?
         get() = str("atv_name")

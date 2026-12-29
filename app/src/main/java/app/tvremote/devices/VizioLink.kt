@@ -83,12 +83,11 @@ class VizioLink(private val dpNow: () -> DevicePrefs, private val discovery: Dis
 
     override suspend fun powerOn() {
         call { it.powerOn() }
-        _isOn.value = true
     }
 
     override suspend fun powerOff() {
         call { it.powerOff() }
-        _isOn.value = false
+        dpNow().tvSaidOff = true
     }
 
     override suspend fun volumeStep(up: Boolean) = call { it.volumeStep(up) }
@@ -106,12 +105,16 @@ class VizioLink(private val dpNow: () -> DevicePrefs, private val discovery: Dis
 
     /** Asks the TV whether its screen is on. Null when it can't be reached (a TV without Quick Start drops off the network when off). */
     override suspend fun refreshPower(): Boolean? {
-        if (dpNow().vizioToken == null) return null
+        val dp = dpNow()
+        if (dp.vizioToken == null) return null
         // No search for a new address here: this runs every 15 s, and a TV in Eco mode is simply off.
-        val on = runCatching { client().isOn() }.getOrNull()
+        val on = runCatching { client(dp).isOn() }.getOrNull()
+        // The room changed while it answered: that room's TV isn't this one.
+        if (dpNow() !== dp) return on
         _status.value = if (on == null) LinkStatus.OFFLINE else LinkStatus.CONNECTED
         // Unreachable reads as off: with Quick Start off, the TV leaves the network in standby.
         _isOn.value = on ?: false
+        if (on != null) dp.tvSaidOff = !on
         if (on == true) refreshVolume()
         return on
     }
@@ -124,6 +127,12 @@ class VizioLink(private val dpNow: () -> DevicePrefs, private val discovery: Dis
             delay(800)
         }
         return false
+    }
+
+    override suspend fun look(): Boolean {
+        if (refreshPower() != null) return true
+        relocate(dpNow())
+        return refreshPower() != null
     }
 
     // ------------------------------------------------------------- setup

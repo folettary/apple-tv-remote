@@ -149,7 +149,7 @@ class GoogleTvLink(
     }
 
     private fun publish(r: GoogleTvRemote) {
-        r.isOn?.let { _isOn.value = it }
+        r.isOn?.let { on -> _isOn.value = on; entry?.let { prefs.devices(it.id).tvSaidOff = !on } }
         _app.value = r.currentApp?.let { GoogleTvLinks.packages[it] ?: it }
         val level = r.volumeLevel
         val max = r.volumeMax
@@ -218,13 +218,27 @@ class GoogleTvLink(
         }
         // The power key toggles, so press it only when the TV says it's off.
         if (_isOn.value != true) key(GtvKey.POWER)
-        _isOn.value = true
+        // It says itself when the screen is on.
     }
 
     override suspend fun powerOff() {
         if (refreshPower() != false) key(GtvKey.POWER)
-        _isOn.value = false
+        entry?.let { prefs.devices(it.id).tvSaidOff = true }
     }
+
+    /**
+     * The TV says whether it's on when it changes and when a connection opens. If the change got
+     * lost, the old answer would stand (and the power key, which toggles, would undo what worked):
+     * so ask on a fresh connection.
+     */
+    override suspend fun askPower(): Boolean? {
+        if (entry == null) return null
+        lock.withLock { val old = remote; remote = null; old?.close() }
+        return refreshPower()
+    }
+
+    /** Opening the connection searches by itself when the TV isn't at its last address. */
+    override suspend fun look(thorough: Boolean): Boolean { refreshPower(); return _status.value == LinkStatus.CONNECTED }
 
     override suspend fun refreshPower(): Boolean? {
         if (entry == null) return null
@@ -233,8 +247,11 @@ class GoogleTvLink(
 
     override suspend fun waitUntilOn(timeoutMs: Long): Boolean {
         val end = System.currentTimeMillis() + timeoutMs
+        var fresh = System.currentTimeMillis() + 6000
         while (System.currentTimeMillis() < end) {
-            if (refreshPower() == true) return true
+            val late = System.currentTimeMillis() > fresh
+            if (late) fresh = System.currentTimeMillis() + 6000
+            if ((if (late) askPower() else refreshPower()) == true) return true
             delay(700)
         }
         return false

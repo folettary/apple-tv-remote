@@ -49,8 +49,10 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     @Volatile override var entry: TvEntry? = null
         set(v) {
             if (field?.id != v?.id) { saidAsleep = false; offFront = UNSET; _isOn.value = null; _controlAllowed.value = true; apps = emptyMap(); playingSeenAt = 0L; _frontApp.value = null; frontKnown = false }
+            // Learning its MAC address or a new name isn't losing it: only another Roku or address is.
+            val moved = field?.id != v?.id || field?.ip != v?.ip || field?.serial != v?.serial
             field = v
-            _status.value = if (v == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
+            if (v == null) _status.value = LinkStatus.NOT_SET_UP else if (moved) _status.value = LinkStatus.OFFLINE
         }
 
     /**
@@ -87,12 +89,15 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     }
 
     /** Finds the TV again by serial number after a router hands it a new address. */
-    private suspend fun relocate(): String? {
+    private suspend fun relocate(thorough: Boolean = false): String? {
         val e = entry ?: return null
         val serial = e.serial ?: return null
-        val found = runCatching { discovery.rokus(timeoutMs = 2000) }.getOrDefault(emptyList())
-        val match = found.firstOrNull { it.info.serial == serial } ?: return null
-        if (match.ip == e.ip) return null
+        suspend fun among(all: suspend () -> List<FoundRoku>) = runCatching { all() }.getOrDefault(emptyList()).firstOrNull { it.info.serial == serial }
+        val match = among { discovery.rokus(timeoutMs = 2000) }
+            // Some routers don't pass the search on to the Roku: then every address is asked.
+            ?: (if (thorough) among { discovery.rokusByAddress() } else null) ?: return null
+        // You went to another room while it searched: that room's Roku isn't this one.
+        if (match.ip == e.ip || entry?.id != e.id) return null
         prefs.updateTv(e.id) { it.copy(ip = match.ip) }
         entry = e.copy(ip = match.ip)
         return match.ip
@@ -100,7 +105,9 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
 
     // ------------------------------------------------------------------ keys
 
-    suspend fun key(name: String) { call { it.key(name) } }
+    @Volatile override var usedAt = 0L; private set
+
+    suspend fun key(name: String) { usedAt = System.currentTimeMillis(); call { it.key(name) } }
     suspend fun longPress(name: String) = call { it.longPress(name) }
     override suspend fun typeText(text: String) = call { it.typeText(text) }
 
@@ -128,8 +135,11 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     // ----------------------------------------------------------------- power
 
     suspend fun refresh(): RokuInfo? {
-        if (entry == null) return null
+        val asked = entry ?: return null
+        // One lost answer on the Wi-Fi isn't a Roku that's gone: ask twice.
         val info = runCatching { client().deviceInfo() }.getOrNull()
+            ?: run { delay(600); runCatching { client().deviceInfo() }.getOrNull() }
+        if (entry?.id != asked.id) return null
         if (info == null) {
             // A Roku TV in deep standby drops off the network, which also means "off".
             _isOn.value = false
@@ -139,7 +149,7 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         _status.value = LinkStatus.CONNECTED
         // A Roku player always says it's on, even with the TV off (it can't see the TV). Its
         // state comes only from what we saw: our own on/off, or something playing.
-        if (info.isTv) _isOn.value = info.isOn
+        if (info.isTv) { _isOn.value = info.isOn; prefs.devices(asked.id).tvSaidOff = !info.isOn }
         // A player that says it's asleep (anything but PowerOn, e.g. DisplayOff or Headless when
         // the TV went off) is off, whatever played a moment ago.
         else if (info.powerMode != null && !info.isOn) { _isOn.value = false; playingSeenAt = 0L; saidAsleep = true }
@@ -151,8 +161,9 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
             // The Roku home screen is itself an app ("Roku Dynamic Menu", id 562859): that's "Home screen".
             .onSuccess { a ->
                 val now = a?.takeUnless { isHomeScreen(it) }?.name?.takeIf { it.isNotBlank() }
-                // Something else in front since the app turned the player off: someone woke it.
-                if (!info.isTv && _isOn.value == false && offFront != UNSET && now != offFront) _isOn.value = true
+                // Another app in front since the app turned the player off: someone woke it. (Its home
+                // screen proves nothing: left alone, a Roku goes back there by itself after a few minutes.)
+                if (!info.isTv && _isOn.value == false && offFront != UNSET && now != null && now != offFront) _isOn.value = true
                 _frontApp.value = now; frontKnown = true
             }
         else { _frontApp.value = null; frontKnown = false }
@@ -167,7 +178,16 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     /** This player last said it was asleep, so a PowerOn after that means it woke up. */
     @Volatile private var saidAsleep = false
 
-    override suspend fun refreshPower(): Boolean? = refresh()?.isOn ?: _isOn.value
+    override val cantSeeTv: Boolean get() = isPlayer
+
+    /** Whether it's on. A player always says so itself, so for one it's what we know: null when nothing is. */
+    override suspend fun refreshPower(): Boolean? = refresh()?.let { if (it.isTv) it.isOn else _isOn.value } ?: _isOn.value
+
+    override suspend fun look(thorough: Boolean): Boolean {
+        if (refresh() != null) return true
+        relocate(thorough)
+        return refresh() != null
+    }
 
     /**
      * Turns the TV on: PowerOn over the network (works while the TV is in standby with Fast TV
@@ -177,29 +197,36 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
         val e = entry ?: throw NotSetUpException("The Roku TV")
         if (isPlayer) {
             // A Roku player ignores PowerOn. Like a press on its own remote, Home wakes it, and
-            // 1-Touch Play then turns the TV on and switches it to the Roku over HDMI-CEC.
+            // 1-Touch Play then turns the TV on and switches it to the Roku over HDMI-CEC. It took
+            // the press, so the Roku is awake; whether the TV followed, it can't say (see cantSeeTv).
             call { it.key("Home") }
+            saidAsleep = false
             _isOn.value = true
             return
         }
-        val sent = runCatching { client().key("PowerOn") }
+        var sent = runCatching { client().key("PowerOn") }
+        // Not at its last address: it may just have moved.
+        if (sent.isFailure && sent.exceptionOrNull() !is RokuControlOffException && relocate() != null) sent = runCatching { client().key("PowerOn") }
         sent.exceptionOrNull()?.let { if (it is RokuControlOffException) { _controlAllowed.value = false; throw it } }
         if (sent.isFailure) {
             val mac = e.mac ?: throw IOException("${e.name} is fully off. Turn on Fast TV start on the TV (Settings > System > Power) so the app can wake it.")
             WakeOnLan.send(mac, e.ip)
             // Once the network side wakes up, ask again so the screen comes on.
             val end = System.currentTimeMillis() + 15_000
-            while (System.currentTimeMillis() < end) {
+            var up = false
+            while (!up && System.currentTimeMillis() < end) {
                 delay(1200)
-                if (runCatching { client().key("PowerOn") }.isSuccess) break
+                up = runCatching { client().key("PowerOn") }.isSuccess
             }
+            if (!up) throw IOException("${e.name} isn't answering, so it may be fully off. Turn it on with its own remote, then turn on Fast TV start (Settings > System > Power) so the app can wake it.")
         }
-        _isOn.value = true
+        // Whether it's on is the TV's to say (refresh), not ours for having asked.
     }
 
     override suspend fun powerOff() {
         call { it.key("PowerOff") }
-        _isOn.value = false
+        // A Roku TV says so itself in a moment. A player never does: our own "off" is all there is.
+        if (isPlayer) _isOn.value = false else entry?.let { prefs.devices(it.id).tvSaidOff = true }
         // Turned off on purpose: what played before mustn't count as "on" at the next check (a
         // player still says PowerOn, and "played in the last 30 minutes" would turn it back on,
         // leaving the status on "On · YouTube" while the pad and the TV are off).
@@ -230,6 +257,7 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     }
 
     suspend fun launch(appId: String, contentId: String? = null, mediaType: String? = null) {
+        usedAt = System.currentTimeMillis()
         call { it.launch(appId, contentId, mediaType) }
         // Opening an app wakes a player (and the TV with it over HDMI-CEC): it's on now.
         if (isPlayer) _isOn.value = true
