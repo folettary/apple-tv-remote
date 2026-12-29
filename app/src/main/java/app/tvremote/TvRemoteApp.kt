@@ -44,6 +44,7 @@ open class TvRemoteApp : Application(), coil.ImageLoaderFactory {
         super.onCreate()
         instance = this
         CrashLog.install(this)
+        app.tvremote.devices.HomeWifi.install(this)
         prefs = Prefs(this)
         hub = DeviceHub(this, prefs)
 

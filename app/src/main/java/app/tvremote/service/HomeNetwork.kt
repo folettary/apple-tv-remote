@@ -106,8 +106,7 @@ object HomeNetwork {
         return fingerprint(cm.getLinkProperties(net))
     }
 
-    private fun wifiNetwork(cm: ConnectivityManager): Network? =
-        @Suppress("DEPRECATION") cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
+    private fun wifiNetwork(cm: ConnectivityManager): Network? = app.tvremote.devices.HomeWifi.network(cm)
 
     private suspend fun atHome(app: TvRemoteApp): Boolean {
         val cm = app.getSystemService(ConnectivityManager::class.java) ?: return false

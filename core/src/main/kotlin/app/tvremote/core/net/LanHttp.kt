@@ -12,6 +12,7 @@ import javax.net.ssl.X509TrustManager
 object LanHttp {
     /** Plain client with short timeouts, for LAN devices and public APIs. */
     val client: OkHttpClient = OkHttpClient.Builder()
+        .socketFactory(HomeSockets.factory)
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .writeTimeout(5, TimeUnit.SECONDS)

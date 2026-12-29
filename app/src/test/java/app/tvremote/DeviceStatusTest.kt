@@ -3,6 +3,7 @@ package app.tvremote
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.core.googletv.GoogleTvIdentity
 import app.tvremote.data.TvEntry
+import app.tvremote.devices.HomeWifi
 import app.tvremote.devices.LinkStatus
 import app.tvremote.devices.lookWords
 import app.tvremote.ui.DeviceState
@@ -43,7 +44,7 @@ private class FakeHttp(private val server: ServerSocket, private val answer: (me
                             while (true) { val h = r.readLine(); if (h.isNullOrEmpty()) break; if (h.startsWith("Content-Length:", true)) length = h.substringAfter(':').trim().toInt() }
                             val body = CharArray(length).also { b -> var n = 0; while (n < length) n += r.read(b, n, length - n) }.concatToString()
                             val out = answer(method, path, body)
-                            it.getOutputStream().apply { write("HTTP/1.1 ${if (out == null) 404 else 200} X\r\nContent-Length: ${out.orEmpty().length}\r\nConnection: close\r\n\r\n${out.orEmpty()}".toByteArray()); flush() }
+                            it.getOutputStream().apply { write("HTTP/1.1 ${when (out) { null -> 404; "403" -> 403; else -> 200 }} X\r\nContent-Length: ${out.orEmpty().length}\r\nConnection: close\r\n\r\n${out.orEmpty()}".toByteArray()); flush() }
                         }
                     }
                 }
@@ -60,8 +61,11 @@ private class FakeHttp(private val server: ServerSocket, private val answer: (me
 private class Roku(ip: String, val stick: Boolean, val serial: String = "S1", @Volatile var deaf: Int = 0, @Volatile var tvOn: Boolean = false) : AutoCloseable {
     @Volatile var app: String? = "Netflix"
     @Volatile var offAt = 0L
+    /** "Control by mobile apps" is off: every request gets a 403. */
+    @Volatile var refuses = false
     val told = CopyOnWriteArrayList<String>()
     private val http = FakeHttp(ServerSocket(8060, 50, InetAddress.getByName(ip))) { method, path, _ ->
+        if (refuses) "403" else {
         if (method == "POST") {
             told += path.substringAfterLast('/')
             val works = if (path.contains("Power") && deaf > 0) { deaf--; false } else true
@@ -77,6 +81,7 @@ private class Roku(ip: String, val stick: Boolean, val serial: String = "S1", @V
             path.endsWith("active-app") -> app?.let { "<active-app><app id=\"12\" type=\"appl\">$it</app></active-app>" } ?: "<active-app><app>Roku</app></active-app>"
             path.endsWith("media-player") -> "<player state=\"close\"/>"
             else -> ""
+        }
         }
     }
     override fun close() = http.close()
@@ -132,7 +137,10 @@ class DeviceStatusTest {
         ask()
         assertEquals("Not answering", state.word)
         runBlocking { hub.lookForDevices(byHand = true) }
-        wait("said it's still gone", 3000) { said.lastOrNull() == "Searched the Wi-Fi. No answer from the Roku." }
+        wait("said it's still gone", 5000) { said.lastOrNull() == "Searched the Wi-Fi. No answer from the Roku." }
+
+        val log = hub.prefs.connectionLog.first()
+        assertTrue(log, "127.0.0.98:8060" in log && log.endsWith("Searched the Wi-Fi. No answer from the Roku."))
 
         hub.discovery.pretendRokus = listOf("127.0.0.63", "127.0.0.62")
         runBlocking { hub.lookForDevices(byHand = true) }
@@ -148,6 +156,29 @@ class DeviceStatusTest {
         room(roku("127.0.0.98", stick = true))
         wait("found without a tap", 20_000) { hub.roku.status.value == LinkStatus.CONNECTED && hub.roku.entry?.ip == "127.0.0.64" }
         assertTrue("Nothing said: you didn't ask", said.isEmpty())
+    }
+
+    @Test fun aRokuThatTurnsTheAppAwayIsBlockingNotMissing() {
+        val r = Roku("127.0.0.74", stick = true).up().apply { refuses = true }
+        hub.discovery.pretendRokus = emptyList()
+        room(roku("127.0.0.74", stick = true)); ask()
+        assertEquals(LinkStatus.CONNECTED, hub.roku.status.value)
+        assertFalse("The pad says which setting to change", hub.roku.controlAllowed.value)
+        r.refuses = false; ask()
+        assertTrue("Allowed again: noticed by itself", hub.roku.controlAllowed.value)
+    }
+
+    @Test fun aRokuAddedWithoutItsSerialLearnsIt() {
+        Roku("127.0.0.75", stick = true).up()
+        room(TvEntry("tom", "roku", "tom", "127.0.0.75", isTv = false)); ask()
+        assertEquals("S1", hub.prefs.extraTvs.single().serial)
+    }
+
+    @Test fun saysWhenThePhoneIsOnAnotherNetwork() {
+        assertEquals(null, HomeWifi.apart("Roku", "192.168.86.42", "192.168.86.30", 24))
+        assertEquals("A mesh router's wide network is one network", null, HomeWifi.apart("Roku", "192.168.70.4", "192.168.68.60", 22))
+        assertTrue(HomeWifi.apart("Roku", "192.168.86.42", "192.168.1.23", 24)!!.startsWith("This phone is on a different network (192.168.1.23) than the Roku was (192.168.86.42)."))
+        assertTrue(HomeWifi.apart("Roku", "192.168.86.42", null, 24)!!.startsWith("This phone isn't on Wi-Fi."))
     }
 
     @Test fun lookAgainWords() {

@@ -28,6 +28,7 @@ object Ssdp {
             ).toByteArray()
         val found = LinkedHashMap<String, SsdpDevice>()
         MulticastSocket().use { socket ->
+            HomeSockets.prepare(socket)
             socket.soTimeout = 300
             val group = InetAddress.getByName("239.255.255.250")
             val deadline = System.currentTimeMillis() + timeoutMs

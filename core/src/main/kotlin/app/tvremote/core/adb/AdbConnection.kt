@@ -54,7 +54,7 @@ class AdbConnection(
     private val port: Int = 5555,
     private val clientName: String = "TV Remote",
 ) : Closeable {
-    private val socket = Socket()
+    private val socket = app.tvremote.core.net.HomeSockets.socket()
     private lateinit var input: DataInputStream
     private lateinit var output: OutputStream
     private val writeLock = Any()

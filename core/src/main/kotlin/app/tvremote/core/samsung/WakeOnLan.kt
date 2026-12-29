@@ -21,6 +21,7 @@ object WakeOnLan {
     suspend fun send(mac: String, tvIp: String?, broadcast: String = "255.255.255.255") = withContext(Dispatchers.IO) {
         val packet = magicPacket(mac)
         DatagramSocket().use { socket ->
+            app.tvremote.core.net.HomeSockets.prepare(socket)
             socket.broadcast = true
             val targets = listOfNotNull(broadcast, tvIp).map(InetAddress::getByName)
             repeat(3) {

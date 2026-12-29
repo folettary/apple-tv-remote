@@ -66,7 +66,7 @@ data class AtvNowPlaying(
 
 /** A TCP socket with optional HAP framing: 1024-byte blocks, ChaCha20-Poly1305, 2-byte length as AAD. */
 internal class HapSocket(host: String, port: Int, readTimeoutMs: Int) {
-    private val socket = Socket().apply {
+    private val socket = app.tvremote.core.net.HomeSockets.socket().apply {
         connect(InetSocketAddress(host, port), 4000)
         tcpNoDelay = true
         soTimeout = readTimeoutMs

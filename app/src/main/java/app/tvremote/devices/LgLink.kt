@@ -182,7 +182,7 @@ class LgLink(private val dpNow: () -> DevicePrefs, private val discovery: Discov
     /** The one at an address typed in Settings: anything with the LG ports open. */
     suspend fun at(ip: String): FoundLg? = withContext(Dispatchers.IO) {
         val open = listOf(LgClient.WSS_PORT, LgClient.WS_PORT).any { port ->
-            runCatching { Socket().use { it.connect(InetSocketAddress(ip, port), 1500) }; true }.getOrDefault(false)
+            runCatching { app.tvremote.core.net.HomeSockets.socket().use { it.connect(InetSocketAddress(ip, port), 1500) }; true }.getOrDefault(false)
         }
         if (open) FoundLg(ip, null, null) else null
     }

@@ -135,7 +135,7 @@ private fun FindGoogleTvStep(hub: DeviceHub, onFound: (FoundGoogleTv) -> Unit) {
                 checking = true; error = null
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) {
-                        runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(typed, 6467), 2500) }; true }.getOrDefault(false)
+                        runCatching { app.tvremote.core.net.HomeSockets.socket().use { it.connect(java.net.InetSocketAddress(typed, 6467), 2500) }; true }.getOrDefault(false)
                     }
                     checking = false
                     if (ok) onFound(FoundGoogleTv("Google TV", typed, 6466))
