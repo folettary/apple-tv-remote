@@ -59,7 +59,7 @@ class LgLink(private val dpNow: () -> DevicePrefs, private val discovery: Discov
         _status.value = if (dpNow().lgKey == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE
     }
 
-    private fun onPower(p: LgPower) { _isOn.value = p.isOn }
+    private fun onPower(dp: DevicePrefs, p: LgPower) { if (dpNow() !== dp) return; _isOn.value = p.isOn; dp.tvSaidOff = !p.isOn }
 
     /** The open connection to this room's LG, opening one (and listening for power changes) if needed. */
     private suspend fun conn(dp: DevicePrefs = dpNow()): LgClient = lock.withLock {
@@ -72,7 +72,7 @@ class LgLink(private val dpNow: () -> DevicePrefs, private val discovery: Discov
         c.connect(key)
         client = c
         _status.value = LinkStatus.CONNECTED
-        runCatching { c.watchPower(::onPower) }
+        runCatching { c.watchPower { onPower(dp, it) } }
         // On its own: a TV that never answers this mustn't hold up the press that's waiting.
         scope.launch { runCatching { c.watchVolume { v -> if (gen == generation) _volume.value = v?.let { RoomVolume(it.level, it.muted, it.max) } } } }
         // Learn its MAC addresses once, so the app can wake it from off.
@@ -133,7 +133,7 @@ class LgLink(private val dpNow: () -> DevicePrefs, private val discovery: Discov
         macs.forEach { WakeOnLan.send(it, dp.lgHost) }
         val power = withTimeoutOrNull(3_000) { runCatching { conn(dp).powerState() }.getOrNull() }
         when {
-            power?.screenOff == true -> { call { it.turnOnScreen() }; _isOn.value = true }
+            power?.screenOff == true -> call { it.turnOnScreen() }
             power?.isOn == true -> _isOn.value = true
             macs.isEmpty() -> throw IOException("The app doesn't know $name's network address yet, so it can't wake it. Turn the TV on once with its remote while the app is open.")
         }
@@ -141,7 +141,7 @@ class LgLink(private val dpNow: () -> DevicePrefs, private val discovery: Discov
 
     override suspend fun powerOff() {
         call { it.turnOff() }
-        _isOn.value = false
+        dpNow().tvSaidOff = true
     }
 
     override suspend fun volumeStep(up: Boolean) = call { it.volumeStep(up) }
@@ -162,10 +162,16 @@ class LgLink(private val dpNow: () -> DevicePrefs, private val discovery: Discov
             _status.value = LinkStatus.OFFLINE
             null
         }
-        if (on != null) _status.value = LinkStatus.CONNECTED
+        if (on != null) { _status.value = LinkStatus.CONNECTED; dp.tvSaidOff = !on }
         // Unreachable reads as off: without Quick Start+, the TV leaves the network when off.
         _isOn.value = on ?: false
         return on
+    }
+
+    override suspend fun look(): Boolean {
+        if (refreshPower() != null) return true
+        relocate(dpNow())
+        return refreshPower() != null
     }
 
     // ------------------------------------------------------------- setup

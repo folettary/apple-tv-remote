@@ -592,13 +592,28 @@ class FireTvLink(
         }
         // Waking the Fire TV turns the TV on and switches it to the Fire TV over HDMI-CEC.
         key(FtvKey.WAKEUP)
-        _isOn.value = true
+    }
+
+    /** A Fire TV Stick or Cube sees only itself; a TV with Fire TV built in is its own screen. */
+    override val cantSeeTv: Boolean get() = entry?.model.let { m -> m.isNullOrBlank() || FireTv.modelName(m).let { "Stick" in it || "Cube" in it } }
+
+    /** Awake already, waking it does nothing: by hand it's put to sleep first, so it calls the TV again. */
+    override suspend fun wakeAgain(byHand: Boolean) {
+        if (byHand) { key(FtvKey.SLEEP); delay(2000) }
+        powerOn()
+    }
+
+    /** Opening the connection searches by itself; the last search doesn't stand in for this one. */
+    override suspend fun look(thorough: Boolean): Boolean {
+        lastSearch = null
+        if (conn?.alive != true) runCatching { connection() }
+        refresh()
+        return _status.value == LinkStatus.CONNECTED
     }
 
     override suspend fun powerOff() {
         // Some Fire TVs only tell the TV to turn off when the power key is used; the setup test finds out.
         key(entry?.offKey ?: FtvKey.SLEEP)
-        _isOn.value = false
     }
 
     override suspend fun refreshPower(): Boolean? = refresh()

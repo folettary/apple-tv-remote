@@ -59,13 +59,13 @@ internal sealed interface PadState {
     /** The shuffle is opening an episode: the pad flips channels (StaticDeal.kt). */
     data class Deal(val run: app.tvremote.devices.Shuffle.Run, val status: String) : PadState
     /** Something to fix: [tint] amber when it may come back by itself, red when you must act. */
-    data class Problem(val name: String, val title: String, val line: String?, val tint: Color, val blocked: Boolean) : PadState
+    data class Problem(val name: String, val title: String, val line: String?, val tint: Color, val blocked: Boolean, /** It just isn't answering, so turning it on is worth a try. */ val quiet: Boolean = false) : PadState
     /**
      * Off, asleep or in standby ([busy] while it turns on). A tap anywhere turns it on. [room] is
      * set when the whole room is off, not just this device: then the remote's inputs and buttons
      * step away and the pad speaks for the room.
      */
-    data class Off(val name: String, val state: DeviceState, val busy: Boolean, val room: RoomOff? = null) : PadState
+    data class Off(val name: String, val state: DeviceState, val busy: Boolean, val room: RoomOff? = null, /** Told to turn off, and it hasn't said it's off yet. */ val leaving: Boolean = false) : PadState
     /** A search box is up on the Apple TV: type on the phone. */
     data class Keyboard(val app: String?) : PadState
     data class Playing(val n: DeviceHub.NowPlaying) : PadState
@@ -131,16 +131,17 @@ internal fun padState(hub: DeviceHub, kind: PadKind): PadState {
         st?.tone == Tone.PROBLEM -> PadState.Problem(
             name,
             when (st.word) {
-                "Can't reach" -> "Can't reach ${the(name)}"
+                NOT_ANSWERING -> "${the(name).replaceFirstChar { it.uppercase() }} isn't answering"
                 "Can't turn on" -> "Can't turn ${the(name)} on"
                 else -> st.word
             },
             st.why,
-            if (st.word.startsWith("Can't")) Palette.Amber else Palette.Red,
-            blocked = false,
+            if (st.word.startsWith("Can't") || st.word == NOT_ANSWERING) Palette.Amber else Palette.Red,
+            blocked = false, quiet = st.word == NOT_ANSWERING,
         )
         st?.tone == Tone.OFF || st?.tone == Tone.ASLEEP -> PadState.Off(name, st, busy = false)
         st?.tone == Tone.BUSY && (st.word == "Waking…" || st.word == "Turning on…") -> PadState.Off(name, st, busy = true)
+        st?.tone == Tone.BUSY && st.word == "Turning off…" -> PadState.Off(name, st, busy = false, leaving = true)
         kind == PadKind.REMOTE && !hub.isSmart && keyboard -> PadState.Keyboard(now?.app)
         now != null -> PadState.Playing(now)
         // Still connecting or checking: not known yet, so nothing to show (see below).
@@ -226,6 +227,7 @@ internal fun powerIntentFor(hub: DeviceHub, kind: PadKind, withinMs: Long = ON_H
 private fun steady(hub: DeviceHub, kind: PadKind, raw: PadState, name: String): PadState {
     val room by hub.activeTvId.collectAsState()
     val intent = powerIntentFor(hub, kind, ON_HOLD_MS)
+    val leaving by hub.poweringOff.collectAsState()
     val now = System.currentTimeMillis()
     // When this intent first reached on, and the last on state since.
     val arrivedAt = remember(room, kind) { LongArray(1) }
@@ -233,11 +235,11 @@ private fun steady(hub: DeviceHub, kind: PadKind, raw: PadState, name: String): 
     if (intent == null) return raw
     val age = now - intent.at
     if (!intent.on) {
-        if (age > OFF_HOLD_MS) return raw
+        if (age > OFF_HOLD_MS && !leaving) return raw
         return when (raw) {
             is PadState.Off -> raw.copy(busy = false)
             is PadState.Problem, is PadState.Start -> raw
-            else -> PadState.Off(name, DeviceState(Tone.ASLEEP, "Asleep"), busy = false)
+            else -> PadState.Off(name, DeviceState(Tone.ASLEEP, "Asleep"), busy = false, leaving = leaving)
         }
     }
     val isOn = raw !is PadState.Off && raw !is PadState.Pending
@@ -297,7 +299,7 @@ internal val PadState.roomOff: Boolean get() = this is PadState.Off && room != n
 
 /**
  * Keeps the pad from flashing states that aren't real. While a device is still connecting, a
- * passing "Can't reach" (every link starts out unreached until its first answer) would flash
+ * passing "Not answering" (every link starts out unreached until its first answer) would flash
  * amber and vanish, and the pad would show its empty dots and then pop over to Asleep. So: a
  * problem shows only once it has lasted [PROBLEM_HOLD_MS] (until then the pad keeps what it
  * showed, or stays blank at first), and an unknown state keeps the last real one, or a blank pad
@@ -398,7 +400,7 @@ private fun Modifier.tintWash(c: Color, strength: Float = 0.45f): Modifier = dra
 @Composable
 internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, compact: Boolean, hold: Float = 0f) {
     val room = s.room
-    val last = room?.last?.takeIf { !s.busy }
+    val last = room?.last?.takeIf { !s.busy && !s.leaving }
     val items by hub.library.items.collectAsState()
     val saved = remember(last, items) { last?.let { hub.savedTitleFor(it) } }
     Box(Modifier.matchParentSize().moonlight())
@@ -440,14 +442,16 @@ internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, comp
     val many = devices.size > 1
     val kicker = when {
         s.busy -> "TURNING ON"
+        s.leaving -> "TURNING OFF"
         room == null -> s.name.uppercase()
         last != null -> (if (many) "ALL ASLEEP" else "ASLEEP") + " · LAST WATCHED HERE"
         asleep -> if (many) "ALL ASLEEP" else "ASLEEP"
         else -> if (many) "ALL OFF" else "OFF"
     }
     val title = when {
-        s.busy && room != null -> room.name.ifBlank { "Your room" }
+        (s.busy || s.leaving) && room != null -> room.name.ifBlank { "Your room" }
         s.busy -> word
+        s.leaving -> theName
         last != null -> last.title
         room != null -> "${room.name.ifBlank { "The room" }} is off"
         word == "Asleep" -> "$theName is asleep"
@@ -456,6 +460,7 @@ internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, comp
     val line = when {
         s.busy && room != null -> null
         s.busy -> null
+        s.leaving -> "Hold the pad to turn it back on."
         last != null -> listOfNotNull(
             last.episode?.let { (se, ep) -> "S$se E$ep" } ?: last.subtitle?.takeIf { saved?.isSeries != false },
             last.minutesLeft?.let { leftText(it) },
@@ -473,7 +478,7 @@ internal fun BoxScope.PadOff(hub: DeviceHub, s: PadState.Off, touch: Float, comp
         Box(Modifier.fillMaxWidth().testTag("off-words")) {
             PadWords(
                 kicker = kicker, title = title, line = line, touch = touch, compact = compact,
-                lead = { if (!s.busy && (room != null || s.state.tone == Tone.ASLEEP)) Icon(AppIcons.Moon, null, tint = Palette.Text.copy(alpha = 0.72f), modifier = Modifier.padding(end = 6.dp).size(11.dp)) },
+                lead = { if (!s.busy && !s.leaving && (room != null || s.state.tone == Tone.ASLEEP)) Icon(AppIcons.Moon, null, tint = Palette.Text.copy(alpha = 0.72f), modifier = Modifier.padding(end = 6.dp).size(11.dp)) },
                 actions = when {
                     s.busy && room != null && devices.isNotEmpty() -> ({ devices.forEach { (n, st) -> WakeTick(n, st) } })
                     last != null && saved != null -> ({
@@ -623,30 +628,42 @@ private fun WakeTick(name: String, st: DeviceState?) {
         else Spinner(12.dp)
         Spacer(Modifier.width(6.dp))
         Text(
-            if (on) "$name is on" else if (name == "Apple TV") "Waking the Apple TV" else "Turning on the $name",
+            if (on) (if (st?.word == AWAKE) "$name is awake" else "$name is on") else if (name == "Apple TV") "Waking the Apple TV" else "Turning on the $name",
             color = Palette.Text.copy(alpha = 0.72f), fontSize = 13.sp, maxLines = 1,
         )
     }
 }
 
-/** Something to fix, in amber or red, with what's wrong and Try again. Taps still go through. */
+/**
+ * Something to fix, in amber or red, with what's wrong and a way out. Taps still go through. For a
+ * device that isn't answering, Look again searches the Wi-Fi and says so while it does, and Turn on
+ * is there too: a TV that's fully off can be quiet and still wake.
+ */
 @Composable
-internal fun BoxScope.PadProblem(hub: DeviceHub, s: PadState.Problem, touch: Float, compact: Boolean, reserveTop: Dp) {
+internal fun BoxScope.PadProblem(hub: DeviceHub, s: PadState.Problem, touch: Float, compact: Boolean, reserveTop: Dp, tvOnly: Boolean = false) {
+    val busy by hub.looking.collectAsState()
+    val looking = busy && !s.blocked
     Box(Modifier.matchParentSize().graphicsLayer { alpha = 1f - 0.4f * touch }.tintWash(s.tint))
     PadWords(
         kicker = (if (s.blocked) "${s.name} setting" else s.name).uppercase(),
-        title = s.title, line = s.line, touch = touch, compact = compact, reserveTop = reserveTop,
-        lead = { Box(Modifier.padding(end = 7.dp).size(7.dp).clip(CircleShape).background(s.tint)) },
-        actions = {
-            AppButton("Try again", style = ButtonStyle.Primary, pill = true, small = compact, icon = AppIcons.Refresh) {
+        title = if (looking) "Looking for ${the(s.name)}…" else s.title,
+        line = if (looking) "Searching this Wi-Fi." else s.line, touch = touch, compact = compact, reserveTop = reserveTop,
+        lead = {
+            if (looking) Box(Modifier.padding(end = 7.dp)) { Spinner(11.dp) }
+            else Box(Modifier.padding(end = 7.dp).size(7.dp).clip(CircleShape).background(s.tint))
+        },
+        actions = if (looking) null else ({
+            if (s.blocked) AppButton("Try again", style = ButtonStyle.Primary, pill = true, small = compact, icon = AppIcons.Refresh) {
                 Haptics.click()
-                hub.act {
-                    if (s.blocked) runCatching { roku.checkControl() }
-                    runCatching { refreshActivePower() }
-                    if (hasAppleTv) runCatching { appleTv.refreshAwake() }
+                hub.act { runCatching { roku.checkControl() }; runCatching { refreshActivePower() } }
+            } else {
+                AppButton("Look again", style = ButtonStyle.Primary, pill = true, small = compact, icon = AppIcons.Refresh) { Haptics.click(); hub.lookAgain() }
+                if (s.quiet) AppButton("Turn on", style = ButtonStyle.Secondary, pill = true, small = compact, icon = AppIcons.PowerSettingsNew) {
+                    Haptics.powerOn()
+                    if (tvOnly) hub.tvPower(true) else hub.allOn()
                 }
             }
-        },
+        }),
     )
 }
 

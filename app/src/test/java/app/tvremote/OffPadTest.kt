@@ -10,9 +10,12 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.tvremote.devices.NowPlayingName
+import app.tvremote.ui.AWAKE
 import app.tvremote.ui.DeviceState
 import app.tvremote.ui.PadOff
+import app.tvremote.ui.PadProblem
 import app.tvremote.ui.PadState
+import app.tvremote.ui.Palette
 import app.tvremote.ui.RoomOff
 import app.tvremote.ui.Tone
 import app.tvremote.ui.TvRemoteTheme
@@ -95,6 +98,43 @@ class OffPadTest {
         assertTrue(hasText("TURNING ON"))
         assertTrue(hasText("TV is on"))
         assertTrue(hasText("Waking the Apple TV"))
+    }
+
+    /** Told to turn off, until the devices say they are: not "is off" yet, and no Turn on & resume. */
+    @Test fun turningOffSaysSoUntilItIs() {
+        show(PadState.Off("Apple TV", asleep, busy = false, room = RoomOff("Living Room", listOf("TV" to on, "Apple TV" to asleep)), leaving = true), "off-leaving")
+        assertTrue(hasText("TURNING OFF"))
+        assertTrue(hasText("Living Room"))
+        assertFalse("Not off yet", hasText("is off"))
+    }
+
+    /** A stick can say it's awake, never that its TV is on. */
+    @Test fun aStickIsAwakeNotOn() {
+        show(PadState.Off("Roku", waking, busy = true, room = RoomOff("Tom House", listOf("Roku" to DeviceState(Tone.ON, AWAKE)))), "off-stick")
+        assertTrue(hasText("Roku is awake"))
+        assertFalse(hasText("Roku is on"))
+    }
+
+    /** Not answering: look for it or turn it on; while the app looks, it says so. */
+    @Test fun notAnsweringOffersLookAgainThenSaysItsLooking() {
+        val flow = app.hub.javaClass.getDeclaredField("_looking").apply { isAccessible = true }.get(app.hub) as kotlinx.coroutines.flow.MutableStateFlow<Boolean>
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            TvRemoteTheme {
+                Box(Modifier.size(371.dp, 560.dp)) {
+                    PadProblem(app.hub, PadState.Problem("Roku", "The Roku isn't answering", "The Roku didn't answer. Check that it's plugged in and on this Wi-Fi.", Palette.Amber, blocked = false, quiet = true), 0f, false, 0.dp)
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1500)
+        shot("quiet")
+        assertTrue(hasText("The Roku isn't answering") && hasText("Look again") && hasText("Turn on"))
+        flow.value = true
+        repeat(5) { compose.waitForIdle(); compose.mainClock.advanceTimeBy(300) }
+        shot("quiet-looking")
+        assertTrue(hasText("Looking for the Roku…"))
+        assertFalse("One search at a time", hasText("Look again"))
+        flow.value = false
     }
 
     /** Holding the pad charges the button: its rim fills with light before anything turns on. */

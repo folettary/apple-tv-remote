@@ -1433,7 +1433,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 when (val m = latest[slot]) {
                     is PadState.Start -> PadStarting(hub, m.s, glow, compact = compact, reserveTop = reserve)
                     is PadState.Deal -> PadDeal(m, glow, compact, shuffleRoom)
-                    is PadState.Problem -> PadProblem(hub, m, glow, compact, reserve)
+                    is PadState.Problem -> PadProblem(hub, m, glow, compact, reserve, tvOnly = kind == PadKind.TV)
                     is PadState.Off -> PadOff(hub, m, glow, compact, hold = hold.value)
                     is PadState.Keyboard -> PadKeyboard(hub, m, glow, compact)
                     is PadState.Playing -> PadNowPlaying(m.n, glow, reserveTop = reserve, room = shuffleRoom)

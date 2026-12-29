@@ -31,4 +31,6 @@ interface TvPanel {
     suspend fun refreshVolume() {}
     /** Asks the TV whether it's on. Null when it can't be reached (then it reads as off). */
     suspend fun refreshPower(): Boolean?
+    /** Asks the TV, and looks for it on the whole Wi-Fi when it isn't at its last address. True when it answers. */
+    suspend fun look(): Boolean
 }

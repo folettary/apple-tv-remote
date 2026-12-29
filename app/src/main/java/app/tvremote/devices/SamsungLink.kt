@@ -21,7 +21,7 @@ import java.io.IOException
  *  - The remote-control WebSocket (port 8002): any remote key, works on every Tizen TV.
  * Wake-on-LAN is the last resort for power-on.
  */
-class SamsungLink(private val prefs: DevicePrefs, private val scope: CoroutineScope) {
+class SamsungLink(private val prefs: DevicePrefs, private val discovery: Discovery, private val scope: CoroutineScope) {
     private val _status = MutableStateFlow(if (prefs.tvIp == null) LinkStatus.NOT_SET_UP else LinkStatus.OFFLINE)
     val status: StateFlow<LinkStatus> = _status
 
@@ -128,7 +128,23 @@ class SamsungLink(private val prefs: DevicePrefs, private val scope: CoroutineSc
         _answers.value = info != null || viaIpc != null
         if (info?.wifiMac != null && prefs.tvMac == null) prefs.tvMac = info.wifiMac
         _isOn.value = on
+        if (_answers.value == true) prefs.tvSaidOff = !on
         return on
+    }
+
+    /**
+     * Asks the TV and, when it doesn't answer at its last address, looks for it on the Wi-Fi by
+     * its MAC address (nothing else about it is sure to be the same TV). True when it answers.
+     */
+    suspend fun look(): Boolean {
+        if (prefs.tvIp == null) return false
+        refreshPower()
+        if (_answers.value == true) return true
+        val mac = prefs.tvMac ?: return false
+        val found = runCatching { discovery.samsungTvs() }.getOrDefault(emptyList()).firstOrNull { it.mac.equals(mac, ignoreCase = true) } ?: return false
+        if (found.ip != prefs.tvIp) { prefs.tvIp = found.ip; disconnect() }
+        refreshPower()
+        return _answers.value == true
     }
 
     suspend fun powerOn() {
@@ -145,18 +161,16 @@ class SamsungLink(private val prefs: DevicePrefs, private val scope: CoroutineSc
                 WakeOnLan.send(mac, ip)
             }
         }
-        _isOn.value = true
+        // Whether it's on is the TV's to say (refreshPower), not ours for having asked.
     }
 
     suspend fun powerOff() {
         val ipc = ipControl()
-        if (ipc != null && runCatching { ipc.powerOff() }.isSuccess) {
-            _isOn.value = false
-            return
+        if (ipc == null || !runCatching { ipc.powerOff() }.isSuccess) {
+            val on = SamsungTvInfoApi.fetch(ip)?.isOn ?: true
+            if (on) key("KEY_POWER")
         }
-        val on = SamsungTvInfoApi.fetch(ip)?.isOn ?: true
-        if (on) key("KEY_POWER")
-        _isOn.value = false
+        prefs.tvSaidOff = true
     }
 
     /** Waits until the TV answers on the network after power-on (up to [timeoutMs]). */
@@ -164,7 +178,7 @@ class SamsungLink(private val prefs: DevicePrefs, private val scope: CoroutineSc
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
             val info = SamsungTvInfoApi.fetch(ip)
-            if (info != null && info.isOn) return true
+            if (info != null && info.isOn) { _answers.value = true; _isOn.value = true; prefs.tvSaidOff = false; return true }
             delay(700)
         }
         return false

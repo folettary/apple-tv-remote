@@ -29,6 +29,22 @@ interface SmartTv {
     suspend fun powerOn()
     suspend fun powerOff()
     suspend fun refreshPower(): Boolean?
+    /**
+     * Asks the device now and, when it doesn't answer at its last address, looks for it on the
+     * whole Wi-Fi. [thorough]: also the slow way (you asked for it). True when it answers.
+     */
+    suspend fun look(thorough: Boolean = false): Boolean
+    /** [refreshPower], but never an answer kept from before: for checking whether a command worked. */
+    suspend fun askPower(): Boolean? = refreshPower()
+    /**
+     * A stick or box behind a TV, which says only whether it's awake itself: it can't see the
+     * TV's screen. Its "on" must never read as the TV being on.
+     */
+    val cantSeeTv: Boolean get() = false
+    /** Wakes the TV behind an awake stick once more. [byHand]: you said the TV is still off. */
+    suspend fun wakeAgain(byHand: Boolean) = powerOn()
+    /** When a button or an app was last sent to it. */
+    val usedAt: Long get() = 0L
     suspend fun waitUntilOn(timeoutMs: Long = 20_000): Boolean
     suspend fun typeText(text: String)
     suspend fun playPause()
