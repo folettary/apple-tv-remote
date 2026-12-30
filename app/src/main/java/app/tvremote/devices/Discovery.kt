@@ -121,21 +121,14 @@ class Discovery(private val context: Context) {
         return coroutineScope {
             hosts.map { ip ->
                 async(io) {
-                    ip.takeIf { runCatching { java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress(ip, port), timeoutMs) }; true }.getOrDefault(false) }
+                    ip.takeIf { runCatching { app.tvremote.core.net.HomeSockets.socket().use { s -> s.connect(java.net.InetSocketAddress(ip, port), timeoutMs) }; true }.getOrDefault(false) }
                 }
             }.awaitAll().filterNotNull()
         }
     }
 
     /** This phone's IPv4 address on Wi-Fi, with its network's size. */
-    private fun myIpv4(): android.net.LinkAddress? {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        val nets = cm.allNetworks.filter { n ->
-            cm.getNetworkCapabilities(n)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
-        }.ifEmpty { listOfNotNull(cm.activeNetwork) }
-        return nets.asSequence().mapNotNull { cm.getLinkProperties(it) }.flatMap { it.linkAddresses.asSequence() }
-            .firstOrNull { it.address is java.net.Inet4Address && !it.address.isLoopbackAddress }
-    }
+    fun myIpv4(): android.net.LinkAddress? = HomeWifi.address(context)
 
     /** Companion is also advertised by Macs, iPads and HomePods; keep Apple TVs (and unknowns). */
     private fun isAppleTv(info: NsdServiceInfo): Boolean {

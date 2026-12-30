@@ -137,9 +137,16 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     suspend fun refresh(): RokuInfo? {
         val asked = entry ?: return null
         // One lost answer on the Wi-Fi isn't a Roku that's gone: ask twice.
-        val info = runCatching { client().deviceInfo() }.getOrNull()
-            ?: run { delay(600); runCatching { client().deviceInfo() }.getOrNull() }
+        var refused = false
+        suspend fun ask() = runCatching { client().deviceInfo() }.onFailure { if (it is RokuControlOffException) refused = true }.getOrNull()
+        val info = ask() ?: if (refused) null else { delay(600); ask() }
         if (entry?.id != asked.id) return null
+        if (refused) {
+            // It's right there: its "Control by mobile apps" setting turns the app away, even for questions.
+            _status.value = LinkStatus.CONNECTED; _controlAllowed.value = false; refusedAll = true
+            return null
+        }
+        if (refusedAll && info != null) { refusedAll = false; _controlAllowed.value = true }
         if (info == null) {
             // A Roku TV in deep standby drops off the network, which also means "off".
             _isOn.value = false
@@ -168,12 +175,16 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
             }
         else { _frontApp.value = null; frontKnown = false }
         val e = entry
-        if (e != null && ((info.mac != null && e.mac != info.mac) || e.isTv != info.isTv)) {
-            prefs.updateTv(e.id) { it.copy(mac = info.mac ?: it.mac, isTv = info.isTv) }
-            entry = e.copy(mac = info.mac ?: e.mac, isTv = info.isTv)
+        if (e != null && ((info.mac != null && e.mac != info.mac) || e.isTv != info.isTv || (e.serial == null && info.serial != null))) {
+            prefs.updateTv(e.id) { it.copy(mac = info.mac ?: it.mac, isTv = info.isTv, serial = it.serial ?: info.serial) }
+            // Its serial number is how it's found again at a new address.
+            entry = e.copy(mac = info.mac ?: e.mac, isTv = info.isTv, serial = e.serial ?: info.serial)
         }
         return info
     }
+
+    /** It turned away even the question of what it is. */
+    @Volatile private var refusedAll = false
 
     /** This player last said it was asleep, so a PowerOn after that means it woke up. */
     @Volatile private var saidAsleep = false
@@ -184,9 +195,13 @@ class RokuLink(private val prefs: Prefs, private val discovery: Discovery, priva
     override suspend fun refreshPower(): Boolean? = refresh()?.let { if (it.isTv) it.isOn else _isOn.value } ?: _isOn.value
 
     override suspend fun look(thorough: Boolean): Boolean {
-        if (refresh() != null) return true
+        // Turning the app away counts: it's found, and the pad says which setting to change.
+        fun here() = status.value == LinkStatus.CONNECTED
+        refresh()
+        if (here()) return true
         relocate(thorough)
-        return refresh() != null
+        refresh()
+        return here()
     }
 
     /**

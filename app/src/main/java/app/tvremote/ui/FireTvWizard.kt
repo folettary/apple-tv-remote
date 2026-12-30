@@ -193,7 +193,7 @@ private fun FindFireTvStep(hub: DeviceHub, onFound: (FoundFireTv) -> Unit) {
                 checking = true; error = null
                 scope.launch {
                     val ok = withContext(Dispatchers.IO) {
-                        runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(typed, 5555), 2500) }; true }.getOrDefault(false)
+                        runCatching { app.tvremote.core.net.HomeSockets.socket().use { it.connect(java.net.InetSocketAddress(typed, 5555), 2500) }; true }.getOrDefault(false)
                     }
                     checking = false
                     if (ok) onFound(FoundFireTv(typed, null))

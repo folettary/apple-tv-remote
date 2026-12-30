@@ -46,7 +46,9 @@ internal object Frames {
     fun connect(host: String, port: Int, identity: GoogleTvIdentity, timeoutMs: Int): SSLSocket {
         val s = identity.socketFactory().createSocket() as SSLSocket
         try {
-            s.connect(InetSocketAddress(host, port), timeoutMs)
+            val to = InetSocketAddress(host, port)
+            app.tvremote.core.net.HomeSockets.prepare(s, to)
+            s.connect(to, timeoutMs)
             s.soTimeout = timeoutMs
             s.startHandshake()
         } catch (e: Exception) {

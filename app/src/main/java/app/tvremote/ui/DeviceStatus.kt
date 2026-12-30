@@ -98,7 +98,7 @@ fun samsungStateNow(hub: DeviceHub): DeviceState? {
         hub.poweringOn.value -> DeviceState(Tone.BUSY, "Turning on…")
         isOn == false && tv.answers.value == true -> DeviceState(Tone.ASLEEP, "Standby")
         isOn == false && tv.canWake && hub.dp.tvSaidOff -> DeviceState(Tone.OFF, "Off")
-        isOn == false && tv.canWake -> tvQuiet("TV")
+        isOn == false && tv.canWake -> tvQuiet(hub, "TV", hub.dp.tvIp)
         isOn == false -> DeviceState(
             Tone.PROBLEM, "Can't turn on",
             why = "The TV is off and the app has no way to wake it yet. On the TV, turn on IP Remote (Settings > General > External Device Manager), or turn the TV on once with its own remote while the app is open so the app learns its address.",
@@ -144,7 +144,7 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
     val onWord = if (seen) "On" else AWAKE
     val unseen = if (seen) null else "A ${if (fire) "Fire TV" else "Roku"} plugged into a TV knows only that it's awake itself. It can't tell whether the TV is on."
     if (rokuPlayer) return when {
-        status == LinkStatus.OFFLINE -> cantReach("Roku")
+        status == LinkStatus.OFFLINE -> cantReach(hub, "Roku", hub.roku.entry?.ip)
         // Asleep (turned off from the app or its own remote): the TV went off with it.
         isOn == false -> DeviceState(Tone.ASLEEP, "Asleep")
         front != null -> DeviceState(Tone.ON, onWord, detail = front, why = unseen)
@@ -161,9 +161,9 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
                 note = if (fire && hub.fireTv.entry?.cecPowerOff == false) "This TV stays on when the Fire TV sleeps. Turn it off with its own remote." else null,
             )
             // A sleeping Fire TV still answers, so silence means a real problem.
-            fire -> cantReach("Fire TV", hub.fireTv.whyOffline)
+            fire -> cantReach(hub, "Fire TV", hub.fireTv.entry?.ip, hub.fireTv.whyOffline)
             // Gone without having said it was off: that could be the Wi-Fi as well.
-            !hub.dp.tvSaidOff -> tvQuiet(st.kindName)
+            !hub.dp.tvSaidOff -> tvQuiet(hub, st.kindName, st.entry?.ip)
             google -> DeviceState(
                 Tone.OFF, "Off",
                 why = "The TV is fully off, so it isn't on the network. To let the app turn it on, turn on network standby on the TV (often Settings > System > Power, called Wake on Wi-Fi or Network standby).",
@@ -171,7 +171,7 @@ fun smartStateNow(hub: DeviceHub): DeviceState? {
             // A Roku TV in deep standby drops off the network: that's just off.
             else -> DeviceState(Tone.OFF, "Off")
         }
-        null -> if (status == LinkStatus.OFFLINE) cantReach(st.kindName) else DeviceState(Tone.BUSY, "Checking…")
+        null -> if (status == LinkStatus.OFFLINE) cantReach(hub, st.kindName, st.entry?.ip) else DeviceState(Tone.BUSY, "Checking…")
     }
 }
 
@@ -194,7 +194,7 @@ fun panelStateNow(hub: DeviceHub): DeviceState? {
         hub.poweringOn.value -> DeviceState(Tone.BUSY, "Turning on…")
         isOn == false && p.status.value == LinkStatus.CONNECTED -> DeviceState(Tone.ASLEEP, "Standby")
         isOn == false && hub.dp.tvSaidOff -> DeviceState(Tone.OFF, "Off", why = p.wakeHelp)
-        isOn == false -> tvQuiet(p.brand)
+        isOn == false -> tvQuiet(hub, p.brand, (if (p === hub.vizio) hub.dp.vizioHost else hub.dp.lgHost)?.substringBefore(':'))
         else -> DeviceState(Tone.BUSY, "Checking…")
     }
 }
@@ -203,14 +203,16 @@ fun panelStateNow(hub: DeviceHub): DeviceState? {
 fun roomStateNow(hub: DeviceHub): DeviceState? =
     panelStateNow(hub) ?: (if (hub.hasTv) (if (hub.smart != null) smartStateNow(hub) else samsungStateNow(hub)) else null) ?: appleTvStateNow(hub)
 
-private fun cantReach(what: String, known: String? = null) = DeviceState(
+private fun cantReach(hub: DeviceHub, what: String, ip: String?, known: String? = null) = DeviceState(
     Tone.PROBLEM, NOT_ANSWERING,
-    why = known ?: "The $what didn't answer. Check that it's plugged in and on this Wi-Fi.",
+    why = hub.whyApart(what, ip) ?: known ?: "The $what didn't answer. Check that it's plugged in and on this Wi-Fi.${last(ip)}",
 )
 
+private fun last(ip: String?) = ip?.let { " Its last address was $it." }.orEmpty()
+
 /** A TV that went quiet without saying it was off. It may be: some leave the network then. */
-private fun tvQuiet(what: String) = DeviceState(
-    Tone.PROBLEM, NOT_ANSWERING, why = "The $what may be fully off, unplugged, or on another Wi-Fi.",
+private fun tvQuiet(hub: DeviceHub, what: String, ip: String?) = DeviceState(
+    Tone.PROBLEM, NOT_ANSWERING, why = hub.whyApart(what, ip) ?: "The $what may be fully off, unplugged, or on another Wi-Fi.${last(ip)}",
 )
 
 /** What a device that should answer and doesn't is called, everywhere. Never "Off": that's only for one that said so. */

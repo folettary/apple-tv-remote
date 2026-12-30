@@ -190,6 +190,11 @@ class Prefs(context: Context) {
     var keepRunning: Boolean
         get() = sp.getBoolean("keep_running", true)
         set(v) = edit { putBoolean("keep_running", v) }
+    /** What the phone's network looked like the last times a device couldn't be reached, newest first (Settings > a room > Advanced). */
+    var connectionLog: List<String>
+        get() = sp.getString("connection_log", null)?.split("\n\n")?.filter { it.isNotBlank() } ?: emptyList()
+        set(v) = sp.edit().putString("connection_log", v.take(12).joinToString("\n\n")).apply()
+
     /** Wi-Fi networks where one of your devices has answered (subnet, gateway and DNS), so home counts even with everything off. */
     var homeNetworks: Set<String>
         get() = sp.getStringSet("home_networks", null) ?: emptySet()

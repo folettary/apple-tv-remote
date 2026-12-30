@@ -486,6 +486,7 @@ private fun RoomPage(hub: DeviceHub, id: String, onBack: () -> Unit) {
                     if (rokuTv?.kind == "googletv") GoogleTvAdvanced(rokuTv)
                     if (entry?.kind == "firetv") FireTvAdvanced(hub, id, entry, active)
                     if ("sonos" in devices) SonosAdvanced(hub, id)
+                    ConnectionLog(hub)
                 }
             }
         }
@@ -1006,6 +1007,26 @@ private fun FireTvAdvanced(hub: DeviceHub, roomId: String, entry: TvEntry, activ
             AppButton("Setup guide", style = ButtonStyle.Secondary, small = true) { AddTv.openFireTv(hub, roomId, "setup") }
         }
         FireTvDiagnostics(hub, active)
+    }
+}
+
+/** What the phone's network looked like each time a device couldn't be reached, to copy and send. */
+@Composable
+internal fun ConnectionLog(hub: DeviceHub) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val log = remember(open) { hub.prefs.connectionLog.joinToString("\n\n") }
+    Section("Connection log") {
+        Note("When a device doesn't answer, the app notes how the phone's Wi-Fi was doing. All rooms, last 12 times.")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AppButton(if (open) "Hide" else "Show", style = ButtonStyle.Secondary, small = true) { open = !open }
+            if (open && log.isNotBlank()) AppButton("Copy", style = ButtonStyle.Secondary, small = true) {
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Connection log", log))
+                hub.say("Copied")
+            }
+        }
+        if (open) Text(log.ifBlank { "Nothing yet. Every device has answered." }, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, fontFamily = FontFamily.Monospace)
     }
 }
 

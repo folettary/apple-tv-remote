@@ -1,5 +1,6 @@
 package app.tvremote.devices
 
+import app.tvremote.core.net.HomeSockets
 import app.tvremote.core.lg.LgClient
 import app.tvremote.core.search.EpisodeAt
 import app.tvremote.core.search.Holiday
@@ -981,7 +982,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return coroutineScope {
             targets.map { (h, p) ->
                 async(Dispatchers.IO) {
-                    runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(h, p), 1200) }; true }.getOrDefault(false)
+                    runCatching { HomeSockets.socket().use { it.connect(java.net.InetSocketAddress(h, p), 1200) }; true }.getOrDefault(false)
                 }
             }.awaitAll().any { it }
         }
@@ -2055,6 +2056,13 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     @Volatile private var looksInVain = 0
     @Volatile private var joinedWifi = false
 
+    /** What the phone itself can tell about why [what] doesn't answer (another network, no Wi-Fi), or null. */
+    internal fun whyApart(what: String, ip: String?): String? {
+        ip ?: return null
+        val me = runCatching { discovery.myIpv4() }.getOrNull()
+        return HomeWifi.apart(what, ip, me?.address?.hostAddress, me?.prefixLength ?: 24)
+    }
+
     /** The room's Roku, Google TV, Fire TV, Vizio, LG or Samsung doesn't answer at its last address. */
     fun notAnswering(): Boolean = gone(ignoreOff = true)
 
@@ -2090,7 +2098,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         if (!_looking.compareAndSet(expect = false, update = true)) return
         val room = _activeTvId.value
         val seen: List<Pair<String, Boolean>>
+        var before: String? = null
         try {
+            // How things stand before the search, which may well end it (a sleepy Wi-Fi wakes up).
+            if (notAnswering()) before = runCatching { HomeWifi.report(app, probeTargets(room)) }.getOrNull()
             val st = smart; val p = tvPanel; val l = _activeLinks.value
             seen = coroutineScope {
                 val others = async { runCatching { findOtherRooms(room) } }
@@ -2108,6 +2119,10 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             _looking.value = false
         }
         looksInVain = if (seen.all { it.second }) 0 else looksInVain + 1
+        before?.let {
+            val at = java.text.SimpleDateFormat("MMM d, h:mm:ss a", java.util.Locale.US).format(java.util.Date())
+            prefs.connectionLog = listOf("$at, ${roomName(room)}\n$it\n${lookWords(seen).first}") + prefs.connectionLog
+        }
         if (byHand && _activeTvId.value == room) {
             val (msg, bad) = lookWords(seen)
             if (bad) errorTexts += msg

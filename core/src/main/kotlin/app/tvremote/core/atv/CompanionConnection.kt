@@ -71,7 +71,7 @@ class CompanionConnection(
     val isOpen: Boolean get() = socket?.isConnected == true && !closed.isCompleted
 
     suspend fun connect(timeoutMs: Int = 4000) = withContext(Dispatchers.IO) {
-        val s = Socket()
+        val s = app.tvremote.core.net.HomeSockets.socket()
         s.tcpNoDelay = true
         s.keepAlive = true
         s.connect(InetSocketAddress(host, port), timeoutMs)
