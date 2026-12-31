@@ -36,7 +36,7 @@ object Motion {
 
 /**
  * False when the phone's "Remove animations" setting is on. Compose already shortens one-off
- * animations then; looping and purely decorative motion (art drift, dot waves, finger trails)
+ * animations then; looping and purely decorative motion (art drift, dot waves)
  * checks this and stays still.
  */
 @Composable

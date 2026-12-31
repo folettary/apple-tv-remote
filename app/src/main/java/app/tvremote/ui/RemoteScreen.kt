@@ -1035,19 +1035,12 @@ internal fun InputMenuButton(onClick: () -> Unit) {
 /** How long you hold the off pad to turn things on. */
 private const val HOLD_MS = 650
 
-/** How long a finger's trail lingers on the swipe pad. */
-private const val TRAIL_MS = 220L
-
-/** The trail, edge chevron and tap ring: a lighter blue than the accent, so it reads on art too. */
-private val TrailBlue = Color(0xFF5AB0FF)
-
 @Composable
 internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact: Boolean = false, state: PadState = padState(hub, kind)) {
     val haptics = hub.prefs.haptics
     fun tick() { if (haptics) Haptics.tick() }
     var touch by remember { mutableStateOf<Offset?>(null) }
     val glow by animateFloatAsState(if (touch != null) 1f else 0f, label = "glow")
-    var lastTouch by remember { mutableStateOf(Offset.Zero) }
     // The TV pad: the side (key) under the finger, lit while it's down.
     var lit by remember { mutableStateOf<String?>(null) }
     val litAlpha by animateFloatAsState(if (lit != null && lit != "KEY_ENTER") 1f else 0f, label = "lit")
@@ -1056,23 +1049,11 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     val shape = RoundedCornerShape(36.dp)
     val scope = rememberCoroutineScope()
     val motionOn = rememberMotionOn()
-    // The finger's last moments on the swipe pad: a short comet trail that fades out behind it.
-    val trail = remember { androidx.compose.runtime.mutableStateListOf<Pair<Offset, Long>>() }
-    var trailNow by remember { mutableStateOf(0L) }
-    val trailing = trail.isNotEmpty()
-    LaunchedEffect(trailing) {
-        while (trail.isNotEmpty()) {
-            androidx.compose.runtime.withFrameMillis { }
-            val now = android.os.SystemClock.uptimeMillis()
-            trailNow = now
-            trail.removeAll { now - it.second > TRAIL_MS }
-        }
-    }
-    // The edge a swipe heads to lights up with a chevron; a tap sends a soft ring out from the finger.
+    // The light under the finger (TouchLight.kt).
+    val fingerLight = rememberTouchLight(motionOn)
+    // The edge a swipe heads to lights up with a chevron.
     val edge = remember { androidx.compose.animation.core.Animatable(1f) }
     var edgeKey by remember { mutableStateOf<String?>(null) }
-    val ring = remember { androidx.compose.animation.core.Animatable(1f) }
-    var ringAt by remember { mutableStateOf(Offset.Zero) }
     // Tipping toward a side (or straight down for OK), and springing level again.
     val board = LocalLightBoard.current
     val leanX = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -1094,11 +1075,6 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         edgeKey = key
         lean(key)
         scope.launch { edge.snapTo(0f); edge.animateTo(1f, androidx.compose.animation.core.tween(420, easing = androidx.compose.animation.core.LinearEasing)) }
-    }
-    fun sendRing(p: Offset) {
-        if (!motionOn) return
-        ringAt = p
-        scope.launch { ring.snapTo(0f); ring.animateTo(1f, androidx.compose.animation.core.tween(560, easing = Motion.Glide)) }
     }
 
     val current by androidx.compose.runtime.rememberUpdatedState(state)
@@ -1123,7 +1099,8 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
         state is PadState.InApp -> padLogo(nowService(state.app))?.glowColor
         else -> null
     }
-    androidx.compose.runtime.SideEffect { board?.color = light?.let { asLight(it) } ?: RestingLight }
+    val padLight = light?.let { asLight(it) } ?: RestingLight
+    androidx.compose.runtime.SideEffect { board?.color = padLight }
     fun off() = current is PadState.Off
     // Music: a tap pauses, a swipe changes the song, and nothing reaches the TV.
     fun music() = (current as? PadState.Music)?.m
@@ -1174,14 +1151,10 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                 awaitPointerEventScope {
                     while (true) {
                         val e = awaitPointerEvent(PointerEventPass.Initial)
-                        val c = e.changes.firstOrNull() ?: continue
-                        if (c.pressed) {
-                            touch = c.position; lastTouch = c.position
-                            if (kind == PadKind.REMOTE && motionOn && !off() && music() == null) {
-                                trail.add(c.position to android.os.SystemClock.uptimeMillis())
-                                if (trail.size > 28) trail.removeAt(0)
-                            }
-                        } else touch = null
+                        val c = e.changes.firstOrNull { it.pressed }
+                        touch = c?.position
+                        if (c == null) fingerLight.lift()
+                        else if (kind == PadKind.REMOTE) fingerLight.touch(c.position)
                     }
                 }
             }
@@ -1269,11 +1242,11 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     },
                     onTap = { p ->
                         if (off()) return@detectTapGestures
-                        if (music() != null) { Haptics.click(); hub.musicToggle(); sendRing(p); lean("KEY_ENTER"); return@detectTapGestures }
+                        if (music() != null) { Haptics.click(); hub.musicToggle(); fingerLight.tap(p); lean("KEY_ENTER"); return@detectTapGestures }
                         if (heldRepeat) return@detectTapGestures
                         Haptics.click()
                         arrow(keyAt(p, size.width.toFloat(), size.height.toFloat()))
-                        if (kind == PadKind.REMOTE) { sendRing(p); lean(keyAt(p, size.width.toFloat(), size.height.toFloat())) }
+                        if (kind == PadKind.REMOTE) { fingerLight.tap(p); lean(keyAt(p, size.width.toFloat(), size.height.toFloat())) }
                     },
                     onLongPress = if (kind == PadKind.REMOTE) ({ _: Offset ->
                         // A finger that just picked the picture up (CarryHandle) isn't holding OK.
@@ -1307,7 +1280,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
             .drawWithContent {
                 drawContent()
                 // Over the content, so the light shows on the art too. The TV pad lights the side
-                // being pressed; the swipe pad follows the finger.
+                // being pressed; on the swipe pad the light follows the finger.
                 if (kind == PadKind.TV && litAlpha > 0f) {
                     val c = Offset(size.width / 2f, size.height / 2f)
                     val (a, b, glowAt) = when (litShown) {
@@ -1321,26 +1294,13 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         wedge,
                         Brush.radialGradient(listOf(Color.White.copy(alpha = 0.16f * litAlpha), Color.Transparent), center = glowAt, radius = maxOf(size.width, size.height) * 0.6f),
                     )
-                } else if (kind == PadKind.REMOTE && glow > 0f) {
-                    drawCircle(
-                        Brush.radialGradient(
-                            listOf(Color.White.copy(alpha = 0.10f * glow), Color.Transparent),
-                            center = lastTouch, radius = 150.dp.toPx(),
-                        ),
-                        radius = 150.dp.toPx(), center = lastTouch,
-                    )
                 }
                 // Light from the keys pools at the edge they're under.
                 if (board != null) keyPool(board)
-                // The trail: newest dots biggest and brightest.
-                if (trail.isNotEmpty()) {
-                    val now = trailNow
-                    for ((p, t) in trail) {
-                        val fresh = 1f - ((now - t).toFloat() / TRAIL_MS).coerceIn(0f, 1f)
-                        drawCircle(TrailBlue.copy(alpha = 0.30f * fresh), radius = 3.dp.toPx() + 10.dp.toPx() * fresh, center = p)
-                    }
-                }
-                // The swiped-to edge: a blue glow and a chevron that flash and fade.
+                // Off or music: only a faint white light, since a swipe there doesn't reach the TV.
+                val quiet = state is PadState.Off || state is PadState.Music
+                touchLight(fingerLight, if (quiet) Color.White else padLight, 36.dp, if (quiet) 0.3f else 1f)
+                // The swiped-to edge: a glow and a chevron that flash and fade.
                 val ev = edge.value
                 val ek = edgeKey
                 if (ek != null && ev < 1f) {
@@ -1351,27 +1311,19 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         "KEY_LEFT" -> Offset(0f, size.height / 2f) to 180f
                         else -> Offset(size.width, size.height / 2f) to 0f
                     }
-                    val r = 150.dp.toPx()
-                    drawCircle(Brush.radialGradient(listOf(Palette.Accent.copy(alpha = 0.42f * k), Color.Transparent), center = at, radius = r), radius = r, center = at)
+                    val r = 170.dp.toPx()
+                    glow(at, 0f, 0f, r, padLight, 0.42f * k)
                     rotate(turn, pivot = at) {
                         val cx = at.x - 24.dp.toPx() + 6.dp.toPx() * k
                         val s = 9.dp.toPx()
                         val chevron = androidx.compose.ui.graphics.Path().apply { moveTo(cx - s / 2f, at.y - s); lineTo(cx + s / 2f, at.y); lineTo(cx - s / 2f, at.y + s) }
                         drawPath(
-                            chevron, TrailBlue.copy(alpha = k),
+                            chevron, padLight.copy(alpha = k),
                             style = androidx.compose.ui.graphics.drawscope.Stroke(
                                 width = 2.5.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round,
                             ),
                         )
                     }
-                }
-                // A tap: one ring spreading out from the finger.
-                val rv = ring.value
-                if (rv < 1f) {
-                    drawCircle(
-                        TrailBlue.copy(alpha = 0.75f * (1f - rv)), radius = 18.dp.toPx() + 70.dp.toPx() * rv, center = ringAt,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
-                    )
                 }
             },
         contentAlignment = Alignment.Center,
