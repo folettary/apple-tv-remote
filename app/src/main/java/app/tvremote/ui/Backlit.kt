@@ -76,7 +76,7 @@ import kotlinx.coroutines.launch
  * With Remove animations on, nothing moves; the light still comes and goes.
  */
 
-/** The key light when nothing's playing: the touchpad trail's blue. */
+/** The key light when nothing's playing: a lighter blue than the accent, so it reads on art too. */
 internal val RestingLight = Color(0xFF5AB0FF)
 
 /** Shortest time a key stays down, so the quickest tap is still a whole press. */
