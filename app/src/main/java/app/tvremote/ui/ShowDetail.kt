@@ -1082,47 +1082,21 @@ private fun openYouTubeTvOnPhone(context: android.content.Context) {
 }
 
 
-/** Choices for when a show streams: minutes from midnight of the day its episodes are listed. */
-private val streamTimeChoices = listOf(-360, -180, 0, 180, 360, 540, 720, 1080, 1260)
-
 /**
  * When new episodes are out on the streaming app, set for the show: no service publishes it.
- * Choices are shown as the day and clock time of the next (or latest) episode, so "9 PM the night
- * before" reads as "Thu 9 PM" for a Friday listing.
+ * Days are the next (or latest) episode's, so 9 PM the night before a Friday listing is "Thu 9 PM".
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StreamTimeDialog(hub: DeviceHub, saved: SavedTitle, st: SeriesStatus, appName: String, onDismiss: () -> Unit) {
     val sample = st.episodes.firstOrNull { !it.aired && it.streamAt != null && it.streamDate != null }
         ?: st.episodes.lastOrNull { it.streamAt != null && it.streamDate != null }
     val listed = sample?.streamDate ?: return
-    val zone = java.time.ZoneId.systemDefault()
-    fun at(minutes: Int) = listed.atStartOfDay(zone).plusMinutes(minutes.toLong()).toInstant()
-    fun dayTime(i: java.time.Instant) = i.atZone(zone).format(DateTimeFormatter.ofPattern("EEE")) + " " + clockTime(i)
+    val now = sample.streamAt?.let { java.time.Duration.between(listed.atStartOfDay(), it.atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()).toMinutes().toInt() } ?: 0
     var pick by remember { mutableStateOf(saved.streamMinutes) }
     AppDialog(
         onDismissRequest = onDismiss,
         title = { Text("New episodes on $appName") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Automatic is $appName's usual time.", color = Palette.TextDim, style = MaterialTheme.typography.bodyMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (listOf<Int?>(null) + streamTimeChoices).forEach { m ->
-                        val chosen = pick == m
-                        Text(
-                            if (m == null) "Automatic" else dayTime(at(m)),
-                            color = if (chosen) Palette.Background else Palette.Text,
-                            fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.clip(Corners.Control)
-                                .background(if (chosen) Palette.Text else Palette.SurfaceHighest)
-                                .tactile(Corners.Control) { pick = m }
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
-                        )
-                    }
-                }
-            }
-        },
+        text = { StreamTimePicker(appName, listed, now, pick) { pick = it } },
         dismissButton = { AppButton("Cancel") { onDismiss() } },
         confirmButton = { AppButton("Save") { hub.library.setStreamMinutes(saved.id, pick); onDismiss() } },
     )

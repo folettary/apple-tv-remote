@@ -62,6 +62,11 @@ class AirTimesTest {
         assertEquals(at(fri.minusDays(1), 21, 0, la), AirTimes.streamAt(fri, "netflix", overrideMinutes = -180, learnedMinutes = 600, local = la))
     }
 
+    @Test fun yourTimeIsTheClockTimeWhenTheClocksChange() {
+        for (sunday in listOf(LocalDate.of(2027, 1, 3), LocalDate.of(2027, 3, 14), LocalDate.of(2027, 11, 7)))
+            assertEquals(at(sunday, 17, 0, la), AirTimes.streamAt(sunday, "hbo", overrideMinutes = 17 * 60, local = la))
+    }
+
     @Test fun learnsAConsistentDropTimeAndTakesTheEarliest() {
         val days = (0 until 4).map { LocalDate.of(2026, 11, 13).plusWeeks(it.toLong()) }
         // Seen 9:05-9:40 PM Pacific the night before each listed Friday.
