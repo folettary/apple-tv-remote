@@ -66,7 +66,8 @@ object AirTimes {
         date: LocalDate, serviceId: String?, tvAt: Instant? = null, nextDayGuess: Boolean = false,
         overrideMinutes: Int? = null, learnedMinutes: Int? = null, local: ZoneId = ZoneId.systemDefault(),
     ): Instant {
-        overrideMinutes?.let { return date.atStartOfDay(local).plusMinutes(it.toLong()).toInstant() }
+        // On the clock, so 5 PM is 5 PM on the Sundays the clocks change too.
+        overrideMinutes?.let { return date.atStartOfDay().plusMinutes(it.toLong()).atZone(local).toInstant() }
         val usual = when {
             nextDayGuess -> date.atTime(6, 0).atZone(PACIFIC).toInstant()
             tvAt != null -> tvAt
