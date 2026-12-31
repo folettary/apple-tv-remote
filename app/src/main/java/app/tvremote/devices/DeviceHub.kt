@@ -369,7 +369,9 @@ class DeviceHub(context: Context, val prefs: Prefs) {
             )
         }
         if (dp.atvCredentials == null) return null
-        if (hasTv && activeOn.value == false) { atvOffAt = System.currentTimeMillis(); return null }
+        // Only a TV that said it's off: one that just stopped answering tells nothing, and hiding
+        // the movie took its progress bar away too (Living Room, Dec 31).
+        if (hasTv && activeOn.value == false && !gone(ignoreOff = false)) { atvOffAt = System.currentTimeMillis(); return null }
         val input = _roomInput.value[_activeTvId.value]
         if (hasTv && input != null && input != dp.appleTvInput) return null
         if (appleTv.awake.value == false) { atvOffAt = System.currentTimeMillis(); return null }

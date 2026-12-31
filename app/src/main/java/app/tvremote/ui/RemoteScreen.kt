@@ -198,12 +198,16 @@ internal fun padArt(n: DeviceHub.NowPlaying): Any? = when {
  * the title, details and progress at the bottom over a dark fade, like a phone's lock screen
  * player. With no title and no picture of what's on (a Roku names only the app), the pad takes
  * the app's color and logo.
- * It is only a picture (nothing here takes touches), so every swipe and tap still goes to the
- * TV. While a finger is down ([touch] 0..1) the art dims so the light under it shows.
+ * Every swipe and tap still goes to the TV, except on the progress bar when [scrub] is given (the
+ * Apple TV's remote): dragging it jumps, and [onSeek] gets the new time. While a finger is down ([touch] 0..1) the art dims so the light under it shows.
  */
 @Composable
-internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying, touch: Float, reserveTop: androidx.compose.ui.unit.Dp = 0.dp, room: PadRoom = PadRoom.None) {
+internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: DeviceHub.NowPlaying, touch: Float, reserveTop: androidx.compose.ui.unit.Dp = 0.dp, room: PadRoom = PadRoom.None, scrub: Scrub? = null, onSeek: (Long) -> Unit = {}) {
     val pos = livePosition(n)
+    // The bar can be dragged (see Scrub.kt): while it is, the words make way for the time.
+    val scrubs = scrub?.takeIf { n.canSeek && !n.live }
+    val scrubbing by animateFloatAsState(if (scrubs?.at != null) 1f else 0f, androidx.compose.animation.core.tween(160), label = "scrubbing")
+    LaunchedEffect(n.title, n.subtitle, n.app) { scrub?.back = null }
     val named = nowNamed(n)
     val svc = remember(n.app) { nowService(n.app) }
     // The device's own picture of what's on (Apple TV) fills the pad even when the app names
@@ -254,11 +258,13 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
     }
     Column(
         Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 22.dp, end = 22.dp + room.end, bottom = 20.dp + room.bottom, top = reserveTop + 8.dp)
-            .graphicsLayer { alpha = 1f - 0.55f * touch },
+            .graphicsLayer { alpha = 1f - 0.55f * touch * (1f - scrubbing) },
     ) {
+        val words = Modifier.graphicsLayer { alpha = 1f - scrubbing }
+        if (scrubs != null) ScrubBack(scrubs, onSeek)
         // The PAUSED tag pops in with a little spring, and tucks away again on Play.
         androidx.compose.animation.AnimatedVisibility(
-            visible = n.paused && named,
+            visible = n.paused && named, modifier = words,
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(160)) +
                 androidx.compose.animation.scaleIn(Motion.pop(), initialScale = 0.7f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)) +
                 androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(200, easing = Motion.Glide), expandFrom = Alignment.Bottom),
@@ -279,7 +285,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
                     androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, delayMillis = 60))) togetherWith
                     androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140))
             },
-            label = "padTitle",
+            label = "padTitle", modifier = words,
         ) { t ->
             Text(
                 t, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Palette.Text,
@@ -291,13 +297,14 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
             .joinToString(" · ").ifBlank { null }?.let {
                 Text(
                     it, style = MaterialTheme.typography.bodyMedium, color = Palette.Text.copy(alpha = 0.85f), maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.mayShorten().padding(top = 2.dp),
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = words.mayShorten().padding(top = 2.dp),
                 )
             }
         val dur = n.durationMs
         when {
             // A live channel reports its clock, not a place in a show.
             n.live -> { Spacer(Modifier.height(12.dp)); LiveTag() }
+            scrubs != null && pos != null && dur != null && dur > 0 -> ScrubBar(scrubs, pos, dur, onSeek)
             pos != null && dur != null && dur > 0 -> {
                 Spacer(Modifier.height(12.dp))
                 PadProgress(pos, dur)
@@ -309,6 +316,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.PadNowPlaying(n: Device
             )
         }
     }
+    if (scrubs != null && pos != null) ScrubTime(scrubs, pos)
 }
 
 /** A thin bar along the pad's words, with the time gone and the time left under it. */
@@ -485,51 +493,19 @@ private fun LiveTag() {
     }
 }
 
-/**
- * Progress, and on the Apple TV a bar you drag to jump: a time bubble follows your finger and
- * the jump happens only when you let go. A tap does nothing, so a brush can't move the show.
- */
+/** Progress, and on the Apple TV a bar you drag to jump, the same as the pad's (Scrub.kt). */
 @Composable
 private fun SeekBar(pos: Long, dur: Long, canSeek: Boolean, onSeek: (Long) -> Unit) {
-    var drag by remember { mutableStateOf<Float?>(null) }
-    val frac = drag ?: (pos.toFloat() / dur).coerceIn(0f, 1f)
-    val shown = drag?.let { (it * dur).toLong() } ?: pos
-    val thick by androidx.compose.animation.core.animateDpAsState(if (drag != null) 8.dp else 4.dp, label = "bar")
-    Column {
-        Box(
-            Modifier.fillMaxWidth().height(22.dp).then(
-                if (!canSeek) Modifier else Modifier.pointerInput(dur) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { o -> drag = (o.x / size.width).coerceIn(0f, 1f); Haptics.tick() },
-                        onDragEnd = { drag?.let { onSeek((it * dur).toLong()) }; Haptics.click(); drag = null },
-                        onDragCancel = { drag = null },
-                    ) { change, _ ->
-                        change.consume()
-                        drag = (change.position.x / size.width).coerceIn(0f, 1f)
-                    }
-                },
-            ),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Box(Modifier.fillMaxWidth().height(thick).clip(Corners.Pill).background(Palette.SurfaceHighest)) {
-                Box(Modifier.fillMaxWidth(frac).height(thick).background(if (drag != null) Palette.Accent else Palette.Text))
-            }
-            if (canSeek) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val x = maxWidth * frac - 7.dp
-                Box(Modifier.padding(start = x.coerceAtLeast(0.dp)).size(14.dp).clip(CircleShape).background(if (drag != null) Palette.Accent else Palette.Text))
-            }
-        }
-        Row {
-            Text(
-                clockText(shown),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (drag != null) Palette.Accent else Palette.TextDim,
-                fontWeight = if (drag != null) FontWeight.Bold else FontWeight.Normal,
-                modifier = Modifier.weight(1f),
-            )
-            Text("-" + clockText((dur - shown).coerceAtLeast(0)), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
-        }
-    }
+    if (!canSeek) { Spacer(Modifier.height(9.dp)); PadProgress(pos, dur); return }
+    val scrub = remember { Scrub() }
+    ScrubBar(scrub, pos, dur, onSeek)
+    // One line that's always there, so the keys under it never move.
+    val at = scrub.at
+    Text(
+        when { at == null -> "Drag to jump"; scrub.rate == 1f -> "${jumpWords(pos, at)} · slide up for finer steps"; else -> "${jumpWords(pos, at)} · fine steps" },
+        style = MaterialTheme.typography.bodySmall, color = if (at != null) Palette.Text else Palette.TextDim,
+    )
+    ScrubBack(scrub, onSeek)
 }
 
 internal fun clockText(ms: Long): String {
@@ -1049,6 +1025,8 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
     val shape = RoundedCornerShape(36.dp)
     val scope = rememberCoroutineScope()
     val motionOn = rememberMotionOn()
+    // Dragging the progress bar on the pad (Apple TV). Those touches are the bar's, not the TV's.
+    val scrub = remember { Scrub() }
     // The light under the finger (TouchLight.kt).
     val fingerLight = rememberTouchLight(motionOn)
     // The edge a swipe heads to lights up with a chevron.
@@ -1153,7 +1131,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                         val e = awaitPointerEvent(PointerEventPass.Initial)
                         val c = e.changes.firstOrNull { it.pressed }
                         touch = c?.position
-                        if (c == null) fingerLight.lift()
+                        if (c == null || scrub.at != null) fingerLight.lift()
                         else if (kind == PadKind.REMOTE) fingerLight.touch(c.position)
                     }
                 }
@@ -1250,7 +1228,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     },
                     onLongPress = if (kind == PadKind.REMOTE) ({ _: Offset ->
                         // A finger that just picked the picture up (CarryHandle) isn't holding OK.
-                        if (!off() && music() == null && house?.carrying == null) { Haptics.heavy(); hub.longPress(AtvButton.SELECT) }
+                        if (!off() && music() == null && house?.carrying == null && !scrub.held) { Haptics.heavy(); hub.longPress(AtvButton.SELECT) }
                     }) else null,
                 )
             }
@@ -1388,7 +1366,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
                     is PadState.Problem -> PadProblem(hub, m, glow, compact, reserve, tvOnly = kind == PadKind.TV)
                     is PadState.Off -> PadOff(hub, m, glow, compact, hold = hold.value)
                     is PadState.Keyboard -> PadKeyboard(hub, m, glow, compact)
-                    is PadState.Playing -> PadNowPlaying(m.n, glow, reserveTop = reserve, room = shuffleRoom)
+                    is PadState.Playing -> PadNowPlaying(m.n, glow, reserveTop = reserve, room = shuffleRoom, scrub = scrub.takeIf { kind == PadKind.REMOTE }, onSeek = { hub.seekTo(it) })
                     is PadState.InApp -> PadApp(m, glow, compact, reserve, shuffleRoom)
                     is PadState.Music -> PadMusic(hub, m.m, glow, compact)
                     else -> Unit
@@ -1422,7 +1400,7 @@ internal fun Touchpad(hub: DeviceHub, kind: PadKind, modifier: Modifier, compact
             }
             // Off: the power button in the pad takes the ring's place.
             // A problem: its sentence runs through the middle, so the ring would cross the words.
-            val centerAlpha by animateFloatAsState(if (state is PadState.Problem) 0f else ringAlpha, androidx.compose.animation.core.tween(260), label = "center")
+            val centerAlpha by animateFloatAsState(if (state is PadState.Problem || scrub.at != null) 0f else ringAlpha, androidx.compose.animation.core.tween(260), label = "center")
             if (centerAlpha > 0f) Box(
                 Modifier.testTag("pad-ring").size(76.dp).graphicsLayer { alpha = centerAlpha }.clip(CircleShape)
                     .border(1.5.dp, Color.White.copy(alpha = (if (covered) 0.22f else 0.08f) + 0.10f * glow), CircleShape),
