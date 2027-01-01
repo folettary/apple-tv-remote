@@ -916,7 +916,7 @@ private fun ResultCard(hub: DeviceHub, hit: SearchHit, onOpen: (TitleRef) -> Uni
         val next = remember(savedEntry, show.id) {
             savedEntry?.takeIf { show.isSeries }?.let { t ->
                 hub.library.cached(t.id)?.let { d -> hub.library.status(t, d).let { it.nextUp ?: it.latest } }
-            }?.takeIf { it.aired && it.options.isNotEmpty() }
+            }?.takeIf { it.aired && it.hasApp }
         }
         var choosing by remember(show.id) { mutableStateOf(false) }
         fun playNext(opt: app.tvremote.core.search.WatchOption) {
@@ -1057,7 +1057,7 @@ private fun ResultRowSkeleton() {
 private fun MyListMatchRow(hub: DeviceHub, t: app.tvremote.devices.SavedTitle, onOpen: () -> Unit) {
     val next = remember(t.id) {
         if (!t.isSeries) null
-        else hub.library.cached(t.id)?.let { d -> hub.library.status(t, d).let { it.nextUp ?: it.latest } }?.takeIf { it.aired && it.options.isNotEmpty() }
+        else hub.library.cached(t.id)?.let { d -> hub.library.status(t, d).let { it.nextUp ?: it.latest } }?.takeIf { it.aired && it.hasApp }
     }
     var choosing by remember(t.id) { mutableStateOf(false) }
     fun playNext(opt: WatchOption) { val ep = next ?: return; Guard.play(hub, "Play ${t.title}", t.poster) { hub.library.play(t.id, t.title, ep, opt) } }

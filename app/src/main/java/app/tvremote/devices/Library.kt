@@ -158,6 +158,8 @@ data class EpisodeItem(
 
     val key: String get() = key(season, number)
     val playable: Boolean get() = options.isNotEmpty()
+    /** There's an app to play it on: never true of an episode no app is listed for. */
+    val hasApp: Boolean get() = options.any { !it.unlisted }
     /** Out now: from [outAt] when known (not from midnight of its day), else by day. */
     val aired: Boolean get() = outAt?.let { !java.time.Instant.now().isBefore(it) }
         ?: airDate?.let { !it.isAfter(LocalDate.now()) } ?: options.isNotEmpty()
@@ -898,7 +900,8 @@ class Library(context: Context, private val hub: DeviceHub) {
 
     /** Where a show streams on your apps (YouTube TV's own on-demand aside), for the next-day rule. */
     private fun streamAppsOf(avail: DeviceHub.Availability?): List<String> =
-        (avail as? DeviceHub.Availability.Streaming)?.options.orEmpty()
+        // Out later today on one of your apps: that app's drop time counts already.
+        ((avail as? DeviceHub.Availability.Streaming)?.options ?: listOfNotNull((avail as? DeviceHub.Availability.Coming)?.option))
             .filter { it.included && it.serviceId != "youtubetv" }
             // A channel inside Prime Video (MGM+) keeps the channel's schedule, not Prime's own.
             .map { if (it.channel != null) "${it.serviceId}:${it.channel}" else it.serviceId }
@@ -1063,9 +1066,12 @@ class Library(context: Context, private val hub: DeviceHub) {
             // Stand-in for a pending episode's link: the same app as the latest saved one.
             val template = if (!needsTemplate) null else (base.lastOrNull { it.options.isNotEmpty() && it.options.first().url.isNotBlank() }?.options?.firstOrNull()
                 ?: hub.watchOptions(show.streamingOptions).firstOrNull())?.copy(url = "")
-                // No saved links: TMDB says which of your apps has it.
+                // No saved links: the app its badge names.
+                ?: (avail as? DeviceHub.Availability.Streaming)?.options?.firstOrNull { it.included }
+                // Or TMDB says which of your apps has it.
                 ?: hub.freeServiceOption(tid ?: show.imdbId ?: imdbId)
-                ?: WatchOption("", "your app", null, "", "subscription", null, included = true)
+                // No app known to have it: the episode stays in the list, with nothing to play ([WatchOption.unlisted]).
+                ?: WatchOption("", "", null, "", "subscription", null, included = false)
             val withPending = base.map { e ->
                 // Its streaming link is due when it streams, not when a recording of it is out.
                 val d = e.streamDate ?: e.airDate
@@ -1366,6 +1372,15 @@ class Library(context: Context, private val hub: DeviceHub) {
     /** Plays an episode and remembers it as watched. */
     fun play(showId: String, title: String, episode: EpisodeItem, option: WatchOption? = episode.options.firstOrNull()) {
         if (option == null) return
+        // Nowhere to play it, as far as anyone had listed: looked up again, and said if that's still so.
+        if (option.unlisted) {
+            hub.act {
+                val now = episodes(showId, byId(showId)?.imdbId, title, refresh = true).episodes.firstOrNull { it.key == episode.key }
+                val found = now?.options?.firstOrNull { it.included && !it.unlisted }
+                if (found != null) play(showId, title, now, found) else hub.say("No app is listed for $title yet.")
+            }
+            return
+        }
         if (option.serviceId == "youtubetv" || !(episode.pendingLink && option.url.isBlank())) {
             hub.watch(option, title, series = true, episode = option.url.isNotBlank(), ep = episode.season to episode.number, showId = showId)
         } else {
@@ -1376,7 +1391,7 @@ class Library(context: Context, private val hub: DeviceHub) {
                 // Still no episode link: open the show in its app (link, Apple TV app or search).
                 // Only a link on the same app: never trade your app for an add-on the episode also lists.
                 val opt = fresh.episodes.firstOrNull { it.key == episode.key }?.options
-                    ?.firstOrNull { it.url.isNotBlank() && (option.serviceId.isBlank() || it.serviceId == option.serviceId) }
+                    ?.firstOrNull { it.url.isNotBlank() && it.serviceId == option.serviceId }
                     ?: option
                 hub.watch(opt, title, series = true, episode = opt !== option, ep = episode.season to episode.number, showId = showId)
             }

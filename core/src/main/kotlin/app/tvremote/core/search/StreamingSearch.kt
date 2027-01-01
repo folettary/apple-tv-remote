@@ -169,6 +169,9 @@ data class WatchOption(
     /** The title's own page, where [url] may start a video (a show's first episode) instead. */
     val page: String? = null,
 ) {
+    /** Stands in for an episode that's out with no app known to have it: there's nothing to play. */
+    val unlisted: Boolean get() = serviceId.isBlank()
+
     val label: String
         get() = when (kind) {
             "rent" -> "Rent${price?.let { " $it" } ?: ""}"

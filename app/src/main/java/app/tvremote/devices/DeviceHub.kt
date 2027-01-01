@@ -2998,9 +2998,12 @@ class DeviceHub(context: Context, val prefs: Prefs) {
      * Streaming Availability API (monthly quota) is only asked for the link that opens a title
      * in its app, and every answer is kept on the phone.
      */
-    private val tmdb: Tmdb? by lazy {
+    private val liveTmdb: Tmdb? by lazy {
         BuildConfig.TMDB_TOKEN.takeIf { it.isNotBlank() }?.let { Tmdb(it) }
     }
+    /** Tests only: answers in TMDB's place. */
+    @Volatile internal var pretendTmdb: Tmdb? = null
+    private val tmdb: Tmdb? get() = pretendTmdb ?: liveTmdb
     val hasFreeSearch: Boolean get() = tmdb != null
 
     private val providerCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<WatchOption>>>()
@@ -3135,8 +3138,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
                         .firstNotNullOfOrNull { r -> serviceFromNote(r.note, tmdbId)?.takeIf { it.included }?.let { r.date to it } }
                     if (later != null) return@run Availability.Coming(later.first, later.second, paidNow = opts)
                 }
+                // A series just out on your app, with only the stores that sell it listed so far.
+                if (type == "tv" && opts.all { it.kind == "rent" || it.kind == "buy" })
+                    tmdbCall { listOfNotNull(t.justPremiered(num)) }?.firstOrNull()?.let { premiered(showId, it, opts) }?.let { return@run it }
                 return@run Availability.Streaming(opts)
             }
+            // A series' premiere, as with a movie's release below: where-to-watch can lag a day or
+            // two behind it, and the service whose own show it is has it (The Twin, Netflix, Jan 1).
+            if (type == "tv") (tmdbCall { listOfNotNull(t.justPremiered(num)) } ?: return null).firstOrNull()
+                ?.let { premiered(showId, it) }?.let { return@run it }
             // Nothing the remote can open. Coming only if it's watchable nowhere at all and has a date.
             val rel = tmdbCall { listOfNotNull(t.upcoming(TmdbItem(id = num, mediaType = type))) } ?: return null
             val r = rel.firstOrNull()
@@ -3221,7 +3231,7 @@ class DeviceHub(context: Context, val prefs: Prefs) {
     }
 
     /**
-     * A movie that came to one of your apps ([opt]) on [date], going by its release date alone: playable
+     * A title that came to one of your apps ([opt]) on [date], going by its release date alone: playable
      * from the app's usual drop time (midnight Eastern for most), and coming until then. [paid]: the
      * ways to rent or buy it, which stay.
      */
@@ -3231,6 +3241,16 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         availabilityUntil[showId] = dropsAt
         return Availability.Coming(date, opt, paidNow = paid)
     }
+
+    /**
+     * A series just out on a service's own network: on that app when it's one of yours (the one Coming
+     * soon named), else null. Shown on TV first (FX, then Hulu): there the day after. [paid] as in [arrived].
+     */
+    private fun premiered(showId: String, new: app.tvremote.core.search.FreshOriginal, paid: List<WatchOption> = emptyList()): Availability? =
+        comingApps(new.networkIds, showId).firstOrNull()?.let {
+            val day = if (TvAirings.streamsNextDay(new.networks, listOf(it.serviceId))) new.date.plusDays(1) else new.date
+            arrived(showId, day, it, paid)
+        }
 
     /** Where a movie that just came out to rent or buy is sold, until TMDB lists its stores. */
     private fun stores(showId: String): List<WatchOption> = STORES.map { sid ->

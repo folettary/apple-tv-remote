@@ -132,7 +132,7 @@ class UpNextWidget : AppWidgetProvider() {
                 val (t, ep) = next
                 views.setTextViewText(R.id.widget_kicker, "UP NEXT")
                 views.setTextViewText(R.id.widget_title, t.title)
-                val app = ep.options.firstOrNull()?.serviceName
+                val app = ep.options.firstOrNull()?.takeUnless { it.unlisted }?.serviceName
                 views.setTextViewText(R.id.widget_episode, listOfNotNull(HomeScreen.episodeLine(ep), app).joinToString(" · "))
                 views.setViewVisibility(R.id.widget_play, View.VISIBLE)
                 views.setTextViewText(R.id.widget_room, TvRemoteApp.instance.hub.activeName)

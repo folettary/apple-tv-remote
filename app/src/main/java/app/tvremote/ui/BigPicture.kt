@@ -259,7 +259,9 @@ fun HeroEpisode(
         } else if (note != null) PictureNote(note, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(12.dp))
         var choosing by remember(ep.key) { mutableStateOf(false) }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        // No app to name: said plainly, like a movie's page does, never a Play button that goes nowhere.
+        if (best.unlisted) PictureNote("Not streaming right now")
+        else Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { PlayPill(best) { if (playChoices(ep).size == 2) choosing = true else onPlay(best) } }
             shuffle?.invoke()
         }
