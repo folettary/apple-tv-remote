@@ -60,7 +60,8 @@ class TmdbTest {
         assertNull(on("2027-01-02", 213), "not out yet")
         assertNull(on(null, 213))
         assertNull(on("2027-01-01"))
-        assertNull(on("2027-01-01", 4, 213), "BBC One's date isn't Netflix's")
+        assertNull(on("2027-01-01", 4), "BBC One isn't an app")
+        assertEquals(listOf(4, 213), on("2027-01-01", 4, 213)?.networkIds, "as Coming soon lists it")
     }
 
     @Test fun mapsProviderNames() {

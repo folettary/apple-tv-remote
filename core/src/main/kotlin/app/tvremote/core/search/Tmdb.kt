@@ -276,8 +276,8 @@ data class DigitalRelease(val date: java.time.LocalDate, val note: String?, val 
 /** A movie at home: the apps it streams on [later], and its latest digital release ([recent], last two weeks). See [Tmdb.homeReleases]. */
 data class HomeReleases(val later: List<DigitalRelease>, val recent: DigitalRelease?)
 
-/** A new series on streaming services' own networks ([networkIds]), out on [date]. See [Tmdb.justPremiered]. */
-data class FreshOriginal(val date: java.time.LocalDate, val networkIds: List<Int>)
+/** A new series on a streaming service's own network (one of [networkIds], named [networks]), out on [date]. See [Tmdb.justPremiered]. */
+data class FreshOriginal(val date: java.time.LocalDate, val networkIds: List<Int>, val networks: List<String> = emptyList())
 
 @Serializable
 internal data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
@@ -780,17 +780,15 @@ class Tmdb(
         )
 
         /**
-         * A series that premiered in the last [days] days on nothing but streaming services' own
-         * networks (The Twin, Netflix): TMDB's where-to-watch can lag a day or two behind, and its
-         * network says where it is meanwhile. Not one that's also on a TV channel (BBC One and
-         * Netflix): that date can be the channel's, in another country.
+         * A series that premiered in the last [days] days with a streaming service's own network
+         * among its networks (The Twin, Netflix): TMDB's where-to-watch can lag a day or two behind,
+         * and until then it's on the app Coming soon named, which goes by the same networks.
          */
         internal fun freshOriginal(d: TmdbTvDetails, today: java.time.LocalDate, days: Long = 14): FreshOriginal? {
             val date = d.firstAirDate?.let { runCatching { java.time.LocalDate.parse(it.take(10)) }.getOrNull() } ?: return null
             if (date.isAfter(today) || date.isBefore(today.minusDays(days))) return null
             val ids = d.networks.map { it.id }
-            val own = networkIds.values.flatten()
-            return if (ids.isNotEmpty() && ids.all { it in own }) FreshOriginal(date, ids) else null
+            return if (servicesOn(ids).isNotEmpty()) FreshOriginal(date, ids, d.networks.mapNotNull { it.name }) else null
         }
 
         /** The services whose own networks a series is on, by [networkIds]: where a show that isn't out yet will stream. */

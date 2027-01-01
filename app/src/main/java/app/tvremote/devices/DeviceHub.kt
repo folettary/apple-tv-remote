@@ -3242,9 +3242,15 @@ class DeviceHub(context: Context, val prefs: Prefs) {
         return Availability.Coming(date, opt, paidNow = paid)
     }
 
-    /** A series just out on a service's own network: on that app when it's one of yours, else null. [paid] as in [arrived]. */
+    /**
+     * A series just out on a service's own network: on that app when it's one of yours (the one Coming
+     * soon named), else null. Shown on TV first (FX, then Hulu): there the day after. [paid] as in [arrived].
+     */
     private fun premiered(showId: String, new: app.tvremote.core.search.FreshOriginal, paid: List<WatchOption> = emptyList()): Availability? =
-        comingApps(new.networkIds, showId).firstOrNull()?.let { arrived(showId, new.date, it, paid) }
+        comingApps(new.networkIds, showId).firstOrNull()?.let {
+            val day = if (TvAirings.streamsNextDay(new.networks, listOf(it.serviceId))) new.date.plusDays(1) else new.date
+            arrived(showId, day, it, paid)
+        }
 
     /** Where a movie that just came out to rent or buy is sold, until TMDB lists its stores. */
     private fun stores(showId: String): List<WatchOption> = STORES.map { sid ->
