@@ -113,7 +113,7 @@ internal fun episodeWords(ep: EpisodeItem, app: String?, today: LocalDate = Loca
 
 /** Where [ep] plays, when that's not simply the season's [usual] app: another app, a channel, a price, Disney+'s own number. */
 internal fun appWords(ep: EpisodeItem, usual: String?): String? {
-    val best = ep.options.firstOrNull()?.takeIf { ep.aired } ?: return null
+    val best = ep.options.firstOrNull()?.takeIf { ep.aired && !it.unlisted } ?: return null
     ep.appNote?.let { return it }
     if (!best.included) return "${best.serviceName} · ${best.label}"
     best.channel?.let { return "${best.serviceName} · $it" }
@@ -122,7 +122,7 @@ internal fun appWords(ep: EpisodeItem, usual: String?): String? {
 
 /** The app most of a season's episodes play on. */
 internal fun usualApp(season: List<EpisodeItem>): String? =
-    season.filter { it.aired }.mapNotNull { it.options.firstOrNull()?.serviceName }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+    season.filter { it.aired }.mapNotNull { it.options.firstOrNull()?.takeUnless { o -> o.unlisted }?.serviceName }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
 
 /** How warm the number of an episode [days] off is: 1 on the day, barely at 40 days or more. */
 private fun warmth(days: Long?): Float = days?.let { (1f - it / 40f).coerceIn(0.08f, 1f) } ?: 0f
@@ -166,7 +166,7 @@ internal fun EpisodeRow(
     // A picture that didn't load is left out, here and in the open episode.
     var broken by remember(still) { mutableStateOf(false) }
     val art = still?.takeIf { !broken }
-    val best = if (ep.aired) ep.options.firstOrNull() else null
+    val best = if (ep.aired) ep.options.firstOrNull()?.takeUnless { it.unlisted } else null
     hub.prefs.changes.collectAsState().value
     val app = appWords(ep, usualApp)
     val listable = ep.aired && shownOptions(ep.options, hub.prefs.hidePaidWhenMine).isNotEmpty()

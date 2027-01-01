@@ -814,7 +814,7 @@ fun PlayPill(opt: WatchOption, onClick: () -> Unit) {
  * show when none does. Works the same for movies, shows and each episode.
  */
 fun shownOptions(options: List<WatchOption>, hidePaid: Boolean): List<WatchOption> =
-    if (hidePaid && options.any { it.included }) options.filter { it.included } else options
+    options.filterNot { it.unlisted }.let { l -> if (hidePaid && l.any { it.included }) l.filter { it.included } else l }
 
 /** Why only paid ways show: "Not on any of your apps right now. Only to buy." (rent, buy, or other apps). */
 fun notOnYourAppsNote(options: List<WatchOption>): String {

@@ -276,6 +276,9 @@ data class DigitalRelease(val date: java.time.LocalDate, val note: String?, val 
 /** A movie at home: the apps it streams on [later], and its latest digital release ([recent], last two weeks). See [Tmdb.homeReleases]. */
 data class HomeReleases(val later: List<DigitalRelease>, val recent: DigitalRelease?)
 
+/** A new series on streaming services' own networks ([networkIds]), out on [date]. See [Tmdb.justPremiered]. */
+data class FreshOriginal(val date: java.time.LocalDate, val networkIds: List<Int>)
+
 @Serializable
 internal data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
 
@@ -575,6 +578,11 @@ class Tmdb(
         Tmdb.recentDigital(r.results.firstOrNull { it.country.equals(country, true) }?.dates.orEmpty(), today)
     }
 
+    /** A series that came out on a streaming service's own network in the last two weeks ([freshOriginal]), or null. */
+    suspend fun justPremiered(tvId: Int, today: java.time.LocalDate = java.time.LocalDate.now()): FreshOriginal? = withContext(Dispatchers.IO) {
+        Tmdb.freshOriginal(json.decodeFromString<TmdbTvDetails>(get("tv/$tvId")), today)
+    }
+
     /** Every streaming provider TMDB lists for the country, to find the ids of yours. */
     suspend fun allProviders(type: String): List<TmdbProvider> = withContext(Dispatchers.IO) {
         json.decodeFromString<TmdbProviderList>(get("watch/providers/$type", mapOf("watch_region" to country))).results
@@ -770,6 +778,20 @@ class Tmdb(
             "netflix" to listOf(213), "hbo" to listOf(49, 3186), "apple" to listOf(2552), "disney" to listOf(2739),
             "paramount" to listOf(4330), "peacock" to listOf(3353), "prime" to listOf(1024), "hulu" to listOf(453),
         )
+
+        /**
+         * A series that premiered in the last [days] days on nothing but streaming services' own
+         * networks (The Twin, Netflix): TMDB's where-to-watch can lag a day or two behind, and its
+         * network says where it is meanwhile. Not one that's also on a TV channel (BBC One and
+         * Netflix): that date can be the channel's, in another country.
+         */
+        internal fun freshOriginal(d: TmdbTvDetails, today: java.time.LocalDate, days: Long = 14): FreshOriginal? {
+            val date = d.firstAirDate?.let { runCatching { java.time.LocalDate.parse(it.take(10)) }.getOrNull() } ?: return null
+            if (date.isAfter(today) || date.isBefore(today.minusDays(days))) return null
+            val ids = d.networks.map { it.id }
+            val own = networkIds.values.flatten()
+            return if (ids.isNotEmpty() && ids.all { it in own }) FreshOriginal(date, ids) else null
+        }
 
         /** The services whose own networks a series is on, by [networkIds]: where a show that isn't out yet will stream. */
         fun servicesOn(ids: List<Int>): List<String> = networkIds.filterValues { own -> own.any { it in ids } }.keys.toList()

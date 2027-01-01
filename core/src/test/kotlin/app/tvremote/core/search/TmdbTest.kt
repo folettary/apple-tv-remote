@@ -51,6 +51,18 @@ class TmdbTest {
         )
     }
 
+    @Test fun aNewShowOnAServicesOwnNetworkIsThereBeforeWhereToWatchSaysSo() {
+        val today = LocalDate.of(2027, 1, 1)
+        fun on(date: String?, vararg networks: Int) = Tmdb.freshOriginal(TmdbTvDetails(firstAirDate = date, networks = networks.map { TmdbNetwork(id = it) }), today)
+        assertEquals(FreshOriginal(today, listOf(213)), on("2027-01-01", 213))
+        assertEquals(FreshOriginal(LocalDate.of(2026, 12, 18), listOf(2739, 453)), on("2026-12-18", 2739, 453))
+        assertNull(on("2026-12-17", 213), "two weeks on, TMDB has listed it")
+        assertNull(on("2027-01-02", 213), "not out yet")
+        assertNull(on(null, 213))
+        assertNull(on("2027-01-01"))
+        assertNull(on("2027-01-01", 4, 213), "BBC One's date isn't Netflix's")
+    }
+
     @Test fun mapsProviderNames() {
         assertEquals("netflix", Tmdb.serviceId("Netflix"))
         assertEquals("netflix", Tmdb.serviceId("Netflix basic with Ads"))
